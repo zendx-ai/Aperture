@@ -1,0 +1,20 @@
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# Local references, dependencies, builds, and private browser state.
+/.references/
+/node_modules/
+/dist/
+/dist-electron/
+/release/
+/.data/
+/artifacts/
+/test-results/
+/playwright-report/
+/.impeccable/review/
+/.impeccable/mocks/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
