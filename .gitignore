@@ -6,8 +6,10 @@
 /node_modules/
 /dist/
 /dist-electron/
+/dist-server/
 /release/
 /.data/
+/.data.lock/
 /artifacts/
 /test-results/
 /playwright-report/
