@@ -1,16 +1,16 @@
-import type { BrowserAction, Command, ExtractInput, ProfileInput, Verification } from "./commands.js";
-export type { BrowserAction, Command, ExtractInput, ProfileInput, Verification } from "./commands.js";
+import type { BrowserAction, Verification } from "./commands.js";
+export type {
+  BrowserAction,
+  Command,
+  ExtractInput,
+  ProfileInput,
+  Verification,
+} from "./commands.js";
 
-export type EngineKind = 'chromium' | 'fingerprint';
-export type ProfileMode = 'quick' | 'persistent' | 'inspect';
-export type InteractionMode = 'instant' | 'natural';
-export type ControlState = 'agent' | 'human' | 'attention';
-
-export interface ProxyConfig {
-  server: string;
-  username?: string;
-  password?: string;
-}
+export type EngineKind = "chromium" | "fingerprint";
+export type ProfileMode = "quick" | "persistent" | "inspect";
+export type InteractionMode = "instant" | "natural";
+export type ControlState = "agent" | "human" | "attention";
 
 export interface Profile {
   id: string;
@@ -33,7 +33,11 @@ export interface Profile {
   lastUsedAt: string | null;
 }
 
-export interface PageInfo { id: string; url: string; title: string }
+export interface PageInfo {
+  id: string;
+  url: string;
+  title: string;
+}
 export interface SessionMetrics {
   memoryMb: number | null;
   memorySource: string;
@@ -47,7 +51,7 @@ export interface Session {
   profileId: string;
   engine: EngineKind;
   engineVersion: string;
-  status: 'starting' | 'running' | 'stopped' | 'crashed';
+  status: "starting" | "running" | "stopped" | "crashed";
   control: ControlState;
   owner: string | null;
   generation: number;
@@ -62,8 +66,16 @@ export interface Session {
   recording: boolean;
 }
 
-export interface Lease { sessionId: string; owner: string; generation: number; token: string }
-export interface Principal { kind: 'human' | 'agent'; id: string }
+export interface Lease {
+  sessionId: string;
+  owner: string;
+  generation: number;
+  token: string;
+}
+export interface Principal {
+  kind: "human" | "agent";
+  id: string;
+}
 export interface ElementReference {
   ref: string;
   role: string;
@@ -102,7 +114,7 @@ export interface Collection {
   /** Initial collection query; each record retains its own first-capture query. */
   query: string;
   records: CollectionRecord[];
-  completeness: 'partial' | 'complete' | 'unknown';
+  completeness: "partial" | "complete" | "unknown";
   terminationReason: string;
   expectedCount: number | null;
   createdAt: string;
@@ -116,7 +128,7 @@ export interface Proposal {
   destination: string;
   action: BrowserAction;
   verification: Verification;
-  status: 'pending' | 'executing' | 'confirmed' | 'uncertain' | 'rejected' | 'failed';
+  status: "pending" | "executing" | "confirmed" | "uncertain" | "rejected" | "failed";
   evidence: string | null;
   error: string | null;
   createdAt: string;
@@ -129,7 +141,7 @@ export interface Operation {
   actor: string;
   type: string;
   summary: string;
-  status: 'running' | 'succeeded' | 'failed' | 'uncertain' | 'waiting';
+  status: "running" | "succeeded" | "failed" | "uncertain" | "waiting";
   detail: string | null;
   createdAt: string;
   completedAt: string | null;
@@ -137,7 +149,7 @@ export interface Operation {
 export interface Artifact {
   id: string;
   name: string;
-  kind: 'screenshot' | 'recording' | 'json' | 'csv' | 'markdown';
+  kind: "screenshot" | "recording" | "json" | "csv" | "markdown";
   profileId: string | null;
   mimeType: string;
   bytes: number;
@@ -192,47 +204,12 @@ export interface CommandData {
   artifact?: Artifact;
   checkpoint?: Checkpoint;
 }
-export interface CommandResult { data: CommandData; state: WorkspaceState }
-export interface ApiError { code: string; message: string; details?: string }
-
-export interface RuntimeLaunch {
-  sessionId: string;
-  profile: Profile;
-  proxy: ProxyConfig | null;
-  dataDir: string;
-  headless: boolean;
-  artifactDir: string;
-  uploadDir: string;
+export interface CommandResult {
+  data: CommandData;
+  state: WorkspaceState;
 }
-export interface RuntimeSessionInfo {
-  version: string;
-  pages: PageInfo[];
-  activePageId: string | null;
-  metrics: SessionMetrics;
-  recording: boolean;
-}
-export interface RuntimeArtifact { path: string; name: string; mimeType: string; bytes: number }
-export interface BrowserRuntime {
-  engines(): Promise<EngineStatus[]>;
-  launch(input: RuntimeLaunch): Promise<RuntimeSessionInfo>;
-  stop(sessionId: string): Promise<RuntimeArtifact[]>;
-  info(sessionId: string): Promise<RuntimeSessionInfo>;
-  observe(sessionId: string, pageId?: string): Promise<Observation>;
-  /** Opaque digest of full editable page state; never return raw draft values. */
-  draftDigest(sessionId: string): Promise<string>;
-  act(sessionId: string, action: BrowserAction, signal?: AbortSignal): Promise<void>;
-  extract(sessionId: string, input: ExtractInput): Promise<ResearchRecord[]>;
-  verify(sessionId: string, verification: Verification): Promise<{ confirmed: boolean; evidence: string }>;
-  screenshot(sessionId: string): Promise<Buffer>;
-  record(sessionId: string, enabled: boolean): Promise<RuntimeArtifact | null>;
-  close(): Promise<void>;
-}
-
-/** Backlog contract; the first draft supplies manual handoff only. */
-export interface ChallengeProvider {
-  id: string;
-  capabilities(): string[];
-  submit(input: { sessionId: string; url: string; kind: string; signal: AbortSignal }): Promise<{ jobId: string }>;
-  status(jobId: string): Promise<{ state: 'pending' | 'ready' | 'failed'; evidence?: string }>;
-  cancel(jobId: string): Promise<void>;
+export interface ApiError {
+  code: string;
+  message: string;
+  details?: string;
 }

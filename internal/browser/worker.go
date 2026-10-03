@@ -1,0 +1,191 @@
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"aperture/internal/domain"
+	"github.com/go-rod/rod"
+)
+
+const fingerprintImage = "aperture/fingerprint:150.0.7871.186"
+const fingerprintDigest = "48eff860053efd9ad498d51370f0a1f59f983df39c02a72ad2a8682cdead4055"
+
+type availability struct {
+	available bool
+	reason    string
+}
+
+func dockerBinary() string {
+	if path, e := exec.LookPath("docker"); e == nil {
+		return path
+	}
+	for _, path := range []string{"/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker"} {
+		if st, e := os.Stat(path); e == nil && !st.IsDir() {
+			return path
+		}
+	}
+	return ""
+}
+func docker(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
+	path := dockerBinary()
+	if path == "" {
+		return "", errors.New("Docker CLI is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	out, e := cmd.CombinedOutput()
+	if len(out) > 2<<20 {
+		out = out[:2<<20]
+	}
+	return strings.TrimSpace(string(out)), e
+}
+func fingerprintAvailability(ctx context.Context) availability {
+	out, e := docker(ctx, 4*time.Second, "image", "inspect", fingerprintImage, "--format", `{{index .Config.Labels "io.aperture.engine.sha256"}}:{{index .Config.Labels "io.aperture.input.origin"}}`)
+	if e != nil {
+		return availability{reason: "Start Docker Desktop, then run aperture setup-fingerprint."}
+	}
+	if out != fingerprintDigest+":x11-corner-v1" {
+		return availability{reason: "The worker image needs the current engine and pointer initialization. Run aperture setup-fingerprint."}
+	}
+	return availability{available: true}
+}
+func containerName(id string) string { return "aperture-session-" + hashString(id)[:24] }
+
+func launchWorker(ctx context.Context, in domain.RuntimeLaunch) (*rod.Browser, error) {
+	if a := fingerprintAvailability(ctx); !a.available {
+		return nil, failure("ENGINE_UNAVAILABLE", a.reason)
+	}
+	for _, path := range []string{in.DataDir, in.UploadDir} {
+		if strings.Contains(path, ",") {
+			return nil, failure("ENGINE_LAUNCH_FAILED", "Docker profile and upload paths cannot contain commas.")
+		}
+	}
+	name := containerName(in.SessionID)
+	args := []string{"run", "--detach", "--rm", "--init", "--user", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()), "--name", name, "--label", "io.aperture.session=" + in.SessionID, "--label", "io.aperture.managed=true", "--platform", "linux/amd64", "--memory", "1536m", "--cpus", "2", "--shm-size", "512m", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,size=512m,mode=1777", "--publish", "127.0.0.1::9222", "--mount", "type=bind,source=" + in.DataDir + ",target=/profile", "--mount", "type=bind,source=" + in.UploadDir + ",target=/uploads,readonly", "--env", "APERTURE_SEED=" + strconv.Itoa(in.Profile.Seed), "--env", "APERTURE_LOCALE=" + in.Profile.Locale, "--env", "APERTURE_TIMEZONE=" + in.Profile.Timezone, "--env", "APERTURE_WIDTH=" + strconv.Itoa(in.Profile.Viewport.Width), "--env", "APERTURE_HEIGHT=" + strconv.Itoa(in.Profile.Viewport.Height)}
+	if in.Proxy != nil {
+		args = append(args, "--env", "APERTURE_PROXY="+strings.TrimSuffix(workerURL(in.Proxy.Server), "/"))
+	}
+	if runtime.GOOS == "linux" {
+		args = append(args, "--add-host", "host.docker.internal:host-gateway")
+	}
+	args = append(args, fingerprintImage)
+	if _, e := docker(ctx, 30*time.Second, args...); e != nil {
+		return nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker could not start. Check Docker resources and image setup.")
+	}
+	port, e := docker(ctx, 15*time.Second, "inspect", name, "--format", `{{(index (index .NetworkSettings.Ports "9222/tcp") 0).HostPort}}`)
+	if e != nil {
+		_ = cleanupWorker(context.Background(), in.SessionID)
+		return nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker has no CDP port.")
+	}
+	endpoint := "http://127.0.0.1:" + port
+	client := &http.Client{Timeout: 700 * time.Millisecond}
+	var b *rod.Browser
+	for attempt := 0; attempt < 120; attempt++ {
+		select {
+		case <-ctx.Done():
+			_ = cleanupWorker(context.Background(), in.SessionID)
+			return nil, ctx.Err()
+		default:
+		}
+		res, err := client.Get(endpoint + "/json/version")
+		if err == nil {
+			var v struct {
+				WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+			}
+			_ = json.NewDecoder(res.Body).Decode(&v)
+			_ = res.Body.Close()
+			if res.StatusCode == 200 && v.WebSocketDebuggerURL != "" {
+				u, e := urlParse(v.WebSocketDebuggerURL)
+				if e == nil {
+					u.Host = "127.0.0.1:" + port
+					b = rod.New().ControlURL(u.String())
+					if e = b.Connect(); e == nil {
+						return b, nil
+					}
+				}
+			}
+		}
+		if attempt%10 == 0 {
+			out, _ := docker(ctx, 2*time.Second, "inspect", name, "--format", "{{.State.Running}}")
+			if out != "true" {
+				break
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	_ = cleanupWorker(context.Background(), in.SessionID)
+	return nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker did not become ready. Check Docker resources and rebuild with aperture setup-fingerprint.")
+}
+func workerInspect(ctx context.Context, name string) (id, session string, running bool, exists bool, err error) {
+	out, e := docker(ctx, 4*time.Second, "inspect", name, "--format", `{"id":{{json .Id}},"session":{{json (index .Config.Labels "io.aperture.session")}},"running":{{json .State.Running}}}`)
+	if e != nil {
+		if strings.Contains(strings.ToLower(out), "no such object") || strings.Contains(strings.ToLower(out), "no such container") {
+			return "", "", false, false, nil
+		}
+		return "", "", false, false, failure("CLEANUP_UNCONFIRMED", "Docker did not confirm the worker state. Retry stop when Docker is available.")
+	}
+	var v struct {
+		ID      string `json:"id"`
+		Session string `json:"session"`
+		Running bool   `json:"running"`
+	}
+	if e = json.Unmarshal([]byte(out), &v); e != nil {
+		return "", "", false, false, failure("CLEANUP_UNCONFIRMED", "Docker worker state was invalid.")
+	}
+	return v.ID, v.Session, v.Running, true, nil
+}
+func cleanupWorker(ctx context.Context, sessionID string) error {
+	id, owner, running, exists, e := workerInspect(ctx, containerName(sessionID))
+	if e != nil || !exists {
+		return e
+	}
+	if owner != sessionID {
+		return failure("WORKER_OWNERSHIP_ERROR", "The container name belongs to a different owner; it was not changed.")
+	}
+	if running {
+		_, _ = docker(ctx, 8*time.Second, "stop", "--time", "5", id)
+	}
+	_, _, _, exists, e = workerInspect(ctx, id)
+	if e != nil || !exists {
+		return e
+	}
+	_, _ = docker(ctx, 8*time.Second, "rm", "--force", id)
+	_, _, _, exists, e = workerInspect(ctx, id)
+	if e != nil {
+		return e
+	}
+	if exists {
+		return failure("CLEANUP_UNCONFIRMED", "The worker still exists after cleanup. Retry stop.")
+	}
+	return nil
+}
+func workerMemory(ctx context.Context, id string) *float64 {
+	out, e := docker(ctx, 5*time.Second, "stats", "--no-stream", "--format", "{{.MemUsage}}", containerName(id))
+	if e != nil {
+		return nil
+	}
+	var n float64
+	var unit string
+	if _, e = fmt.Sscanf(out, "%f%s", &n, &unit); e != nil {
+		return nil
+	}
+	mult := map[string]float64{"B": 1.0 / 1048576, "KiB": 1.0 / 1024, "MiB": 1, "GiB": 1024}[unit]
+	if mult == 0 {
+		return nil
+	}
+	v := n * mult
+	return &v
+}
+func urlParse(raw string) (*url.URL, error) { return url.Parse(raw) }

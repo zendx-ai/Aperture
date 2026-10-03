@@ -1,5 +1,21 @@
 # Validation record
 
+## Wails 3 and Go migration · 2026-10-03
+
+Environment: Intel macOS 15.7.5, Go 1.26.5, React 19.3, TypeScript 7.0.2 and Vite+ 1.0.0. Native and fingerprint tests use controlled local pages. External accounts, paid proxies and anti-bot detector benchmarks were not used.
+
+- `npm ci`, `npm run typecheck`, `npm run check` and `npm run build` passed after removing the Electron/Node controller and its dependencies. The app bundle contains the Go/Wails host, React assets and Docker build inputs; it does not ship Node or Electron.
+- `npm test` passed Go command, storage, HTTP, MCP, browser and compatibility tests. The workspace suite recreates legacy SQLite/AES-GCM layouts and verifies lock exclusion, lease races, uncertain writes, cleanup, capacity and provenance. A real native browser test covers actions, observation, extraction, verification, PNG, natural input and an authenticated proxy. A separate `APERTURE_FFMPEG_PATH=... npm run test:recording` passed real WebM creation with a temporary local FFmpeg binary; that package was removed again by `npm ci` and is not shipped.
+- `npm run test:e2e` passed all **five** Playwright UI journeys against the Go server after the final workspace changes: settings/engine handling, research provenance and exports, checkpoint restore, and uncertain write verification after session replacement.
+- `npm run test:fingerprint` passed with Docker: seeded identity, locale/timezone, Unicode action, screenshot, persistent website state across restart and cleanup. This is a real Linux worker, not a detector acceptance test.
+- `npm run test:desktop` rebuilt the Intel macOS Wails app and passed a packaged smoke: real window, local API and React UI, 12 packaged MCP tools, CLI and clean shutdown. The app is unsigned and targets macOS 15+. The unpacked bundle measured **36 MB** with `du -sh` on this host; Chrome and optional FFmpeg are external installations.
+
+Additional opt-in tests downloaded and verified official Chrome for Testing 154.0.8037.92 in an isolated directory, routed fingerprint-worker traffic through an authenticated proxy, and compared real QWERTY same-finger versus opposite-hand key intervals. A local empty-workspace measurement after caching engine discovery was about 0.25 seconds for the first `/api/state` request and 0.002–0.004 seconds for four immediate warm requests; these are local request timings, not end-to-end agent latency benchmarks. The tests do not establish equivalent anti-detection behavior, external account safety, cross-OS builds or commercial redistribution readiness.
+
+An architecture review found that Proposal and Receipt rows could be updated separately during dispatch and recovery. The Go port now commits paired transitions atomically; repeated tests inject the two legacy half-written states and race approval against rejection. **After this correction**, `npm run typecheck`, `npm run check`, `npm test`, `go vet`, `go test -race ./internal/...`, `npm run build`, all five Playwright journeys, the Docker fingerprint test and packaged desktop smoke passed again.
+
+## Earlier Electron/TypeScript draft
+
 The original first-draft evidence below describes `c0714af`. The subsequent [review-fix record](REVIEW_FIXES.md) records **98 tests**, five verified UI journeys, both browser engines and the rebuilt packaged desktop app, plus Claude Opus 5.5 cross-verification and final approval for that earlier patch. The natural-input follow-up at the end records the latest **117-test** run; [Natural input](NATURAL_INPUT.md) documents its behavior and scope.
 
 Environment: Intel macOS, Node 26.5.0, Electron 44.5.1, native Chromium 153.0.8010.12 and fingerprint Chromium 150.0.7871.186 in Docker. Local controlled fixtures contain synthetic English/Chinese records and practice notes. No external account posting, CAPTCHA provider, paid proxy or detector benchmark was used.

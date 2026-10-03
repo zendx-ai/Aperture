@@ -40,7 +40,7 @@ Evidence and precise citations:
 | 12. Human takeover | Lease revocation, preview, manual input and attention/resume | Stronger per-client roles and remote observer permissions |
 | 13. Fast execution | Reused sessions, compact agent outputs and local transport | Benchmarked batching, warm pools and end-to-end latency budgets |
 | 14. Resources | Capacity, agent idle expiry, RSS/traffic metrics | Adaptive budgets, CPU measurements, optional loading policies and benchmarked memory presets |
-| 15. Deployment | Local web, Intel macOS Electron, Linux fingerprint worker | Signed Windows/Apple Silicon builds and optional remote runners |
+| 15. Deployment | Local Go service, Intel macOS Wails 3 app, Linux fingerprint worker | Signed Windows/Apple Silicon builds and optional remote runners |
 | 16. Workflow tooling | Typed actions and durable outcomes | Schedules, queues, saved scripts, visual RPA and multiwindow synchronization |
 | 17. Observability | Operations/activity, verification and artifacts | Per-step diagnostics, filtered network/console traces and support bundles |
 | 18. Video | Opt-in local WebM and screenshots | Agent Cast annotations, redaction, action alignment and optional sharing |

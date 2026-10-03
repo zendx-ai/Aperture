@@ -1,0 +1,285 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"aperture/internal/domain"
+)
+
+func collectionQuery(records []domain.CollectionRecord, initial string) *string {
+	if len(records) == 0 {
+		return &initial
+	}
+	var first *string
+	for i, r := range records {
+		if i == 0 {
+			first = r.Query
+			continue
+		}
+		if (first == nil) != (r.Query == nil) || first != nil && r.Query != nil && *first != *r.Query {
+			return nil
+		}
+	}
+	return first
+}
+func normalizeCollection(c domain.Collection) domain.Collection {
+	for i := range c.Records {
+		r := &c.Records[i]
+		r.SourceURL = publicURL(r.SourceURL)
+		if r.Href != nil {
+			v := publicURL(*r.Href)
+			r.Href = &v
+		}
+	}
+	if collectionQuery(c.Records, c.Query) == nil && c.ExpectedCount != nil {
+		c.ExpectedCount = nil
+		c.TerminationReason += " Expected count is unavailable for mixed or unrecorded capture queries."
+	}
+	if c.Records == nil {
+		c.Records = []domain.CollectionRecord{}
+	}
+	return c
+}
+func recordKey(r domain.ResearchRecord) string {
+	return hash(canonicalJSON(map[string]any{"text": r.Text, "href": r.Href, "sourceUrl": r.SourceURL, "parentId": r.ParentID}))
+}
+
+func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.ExtractInput) (*domain.Collection, error) {
+	session, err := w.running(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	limit := 200
+	if input.Limit != nil {
+		limit = *input.Limit
+	}
+	if limit < 1 || limit > 500 || len(input.Selector) > 4000 || textLength(input.Name) > 200 || textLength(input.Query) > 4000 {
+		return nil, fail("invalid_extraction", "Collection settings are invalid.", 400)
+	}
+	var previous *domain.Collection
+	if input.CollectionID != "" {
+		p, e := w.collection(input.CollectionID)
+		if e != nil {
+			return nil, e
+		}
+		if p.ProfileID != session.ProfileID {
+			return nil, fail("collection_profile_mismatch", "Append records using the collection’s profile.", 409)
+		}
+		previous = &p
+	}
+	input.Limit = &limit
+	records, err := w.runtime.Extract(ctx, sessionID, input)
+	if err != nil {
+		return nil, asError(err)
+	}
+	w.touch(sessionID)
+	query := input.Query
+	if query == "" {
+		query = input.Selector
+	}
+	if query == "" {
+		query = "Visible page content"
+	}
+	at := now()
+	c := domain.Collection{ID: id(), Name: input.Name, ProfileID: session.ProfileID, Query: query, Records: []domain.CollectionRecord{}, Completeness: "partial", TerminationReason: "Visible matching content only. Pagination and hidden records were not traversed.", CreatedAt: at, UpdatedAt: at}
+	if c.Name == "" {
+		c.Name = "Visible research"
+	}
+	if previous != nil {
+		c = *previous
+		c.UpdatedAt = at
+	}
+	seen := map[string]bool{}
+	for _, r := range c.Records {
+		seen[recordKey(r.ResearchRecord)] = true
+	}
+	for i, r := range records {
+		if i >= limit {
+			break
+		}
+		if r.Text == "" && r.Href == nil {
+			continue
+		}
+		r.SourceURL = publicURL(r.SourceURL)
+		if r.Href != nil {
+			v := publicURL(*r.Href)
+			r.Href = &v
+		}
+		if r.CapturedAt == "" {
+			r.CapturedAt = at
+		}
+		key := recordKey(r)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		r.ID = key
+		c.Records = append(c.Records, domain.CollectionRecord{ResearchRecord: r, Query: &query})
+	}
+	scope := collectionQuery(c.Records, c.Query)
+	var oldScope *string
+	if previous != nil {
+		oldScope = collectionQuery(previous.Records, previous.Query)
+	}
+	if scope != nil && *scope == query && input.ExpectedCount != nil {
+		c.ExpectedCount = input.ExpectedCount
+	} else if scope != nil && oldScope != nil && *scope == *oldScope && previous != nil {
+		c.ExpectedCount = previous.ExpectedCount
+	} else {
+		c.ExpectedCount = nil
+	}
+	if input.ExpectedCount != nil && (scope == nil || *scope != query) {
+		c.TerminationReason += " Supplied expected count was not applied because it does not cover the saved records' query context."
+	}
+	if scope == nil {
+		c.TerminationReason += " Expected count is unavailable for mixed or unrecorded capture queries."
+	}
+	if err = w.store.Set("collection", c.ID, c, nil); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+func (w *Workspace) saveArtifact(name, kind string, profileID *string, mime string, data []byte) (*domain.Artifact, error) {
+	id := id()
+	path := filepath.Join(w.dataDir, "artifacts", id)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return nil, err
+	}
+	a := domain.Artifact{ID: id, Name: filepath.Base(name), Kind: kind, ProfileID: profileID, MIMEType: mime, Bytes: int64(len(data)), CreatedAt: now()}
+	if err := w.store.Set("artifact", id, a, nil); err != nil {
+		os.Remove(path)
+		return nil, err
+	}
+	if err := w.store.Set("artifact-path", id, path, nil); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+func (w *Workspace) runtimeArtifact(source domain.RuntimeArtifact, profileID string) (*domain.Artifact, error) {
+	root, e := filepath.EvalSymlinks(filepath.Join(w.dataDir, "artifacts"))
+	if e != nil {
+		return nil, e
+	}
+	path, e := filepath.EvalSymlinks(source.Path)
+	if e != nil {
+		return nil, e
+	}
+	rel, e := filepath.Rel(root, path)
+	if e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return nil, fail("invalid_artifact", "The browser returned an artifact outside its private directory.", 500)
+	}
+	info, e := os.Stat(path)
+	if e != nil {
+		return nil, e
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fail("invalid_artifact", "The browser artifact is not a file.", 500)
+	}
+	os.Chmod(path, 0600)
+	a := domain.Artifact{ID: id(), Name: filepath.Base(source.Name), Kind: "recording", ProfileID: &profileID, MIMEType: source.MIMEType, Bytes: info.Size(), CreatedAt: now()}
+	if e = w.store.Set("artifact", a.ID, a, nil); e != nil {
+		return nil, e
+	}
+	if e = w.store.Set("artifact-path", a.ID, path, nil); e != nil {
+		return nil, e
+	}
+	return &a, nil
+}
+
+var exportFilename = regexp.MustCompile(`[^\p{L}\p{N}_-]`)
+
+func csvCell(v string) string {
+	trim := strings.TrimLeft(v, " \t\r\n\x00")
+	if strings.HasPrefix(trim, "=") || strings.HasPrefix(trim, "+") || strings.HasPrefix(trim, "@") || strings.HasPrefix(trim, "-") || strings.HasPrefix(v, "\t") || strings.HasPrefix(v, "\r") || strings.HasPrefix(v, "\n") {
+		return "'" + v
+	}
+	return v
+}
+func csvEscape(v string) string { return `"` + strings.ReplaceAll(csvCell(v), `"`, `""`) + `"` }
+func markdownEscape(v string) string {
+	v = strings.ReplaceAll(v, "<", "&lt;")
+	for _, mark := range []string{"\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", ".", "!", "|", ">"} {
+		v = strings.ReplaceAll(v, mark, "\\"+mark)
+	}
+	return v
+}
+func (w *Workspace) exportCollection(collectionID, format string) (*domain.Artifact, error) {
+	c, err := w.collection(collectionID)
+	if err != nil {
+		return nil, err
+	}
+	var content, mime, ext string
+	switch format {
+	case "json":
+		b, _ := json.MarshalIndent(c, "", "  ")
+		content = string(b)
+		mime = "application/json"
+		ext = "json"
+	case "csv":
+		var b strings.Builder
+		b.WriteRune('\ufeff')
+		heads := []string{"text", "href", "sourceUrl", "capturedAt", "parentId", "query", "queryRecorded", "completeness", "boundary"}
+		for i, h := range heads {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(csvEscape(h))
+		}
+		for _, r := range c.Records {
+			b.WriteString("\r\n")
+			href, parent, query := "", "", ""
+			if r.Href != nil {
+				href = *r.Href
+			}
+			if r.ParentID != nil {
+				parent = *r.ParentID
+			}
+			recorded := "false"
+			if r.Query != nil {
+				query = *r.Query
+				recorded = "true"
+			}
+			cells := []string{r.Text, href, r.SourceURL, r.CapturedAt, parent, query, recorded, c.Completeness, c.TerminationReason}
+			for i, v := range cells {
+				if i > 0 {
+					b.WriteByte(',')
+				}
+				b.WriteString(csvEscape(v))
+			}
+		}
+		content = b.String()
+		mime = "text/csv; charset=utf-8"
+		ext = "csv"
+	case "markdown":
+		var b strings.Builder
+		b.WriteString("# " + markdownEscape(c.Name) + "\n\nInitial query: " + markdownEscape(c.Query) + "\n\nCoverage: " + c.Completeness + ". " + c.TerminationReason + "\n\n")
+		for i, r := range c.Records {
+			if i > 0 {
+				b.WriteString("\n\n")
+			}
+			query := "Not recorded (legacy)"
+			if r.Query != nil {
+				query = markdownEscape(*r.Query)
+			}
+			b.WriteString("- " + markdownEscape(r.Text) + "\n  Source: " + markdownEscape(r.SourceURL) + "\n  Captured: " + r.CapturedAt + "\n  Query: " + query)
+			if r.Href != nil {
+				b.WriteString("\n  Link: " + markdownEscape(*r.Href))
+			}
+		}
+		content = b.String()
+		mime = "text/markdown; charset=utf-8"
+		ext = "md"
+	default:
+		return nil, fail("invalid_export", "Choose JSON, CSV, or Markdown.", 400)
+	}
+	name := exportFilename.ReplaceAllString(c.Name, "_")
+	if len([]rune(name)) > 80 {
+		name = string([]rune(name)[:80])
+	}
+	return w.saveArtifact(name+"."+ext, format, &c.ProfileID, mime, []byte(content))
+}

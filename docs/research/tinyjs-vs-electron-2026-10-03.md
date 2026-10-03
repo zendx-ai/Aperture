@@ -1,5 +1,7 @@
 # TinyJS versus Electron for Aperture
 
+> Historical pre-decision assessment. The user subsequently chose Wails 3 with a Go controller; see [ADR 0001](../adr/0001-wails-go-runtime.md). The comparison below describes the earlier Electron/Node implementation.
+
 Research date: 2026-10-03 (Asia/Singapore). “TinyJS” here means the [TinyJS desktop framework](https://tinyjs.app/) in [`tarwin/tinyjsapp`](https://github.com/tarwin/tinyjsapp), not the unrelated Tiny.js game engine. This is a source and code assessment; TinyJS has not been installed or benchmarked with Aperture.
 
 ## Recommendation
@@ -15,7 +17,7 @@ Keep Electron for the current working draft. Evaluate TinyJS as a **desktop shel
 | Target websites | Native Chromium or a Linux fingerprint Chromium worker | The same separate browser engines | The same engines, provided their drivers are ported or kept as a sidecar |
 | First-draft compatibility | Already tested end-to-end | Needs UI/WebKit and packaging tests; browser/controller code can largely stay | High compatibility risk and broad retesting |
 
-Aperture's [Electron entry](../../electron/main.cjs) starts the existing Node server and loads its loopback page. The server imports [Fastify and Node file/crypto/stream APIs](../../src/server/app.ts); the store uses [`node:sqlite` and synchronous transactions](../../src/core/store.ts); the browser runtime launches a [persistent Chromium context](../../src/runtime/index.ts) or a [Docker worker](../../src/runtime/worker.ts), and recording [spawns FFmpeg](../../src/runtime/recording.ts). The local API and stdio MCP are customer-facing integration paths, not disposable UI plumbing.
+Aperture's Electron entry (`electron/main.cjs` at `afd5dfa`) starts the existing Node server and loads its loopback page. The server imports Fastify and Node file/crypto/stream APIs (`src/server/app.ts` at `afd5dfa`); the store uses `node:sqlite` and synchronous transactions (`src/core/store.ts` at `afd5dfa`); the browser runtime launches a persistent Chromium context (`src/runtime/index.ts` at `afd5dfa`) or a Docker worker (`src/runtime/worker.ts` at `afd5dfa`), and recording spawns FFmpeg (`src/runtime/recording.ts` at `afd5dfa`). The local API and stdio MCP are customer-facing integration paths, not disposable UI plumbing.
 
 TinyJS uses a [txiki.js/QuickJS backend and a native webview](https://tinyjs.app/). Its first-party documentation supports a React/TypeScript Vite template, macOS 15+ on Intel and Apple Silicon, and builds with signing, notarization and an updater. Its own estimate of **about 6 MB** describes a minimal TinyJS application with its runtime and launcher. It does **not** describe a package that includes Aperture's Node controller, npm dependencies, FFmpeg or browser assets. [TinyJS overview](https://tinyjs.app/), [documentation](https://tinyjs.app/docs.html).
 

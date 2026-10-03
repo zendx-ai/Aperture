@@ -1,5 +1,7 @@
 # Review fixes — 3 October 2026
 
+> Historical review of the earlier Electron/TypeScript draft. The current Wails 3/Go port is validated separately in [VALIDATION.md](VALIDATION.md); this record is not an approval of the new implementation. No new Claude consultation was performed for the migration.
+
 Baseline: `c0714af`. This patch fixes the four reproduced findings from the independent Standards/Spec review and implements the justified command-contract deepening.
 
 ## Claude cross-verification and agreement

@@ -13,7 +13,7 @@ The default endpoint is `http://127.0.0.1:4318`. Use `Authorization: Bearer <tok
 | `GET /api/artifacts/:id/file` | Stored export, screenshot or recording |
 | `POST /api/uploads` | Multipart field `file`, up to 20 MB; returns a `fileId` for an upload action |
 
-The authoritative schemas are in [`src/shared/commands.ts`](../src/shared/commands.ts); input types in [`src/shared/types.ts`](../src/shared/types.ts) derive from them. HTTP, CLI, MCP and direct workspace calls use the same structural contract, including rejection of unknown fields. Errors have `{ "error": { "code": "…", "message": "…", "details": "optional field paths" } }`. Failed/uncertain commands must be inspected before a retry, especially after a timeout.
+The Go [domain contract](../internal/domain/domain.go) and [workspace command boundary](../internal/workspace/commands.go) are authoritative; [`src/shared/types.ts`](../src/shared/types.ts) provides React client types. HTTP, CLI, MCP and direct workspace calls use the same structural contract, including rejection of unknown fields. Errors have `{ "error": { "code": "…", "message": "…", "details": "optional field paths" } }`. Failed/uncertain commands must be inspected before a retry, especially after a timeout.
 
 ## Session flow
 

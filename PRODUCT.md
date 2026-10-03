@@ -4,11 +4,11 @@
 
 ## Platform
 
-web
+desktop and local web
 
 ## Stack
 
-Delegated by the user: TypeScript, React and Vite for the local workspace; a Node control service and an Electron desktop shell. Real Chromium runs separately from the trusted interface. A native compatibility runtime and a locally isolated fingerprint Chromium worker have explicitly different capabilities.
+The user chose Wails 3 for the desktop shell and Go for the controller, storage, browser runtime, HTTP API, CLI and MCP. The trusted interface uses React 19, TypeScript 7 and Vite+. Real Chromium runs separately from the desktop webview. A native compatibility runtime and a locally isolated fingerprint Chromium worker have explicitly different capabilities. [ADR 0001](docs/adr/0001-wails-go-runtime.md) records the migration decision.
 
 ## Users
 

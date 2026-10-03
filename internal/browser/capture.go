@@ -1,0 +1,214 @@
+package browser
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"aperture/internal/domain"
+	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/proto"
+)
+
+func ffmpegBinary() string {
+	if path := os.Getenv("APERTURE_FFMPEG_PATH"); path != "" {
+		if s, e := os.Stat(path); e == nil && !s.IsDir() {
+			return path
+		}
+	}
+	if path, e := exec.LookPath("ffmpeg"); e == nil {
+		return path
+	}
+	return ""
+}
+func recordingAvailable() bool { return ffmpegBinary() != "" }
+func (r *Runtime) Screenshot(ctx context.Context, id string) ([]byte, error) {
+	s, e := r.get(id)
+	if e != nil {
+		return nil, e
+	}
+	p, e := s.current("")
+	if e != nil {
+		return nil, e
+	}
+	image, e := p.page.Context(ctx).Timeout(10*time.Second).Screenshot(false, &proto.PageCaptureScreenshot{Format: proto.PageCaptureScreenshotFormatPng})
+	if e != nil {
+		return nil, wrapAction(e, s.input.Proxy)
+	}
+	return image, nil
+}
+
+type recorder struct {
+	active   atomic.Bool
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	done     chan struct{}
+	result   *domain.RuntimeArtifact
+	err      error
+	path     string
+	getPage  func() (*rod.Page, error)
+}
+
+func startRecording(directory string, getPage func() (*rod.Page, error)) (*recorder, error) {
+	bin := ffmpegBinary()
+	if bin == "" {
+		return nil, failure("RECORDING_ERROR", "Recording is unavailable. Install ffmpeg or set APERTURE_FFMPEG_PATH.")
+	}
+	if e := os.MkdirAll(directory, 0700); e != nil {
+		return nil, e
+	}
+	name := "browser-" + time.Now().UTC().Format("2006-01-02T15-04-05") + "-" + randomID()[:8] + ".webm"
+	path := filepath.Join(directory, name)
+	rec := &recorder{stopCh: make(chan struct{}), done: make(chan struct{}), path: path, getPage: getPage}
+	rec.active.Store(true)
+	cmd := exec.Command(bin, "-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", "5", "-i", "pipe:0", "-an", "-vf", "scale=min(1280\\,iw):-2", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "900k", "-fs", fmt.Sprint(100*1024*1024), "-f", "webm", path)
+	pipe, e := cmd.StdinPipe()
+	if e != nil {
+		return nil, failure("RECORDING_ERROR", "The video encoder pipe could not open.")
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if e = cmd.Start(); e != nil {
+		return nil, failure("RECORDING_ERROR", "The video encoder could not start.")
+	}
+	go rec.captureLoop(cmd, pipe, &stderr, name)
+	return rec, nil
+}
+func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, stderr *strings.Builder, name string) {
+	defer close(rec.done)
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	started := time.Now()
+	frames := 0
+	capture := func() error {
+		page, e := rec.getPage()
+		if e != nil {
+			return e
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		quality := 65
+		frame, e := page.Context(ctx).Screenshot(false, &proto.PageCaptureScreenshot{Format: proto.PageCaptureScreenshotFormatJpeg, Quality: &quality})
+		if e != nil {
+			return e
+		}
+		if _, e = pipe.Write(frame); e == nil {
+			frames++
+		}
+		return e
+	}
+	if e := capture(); e != nil {
+		rec.err = failure("RECORDING_ERROR", "The first recording frame could not be captured.")
+	}
+	for rec.err == nil {
+		select {
+		case <-rec.stopCh:
+			goto finish
+		case <-ticker.C:
+			if time.Since(started) >= 10*time.Minute {
+				goto finish
+			}
+			if e := capture(); e != nil {
+				rec.err = failure("RECORDING_ERROR", "Recording stopped because the page could not be captured.")
+				goto finish
+			}
+			if st, e := os.Stat(rec.path); e == nil && st.Size() >= 100*1024*1024 {
+				goto finish
+			}
+		}
+	}
+finish:
+	rec.active.Store(false)
+	_ = pipe.Close()
+	wait := make(chan error, 1)
+	go func() { wait <- cmd.Wait() }()
+	select {
+	case e := <-wait:
+		if e != nil && rec.err == nil {
+			rec.err = failure("RECORDING_ERROR", "The video encoder could not finalize the recording.")
+		}
+	case <-time.After(12 * time.Second):
+		_ = cmd.Process.Kill()
+		<-wait
+		rec.err = failure("RECORDING_ERROR", "The video encoder did not finish in time.")
+	}
+	if frames == 0 && rec.err == nil {
+		rec.err = failure("RECORDING_ERROR", "The recording contains no frames.")
+	}
+	if rec.err != nil {
+		_ = os.Remove(rec.path)
+		return
+	}
+	st, e := os.Stat(rec.path)
+	if e != nil || st.Size() == 0 {
+		rec.err = failure("RECORDING_ERROR", "The recording file is empty.")
+		_ = os.Remove(rec.path)
+		return
+	}
+	rec.result = &domain.RuntimeArtifact{Path: rec.path, Name: name, MIMEType: "video/webm", Bytes: st.Size()}
+}
+func (rec *recorder) stop() (*domain.RuntimeArtifact, error) {
+	rec.stopOnce.Do(func() { close(rec.stopCh) })
+	<-rec.done
+	return rec.result, rec.err
+}
+func (r *Runtime) Record(ctx context.Context, id string, enabled bool) (*domain.RuntimeArtifact, error) {
+	s, e := r.get(id)
+	if e != nil {
+		return nil, e
+	}
+	s.mu.Lock()
+	rec := s.recorder
+	s.mu.Unlock()
+	if enabled {
+		if rec != nil && rec.active.Load() {
+			return nil, nil
+		}
+		if rec != nil {
+			if old, err := rec.stop(); err == nil && old != nil {
+				s.mu.Lock()
+				s.recorded = append(s.recorded, *old)
+				s.mu.Unlock()
+			}
+		}
+		rec, e = startRecording(s.input.ArtifactDir, func() (*rod.Page, error) {
+			p, err := s.current("")
+			if err != nil {
+				return nil, err
+			}
+			return p.page, nil
+		})
+		if e != nil {
+			return nil, e
+		}
+		s.mu.Lock()
+		s.recorder = rec
+		s.mu.Unlock()
+		return nil, nil
+	}
+	if rec == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(s.recorded) == 0 {
+			return nil, nil
+		}
+		artifact := s.recorded[0]
+		s.recorded = s.recorded[1:]
+		return &artifact, nil
+	}
+	artifact, e := rec.stop()
+	s.mu.Lock()
+	s.recorder = nil
+	s.mu.Unlock()
+	if e != nil {
+		return nil, e
+	}
+	return artifact, nil
+}

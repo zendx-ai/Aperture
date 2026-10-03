@@ -5,8 +5,7 @@
 /.references/
 /node_modules/
 /dist/
-/dist-electron/
-/dist-server/
+/build/
 /release/
 /.data/
 /.data.lock/
@@ -20,3 +19,4 @@
 .env
 .env.*
 !.env.example
+.vitest/

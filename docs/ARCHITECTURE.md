@@ -1,17 +1,17 @@
 # Architecture
 
-The trusted Electron/React workspace and HTTP/CLI/MCP adapters call one `Workspace` command interface. That module owns durable profiles, lifecycle reservations, control grants, declared-write journaling, collections, artifacts and checkpoints. `BrowserRuntime` owns actual browser processes, page references, input, extraction, metrics and capture.
+The trusted Wails 3/React desktop window loads the local Go HTTP service. The HTTP, CLI and MCP adapters call one Go `Workspace` command interface. That module owns durable profiles, lifecycle reservations, control grants, declared-write journaling, collections, artifacts and checkpoints. `BrowserRuntime` owns separate browser processes, page references, input, extraction, metrics and capture. The desktop webview is never the website-facing browser.
 
-The shared command module owns structural schemas and accepted bounds for every adapter and the workspace itself. Input types derive from the schemas; lightweight constants supply UI constraints. Semantic authorization, profile policy and lifecycle checks stay inside Workspace. Shared history predicates distinguish current/unresolved work from capped completed history, with an explicit disclosed uncertainty budget for compact agent output.
+The Go domain package defines commands, results and the browser boundary. The workspace validates accepted fields and bounds before applying lifecycle or authorization rules. TypeScript types are the React client's representation of the same HTTP contract. Current and unresolved work stays visible when completed history is capped; compact agent output discloses omitted uncertain operations.
 
 ```mermaid
 flowchart LR
-  Human[Desktop or local web UI] --> API[Loopback HTTP service]
+  Human[Wails desktop or local web UI] --> API[Go loopback HTTP service]
   Agent[Agent via CLI or stdio MCP] --> API
-  API --> Workspace[Durable workspace coordinator]
+  API --> Workspace[Go workspace coordinator]
   Workspace --> Store[(SQLite and private files)]
   Workspace --> Runtime[Browser runtime]
-  Runtime --> Native[Native Chromium]
+  Runtime --> Native[Native Chrome for Testing]
   Runtime --> Worker[Fingerprint Chromium in Docker]
   Native --> Web[Untrusted websites]
   Worker --> Web
@@ -31,6 +31,8 @@ Checkpoints copy stopped profile files and metadata with integrity/coverage mani
 
 Native Chromium uses its real host identity. The fingerprint worker starts a pinned Linux binary under a bounded local container with stable profile configuration. Its selected seed does not imply full device simulation. The known canvas and software-rendering limitations are in the engine notice.
 
+Engine discovery caches the Docker worker's availability for ten seconds so ordinary workspace reads do not spawn `docker image inspect` after every command. A worker launch checks availability again; the UI may take one cache interval to reflect a newly built or removed image.
+
 An observation references a specific page/document revision. Extraction captures record text and source information together. The runtime invalidates references on navigation and bounds reference retention. User input supports immediate or paced operation; pacing is independent from profile identity.
 
 Public URL projection removes authority credentials both at runtime emission and at the workspace's returned data. Private approval digests retain the raw runtime address and full draft digest, checked against page/revision races. Projection does not rewrite private persisted addresses or existing artifact bytes. Collection records retain their original query provenance; old unrecorded context remains unknown rather than being inferred from timestamps.
@@ -41,4 +43,4 @@ Capture writes real PNG/WebM files. Recording is optional, bounded and advertise
 
 `BrowserRuntime` is the engine boundary. `ChallengeProvider` reserves capabilities, submit/status/cancel for later optional integrations. Manual attention/resume is implemented now. A future provider must retain control ownership, bounded cost/time, cancellation and destination verification. Provider success must never auto-replay an uncertain original operation.
 
-The local API is intended for the workspace owner. Host and origin checks protect browser access; the trusted UI has no Node integration and target sites run separately. A same-user local process is trusted equally with the operator. Profile browser storage is not fully encrypted, and the development fingerprint worker still requires a production sandbox/distribution review.
+The local API is intended for the workspace owner. Host and origin checks protect browser access; the trusted UI has no Node integration and target sites run separately. A same-user local process is trusted equally with the operator. Profile browser storage is not fully encrypted, and the development fingerprint worker still requires a production sandbox/distribution review. Wails 3 remains a beta dependency; [ADR 0001](adr/0001-wails-go-runtime.md) records the platform choice.

@@ -1,5 +1,7 @@
 # Wails 3 versus Electron for Aperture
 
+> Historical pre-decision assessment. The user subsequently chose Wails 3 with a Go controller; [ADR 0001](../adr/0001-wails-go-runtime.md) records the current architecture. The recommendations and measurements below describe the earlier Electron draft.
+
 Research date: 2026-10-03 (Asia/Singapore). This is a source and code assessment. Wails 3 has not been installed or run against Aperture.
 
 ## Decision
@@ -16,7 +18,7 @@ Wails 3 is [currently beta](https://v3.wails.io/status/). Its [v3.0.0-beta.27 re
 | Wails 3 shell only | Small Go window/process manager starts a bundled Node controller and opens its loopback URL | React UI, Fastify, SQLite, agent transports, browser engines and private profile format | Bundle Node and npm/FFmpeg dependencies; manage child startup, shutdown, signing and WebKit UI parity |
 | Full Go controller | Rewrite the durable Workspace, browser driver, HTTP/CLI/MCP and capture paths in Go | Domain contract and externally visible behavior, if reimplemented and reverified | Broad implementation and regression risk |
 
-The current [Electron entry](../../electron/main.cjs) starts a Node [Fastify controller](../../src/server/app.ts) in the main process and loads `http://127.0.0.1:<port>`. Wails v3's [window `URL` option](https://v3.wails.io/features/windows/options/) can load an external URL, including an HTTP development server. Thus a Go host could start the existing bundled Node controller, wait for `/api/health`, then show its address. Its [shutdown hooks](https://v3.wails.io/concepts/lifecycle/) would coordinate controller exit and browser cleanup. This exact arrangement remains untested; shutdown hooks are advised to be short, whereas browser shutdown can take longer, so the prototype needs an explicit lifecycle check.
+The current Electron entry (`electron/main.cjs` at `afd5dfa`) starts a Node Fastify controller (`src/server/app.ts` at `afd5dfa`) in the main process and loads `http://127.0.0.1:<port>`. Wails v3's [window `URL` option](https://v3.wails.io/features/windows/options/) can load an external URL, including an HTTP development server. Thus a Go host could start the existing bundled Node controller, wait for `/api/health`, then show its address. Its [shutdown hooks](https://v3.wails.io/concepts/lifecycle/) would coordinate controller exit and browser cleanup. This exact arrangement remains untested; shutdown hooks are advised to be short, whereas browser shutdown can take longer, so the prototype needs an explicit lifecycle check.
 
 Wails uses the system webview—[WebKit on macOS/Linux and WebView2 on Windows](https://v3.wails.io/concepts/architecture/)—and supports standard web frontends. Its minimal Go app size claims do not include Aperture's Node sidecar, npm packages, FFmpeg, externally installed native Chromium or Docker image. The current unpacked Intel macOS Aperture `.app` occupies **526 MB on this host** (`du -sh`); an earlier package build measured 501 MB in the TinyJS assessment. These are different builds, not installer sizes or matched runtime memory measurements. A Wails shell should reduce the bundled UI engine, but the actual product saving must be measured with the sidecar included.
 
@@ -24,9 +26,9 @@ The development Mac has Go 1.26.5, Xcode tools and x86_64 macOS 15.7.5, meeting 
 
 ## Product boundaries
 
-- The **website-facing** browser is started by [BrowserRuntime](../../src/runtime/index.ts), not the desktop window. Replacing the UI shell does not remove automation/fingerprint signals or prove detector acceptance. Rendering target sites inside the Wails webview would change the product's browser engine and would not preserve the current Chromium fingerprint-profile behavior.
+- The **website-facing** browser is started by BrowserRuntime (`src/runtime/index.ts` at `afd5dfa`), not the desktop window. Replacing the UI shell does not remove automation/fingerprint signals or prove detector acceptance. Rendering target sites inside the Wails webview would change the product's browser engine and would not preserve the current Chromium fingerprint-profile behavior.
 - The React interface was validated in Chromium/Electron. A macOS Wails build uses WebKit, so test layout, focus/keyboard handling, collection exports, screenshots, WebM playback and local cookie/origin behavior in the actual app.
-- The [Workspace](../../src/core/workspace.ts) has durable profile, lease, operation-journal and recovery behavior. Its [Store](../../src/core/store.ts) uses `node:sqlite`, and the runtime uses Patchright/Playwright plus process management. Porting this to Go is a separate rewrite with the same public acceptance tests, not a desktop-shell replacement.
+- The Workspace (`src/core/workspace.ts` at `afd5dfa`) has durable profile, lease, operation-journal and recovery behavior. Its Store (`src/core/store.ts` at `afd5dfa`) uses `node:sqlite`, and the runtime uses Patchright/Playwright plus process management. Porting this to Go is a separate rewrite with the same public acceptance tests, not a desktop-shell replacement.
 - Go builds and frontend assets still require a toolchain. Wails v3 beta updates may require maintenance before general availability. The existing Electron release has already passed packaged desktop, MCP and actual-browser checks; no Wails version has yet passed those checks for Aperture.
 
 ## Gate for a shell-only experiment

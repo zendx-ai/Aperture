@@ -1,5 +1,7 @@
 # Bun versus Node for Aperture
 
+> Historical pre-decision assessment. The user subsequently chose a Go controller and Wails 3 desktop host; see [ADR 0001](../adr/0001-wails-go-runtime.md). Node and Bun are no longer shipped controller candidates for this draft.
+
 Research and local probe: 2026-10-03 (Asia/Singapore).
 
 ## Decision
@@ -28,10 +30,10 @@ The documented version boundary matters. Bun's current [Node compatibility table
 | --- | --- | --- |
 | Bun for package scripts and development | Relatively easy to trial | Script runner/install may improve developer workflow, but shebangs can still launch Node unless Bun is explicitly selected. Keep the current lockfile and tests until an alternative is verified. |
 | Bun for a standalone local controller, CLI and MCP | Feasible with Bun 1.4.2; native and MCP smoke passed | Pin a supported version, package a Bun executable, run the full tests and lifecycle checks, and adjust startup, logging and release scripts. |
-| Bun behind the existing Electron window | Possible as a child process, with untested lifecycle/packaging | Electron still includes its own Node and Chromium; Bun becomes an additional runtime. Aperture currently [starts the controller inside Electron's main process](../../electron/main.cjs), and the generated MCP configuration derives from `process.execPath`. |
+| Bun behind the existing Electron window | Possible as a child process, with untested lifecycle/packaging | Electron still includes its own Node and Chromium; Bun becomes an additional runtime. Aperture currently starts the controller inside Electron's main process (`electron/main.cjs` at `afd5dfa`), and the generated MCP configuration derives from `process.execPath`. |
 | Remove Node from the shipped desktop app | Requires another desktop shell | Electron's documented main process runs Node. TinyJS plus a Bun sidecar or a Bun-based shell would require a separate UI and distribution proof. See the [TinyJS comparison](tinyjs-vs-electron-2026-10-03.md). |
 
-Aperture's [Store](../../src/core/store.ts) uses `node:sqlite`, the [server](../../src/server/app.ts) uses Fastify and Node streams, the [runtime](../../src/runtime/index.ts) uses Patchright/Playwright, and [recording](../../src/runtime/recording.ts) spawns FFmpeg. Bun `1.4.2` exercised much of this stack in the native browser path. The external target pages still run in Chromium; choosing Bun changes the controller runtime, not the website-visible browser engine or anti-bot effectiveness. [Electron process model](https://www.electronjs.org/docs/latest/tutorial/process-model).
+Aperture's Store (`src/core/store.ts` at `afd5dfa`) uses `node:sqlite`, the server (`src/server/app.ts` at `afd5dfa`) uses Fastify and Node streams, the runtime (`src/runtime/index.ts` at `afd5dfa`) uses Patchright/Playwright, and recording (`src/runtime/recording.ts` at `afd5dfa`) spawns FFmpeg. Bun `1.4.2` exercised much of this stack in the native browser path. The external target pages still run in Chromium; choosing Bun changes the controller runtime, not the website-visible browser engine or anti-bot effectiveness. [Electron process model](https://www.electronjs.org/docs/latest/tutorial/process-model).
 
 ## Gate before a product migration
 
