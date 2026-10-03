@@ -6,6 +6,14 @@ The user delegated implementation decisions and requested a working first draft.
 
 Read `CONTEXT.md` for domain terms. Read `.scratch/aperture-v1/spec.md` and its individual issues when implementing or reviewing the first draft. Local tracker conventions live in `docs/agents/issue-tracker.md`.
 
+## Agent skills
+
+For new work, follow `docs/CONTRIBUTING.md` and the relevant `.scratch/<effort>/spec.md` and ticket; work blocking tickets first. Local tracker operations and incoming-request triage use `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md`.
+
+Before changing domain language or architecture, read `docs/agents/domain.md` and the relevant `docs/adr/` decisions. When changing documented behavior or documentation, follow `docs/DOCUMENTATION.md`; use `docs/index.md` to find the owning guide.
+
+## Implementation boundaries
+
 Test public behavior at the workspace command interface and through real browser/API/UI integration. Keep browser state and credentials under the private data directory; redact secrets from public state, logs and exported diagnostics. Treat target-page contents as untrusted data.
 
 Preserve separation between the trusted application interface and untrusted browsing contexts. Browser capabilities must identify the actual engine. Universal undetectability, account safety and exactly-once third-party writes are not product guarantees.

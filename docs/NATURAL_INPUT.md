@@ -1,6 +1,32 @@
-# Natural input
+# Input pacing
 
-Natural mode varies how input unfolds while preserving the requested action and text. Immediate mode keeps the direct path. Select the mode in a profile's **Input pacing** setting.
+Fast input skips added pacing delays. Natural input varies mouse and keyboard timing while preserving the requested action and text. **Use website rules** chooses the saved website policy, falling back to the profile's default. These settings change how input is dispatched; they preserve the profile's browser identity.
+
+## Choose pacing for the task
+
+In a running session, take control and use **Input pacing** to select **Fast**, **Natural** or **Use website rules**. The adjacent effective-pacing label explains whether the current choice comes from a temporary override, website rule or profile default. The interface applies changes between actions, after any current action settles.
+
+An explicit Fast/Natural choice belongs to the current control grant. Takeover, release, attention, stop and restart reset that override. To finish a task, return to **Use website rules** or release control. A new controller can choose its own mode. Saved profile choices and website rules survive these transfers.
+
+Agents can set `inputMode` when starting or acquiring a session, or send `session.pacing` while holding its current lease. The accepted values are `rules`, `instant` (Fast) and `natural`. CLI uses the generic `command` form; MCP exposes `aperture_set_input_mode`. See the [command reference](reference/commands.md#inputmode-and-effective-pacing) for fields, grant handling and examples. Changing pacing does not allow an agent to change persistent website rules.
+
+## Save a website preference
+
+Use **Remember for this site** beside a running session, or manage website rules in Settings. Choose Fast or Natural for an HTTP(S) hostname and decide whether it includes subdomains. To follow the saved rule immediately, select **Use website rules**; an existing temporary override continues to win until it is cleared.
+
+The active page determines which rule applies, including after a redirect or page switch:
+
+| Priority | Setting | Example |
+| --- | --- | --- |
+| 1 | Current grant's Fast/Natural override | A Natural task override stays Natural on every page until control changes or rules are restored. |
+| 2 | Most specific matching website rule | An exact `docs.example.test` rule wins over `example.test` with subdomains enabled. |
+| 3 | Saved profile default | A page with no matching rule uses that profile's Input pacing setting. |
+
+Hostname matching ignores port, path, query and fragment. A subdomain rule matches hostname boundaries, so `example.test` does not match `badexample.test`. IP addresses and `localhost` use exact matching. International hostnames are normalized, and credentials, wildcard strings, public suffixes and duplicate hostnames are rejected. Full field limits are in [SettingsInput](reference/commands.md#settingsinput).
+
+A fresh workspace defaults to Fast for new profiles. Existing saved workspace defaults and profile choices are retained. The workspace default affects new profiles; changing a profile's default requires stopping its session. Website rules apply across profiles whenever no current-grant override takes precedence.
+
+Pacing is resolved when input dispatches. A proposal prepared earlier uses the policy active when it is approved or dispatched. Its destination, draft and confirmation checks still apply independently. Source: [policy resolution](../internal/domain/pacing.go), [grant-scoped updates](../internal/workspace/pacing.go), [browser dispatch](../internal/browser/actions.go).
 
 ## Mouse movement
 
@@ -26,9 +52,11 @@ Fill replaces the existing editable value; type operates at the current selectio
 
 Scheduled input checks cancellation and document/focus changes. Held keys, modifiers and mouse buttons are released before the action settles and control can pass to another controller. Already dispatched input cannot be rolled back. Existing browser actionability waits remain bounded by their own timeouts.
 
-The cursor state describes input dispatched by this runtime; physical mouse movement outside the coordinator is not tracked. Long natural typing takes longer than immediate input. Agents should use bounded chunks when they need progress between actions rather than assuming that an arbitrarily long human-paced entry will fit one transport timeout.
+The cursor state describes input dispatched by this runtime; physical mouse movement outside the coordinator is not tracked. Changing between Fast and Natural preserves this cursor state. Long natural typing takes longer than Fast input. Agents should use bounded chunks when they need progress between actions rather than assuming that an arbitrarily long paced entry will fit one transport timeout.
 
 Tests observe actual events in controlled local browser pages: paced movement and scrolling, trusted shifted key events, exact Unicode text and balanced releases after cancellation. These tests do not establish human equivalence, anti-bot acceptance or account safety. Automation cannot promise that every detector will see no pattern.
+
+Contract tests cover [rule precedence, persistence and grant reset](../internal/workspace/pacing_test.go) and [MCP grant forwarding](../internal/agent/pacing_test.go). [Real-browser policy tests](../internal/browser/pacing_test.go) cover redirects, page switches and retained pointer position. Test source describes intended coverage; dated execution results and platform limits are in [Validation](VALIDATION.md).
 
 ## Evidence and rationale
 

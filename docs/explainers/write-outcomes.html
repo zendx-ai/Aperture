@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore why a reviewed browser write can be confirmed, failed, or uncertain, and how Aperture verifies an outcome without submitting again.">
+  <title>Write outcomes · Aperture</title>
+  <style>
+    :root { color-scheme: light; --primary:#2d3730; --ink:#28332d; --muted:#596956; --canvas:#f7f8f6; --surface:#fff; --soft:#f6f8f4; --rail:#f0f3ed; --selection:#e1e8da; --rule:#e0e5de; --border:#cbd3c9; --live:#287969; --positive:#21614f; --positive-soft:#e1f0e7; --warning:#825b24; --warning-soft:#fcf0d9; --danger:#a43f34; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--canvas); color:var(--ink); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    a { color:var(--positive); text-underline-offset:3px; }
+    a:hover { color:#17251c; }
+    a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible { outline:3px solid var(--live); outline-offset:4px; }
+    button,input { font:inherit; }
+    button { min-height:44px; padding:9px 15px; border:1px solid var(--border); border-radius:7px; background:var(--surface); color:var(--ink); cursor:pointer; transition:background 160ms; }
+    button:hover:enabled { background:var(--rail); }
+    button:disabled { background:var(--soft); color:#687365; cursor:default; border-color:var(--rule); }
+    button.primary { background:var(--primary); color:#fff; border-color:var(--primary); }
+    button.primary:hover:enabled { background:#17251c; }
+    button.primary:disabled { background:var(--soft); color:#687365; border-color:var(--rule); }
+    .skip { position:absolute; left:16px; top:-80px; padding:12px; background:#fff; z-index:2; }
+    .skip:focus { top:12px; }
+    .page { width:min(1120px,100%); margin:auto; padding:26px 30px 40px; }
+    .topline { display:flex; justify-content:space-between; align-items:center; gap:16px; padding-bottom:23px; border-bottom:1px solid var(--rule); font-size:13px; }
+    .brand { display:inline-flex; align-items:center; gap:9px; font-weight:650; color:var(--ink); text-decoration:none; }
+    .mark { width:19px; height:19px; border:5px solid var(--primary); border-radius:50%; }
+    .topline span { color:var(--muted); }
+    header { padding:32px 0 26px; }
+    .eyebrow { margin:0 0 9px; color:var(--muted); font-size:12px; letter-spacing:.08em; text-transform:uppercase; font-weight:650; }
+    h1 { margin:0 0 10px; font-size:clamp(27px,4.5vw,38px); line-height:1.2; letter-spacing:-.03em; font-weight:650; }
+    h2 { margin:0; font-size:18px; line-height:1.4; letter-spacing:-.015em; font-weight:650; }
+    p { margin:0 0 12px; }
+    .intro { max-width:730px; color:var(--muted); font-size:16px; }
+    .scope { display:inline-block; margin:5px 0 0; font-size:12px; color:var(--muted); }
+    .path { display:grid; grid-template-columns:repeat(3,1fr); padding:0; margin:0 0 26px; list-style:none; border:1px solid var(--rule); border-radius:7px; overflow:hidden; background:var(--surface); }
+    .path li { padding:16px 18px; display:grid; grid-template-columns:28px 1fr; gap:10px; }
+    .path li + li { border-left:1px solid var(--rule); }
+    .path li[aria-current="step"] { background:var(--selection); }
+    .step-number { display:grid; place-items:center; width:25px; height:25px; border:1px solid var(--border); border-radius:50%; font-size:12px; font-weight:600; }
+    .path [aria-current="step"] .step-number { background:var(--primary); border-color:var(--primary); color:#fff; }
+    .path strong { display:block; font-size:14px; font-weight:650; }
+    .path small { display:block; color:var(--muted); font-size:14px; }
+    fieldset { padding:0; margin:0 0 21px; border:0; }
+    legend { font-size:13px; font-weight:650; margin-bottom:9px; }
+    .scenarios { display:flex; gap:10px; flex-wrap:wrap; }
+    .scenario { display:inline-flex; align-items:center; gap:9px; cursor:pointer; min-height:44px; padding:9px 14px; border:1px solid var(--border); border-radius:7px; background:var(--surface); }
+    .scenario:has(input:checked) { border-color:var(--live); background:var(--positive-soft); }
+    input[type="radio"] { accent-color:var(--positive); margin:0; width:16px; height:16px; }
+    .scenario-help { margin:9px 0 0; min-height:24px; color:var(--muted); font-size:14px; }
+    .workspace { background:var(--surface); border:1px solid var(--border); border-radius:9px; overflow:hidden; }
+    .summary { padding:20px 23px; border-bottom:1px solid var(--rule); background:var(--soft); }
+    .summary h2 { margin-bottom:5px; }
+    .summary p { margin:0; color:var(--muted); max-width:850px; font-size:14px; }
+    .panels { display:grid; grid-template-columns:1.2fr 1fr; }
+    .panel { padding:22px 23px; }
+    .panel + .panel { border-left:1px solid var(--rule); background:#fafbf9; }
+    .panel h2 { font-size:15px; margin:0 0 4px; }
+    .panel-intro { color:var(--muted); font-size:12px; margin:0 0 17px; }
+    dl { display:grid; grid-template-columns:max-content 1fr; align-items:center; gap:10px 17px; margin:0 0 20px; font-size:13px; }
+    dt { color:var(--muted); }
+    dd { margin:0; }
+    output { display:inline-block; font:600 12px/1.5 "SFMono-Regular",Consolas,monospace; padding:3px 7px; border-radius:5px; background:var(--rail); }
+    output[data-tone="positive"] { background:var(--positive-soft); color:var(--positive); }
+    output[data-tone="warning"] { background:var(--warning-soft); color:var(--warning); }
+    output[data-tone="danger"] { background:#f8ece8; color:var(--danger); }
+    .evidence { padding:13px 14px; border-left:3px solid var(--border); background:var(--soft); font-size:14px; min-height:100px; }
+    .evidence strong { display:block; font-size:12px; margin-bottom:5px; }
+    .evidence p { margin:0; }
+    .evidence[data-tone="positive"] { border-color:var(--positive); }
+    .evidence[data-tone="warning"] { border-color:var(--warning); }
+    .facts { border:1px dashed var(--border); padding:13px 14px; border-radius:5px; }
+    .facts p { margin:0; font-size:14px; }
+    .facts .note { margin-top:10px; color:var(--muted); font-size:14px; }
+    .actions { display:flex; flex-wrap:wrap; align-items:center; gap:9px; padding:18px 23px; border-top:1px solid var(--rule); }
+    .actions button { font-size:13px; }
+    .actions .reset { margin-left:auto; background:transparent; border-color:transparent; text-decoration:underline; text-underline-offset:3px; }
+    .after { display:grid; grid-template-columns:1.2fr 1fr; gap:35px; margin:24px 0; }
+    .after h2 { font-size:15px; margin-bottom:7px; }
+    .after p { font-size:14px; color:var(--muted); }
+    code { font:12px/1.6 "SFMono-Regular",Consolas,monospace; overflow-wrap:anywhere; }
+    .condition { margin-top:13px; padding-top:13px; border-top:1px solid var(--rule); }
+    .condition span { color:var(--muted); display:block; font-size:12px; margin-bottom:3px; }
+    details { padding:14px 0; border-top:1px solid var(--rule); font-size:14px; }
+    summary { cursor:pointer; font-weight:600; }
+    details > :not(summary) { margin-top:14px; }
+    .transcript { padding-left:22px; max-width:850px; }
+    .transcript li { padding-left:5px; margin-bottom:10px; }
+    .source-list { padding-left:20px; }
+    .source-list li { margin:5px 0; }
+    footer { margin-top:20px; padding-top:17px; border-top:1px solid var(--rule); display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px; color:var(--muted); font-size:12px; }
+    .feedback { margin:0; padding:12px 23px; min-height:47px; border-top:1px solid var(--rule); background:var(--soft); color:var(--muted); font-size:14px; }
+    noscript p { padding:16px; border:1px solid var(--warning); background:var(--warning-soft); }
+    @media(max-width:700px) {
+      .page { padding:20px 18px 30px; }
+      header { padding:25px 0 22px; }
+      .path li { padding:12px 10px; grid-template-columns:1fr; gap:7px; }
+      .path small { font-size:14px; }
+      .panels,.after { grid-template-columns:1fr; }
+      .panel + .panel { border-left:0; border-top:1px solid var(--rule); }
+      .summary,.panel { padding:18px; }
+      .actions { padding:16px 18px; gap:8px; }
+      .actions button { flex:1 1 145px; }
+      .actions .reset { margin-left:0; flex-basis:100%; }
+      .after { gap:12px; }
+      .scenario { width:100%; }
+      .scenario-help { min-height:0; }
+      .topline { align-items:flex-start; }
+      .topline > span { text-align:right; font-size:12px; }
+    }
+    @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important; scroll-behavior:auto!important; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#explorer">Skip to explorer</a>
+  <div class="page">
+    <nav class="topline" aria-label="Documentation">
+      <a class="brand" href="../../README.md"><span class="mark" aria-hidden="true"></span>Aperture</a>
+      <span>Field notes / Write outcomes</span>
+    </nav>
+    <main>
+      <header>
+        <p class="eyebrow">Review → dispatch → visible evidence</p>
+        <h1>A click is only the beginning.</h1>
+        <p class="intro">A website can save a note while its confirmation never reaches the browser. Explore what Aperture can report, and how to check the result without submitting again.</p>
+        <p class="scope">Interactive explanation · synthetic scenario · all controls run only in this document</p>
+      </header>
+      <ol class="path" aria-label="Write lifecycle">
+        <li aria-current="step" id="step-review"><span class="step-number" aria-hidden="true">1</span><div><strong>Review</strong><small>Bind the action to a draft.</small></div></li>
+        <li id="step-dispatch"><span class="step-number" aria-hidden="true">2</span><div><strong>Dispatch</strong><small>Attempt the browser action.</small></div></li>
+        <li id="step-evidence"><span class="step-number" aria-hidden="true">3</span><div><strong>Visible evidence</strong><small>Check the requested result.</small></div></li>
+      </ol>
+      <noscript><p>Enable JavaScript to use the scenarios. The explanation, source links and complete transcript below remain readable.</p></noscript>
+      <section id="explorer" aria-label="Write outcome explorer">
+        <fieldset aria-describedby="scenario-help">
+          <legend>Choose what happens in this model</legend>
+          <div class="scenarios">
+            <label class="scenario"><input type="radio" name="scenario" value="confirmed" checked>Confirmation seen</label>
+            <label class="scenario"><input type="radio" name="scenario" value="uncertain">Confirmation lost</label>
+            <label class="scenario"><input type="radio" name="scenario" value="blocked">Draft changed</label>
+          </div>
+          <p class="scenario-help" id="scenario-help">The website saves the note and exposes the requested confirmation.</p>
+        </fieldset>
+        <div class="workspace">
+          <div class="summary">
+            <h2 id="outcome-title">Ready for review</h2>
+            <p id="outcome-detail">The proposal records the intended action, page identity, draft snapshot and receipt condition. It has not dispatched an action.</p>
+          </div>
+          <div class="panels">
+            <section class="panel" aria-labelledby="controller-title">
+              <h2 id="controller-title">Controller evidence</h2>
+              <p class="panel-intro">What Aperture has observed and recorded.</p>
+              <dl>
+                <dt>Proposal</dt><dd><output id="proposal-status" aria-label="Proposal status" aria-live="off">pending</output></dd>
+                <dt>Operation</dt><dd><output id="operation-status" aria-label="Operation status" aria-live="off">waiting</output></dd>
+              </dl>
+              <div class="evidence" id="evidence">
+                <strong id="evidence-label">Reviewed intent</strong>
+                <p id="evidence-detail">Publish the note titled “Reading list 42”. The requested confirmation must be absent before dispatch.</p>
+              </div>
+              <div class="condition"><span>Requested receipt condition</span><code>URL includes /lab/posts<br>Page contains “Reading list 42”</code></div>
+            </section>
+            <section class="panel" aria-labelledby="website-title">
+              <h2 id="website-title">Website truth — model only</h2>
+              <p class="panel-intro">Scripted facts shown to you for this explanation.</p>
+              <dl>
+                <dt>Dispatch attempts</dt><dd><output id="dispatch-count" aria-label="Dispatch attempts" aria-live="off">0</output></dd>
+                <dt>Website writes</dt><dd><output id="write-count" aria-label="Website writes in this model" aria-live="off">0</output></dd>
+              </dl>
+              <div class="facts">
+                <p id="website-detail">The synthetic website has not received a submission.</p>
+                <p class="note">Both counters belong to this model. Aperture cannot read website truth from a dispatch attempt. Its receipt check reports the observable condition you chose.</p>
+              </div>
+            </section>
+          </div>
+          <div class="actions" aria-label="Scenario controls">
+            <button type="button" class="primary" id="approve">Approve reviewed proposal</button>
+            <button type="button" id="check" disabled>Check receipt</button>
+            <button type="button" id="inspect" disabled>Inspect saved posts</button>
+            <button type="button" id="verify" disabled>Verify outcome</button>
+            <button type="button" class="reset" id="reset">Reset scenario</button>
+          </div>
+          <p class="feedback" role="status" aria-label="Scenario update" aria-live="polite" aria-atomic="true" id="announcement">Choose a scenario, then approve the reviewed proposal to begin.</p>
+        </div>
+      </section>
+      <div class="after">
+        <section aria-labelledby="meaning-title"><h2 id="meaning-title">Confirmation has a precise meaning</h2><p><code>confirmed</code> means the requested postcondition was observed. Choose evidence that distinguishes this write from older content. A matching element or text is only as useful as the condition you chose.</p></section>
+        <section aria-labelledby="recovery-title"><h2 id="recovery-title">Verification reads; it does not resubmit</h2><p><code>proposal.verify</code> checks the saved condition in the running session, or a replacement session of the same Profile. An absent match leaves the result uncertain. In the lost-confirmation scenario, inspect the saved posts, then verify.</p></section>
+      </div>
+      <details>
+        <summary>Read the complete explanation</summary>
+        <ol class="transcript">
+          <li><strong>Review.</strong> A Proposal stores the intended action and verification condition. Its private payload binds the original page, document revision, URL and editable draft snapshot. By default a human reviews it; a Profile can explicitly allow unattended declared writes.</li>
+          <li><strong>Check before dispatch.</strong> Approval validates the control grant, page and draft. A changed draft makes this example <code>failed</code> before any input. A confirmation already present also fails this check: it cannot prove a new write. Inspect the current draft and prepare a fresh reviewed intent after resolving the cause.</li>
+          <li><strong>Dispatch.</strong> The controller records an executing Proposal and running Operation before calling the browser. After dispatch begins, a lost response, interrupted control or missing postcondition can leave the outcome <code>uncertain</code>.</li>
+          <li><strong>Confirmation seen.</strong> In this scenario, the website stores one note and shows the chosen condition. The Proposal becomes <code>confirmed</code> and the Operation becomes <code>succeeded</code>.</li>
+          <li><strong>Confirmation lost.</strong> The website also stores one note here, but the current page does not expose the condition. The controller records <code>uncertain</code>. The hidden website fact is known to this explanation; it is not evidence available to the controller.</li>
+          <li><strong>Read the result.</strong> Verification before the condition is visible leaves the Proposal uncertain. Open the saved posts in the same Profile, inspect the specific note, then verify the saved condition. A successful check updates the Proposal and Operation while the dispatch count remains one. Opening the result page alone does not update the receipt.</li>
+          <li><strong>Keep intent identity.</strong> Repeating approval of the same non-pending Proposal returns the existing record without replay. Reusing an identical request ID returns the prior local intent; different content under that ID conflicts. A newly created intent can submit another write. Local deduplication does not guarantee exactly-once writes on third-party websites.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Source, scope and validation</summary>
+        <p>This document models one consequential click and its receipt checks. It does not connect to a website or workspace. “Inspect saved posts” represents separately navigating to and reading the result page; <code>proposal.verify</code> itself only evaluates the saved condition and does not navigate.</p>
+        <ul class="source-list">
+          <li><a href="../../internal/workspace/proposals.go">Proposal creation, dispatch and read-only verification</a> — <code>propose</code>, <code>dispatchProposal</code>, <code>verifyProposal</code>.</li>
+          <li><a href="../../internal/workspace/workspace_test.go">Public workspace regression tests</a> — <code>TestProposalDedupResearchExportAndCheckpoint</code> checks deduplication, no replay and reconciliation; <code>TestProposalReceiptCrashRecovery</code> checks uncertain crash recovery.</li>
+          <li><a href="../../tests/e2e/workspace.spec.ts">Real browser integration</a> — uncertain writes verified through a replacement session.</li>
+          <li><a href="../../scripts/test-docs-explorer.mjs">Explorer browser check</a> — public controls, no replay, keyboard use, desktop/narrow layout and reduced-motion preference. Run <code>node scripts/test-docs-explorer.mjs</code> from the repository root.</li>
+          <li><a href="../API.md">Command reference</a> and <a href="../diagrams/control-and-recovery.md">control and recovery diagrams</a>.</li>
+        </ul>
+        <p>Reviewed 2026-10-03 against the Go/Wails working tree based on <code>b943333</code>. The source snapshot includes local implementation changes beyond that commit. Proposal source SHA-256:<br><code>d88600976e2bbac7a37c5fb00e7fa4b0d7693ff815af706bcef135e23f7b24d0</code>.</p>
+        <p>Timing is deliberately stepped by hand. Status labels and the dispatch boundary follow the implementation. The receipt text and website counters are synthetic explanatory data. Reset clears only this document's scenario.</p>
+      </details>
+    </main>
+    <footer><span>Aperture / evidence before another attempt</span><a href="../API.md">Read the command contract →</a></footer>
+  </div>
+  <script>
+    (() => {
+      const byId = (id) => document.getElementById(id);
+      const labels = {
+        confirmed: "The website saves the note and exposes the requested confirmation.",
+        uncertain: "The website saves the note, but its confirmation is lost. Read-back can supply evidence later.",
+        blocked: "The editable draft changes after preparation. Validation stops the action before dispatch."
+      };
+      let scenario = "confirmed";
+      let phase = "review";
+      let inspected = false;
+      let attempts = 0;
+
+      function announce(message) {
+        byId("announcement").textContent = message;
+      }
+      function status(id, value, tone = "") {
+        const element = byId(id);
+        element.textContent = value;
+        element.dataset.tone = tone;
+      }
+      function render() {
+        const uncertain = phase === "uncertain";
+        const confirmed = phase === "confirmed";
+        const failed = phase === "failed";
+        const executing = phase === "dispatch";
+        const tone = confirmed ? "positive" : uncertain ? "warning" : failed ? "danger" : "";
+        const proposalStatus = confirmed ? "confirmed" : uncertain ? "uncertain" : failed ? "failed" : executing ? "executing" : "pending";
+        status("proposal-status", proposalStatus, tone);
+        status("operation-status", confirmed ? "succeeded" : uncertain ? "uncertain" : failed ? "failed" : executing ? "running" : "waiting", tone);
+        status("dispatch-count", String(attempts));
+        status("write-count", String(attempts));
+        byId("scenario-help").textContent = labels[scenario];
+        byId("approve").disabled = phase !== "review";
+        byId("check").disabled = !executing;
+        byId("inspect").disabled = !uncertain || inspected;
+        byId("verify").disabled = !uncertain;
+        const current = phase === "review" || failed ? "review" : executing ? "dispatch" : "evidence";
+        for (const step of ["review", "dispatch", "evidence"]) {
+          if (step === current) byId(`step-${step}`).setAttribute("aria-current", "step");
+          else byId(`step-${step}`).removeAttribute("aria-current");
+        }
+        let title, detail, evidenceLabel, evidenceDetail, websiteDetail;
+        if (failed) {
+          title = "Stopped before dispatch";
+          detail = "The draft no longer matches the reviewed snapshot. This proposal failed before browser input began. Inspect the current draft and prepare a new proposal.";
+          evidenceLabel = "Draft changed";
+          evidenceDetail = "The draft digest changed after preparation. No action was dispatched, and there is no uncertain write to verify.";
+          websiteDetail = "No submission reached the synthetic website. It saved zero notes.";
+        } else if (executing) {
+          title = "The action was attempted";
+          detail = "The browser action returned. The receipt has not yet been checked. The controller cannot claim confirmation from this step alone.";
+          evidenceLabel = "Awaiting receipt check";
+          evidenceDetail = "Browser input has begun. Check whether the requested page condition is now visible.";
+          websiteDetail = "The synthetic website saved one note. In this model, this happens even when its confirmation is lost.";
+        } else if (uncertain) {
+          title = inspected ? "The note is visible. Now verify." : "One write. No confirmation yet.";
+          detail = inspected ? "Inspecting the result page exposes new evidence. The saved Proposal remains uncertain until verification checks its requested condition." : "The receipt check did not observe the requested condition. The website may have committed; another submission could create a duplicate.";
+          evidenceLabel = inspected ? "Observed on /lab/posts" : "Requested condition not observed";
+          evidenceDetail = inspected ? "The page now contains “Reading list 42”. Verify outcome checks this evidence against the saved condition without another input attempt." : "The current page does not expose the receipt condition. Verification here leaves the outcome uncertain. Inspect saved posts to make the result available.";
+          websiteDetail = "The synthetic website saved one note, despite the lost confirmation. This fact is known to the model; the controller needs observable evidence.";
+        } else if (confirmed) {
+          title = inspected ? "Confirmed by read-back. Still one write." : "The requested result was observed";
+          detail = inspected ? "Verification found the saved condition on the result page. The receipt is updated; no second submission was dispatched." : "The result page matches the saved receipt condition. The Proposal is confirmed and its Operation is succeeded.";
+          evidenceLabel = "Requested postcondition observed";
+          evidenceDetail = "URL includes /lab/posts and the page contains “Reading list 42”. This is the evidence supporting confirmation.";
+          websiteDetail = "The synthetic website saved one note. Its result is now also visible to the controller.";
+        } else {
+          title = "Ready for review";
+          detail = "The proposal records the intended action, page identity, draft snapshot and receipt condition. It has not dispatched an action.";
+          evidenceLabel = "Reviewed intent";
+          evidenceDetail = "Publish the note titled “Reading list 42”. The requested confirmation must be absent before dispatch.";
+          websiteDetail = "The synthetic website has not received a submission.";
+        }
+        byId("outcome-title").textContent = title;
+        byId("outcome-detail").textContent = detail;
+        byId("evidence-label").textContent = evidenceLabel;
+        byId("evidence-detail").textContent = evidenceDetail;
+        byId("evidence").dataset.tone = tone;
+        byId("website-detail").textContent = websiteDetail;
+      }
+      function reset(message) {
+        phase = "review";
+        inspected = false;
+        attempts = 0;
+        render();
+        announce(message);
+      }
+      document.querySelectorAll('input[name="scenario"]').forEach((input) => {
+        input.addEventListener("change", () => {
+          scenario = input.value;
+          reset(`${input.parentElement.textContent.trim()} selected. Ready for review. Zero dispatch attempts.`);
+        });
+      });
+      byId("approve").addEventListener("click", () => {
+        if (phase !== "review") return;
+        if (scenario === "blocked") {
+          phase = "failed";
+          render();
+          announce("Draft changed. Proposal failed before dispatch. Zero dispatch attempts.");
+          byId("reset").focus();
+        } else {
+          attempts = 1;
+          phase = "dispatch";
+          render();
+          announce("Proposal executing. One dispatch attempt. Check receipt to evaluate the outcome.");
+          byId("check").focus();
+        }
+      });
+      byId("check").addEventListener("click", () => {
+        if (phase !== "dispatch") return;
+        phase = scenario === "confirmed" ? "confirmed" : "uncertain";
+        render();
+        announce(phase === "confirmed" ? "Requested condition observed. Proposal confirmed. One dispatch attempt." : "Requested condition not observed. Proposal uncertain. Inspect saved posts, then verify without submitting again.");
+        byId(phase === "confirmed" ? "reset" : "inspect").focus();
+      });
+      byId("inspect").addEventListener("click", () => {
+        if (phase !== "uncertain") return;
+        inspected = true;
+        render();
+        announce("The result page shows Reading list 42. The Proposal remains uncertain until Verify outcome checks the saved condition. One dispatch attempt.");
+        byId("verify").focus();
+      });
+      byId("verify").addEventListener("click", () => {
+        if (phase !== "uncertain") return;
+        if (inspected) {
+          phase = "confirmed";
+          render();
+          announce("Read-back matched the requested condition. Proposal confirmed. Still one dispatch attempt; no submission was repeated.");
+          byId("reset").focus();
+        } else {
+          announce("The requested condition is still absent. The Proposal remains uncertain. One dispatch attempt; nothing was submitted again.");
+        }
+      });
+      byId("reset").addEventListener("click", () => {
+        reset("Scenario reset. Ready for review. Zero dispatch attempts.");
+        byId("approve").focus();
+      });
+      render();
+    })();
+  </script>
+</body>
+</html>

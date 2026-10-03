@@ -1,5 +1,7 @@
 # Architecture
 
+Read the [domain glossary](../CONTEXT.md) for terminology and [control and recovery diagrams](diagrams/control-and-recovery.md) for the state transitions. The [interactive write explorer](explainers/write-outcomes.html) illustrates dispatch and verification from an operator's view.
+
 The trusted Wails 3/React desktop window loads the local Go HTTP service. The HTTP, CLI and MCP adapters call one Go `Workspace` command interface. That module owns durable profiles, lifecycle reservations, control grants, declared-write journaling, collections, artifacts and checkpoints. `BrowserRuntime` owns separate browser processes, page references, input, extraction, metrics and capture. The desktop webview is never the website-facing browser.
 
 The Go domain package defines commands, results and the browser boundary. The workspace validates accepted fields and bounds before applying lifecycle or authorization rules. TypeScript types are the React client's representation of the same HTTP contract. Current and unresolved work stays visible when completed history is capped; compact agent output discloses omitted uncertain operations.

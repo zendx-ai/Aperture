@@ -2,6 +2,8 @@
 
 A local browser workspace for people and AI agents. Aperture keeps saved Chromium profiles, coordinates human and agent control, stores source-backed research, and makes consequential browser actions reviewable.
 
+Start with the [documentation index](docs/index.md), follow the [illustrated practice guide](docs/guide.md), or explore [how write outcomes work](docs/explainers/write-outcomes.html). Maintainers use the [contributor workflow](docs/CONTRIBUTING.md).
+
 ## Run locally
 
 Development needs Go 1.26+, Node.js/npm for the React build, and an installed Chromium engine. Node.js is a build tool; the controller and desktop app run in Go. The current Wails 3 desktop build is validated on Intel macOS 15+. Docker is needed only for the experimental fingerprint Chromium worker.
@@ -28,12 +30,12 @@ The resulting `release/Aperture.app` is unsigned. On this Intel Mac it measures 
 
 - Persistent profiles with search, tags, duplication, proxy configuration, locale, timezone, viewport and stable seed; disposable quick sessions.
 - Native Chrome for Testing and an explicitly labelled experimental fingerprint Chromium worker. Target websites run in these separate browsers, never inside the Wails interface webview.
-- Immediate or [naturally paced input](docs/NATURAL_INPUT.md), multiple pages, live preview, Unicode text, file uploads, PNG screenshots and optional WebM recording. Recording requires `ffmpeg` on `PATH` or `APERTURE_FFMPEG_PATH`.
+- [Fast, Natural or website-based input pacing](docs/NATURAL_INPUT.md), multiple pages, live preview, Unicode text, file uploads, PNG screenshots and optional WebM recording. Recording requires `ffmpeg` on `PATH` or `APERTURE_FFMPEG_PATH`.
 - Revocable agent leases, human takeover, manual login/challenge handoff, capacity limits, idle agent-session cleanup and measured resources.
 - Durable collections with source URLs, capture time, per-record query context, deduplication and JSON/CSV/Markdown export.
 - Reviewed declared writes, local request deduplication, observable confirmation and uncertain-outcome reconciliation without automatic replay.
 - Integrity-checked checkpoints of stopped profiles and restoration into a new profile.
-- Authenticated loopback HTTP, a Go CLI and 12 stdio MCP tools. **Connections** shows the configuration for the running workspace.
+- Authenticated loopback HTTP, a Go CLI and stdio MCP tools. **Connections** shows the configuration for the running workspace; the [command reference](docs/reference/commands.md#mcp-mapping) lists every tool.
 
 ## Fingerprint engine
 

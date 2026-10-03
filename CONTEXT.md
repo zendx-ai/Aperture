@@ -4,7 +4,7 @@ Aperture coordinates persistent browser identities and browser work shared betwe
 
 ## Language
 
-**Command**: A validated request to inspect or change the workspace. Its accepted shape and bounds are shared across adapters; authorization and state-dependent checks belong to the workspace.
+**Command**: A request to inspect or change the workspace, with a declared operation and its inputs.
 
 **Profile**: A saved browser identity, its configuration and private website state. It survives the end of a session.
 _Avoid_: Account (a website account is separate).
@@ -22,7 +22,9 @@ _Avoid_: Profile when referring to a running process.
 
 **Proposal**: A declared consequential browser action prepared for review before dispatch.
 
-**Receipt**: Evidence about an operation's outcome. Dispatch success alone is not confirmation that a website committed the operation.
+**Operation**: A tracked attempt to carry out a command, with a recorded status and outcome.
+
+**Receipt**: The recorded outcome and evidence from an operation. Dispatch success alone is not confirmation that a website committed the operation.
 
 **Checkpoint**: An acknowledged saved state with an explicit coverage and restore contract.
 

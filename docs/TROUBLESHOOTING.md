@@ -1,0 +1,85 @@
+# Troubleshooting Aperture
+
+Start with the visible error code and the affected profile/session ID. Read [Activity](API.md#session-flow) for an operation's stored outcome before retrying a write. The [command reference](reference/commands.md) describes accepted fields; [control and recovery](diagrams/control-and-recovery.md) explains the state transitions. Browser-layer codes below are shown in uppercase; some commands normalize them to lowercase, for example `STALE_OBSERVATION` becomes `stale_observation`.
+
+## Find the correct local workspace
+
+Repository `serve`, CLI and MCP commands default to `.data/` under their working directory. The packaged macOS app defaults to `~/Library/Application Support/aperture-browser/workspace`. `APERTURE_DATA_DIR` overrides either. Connections provides matching `APERTURE_DATA_DIR`, `APERTURE_URL` and executable arguments; use those values together. Starting a client against another directory can look like missing data even when the original workspace is intact.
+
+Private files include `workspace.sqlite`, `workspace.key`, `agent-token`, `profiles/`, `clients/`, `uploads/`, `artifacts/` and `checkpoints/`. The practice site has separate `practice.sqlite` data. Installed Chrome for Testing lives under `engines/chrome/`. Keep these beneath the private data directory. Stop the controller before backing up that entire directory, including its key and database sidecars. Public state omits managed proxy credentials and lease tokens; screenshots, recordings, website prose and arbitrary research text can still contain sensitive information.
+
+Path sources: [service CLI](../cmd/aperture/main.go), [desktop data directory](../desktop/host.go), [agent client](../internal/agent/client.go), [Workspace storage](../internal/workspace/workspace.go).
+
+## Startup, engines and connection
+
+| Symptom or error | Cause | Action |
+| --- | --- | --- |
+| `workspace_in_use` | Another controller owns the same private database. | Use the already running app, close that controller, or launch an isolated workspace with a different `APERTURE_DATA_DIR`. The lock is held by the process; deleting the lock file is not a recovery procedure. |
+| `bind: address already in use` | Another process owns the selected local port. | Use its Connections information if it is the intended app. For a second isolated instance, set a separate data directory and `APERTURE_PORT`; connect clients with the matching `APERTURE_URL`. |
+| `AUTH_REQUIRED` or “open Aperture first” | The service is not running, the client points at the wrong directory, or its token differs. | Open the intended workspace and copy its generated connection configuration. Let CLI/MCP read that directory's `agent-token`. Keep the token out of logs and shared shell transcripts. |
+| UI loses authentication after restart | The trusted UI cookie belongs to the old service process. | Reload the local UI so it bootstraps the new cookie. Agent tokens and UI cookies serve different roles. |
+| `HOST_FORBIDDEN` or `ORIGIN_FORBIDDEN` | Request uses a nonlocal host or an unrelated browser origin. | Use the loopback address provided by the app and its trusted interface. An external website must not be used as the workspace control surface. |
+| CLI/MCP rejects the URL | Adapter endpoint is not a permitted loopback URL. | Use `http://127.0.0.1:<port>` (or local `localhost`/`::1`) with no credentials, path beyond `/`, query or fragment. |
+| Native `ENGINE_UNAVAILABLE` | No usable Chrome/Chromium installation was discovered. | In the repository run `npm run setup:browser`, or run Connections' generated Chromium setup command for the packaged app. Alternatively set `APERTURE_CHROMIUM_PATH` to a compatible executable, then refresh Engines. |
+| Fingerprint engine says “Checking…” | Docker discovery runs asynchronously and caches availability. | Refresh after discovery completes. Native sessions can start while optional worker discovery runs. |
+| Fingerprint `ENGINE_UNAVAILABLE` | Docker is unavailable, or the pinned worker image/labels are absent or outdated. | Start Docker Desktop, then run `npm run setup:fingerprint` from the repository or the generated setup command from Connections. A current Linux worker is required even on macOS. |
+| Fingerprint `ENGINE_LAUNCH_FAILED` | Docker cannot launch the worker, lacks resources, or the private profile/upload path contains a comma. | Read the engine reason, check Docker resources and image setup, and use a private workspace path without commas. Retry only after failed-session cleanup completes. |
+| `PROXY_ERROR` / `invalid_proxy` | Unsupported URL, unreachable server, wrong credentials, or authenticated SOCKS5. | Stop the profile, correct its proxy in the app and retry. Use HTTP/HTTPS credentials separately, or SOCKS5 without authentication. Do not interpret a failed proxy launch as permission to switch to direct traffic. |
+| UI assets missing / blank app | The built frontend is absent or the asset path is wrong. | From the repository run `npm run build`; the desktop host needs `dist/index.html`. For an installed app, rebuild/repackage it with assets. `APERTURE_ASSET_DIR` is an explicit override, not a browser-engine path. |
+| `invalid_workspace_key` or checkpoint proxy decryption fails | The original private key is missing, damaged or replaced. | Preserve the directory and restore the matching original `workspace.key` from a stopped-workspace backup. A new key cannot decrypt old proxy configuration or proposal payloads. |
+
+`APERTURE_CHROMIUM_PATH` selects native browser discovery, `APERTURE_FFMPEG_PATH` selects an optional recording encoder, and `APERTURE_DOCKER_DIR` selects fingerprint build files. These are different inputs. Native Chromium identifies the host; fingerprint mode identifies its real Linux worker and declared capabilities. For tested environments and open release limits, use [Validation](VALIDATION.md).
+
+## Control, target selection and cleanup
+
+| Symptom or error | Cause | Action |
+| --- | --- | --- |
+| `profile_busy` / `PROFILE_BUSY` | A session or incomplete cleanup reserves the profile. | Find it in Sessions and retry Stop. Wait for confirmed cleanup before editing, duplicating, deleting, checkpointing or reopening that profile. |
+| `capacity_exceeded` | Starting, running and cleanup-pending sessions fill the configured fleet limit. | Stop an unneeded session or complete its cleanup. A person can change the limit in Settings within the supported bounds. |
+| `control_busy` on acquire | Another controller owns the session, or it awaits attention. | Retain the original grant when you already own it. Otherwise have the person resume/take control as needed, then release; acquire a fresh grant under your client name. |
+| `invalid_owner` | `session.acquire.owner` differs from the authenticated client. | Match raw HTTP `owner` to `X-Aperture-Client`. CLI/MCP set the owner automatically. |
+| `lease_required` | An agent is sending controlled input without its grant. | Start a session as that agent or acquire a released session. Reuse its returned grant; CLI/MCP attach it automatically. |
+| `stale_lease` | Takeover, release, attention, stop or restart invalidated the grant. | Inspect current control, have the person release when appropriate, then acquire. Reusing the client name alone does not recover the old token. |
+| Input pacing differs from the profile setting | The current control grant overrides it, or a more specific website rule matches. | Inspect the Session's `inputMode` and `pacing.source`. Choose `rules` to restore website/profile policy, or choose Fast/Natural for the current grant. A person edits persistent website rules in Settings. |
+| Pacing override disappears after handoff | Overrides belong to the control grant and reset when control changes. | After acquiring the new grant, select `inputMode` again if the task needs it. CLI uses the `command` form; MCP uses `aperture_set_input_mode`. |
+| Pacing change waits or returns `stale_lease` | It waits for an active action and rechecks the grant before applying. | Let the action finish, or take over when needed. After takeover, inspect state and choose pacing under the new controller. |
+| `validation_error` while saving website rules | A rule has an unsupported mode/hostname, duplicates a normalized host, or enables subdomains for an IP/localhost. | Use one hostname rule per site, Fast or Natural mode, and exact matching for local addresses. See [SettingsInput](reference/commands.md#settingsinput) for bounds. |
+| `human_required` | An agent attempted takeover, resume, recording, approval/rejection, settings changes or a protected write-policy change. | Perform the decision in the trusted app. `aperture_control` exposes resume, but the current Workspace still requires a human. |
+| `STALE_OBSERVATION` | The document changed, reference expired, target was replaced, or input focus moved during typing. | Observe again, inspect the actual draft and use its current reference/revision. If input began, check what was applied before continuing. |
+| `TARGET_NOT_FOUND` | The selector does not match the active page. | Inspect session pages, use `switchPage` if needed, then observe and choose a matching target. Observing a `pageId` alone does not switch the action target. |
+| `PAGE_CLOSED` | The selected tab is gone or all pages closed. | Select another returned page ID or create `newPage`. Obtain new references before input. |
+| `SESSION_CLOSED` / `session_not_running` | The browser stopped or was lost. | Inspect the session's cleanup state; complete Stop if needed, then start the saved profile again. Use the new session ID and grant. |
+| `browser_stop_failed` / `CLEANUP_UNCONFIRMED` | Browser termination or private state cleanup is unconfirmed. | Retry Stop. An agent may use its original cleanup grant if retained; otherwise a human stops it. Preserve ownership records until cleanup succeeds. |
+| `action_interrupted` / `ACTION_CANCELLED` | Control changed or the caller canceled while work was running. | Inspect the page and operation receipt. Continue from observed state; do not assume the action applied nothing. |
+| `BROWSER_INSPECTION_FAILED` | Inspection timed out while the browser may still exist. | Retry read-only inspection. Keep the session reserved until Stop confirms cleanup. |
+| Agent session closes while idle | Idle expiry applies to agent-controlled sessions. | Start the saved profile again. If the workflow needs longer waits, a person can adjust `idleTimeoutMinutes`; zero disables expiry. Human/attention sessions are preserved. |
+
+## Writes and recovery
+
+| Symptom or error | Cause | Action |
+| --- | --- | --- |
+| Proposal remains pending after “approve” attempt | The caller lacks human control of the original session. | Take control in the app, inspect the proposed draft and approve. A stopped/restarted session cannot be substituted for approval of the old pending draft. Reject it and prepare a fresh intent after inspection. |
+| Failed proposal: “The proposal page or document changed” | Page, document or address changed after preparation. | Inspect the current destination and prepare a new proposal with current action/verification. The failed proposal is not replayed. |
+| Failed proposal: “Draft inputs changed after preparation” | Editable content changed after preparation. | Review the current content and prepare a new proposal. Approval is bound to the captured draft. |
+| Failed proposal: “The requested confirmation was already present” | The chosen receipt condition already matched before dispatch. | Choose a condition that identifies the new outcome, then prepare a fresh proposal. A generic old “Published” message cannot prove another publication. |
+| `request_conflict` | The same request ID was reused for different content. | Inspect the original operation. Reuse its ID only for an identical retry; allocate a new ID only for a deliberate new intent. |
+| Client timeout, `receipt_failed`, or uncertain proposal | Input may have run, but confirmation or durable receipt completion is missing. | Inspect Activity and the website. For an uncertain proposal, use `proposal.verify`; it checks the original condition without submitting. Retain the failed call's request ID. |
+| `proposal_not_uncertain` | Verification was requested for a pending, failed or rejected proposal. | Handle the actual state: review pending, inspect/fix failed, or leave rejected. Confirmed proposals return unchanged. |
+| `proposal_not_pending` | Rejection raced with execution or the proposal already finished. | Inspect its current status. Rejection cannot undo a dispatched action. |
+| `proposal.verify` still reports uncertain | The current page does not satisfy the recorded condition. | Inspect/select the receipt page in the original profile's live session. In the practice site, use **Check status** to reveal a saved receipt, then Verify again. Absence of confirmation is not proof that no write occurred. |
+| Restart shows crashed sessions or uncertain operations | Recovery revoked grants and preserved incomplete evidence. | Finish cleanup, reopen the saved profile, inspect the page and reconcile uncertain proposals. Recovery never automatically replays writes. |
+
+## Collection, capture and checkpoint results
+
+| Symptom or error | Cause | Action |
+| --- | --- | --- |
+| Collection has fewer rows than a website total | The collector only reads visible matching elements, capped by `limit`. | Inspect selector, pagination and the recorded boundary. Continue deliberate captures if appropriate; keep the collection labelled partial. |
+| `collection_profile_mismatch` | Append uses another profile's collection. | Use that collection's profile or create a separate collection. |
+| Expected count disappeared | Saved records now span mixed or unknown query contexts. | Read `terminationReason` and per-record queries. Use separate collections when a count applies to one query. |
+| `INVALID_FILE` / `INVALID_UPLOAD` | File was not uploaded to this workspace, is unavailable, or exceeds the limit. | Upload a regular file up to 20 MiB through `POST /api/uploads`, then use its returned UUID. A local path is not a `fileId`. |
+| Recording unavailable or `RECORDING_ERROR` | FFmpeg is missing/nonexecutable, capture failed, or encoding could not finish. | Install/select a working encoder through `PATH` or `APERTURE_FFMPEG_PATH`, refresh engine capabilities, and start capture under human control. Check Artifacts and Activity for a finalized result; do not assume a partial file is a valid recording. |
+| `checkpoint_failed` | Browser files could not be copied and verified, or include unsupported file types. | Confirm the profile is stopped, complete cleanup and inspect file permissions/storage capacity. Existing profile files remain the source of truth. |
+| `checkpoint_corrupt` | Manifest/file hashes, paths, profile metadata or proxy decryption failed validation. | Preserve the checkpoint and original profile; restore a known-good checkpoint with its matching workspace key. Restore always creates a new profile. |
+| Restored profile still needs website login | Authentication may depend on OS keychain, hardware or website policy outside the checkpoint. | Read the checkpoint's coverage/exclusions and complete login manually. File integrity does not promise portable website acceptance. |
+
+Source-backed regressions live in [Workspace tests](../internal/workspace/workspace_test.go), [review regressions](../internal/workspace/review_test.go), [HTTP tests](../internal/api/server_test.go) and [real browser tests](../internal/browser/runtime_test.go). When reporting a problem, include the error code, command type, public session/engine state, environment and dated steps to reproduce. Share synthetic reproductions and redacted diagnostics; keep private keys, tokens, browser profiles and raw captures private.

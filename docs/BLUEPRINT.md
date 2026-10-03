@@ -34,7 +34,7 @@ Evidence and precise citations:
 | 6. Persistence | Real saved browser directories; disposable quick state | Declared extension/permission/bookmark and cross-platform portability policies |
 | 7. Profile operations | CRUD, clone, tags, search, notes | Bulk operations, templates, folders, trash and transfer |
 | 8. Recovery | Durable journal, stopped-profile checkpoints, verified new-profile restore | Retention, encrypted portable exports and migration preview |
-| 9. Agent interfaces | Local HTTP, CLI, 12 MCP tools | SDKs and mediated Playwright/Puppeteer/Selenium bridges where supported |
+| 9. Agent interfaces | Local HTTP, CLI and MCP tools | SDKs and mediated Playwright/Puppeteer/Selenium bridges where supported |
 | 10. Observation | Page text/elements, document revisions, multi-page control | Frames, richer accessibility and structured schemas |
 | 11. Input | Immediate/paced mouse, keyboard and scrolling | Measured per-action tuning and deterministic replay controls |
 | 12. Human takeover | Lease revocation, preview, manual input and attention/resume | Stronger per-client roles and remote observer permissions |
