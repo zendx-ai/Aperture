@@ -8,7 +8,7 @@ Locator clicks and coordinate clicks share the same movement model. A page retai
 
 Locator clicks wait for a visible, enabled target and scroll it into view before movement. A detached target or page change before dispatch fails explicitly. An action's intended navigation is permitted after dispatch.
 
-The fingerprint worker parks its virtual desktop cursor outside the web viewport before Chromium opens and keeps that position when the initialization client disconnects (`Xvfb -noreset`). Without that initialization, window activation could emit an extra pointer event near the window center before the planned path. Worker images from before this change must be rebuilt with `npm run setup:fingerprint`; setup and launch verify the new initialization metadata.
+The fingerprint worker parks its virtual desktop cursor outside the web viewport before Chromium opens and keeps that position when the initialization client disconnects (`Xvfb -noreset`). Without that initialization, window activation could emit an extra pointer event near the window center before the planned path. Older worker images must be rebuilt with the `setup-fingerprint` subcommand shown in Settings (or `npm run setup:fingerprint` from this repository); setup and launch verify the initialization metadata.
 
 Natural scrolling uses variable wheel pulses rather than five identical increments. The requested horizontal and vertical totals are preserved. Movement plans and added delays are bounded; browser load and transport latency can still affect actual elapsed time.
 

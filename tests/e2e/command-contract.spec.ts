@@ -109,6 +109,12 @@ test("an unavailable configured engine stays selected and blocks creation until 
     expect(createRequests).toBe(1);
     const after = (await (await page.request.get("/api/state")).json()) as WorkspaceState;
     expect(after.profiles.find((profile) => profile.name === createdName)?.engine).toBe("chromium");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const connection = (await (await page.request.get("/api/connection")).json()) as {
+      mcp: { command: string };
+    };
+    await expect(page.locator(".engine-install code")).toContainText(connection.mcp.command);
+    await expect(page.locator(".engine-install code")).toContainText("setup-fingerprint");
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     const state = (await (await page.request.get("/api/state")).json()) as WorkspaceState;

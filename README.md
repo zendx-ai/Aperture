@@ -73,6 +73,6 @@ npm run test:fingerprint    # requires Docker Desktop and the worker image
 npm run test:desktop        # requires an interactive Intel macOS 15+ session
 ```
 
-The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. The focused 40-story spec is in `.scratch/aperture-v1/spec.md`.
+The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [migration review](docs/wails-go-review.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. The focused 40-story spec is in `.scratch/aperture-v1/spec.md`.
 
 Reddit, REDnote, BOSS直聘 and Taobao can be opened as ordinary websites, but authenticated workflows there are not certified by the local tests. Automatic CAPTCHA providers are backlog-only. Billing, managed hosting, team administration and signed commercial distribution are later work.

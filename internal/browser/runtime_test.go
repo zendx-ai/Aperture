@@ -110,6 +110,95 @@ func TestRealNativeBrowserWorkspaceFlow(t *testing.T) {
 	}
 }
 
+func TestRealPagesAndUpload(t *testing.T) {
+	for _, engine := range []string{"chromium", "fingerprint"} {
+		t.Run(engine, func(t *testing.T) {
+			if engine == "fingerprint" {
+				if os.Getenv("APERTURE_TEST_FINGERPRINT") != "1" {
+					t.Skip("set APERTURE_TEST_FINGERPRINT=1 to test worker uploads")
+				}
+				if status := fingerprintAvailability(context.Background()); !status.available {
+					t.Fatalf("fingerprint worker unavailable: %s", status.reason)
+				}
+			} else if len((&Runtime{dataDir: t.TempDir()}).nativeExecutables()) == 0 {
+				t.Skip("native Chrome unavailable")
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(`<!doctype html><title>Upload</title><input id="upload" type="file" onchange="document.querySelector('#file-name').textContent=this.files[0].name"><p id="file-name"></p>`))
+			}))
+			defer server.Close()
+			root := t.TempDir()
+			for _, dir := range []string{"profile", "artifacts", "uploads"} {
+				if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fileID := "92f84ee5-69db-4523-9c57-8da8a3c87171"
+			if err := os.WriteFile(filepath.Join(root, "uploads", fileID), []byte("中文 document"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "uploads", fileID+".json"), []byte(`{"name":"report.txt","mimeType":"text/plain"}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			runtime := New(root)
+			defer runtime.Close()
+			sessionID := "upload-" + engine
+			input := domain.RuntimeLaunch{SessionID: sessionID, Profile: domain.Profile{Engine: domain.EngineKind(engine), Seed: 1440, Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 900, Height: 700}, Interaction: "instant", StartURL: server.URL}, DataDir: filepath.Join(root, "profile"), ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"), Headless: true}
+			if _, err := runtime.Launch(ctx, input); err != nil {
+				t.Fatal(err)
+			}
+			initial, err := runtime.Observe(ctx, sessionID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fileRef string
+			for _, element := range initial.Elements {
+				if element.Tag == "input" {
+					fileRef = element.Ref
+				}
+			}
+			if fileRef == "" {
+				t.Fatal("file input reference missing")
+			}
+			if err := runtime.Act(ctx, sessionID, domain.BrowserAction{Type: "newPage", URL: server.URL + "/second"}); err != nil {
+				t.Fatal(err)
+			}
+			pages, err := runtime.Info(ctx, sessionID)
+			if err != nil || len(pages.Pages) != 2 || pages.ActivePageID == nil || *pages.ActivePageID == initial.PageID {
+				t.Fatalf("new page not active: %+v, %v", pages, err)
+			}
+			secondPage := *pages.ActivePageID
+			if err := runtime.Act(ctx, sessionID, domain.BrowserAction{Type: "click", Ref: fileRef}); err == nil || !strings.Contains(err.Error(), "reference") {
+				t.Fatalf("old-page reference was accepted on new page: %v", err)
+			}
+			if err := runtime.Act(ctx, sessionID, domain.BrowserAction{Type: "switchPage", PageID: initial.PageID}); err != nil {
+				t.Fatal(err)
+			}
+			if err := runtime.Act(ctx, sessionID, domain.BrowserAction{Type: "upload", Selector: "#upload", FileID: fileID}); err != nil {
+				t.Fatal(err)
+			}
+			timeout := 3000
+			verified, err := runtime.Verify(ctx, sessionID, domain.Verification{Selector: "#file-name", Text: "report.txt", TimeoutMS: &timeout})
+			if err != nil || !verified.Confirmed {
+				t.Fatalf("upload was not visible: %+v, %v", verified, err)
+			}
+			if err := runtime.Act(ctx, sessionID, domain.BrowserAction{Type: "closePage", PageID: secondPage}); err != nil {
+				t.Fatal(err)
+			}
+			pages, err = runtime.Info(ctx, sessionID)
+			if err != nil || len(pages.Pages) != 1 || pages.ActivePageID == nil || *pages.ActivePageID != initial.PageID {
+				t.Fatalf("page cleanup failed: %+v, %v", pages, err)
+			}
+			if _, err := runtime.Stop(ctx, sessionID); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestRealFingerprintWorkerFlow(t *testing.T) {
 	if os.Getenv("APERTURE_TEST_FINGERPRINT") != "1" {
 		t.Skip("set APERTURE_TEST_FINGERPRINT=1 to run the Docker worker test")

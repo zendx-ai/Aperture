@@ -52,7 +52,7 @@ func docker(ctx context.Context, timeout time.Duration, args ...string) (string,
 	return strings.TrimSpace(string(out)), e
 }
 func fingerprintAvailability(ctx context.Context) availability {
-	out, e := docker(ctx, 4*time.Second, "image", "inspect", fingerprintImage, "--format", `{{index .Config.Labels "io.aperture.engine.sha256"}}:{{index .Config.Labels "io.aperture.input.origin"}}`)
+	out, e := docker(ctx, 6*time.Second, "image", "inspect", fingerprintImage, "--format", `{{index .Config.Labels "io.aperture.engine.sha256"}}:{{index .Config.Labels "io.aperture.input.origin"}}`)
 	if e != nil {
 		return availability{reason: "Start Docker Desktop, then run aperture setup-fingerprint."}
 	}
