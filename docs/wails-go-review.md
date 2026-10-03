@@ -1,6 +1,6 @@
 # Wails 3 and Go migration review
 
-Baseline: `afd5dfa`. Migration commit: `657b8ef`; the later verification fixes are included in the following local commit. Sources: `AGENTS.md`, `CONTEXT.md`, [ADR 0001](adr/0001-wails-go-runtime.md), the [40-story spec](../.scratch/aperture-v1/spec.md) and its six issue files. This review covers the local first draft, not external websites or commercial distribution.
+Baseline: `afd5dfa`. Migration and follow-up commits: `657b8ef`, `22cc591`, `e9676c3`. Sources: `AGENTS.md`, `CONTEXT.md`, [ADR 0001](adr/0001-wails-go-runtime.md), the [40-story spec](../.scratch/aperture-v1/spec.md) and its six issue files. This review covers the local first draft, not external websites or commercial distribution.
 
 ## Standards
 
