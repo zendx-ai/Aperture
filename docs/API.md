@@ -30,6 +30,8 @@ Full state always includes current/cleanup sessions and unresolved proposals/ope
 
 Actions include navigation, back/forward/reload, new/switch/close page, reference/selector click, fill, type, key press, scroll, pointer input and uploaded file attachment. Reference IDs expire when the page/document changes. Always re-observe after stale-reference errors. Password input values are excluded from observations.
 
+For profiles with `interaction: "natural"`, pointer/locator clicks use paced variable-speed paths and typing uses US-QWERTY-aware keyboard timing with Unicode-safe fallback. See [Natural input](NATURAL_INPUT.md) for editing, cancellation and keyboard-layout limits. Long natural text should be split into bounded actions when progress must remain observable within a client's request timeout.
+
 ## Writes and recovery
 
 Prepare consequential actions through `proposal.create`:

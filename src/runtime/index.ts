@@ -10,6 +10,7 @@ import { cleanupWorker, fingerprintAvailability, launchWorker, workerMemory, wor
 import { startRecording, recordingAvailable, type Recorder } from './recording';
 import { cleanupNativeOwner, removeNativeOwner, saveNativeOwner } from './native-owner';
 import { browserDraftDigest } from './draft-digest';
+import { NaturalInput, NaturalInputError } from './natural-input';
 import { publicUrl, redactUrlCredentialsInText } from '../shared/url';
 import { COMMAND_LIMITS } from '../shared/limits';
 import type { BrowserRuntime, BrowserAction, EngineStatus, Observation, ResearchRecord, RuntimeArtifact, RuntimeLaunch, RuntimeSessionInfo, SessionMetrics, Verification, ExtractInput } from '../shared/types';
@@ -19,7 +20,7 @@ export class RuntimeError extends Error {
 }
 
 interface Reference { handle: ElementHandle; revision: number }
-interface PageState { id: string; page: Page; revision: number; refs: Map<string, Reference>; cdp: CDPSession | null }
+interface PageState { id: string; page: Page; revision: number; refs: Map<string, Reference>; cdp: CDPSession | null; naturalInput: NaturalInput }
 interface Running {
   input: RuntimeLaunch;
   context: BrowserContext;
@@ -119,7 +120,7 @@ export function createBrowserRuntime(options: { dataDir?: string } = {}): Browse
   async function addPage(session: Running, page: Page): Promise<PageState> {
     const existing = [...session.pages.values()].find(item => item.page === page);
     if (existing) return existing;
-    const state: PageState = { id: randomUUID(), page, revision: 1, refs: new Map(), cdp: null };
+    const state: PageState = { id: randomUUID(), page, revision: 1, refs: new Map(), cdp: null, naturalInput: new NaturalInput(page, () => session.activePageId === state.id ? state.revision : NaN, session.input.profile.engine === 'chromium' && process.platform === 'darwin') };
     session.pages.set(state.id, state);
     if (!session.activePageId) session.activePageId = state.id;
     page.on('framenavigated', frame => { if (frame === page.mainFrame()) { state.revision++; clearRefs(state); } });
@@ -308,8 +309,8 @@ export function createBrowserRuntime(options: { dataDir?: string } = {}): Browse
         case 'click': {
           const element = await target(entry, action, signal);
           try {
-            if (natural) { const box = await element.boundingBox(); if (box) { abort(signal); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 }); await pause(50, signal); } }
-            abort(signal); await element.click({ timeout: 1500, noWaitAfter: true });
+            if (natural) await entry.naturalInput.act(action, element, signal);
+            else { abort(signal); await element.click({ timeout: 1500, noWaitAfter: true }); }
           } finally { if (!action.ref) await element.dispose().catch(() => {}); }
           break;
         }
@@ -318,26 +319,31 @@ export function createBrowserRuntime(options: { dataDir?: string } = {}): Browse
           const documentRevision = entry.revision;
           try {
             if (action.type === 'fill' && await element.evaluate(element => (element as Element).tagName === 'SELECT')) { abort(signal); await element.selectOption(action.text, { timeout: 1500 }); }
-            else if (!natural && action.type === 'fill') { abort(signal); await element.fill(action.text, { timeout: 1500 }); }
+            else if (natural) await entry.naturalInput.act(action, element, signal);
+            else if (action.type === 'fill') { abort(signal); await element.fill(action.text, { timeout: 1500 }); }
             else {
-              if (action.type === 'fill') await element.fill('', { timeout: 1500 });
               await element.focus();
               for (const character of Array.from(action.text)) {
                 abort(signal);
                 if (documentRevision !== entry.revision || !await element.evaluate(element => element.isConnected && (document.activeElement === element || element.contains(document.activeElement))).catch(() => false)) throw new RuntimeError('STALE_OBSERVATION', 'Input focus or the document changed while typing. Observe the page before continuing.');
-                abort(signal); await page.keyboard.insertText(character); if (natural) await pause(20 + Math.random() * 35, signal);
+                abort(signal); await page.keyboard.insertText(character);
               }
             }
           } finally { if (!action.ref) await element.dispose().catch(() => {}); }
           break;
         }
-        case 'press': abort(signal); await page.keyboard.press(action.key); break;
-        case 'scroll': {
-          const steps = natural ? 5 : 1;
-          for (let i = 0; i < steps; i++) { abort(signal); await page.mouse.wheel((action.x || 0) / steps, action.y / steps); if (natural) await pause(35, signal); }
+        case 'press':
+          if (natural) await entry.naturalInput.act(action, undefined, signal);
+          else { abort(signal); await page.keyboard.press(action.key); }
           break;
-        }
-        case 'pointer': abort(signal); await page.mouse.click(action.x, action.y, { button: action.button || 'left' }); break;
+        case 'scroll':
+          if (natural) await entry.naturalInput.act(action, undefined, signal);
+          else { abort(signal); await page.mouse.wheel(action.x || 0, action.y); }
+          break;
+        case 'pointer':
+          if (natural) await entry.naturalInput.act(action, undefined, signal);
+          else { abort(signal); await page.mouse.click(action.x, action.y, { button: action.button || 'left' }); }
+          break;
         case 'upload': {
           if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(action.fileId)) throw new RuntimeError('INVALID_FILE', 'Choose a file uploaded to this workspace.');
           const root = await realpath(session.input.uploadDir);
@@ -361,6 +367,7 @@ export function createBrowserRuntime(options: { dataDir?: string } = {}): Browse
     } catch (error) {
       abort(signal);
       if (error instanceof RuntimeError) throw error;
+      if (error instanceof NaturalInputError) throw new RuntimeError(error.code, error.message);
       const code = /ERR_PROXY|ERR_TUNNEL|PROXY_CONNECTION|407/.test(String(error)) ? 'PROXY_ERROR' : 'BROWSER_ACTION_FAILED';
       throw new RuntimeError(code, cleanError(error, session));
     } finally { signal?.removeEventListener('abort', cancelNavigation); }

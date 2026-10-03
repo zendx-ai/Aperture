@@ -1,6 +1,6 @@
 # Validation record
 
-The original first-draft evidence below describes `c0714af`. The subsequent [review-fix record](REVIEW_FIXES.md) contains the latest results: **98 tests**, five verified UI journeys, both browser engines and the rebuilt packaged desktop app, plus Claude Opus 5.5 cross-verification and final approval.
+The original first-draft evidence below describes `c0714af`. The subsequent [review-fix record](REVIEW_FIXES.md) records **98 tests**, five verified UI journeys, both browser engines and the rebuilt packaged desktop app, plus Claude Opus 5.5 cross-verification and final approval for that earlier patch. The natural-input follow-up at the end records the latest **117-test** run; [Natural input](NATURAL_INPUT.md) documents its behavior and scope.
 
 Environment: Intel macOS, Node 26.5.0, Electron 44.5.1, native Chromium 153.0.8010.12 and fingerprint Chromium 150.0.7871.186 in Docker. Local controlled fixtures contain synthetic English/Chinese records and practice notes. No external account posting, CAPTCHA provider, paid proxy or detector benchmark was used.
 
@@ -51,4 +51,19 @@ Stories 1–8 are exercised through workspace/runtime/profile UI flows; 9–18 t
 
 Known limitations remain explicit: the experimental fingerprint preset disables broken upstream canvas spoofing and uses software graphics; native Chromium preserves host rendering identity. No external-platform support matrix, anti-bot pass rate, ban-safety outcome, customer demand or commercial advantage has been proven. Source/binary redistribution, worker sandbox hardening, signing/updating, billing and automatic CAPTCHA providers are tracked outside the local first draft.
 
-Repeat the documented commands from README after code/engine changes. Fingerprint tests require Docker and the built worker image. The ordinary test command skips those three engine tests deliberately; run the opt-in command for full engine coverage.
+Repeat the documented commands from README after code/engine changes. Fingerprint tests require Docker and the built worker image. The ordinary test command skips the fingerprint cases deliberately; run the opt-in command for full engine coverage.
+
+## Natural-input follow-up — 2026-10-03
+
+The input follow-up replaces fixed-step pointer movement and uniform text insertion with the behavior documented in [Natural input](NATURAL_INPUT.md).
+
+- Production build, TypeScript checks and worker shell syntax passed.
+- Final `APERTURE_TEST_FINGERPRINT=1 npm test`: **117 passed across 11 files, no skips**, including all 19 new input cases against the final source and rebuilt worker.
+- `tests/natural-input.test.ts` adds 19 controlled-browser cases: 16 native and three fingerprint-worker cases. The page records actual trusted events; checks cover pointer geometry and distance/time velocity variation, varied key timing, physical US keyboard/Shift events, exact Unicode text, cancellation cleanup, focus changes, navigation, scrolling, and an offscreen bordered click target.
+- Both engines passed the complete HTTP/browser smoke workflow with profile interaction changed to `natural` in an isolated copy of `scripts/browser-smoke.ts`: five records, Unicode, stale-control rejection, approved publication, uncertain-write reconciliation, no duplicate submissions, screenshot, checkpoint restore and workspace restart. No external account actions occurred.
+- Real worker testing exposed an Xvfb cursor reset that injected an extra event before the first gesture. The rebuilt image initializes the native cursor before Chrome and uses `-noreset`; setup and launch require `io.aperture.input.origin=x11-corner-v1`. The original movement assertions then passed unchanged.
+- The complete HTTP flow also reproduced two final-click timeouts in three fresh worker profiles with a 400 ms allowance. Restoring the established 1,500 ms browser actionability budget resolved the failure; the full natural fingerprint workflow then passed.
+- Independent source review covered the input module and worker initialization. Isolated browser checks also confirmed shadow-root focus, deliberate navigation, modifier cleanup, retained Shift runs and removal of the initial locator trial-click jump.
+- The final packaged desktop smoke passed with a real Electron window/browser, durable profile, PNG/WebM capture and generated MCP connection. Package checks confirmed current server/UI/runtime/worker files and exclusion of private, reference and test directories.
+
+These fixtures verify input behavior and application integration. They do not establish equivalence to a human operator or an anti-bot acceptance rate. The keyboard model currently assumes US-QWERTY; native IME composition and other physical layouts remain outside its modeled behavior.

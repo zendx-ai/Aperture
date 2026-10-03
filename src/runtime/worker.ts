@@ -19,8 +19,8 @@ export async function docker(args: string[], timeout = 15_000): Promise<string> 
 
 export async function fingerprintAvailability(): Promise<{ available: boolean; reason?: string }> {
   try {
-    const checksum = await docker(['image', 'inspect', fingerprintImage, '--format', '{{index .Config.Labels "io.aperture.engine.sha256"}}'], 4000);
-    if (checksum !== digest) return { available: false, reason: 'The worker image has unexpected engine metadata. Run npm run setup:fingerprint.' };
+    const metadata = await docker(['image', 'inspect', fingerprintImage, '--format', '{{index .Config.Labels "io.aperture.engine.sha256"}}:{{index .Config.Labels "io.aperture.input.origin"}}'], 4000);
+    if (metadata !== `${digest}:x11-corner-v1`) return { available: false, reason: 'The worker image needs the current engine and pointer initialization. Run npm run setup:fingerprint.' };
     return { available: true };
   } catch { return { available: false, reason: 'Start Docker Desktop, then run npm run setup:fingerprint.' }; }
 }

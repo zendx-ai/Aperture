@@ -26,7 +26,7 @@ To produce an Intel macOS `.app`, run `npm run package:desktop`. The result is `
 ## Working features
 
 - Saved profiles with tags, search, duplication, locale/timezone/viewport, proxy configuration and a stable fingerprint seed; disposable quick sessions.
-- Native Chromium and an explicitly labelled experimental fingerprint Chromium worker, with immediate or naturally paced input.
+- Native Chromium and an explicitly labelled experimental fingerprint Chromium worker, with immediate or [naturally paced input](docs/NATURAL_INPUT.md): variable-speed mouse paths, desktop key events and layout-aware typing rhythms.
 - Real multi-page browsing, live preview, mouse/keyboard input, Chinese text, file uploads, screenshot capture and local WebM recording.
 - Agent leases, human takeover, manual login/challenge handoff, bounded concurrency, idle agent-session cleanup and measured resources.
 - Persistent research records with source URL, capture time, collection boundaries, deduplication and JSON/CSV/Markdown export.
@@ -43,6 +43,8 @@ npm run setup:fingerprint
 ```
 
 Select **Fingerprint Chromium · Linux worker** when creating a profile. The image downloads a checksum-pinned Chromium 150 binary. It runs a real Linux browser, including on macOS; native Chromium preserves the host rendering identity. These paths have different capabilities and resource costs.
+
+After upgrading to the natural-input implementation, rerun `npm run setup:fingerprint` to rebuild older worker images. Launch checks the required cursor initialization metadata, which prevents an unwanted startup pointer jump.
 
 The conservative fingerprint preset disables upstream canvas spoofing because fixture measurements found broken text metrics; WebGL uses a fixed software renderer. This engine is experimental. See [engine provenance and limitations](docker/ENGINE-NOTICE.md) before redistribution. No live anti-bot or account-ban success rate has been established.
 

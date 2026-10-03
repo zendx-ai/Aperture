@@ -30,10 +30,12 @@ Unavailable proxies do not fall back to a direct browser connection.
 
 References identify one page/document and are invalidated on navigation or closure.
 Up to 600 references are retained within a document so a new observation does not
-immediately invalidate a prepared action. Normal input is direct; natural input adds
-cancelable pacing and preserves Unicode text. It is not a promise to reproduce physical
-typing, IME composition events, or a human identity. Selector-based actions resolve an
-element handle before acting. Fill on a select chooses an option by value.
+immediately invalidate a prepared action. Immediate input is direct. Natural input uses
+variable-speed curved movement, US-QWERTY-aware key holds/gaps and browser keyboard events,
+with grapheme-preserving insertion for Unicode. It retains cancellation, owned-input
+cleanup and target/focus checks; it does not emulate a native IME or establish a human
+identity. Selector-based actions resolve an element handle before acting. Fill on a
+select chooses an option by value. See [the behavior and limits](../../docs/NATURAL_INPUT.md).
 
 Observations and extraction use rendered, nonhidden DOM content, including content
 below the viewport that is already present in the document. They do not claim every
