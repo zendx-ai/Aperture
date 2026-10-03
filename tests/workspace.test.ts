@@ -6,12 +6,14 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Workspace } from "../src/core/workspace.ts";
 import { PROFILE_NAME_MAX_LENGTH } from "../src/shared/limits.ts";
 import type {
   BrowserAction,
   BrowserRuntime,
   Observation,
+  Profile,
   ResearchRecord,
   RuntimeLaunch,
   RuntimeSessionInfo,
@@ -134,6 +136,11 @@ class TestBrowser implements BrowserRuntime {
 }
 
 const cleanups: Array<() => Promise<void>> = [];
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
@@ -148,6 +155,240 @@ async function setup(now?: () => Date) {
 }
 
 describe("durable workspace", () => {
+  it("keeps running, starting, and cleanup-pending sessions visible beyond completed history", async () => {
+    const { workspace, runtime } = await setup();
+    await workspace.execute(
+      { type: "settings.update", input: { maxSessions: 4 } },
+      human,
+    );
+    const profiles: Profile[] = [];
+    for (const name of ["Running", "Cleanup", "Starting", "History"])
+      profiles.push((await workspace.execute(
+        { type: "profile.create", input: { name } }, human,
+      )).data.profile!);
+    const running = (await workspace.execute(
+      { type: "session.start", profileId: profiles[0]!.id }, human,
+    )).data.session!;
+    const cleanup = (await workspace.execute(
+      { type: "session.start", profileId: profiles[1]!.id }, human,
+    )).data.session!;
+    runtime.stopFailure = true;
+    await expect(workspace.execute(
+      { type: "session.stop", sessionId: cleanup.id }, human,
+    )).rejects.toMatchObject({ code: "browser_stop_failed" });
+    runtime.stopFailure = false;
+    const gate = deferred();
+    const launching = deferred();
+    const launch = runtime.launch.bind(runtime);
+    runtime.launch = async (input) => {
+      if (input.profile.id === profiles[2]!.id) {
+        launching.resolve();
+        await gate.promise;
+      }
+      return launch(input);
+    };
+    const starting = workspace.execute(
+      { type: "session.start", profileId: profiles[2]!.id }, human,
+    );
+    await launching.promise;
+    const completed: string[] = [];
+    try {
+      for (let index = 0; index < 102; index++) {
+        const session = (await workspace.execute(
+          { type: "session.start", profileId: profiles[3]!.id }, human,
+        )).data.session!;
+        await workspace.execute({ type: "session.stop", sessionId: session.id }, human);
+        completed.push(session.id);
+      }
+      const { sessions } = await workspace.getState();
+      expect(sessions.find((session) => session.id === running.id)).toMatchObject({ status: "running" });
+      expect(sessions.find((session) => session.id === cleanup.id)).toMatchObject({ cleanupPending: true });
+      expect(sessions.find((session) => session.profileId === profiles[2]!.id)).toMatchObject({ status: "starting" });
+      expect(sessions.filter((session) => session.status === "stopped").map((session) => session.id))
+        .toEqual(completed.slice(-100).reverse());
+      await workspace.execute({ type: "session.stop", sessionId: cleanup.id }, human);
+    } finally {
+      gate.resolve();
+      await starting;
+      runtime.stopFailure = false;
+    }
+  });
+
+  it("keeps unresolved proposals and operations visible beyond completed history and restart", async () => {
+    const { workspace, runtime, dataDir } = await setup();
+    const profile = (await workspace.execute(
+      { type: "profile.create", input: { name: "Long-running research" } }, human,
+    )).data.profile!;
+    const session = (await workspace.execute(
+      { type: "session.start", profileId: profile.id }, human,
+    )).data.session!;
+    const propose = async (title: string) => (await workspace.execute({
+      type: "proposal.create", sessionId: session.id, title,
+      action: { type: "click", selector: "button" }, verification: { text: "New receipt" },
+    }, human)).data.proposal!;
+    const uncertain = await propose("Unconfirmed earlier write");
+    await workspace.execute({ type: "proposal.approve", proposalId: uncertain.id }, human);
+    const pending = await propose("Earlier pending review");
+    const executing = await propose("Earlier running write");
+    const gate = deferred();
+    const dispatched = deferred();
+    runtime.perform = async () => { dispatched.resolve(); await gate.promise; };
+    const approval = workspace.execute({ type: "proposal.approve", proposalId: executing.id }, human);
+    await dispatched.promise;
+    try {
+      for (let index = 0; index < 302; index++) {
+        const proposal = await propose(`Completed review ${index}`);
+        await workspace.execute({ type: "proposal.reject", proposalId: proposal.id }, human);
+      }
+      const state = await workspace.getState();
+      for (const [id, proposalStatus, operationStatus] of [
+        [pending.id, "pending", "waiting"],
+        [executing.id, "executing", "running"],
+        [uncertain.id, "uncertain", "uncertain"],
+      ]) {
+        expect(state.proposals.find((proposal) => proposal.id === id)).toMatchObject({ status: proposalStatus });
+        expect(state.operations.find((operation) => operation.id === id)).toMatchObject({ status: operationStatus });
+      }
+      expect(state.proposals.filter((proposal) => proposal.status === "rejected")).toHaveLength(200);
+      expect(state.operations.filter((operation) => operation.status === "failed")).toHaveLength(300);
+      await workspace.execute({ type: "proposal.reject", proposalId: pending.id }, human);
+    } finally {
+      gate.resolve();
+      await approval;
+      runtime.perform = null;
+    }
+    await workspace.close();
+    const reopened = new Workspace({ dataDir, runtime });
+    cleanups.push(() => reopened.close());
+    await reopened.initialize();
+    const state = await reopened.getState();
+    expect(state.proposals.find((proposal) => proposal.id === uncertain.id)).toMatchObject({ status: "uncertain" });
+    expect(state.operations.find((operation) => operation.id === uncertain.id)).toMatchObject({ status: "uncertain" });
+    await reopened.execute({ type: "session.start", profileId: profile.id }, human);
+    runtime.confirmed = true;
+    expect((await reopened.execute({ type: "proposal.verify", proposalId: uncertain.id }, human)).data.proposal)
+      .toMatchObject({ status: "confirmed" });
+  });
+
+  it("preserves each capture query through deduplicated append, exports, and restart", async () => {
+    const { workspace, runtime, dataDir } = await setup();
+    const profile = (await workspace.execute(
+      { type: "profile.create", input: { name: "Query provenance" } }, human,
+    )).data.profile!;
+    const session = (await workspace.execute(
+      { type: "session.start", profileId: profile.id }, human,
+    )).data.session!;
+    runtime.records = [{
+      id: "same-source", text: "Shared research 中文", href: null,
+      sourceUrl: "https://example.test/research", capturedAt: "2026-10-03T01:00:00.000Z",
+    }];
+    const first = (await workspace.execute({
+      type: "session.extract", sessionId: session.id, input: { query: "alpha query", expectedCount: 1 },
+    }, human)).data.collection!;
+    runtime.records[0]!.capturedAt = "2026-10-03T02:00:00.000Z";
+    const recaptured = (await workspace.execute({
+      type: "session.extract", sessionId: session.id,
+      input: { collectionId: first.id, query: "beta query", expectedCount: 99 },
+    }, human)).data.collection!;
+    expect(recaptured.records).toEqual(first.records);
+    expect(recaptured.expectedCount).toBe(1);
+    expect(recaptured.terminationReason).toContain("Supplied expected count was not applied");
+    runtime.records.push({ ...runtime.records[0]!, id: "new-source", text: "New research in beta query" });
+    const second = (await workspace.execute({
+      type: "session.extract", sessionId: session.id,
+      input: { collectionId: first.id, query: "beta query", expectedCount: 2 },
+    }, human)).data.collection!;
+    expect(second.records).toMatchObject([
+      { query: "alpha query", capturedAt: "2026-10-03T01:00:00.000Z" },
+      { query: "beta query", capturedAt: "2026-10-03T02:00:00.000Z" },
+    ]);
+    expect(second.expectedCount).toBeNull();
+    expect(second.terminationReason).toContain("Supplied expected count was not applied");
+    runtime.records[0]!.capturedAt = "2026-10-03T03:00:00.000Z";
+    const duplicate = (await workspace.execute({
+      type: "session.extract", sessionId: session.id,
+      input: { collectionId: first.id, query: "beta query" },
+    }, human)).data.collection!;
+    expect(duplicate.records).toEqual(second.records);
+    runtime.records = [{ ...runtime.records[0]!, id: "selector-source", text: "New selector research" }];
+    const fromSelector = (await workspace.execute({
+      type: "session.extract", sessionId: session.id,
+      input: { collectionId: first.id, selector: "[data-record]" },
+    }, human)).data.collection!;
+    expect(fromSelector.records.at(-1)).toMatchObject({ query: "[data-record]" });
+    const exportText = async (format: "json" | "csv" | "markdown") => {
+      const artifact = (await workspace.execute({ type: "collection.export", collectionId: first.id, format }, human)).data.artifact!;
+      return readFile(workspace.artifactFile(artifact.id).path, "utf8");
+    };
+    const json = JSON.parse(await exportText("json"));
+    expect(json.records.map((record: { query: string }) => record.query)).toEqual(["alpha query", "beta query", "[data-record]"]);
+    const csv = await exportText("csv");
+    expect(csv.split("\r\n")[1]).toContain('"alpha query","true"');
+    expect(csv.split("\r\n")[2]).toContain('"beta query","true"');
+    const markdown = await exportText("markdown");
+    expect(markdown).toContain("Query: alpha query");
+    expect(markdown).toContain("Query: beta query");
+    await workspace.close();
+    const reopened = new Workspace({ dataDir, runtime });
+    cleanups.push(() => reopened.close());
+    await reopened.initialize();
+    expect((await reopened.getState()).collections[0]!.records).toEqual(fromSelector.records);
+  });
+
+  it("marks legacy record queries unknown without relabelling them on recapture", async () => {
+    const { workspace, runtime, dataDir } = await setup();
+    const profile = (await workspace.execute(
+      { type: "profile.create", input: { name: "Legacy research" } }, human,
+    )).data.profile!;
+    const session = (await workspace.execute(
+      { type: "session.start", profileId: profile.id }, human,
+    )).data.session!;
+    runtime.records = [{ id: "legacy", text: "Saved before capture queries", href: null,
+      sourceUrl: "https://example.test/research", capturedAt: "2026-10-02T01:00:00.000Z" }];
+    const collection = (await workspace.execute({
+      type: "session.extract", sessionId: session.id, input: { query: "Initial collection query", expectedCount: 1 },
+    }, human)).data.collection!;
+    await workspace.close();
+    // Restore the previous persisted shape; the old collection query cannot identify a record's capture query.
+    const db = new DatabaseSync(join(dataDir, "workspace.sqlite"));
+    try {
+      const legacy = JSON.parse(String(db.prepare("SELECT data FROM documents WHERE kind='collection' AND id=?").get(collection.id)!.data));
+      for (const record of legacy.records) delete record.query;
+      legacy.records[0].sourceUrl = "https://legacy-a:old-secret-a@example.test/research";
+      legacy.records.push({ ...legacy.records[0], id: "legacy-distinct-id", sourceUrl: "https://legacy-b:old-secret-b@example.test/research" });
+      db.prepare("UPDATE documents SET data=? WHERE kind='collection' AND id=?").run(JSON.stringify(legacy), collection.id);
+    } finally { db.close(); }
+    const reopened = new Workspace({ dataDir, runtime });
+    cleanups.push(() => reopened.close());
+    await reopened.initialize();
+    expect((await reopened.getState()).collections[0]!.records[0]).toMatchObject({ query: null });
+    expect((await reopened.getState()).collections[0]!.expectedCount).toBeNull();
+    expect((await reopened.getState()).collections[0]!.records.map(record => ({ id: record.id, sourceUrl: record.sourceUrl })))
+      .toEqual([{ id: collection.records[0]!.id, sourceUrl: "https://example.test/research" },
+        { id: "legacy-distinct-id", sourceUrl: "https://example.test/research" }]);
+    const jsonArtifact = (await reopened.execute({ type: "collection.export", collectionId: collection.id, format: "json" }, human)).data.artifact!;
+    expect(JSON.parse(await readFile(reopened.artifactFile(jsonArtifact.id).path, "utf8")).records[0]).toMatchObject({ query: null });
+    const csvArtifact = (await reopened.execute({ type: "collection.export", collectionId: collection.id, format: "csv" }, human)).data.artifact!;
+    const row = (await readFile(reopened.artifactFile(csvArtifact.id).path, "utf8")).split("\r\n")[1]!;
+    expect(row).toContain('"","false"');
+    expect(row).not.toContain("Initial collection query");
+    const markdownArtifact = (await reopened.execute({ type: "collection.export", collectionId: collection.id, format: "markdown" }, human)).data.artifact!;
+    expect(await readFile(reopened.artifactFile(markdownArtifact.id).path, "utf8")).toContain("Query: Not recorded (legacy)");
+    const next = (await reopened.execute({ type: "session.start", profileId: profile.id }, human)).data.session!;
+    const recaptured = (await reopened.execute({ type: "session.extract", sessionId: next.id,
+      input: { collectionId: collection.id, query: "Known new query", expectedCount: 1 } }, human)).data.collection!;
+    expect(recaptured.records).toHaveLength(2);
+    expect(recaptured.records[0]).toMatchObject({ query: null });
+    runtime.records.push({ ...runtime.records[0]!, id: "new-record", text: "New record with known provenance" });
+    for (let index = 0; index < 2; index++) {
+      const captured = (await reopened.execute({ type: "session.extract", sessionId: next.id,
+        input: { collectionId: collection.id, query: "Known new query" } }, human)).data.collection!;
+      expect(captured.records).toMatchObject([{ query: null }, { query: null }, { query: "Known new query" }]);
+      expect(captured.records).toHaveLength(3);
+      expect(captured.expectedCount).toBeNull();
+    }
+  });
+
   it("reserves failed launch and lost-browser cleanup until shutdown is acknowledged", async () => {
     const { workspace, runtime } = await setup();
     const profile = (

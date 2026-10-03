@@ -2,6 +2,8 @@
 
 The trusted Electron/React workspace and HTTP/CLI/MCP adapters call one `Workspace` command interface. That module owns durable profiles, lifecycle reservations, control grants, declared-write journaling, collections, artifacts and checkpoints. `BrowserRuntime` owns actual browser processes, page references, input, extraction, metrics and capture.
 
+The shared command module owns structural schemas and accepted bounds for every adapter and the workspace itself. Input types derive from the schemas; lightweight constants supply UI constraints. Semantic authorization, profile policy and lifecycle checks stay inside Workspace. Shared history predicates distinguish current/unresolved work from capped completed history, with an explicit disclosed uncertainty budget for compact agent output.
+
 ```mermaid
 flowchart LR
   Human[Desktop or local web UI] --> API[Loopback HTTP service]
@@ -30,6 +32,8 @@ Checkpoints copy stopped profile files and metadata with integrity/coverage mani
 Native Chromium uses its real host identity. The fingerprint worker starts a pinned Linux binary under a bounded local container with stable profile configuration. Its selected seed does not imply full device simulation. The known canvas and software-rendering limitations are in the engine notice.
 
 An observation references a specific page/document revision. Extraction captures record text and source information together. The runtime invalidates references on navigation and bounds reference retention. User input supports immediate or paced operation; pacing is independent from profile identity.
+
+Public URL projection removes authority credentials both at runtime emission and at the workspace's returned data. Private approval digests retain the raw runtime address and full draft digest, checked against page/revision races. Projection does not rewrite private persisted addresses or existing artifact bytes. Collection records retain their original query provenance; old unrecorded context remains unknown rather than being inferred from timestamps.
 
 Capture writes real PNG/WebM files. Recording is optional, bounded and advertises availability only when its encoder can execute. Metrics disclose process RSS summation and unavailable values; shared memory may be counted more than once.
 

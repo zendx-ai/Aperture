@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
 import { Workspace } from '../core/workspace.js';
 import type { BrowserRuntime, Principal } from '../shared/types.js';
-import { parseCommand } from './validation.js';
+import { parseCommand } from '../shared/commands.js';
+import { redactUrlCredentialsInText } from '../shared/url.js';
 import { registerLab } from './lab.js';
 
 export interface ServerOptions { dataDir?: string; runtime?: BrowserRuntime; token?: string; assetDir?: string; devOrigin?: string }
@@ -75,11 +76,11 @@ export async function createServer(options: ServerOptions = {}) {
     if (!principal(request.headers, request.cookies)) return reply.code(401).send({ error: { code: 'AUTH_REQUIRED', message: 'Open Aperture locally or supply your agent token.' } });
   });
   app.setErrorHandler((error, _request, reply) => {
-    if (error instanceof ZodError) return reply.code(400).send({ error: { code: 'INVALID_COMMAND', message: error.issues.map(i => i.path.join('.') + ': ' + i.message).join('; ') } });
-    const err = error as Error & { code?: string; statusCode?: number };
-    const message = (err.message || 'The operation could not be completed.').replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/g, '$1[redacted]@').slice(0,1600);
+    if (error instanceof ZodError) return reply.code(400).send({ error: { code: 'INVALID_COMMAND', message: redactUrlCredentialsInText(error.issues.map(i => i.path.join('.') + ': ' + i.message).join('; ')).slice(0,1600), details: [...new Set(error.issues.map(i => i.path.join('.') || 'command'))].join(', ').slice(0,1600) } });
+    const err = error as Error & { code?: string; statusCode?: number; details?: string };
+    const message = redactUrlCredentialsInText(err.message || 'The operation could not be completed.').slice(0,1600);
     const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : (err.code?.includes('NOT_FOUND') ? 404 : 400);
-    return reply.code(status).send({ error: { code: err.code ?? 'OPERATION_FAILED', message } });
+    return reply.code(status).send({ error: { code: err.code ?? 'OPERATION_FAILED', message, ...(err.details ? { details: redactUrlCredentialsInText(err.details).slice(0,1600) } : {}) } });
   });
   app.get('/api/health', async () => ({ ok: true, version: '0.1.0' }));
   app.get('/api/bootstrap', async (_request, reply) => {

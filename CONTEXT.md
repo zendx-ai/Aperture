@@ -4,6 +4,8 @@ Aperture coordinates persistent browser identities and browser work shared betwe
 
 ## Language
 
+**Command**: A validated request to inspect or change the workspace. Its accepted shape and bounds are shared across adapters; authorization and state-dependent checks belong to the workspace.
+
 **Profile**: A saved browser identity, its configuration and private website state. It survives the end of a session.
 _Avoid_: Account (a website account is separate).
 
@@ -16,7 +18,7 @@ _Avoid_: Profile when referring to a running process.
 
 **Observation**: A dated view of one page, including its address, document identity, text and actionable elements.
 
-**Collection**: Saved research records with their source, capture time and completeness bounds.
+**Collection**: Saved research records with their source, capture time and completeness bounds. Each record retains its first capture's query; missing legacy query provenance is explicitly unknown. A later duplicate does not overwrite that original context.
 
 **Proposal**: A declared consequential browser action prepared for review before dispatch.
 

@@ -1,5 +1,5 @@
 import { ApertureClient, compactState, publicCommandResult } from './client.js';
-import { parseCommand } from '../server/validation.js';
+import { parseCommand } from '../shared/commands.js';
 import type { BrowserAction, Command } from '../shared/types.js';
 
 const [verb, first, second] = process.argv.slice(2);

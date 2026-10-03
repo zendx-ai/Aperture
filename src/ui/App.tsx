@@ -185,7 +185,7 @@ function App() {
           <Library view={view} state={state} execute={execute} busy={pending > 0} onSelectProfile={selectProfile} onBrowse={() => setView('browser')} />}
       </main>
     </div>
-    {profileEditor && state && <ProfileEditor profile={profileEditor === 'new' ? null : profileEditor} engines={state.engines} busy={pending > 0} onClose={() => setProfileEditor(null)} onSave={async input => {
+    {profileEditor && state && <ProfileEditor profile={profileEditor === 'new' ? null : profileEditor} engines={state.engines} settings={state.settings} busy={pending > 0} onClose={() => setProfileEditor(null)} onSave={async input => {
       const result = await execute(profileEditor === 'new' ? { type: 'profile.create', input: { name: input.name ?? 'Untitled profile', ...input } } : { type: 'profile.update', profileId: profileEditor.id, input }, profileEditor === 'new' ? 'Profile created.' : 'Profile saved.');
       if (result) { setProfileEditor(null); if (result.data.profile) selectProfile(result.data.profile.id); }
     }} />}

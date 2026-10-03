@@ -13,7 +13,7 @@ The default endpoint is `http://127.0.0.1:4318`. Use `Authorization: Bearer <tok
 | `GET /api/artifacts/:id/file` | Stored export, screenshot or recording |
 | `POST /api/uploads` | Multipart field `file`, up to 20 MB; returns a `fileId` for an upload action |
 
-The complete schemas are [`src/shared/types.ts`](../src/shared/types.ts) and [`src/server/validation.ts`](../src/server/validation.ts). Errors have `{ "error": { "code": "…", "message": "…" } }`. Failed/uncertain commands must be inspected before a retry, especially after a timeout.
+The authoritative schemas are in [`src/shared/commands.ts`](../src/shared/commands.ts); input types in [`src/shared/types.ts`](../src/shared/types.ts) derive from them. HTTP, CLI, MCP and direct workspace calls use the same structural contract, including rejection of unknown fields. Errors have `{ "error": { "code": "…", "message": "…", "details": "optional field paths" } }`. Failed/uncertain commands must be inspected before a retry, especially after a timeout.
 
 ## Session flow
 
@@ -24,7 +24,9 @@ The complete schemas are [`src/shared/types.ts`](../src/shared/types.ts) and [`s
 5. Collect with `{"type":"session.extract","sessionId":"…","lease":{…},"input":{"selector":"article","name":"Reading list","limit":50}}`.
 6. Stop with `{"type":"session.stop","sessionId":"…","lease":{…}}`. A quick session discards its browser state; saved profiles retain theirs.
 
-HTTP clients hold their own leases. CLI/MCP retain them privately and attach them automatically. Use `session.acquire` to acquire a released session. A human takeover revokes the prior generation; do not reuse its grant. Human/attention sessions stay open during idle expiry. Agent operations serialize per session; separate profiles may run concurrently within capacity.
+HTTP clients hold their own leases. CLI/MCP retain them privately and attach them automatically. Use `session.acquire` to acquire a released session. A human takeover revokes the prior generation; do not reuse its grant. Human/attention sessions stay open during idle expiry. `idleTimeoutMinutes: 0` disables idle expiry for agent sessions too. Agent operations serialize per session; separate profiles may run concurrently within capacity.
+
+Full state always includes current/cleanup sessions and unresolved proposals/operations, with completed history capped separately. CLI/MCP compaction retains all unresolved proposals and running/waiting operations. It shows the newest 15 uncertain operations and reports `uncertainOperations.total` and `.shown`, with guidance to inspect full history in Activity or `GET /api/state`.
 
 Actions include navigation, back/forward/reload, new/switch/close page, reference/selector click, fill, type, key press, scroll, pointer input and uploaded file attachment. Reference IDs expire when the page/document changes. Always re-observe after stale-reference errors. Password input values are excluded from observations.
 
@@ -50,7 +52,11 @@ Identical request IDs return the prior local operation. Reusing an ID for a diff
 
 ## Collections, checkpoints and capture
 
-Append using `input.collectionId`; records deduplicate while retaining provenance. `collection.export` accepts `json`, `csv` or `markdown`. CSV neutralizes formula-like values. Visible-page extraction remains partial even if an expected visible count matches; it does not imply complete server-side coverage.
+Append using `input.collectionId`; records deduplicate by source/link/text and retain the first capture's time and query. Re-encountering the same record under another query does not relabel it. New distinct records carry the new capture's query. Legacy records without recorded query provenance have `query: null`; the original collection label cannot prove every old record's query.
+
+`collection.export` accepts `json`, `csv` or `markdown`, with per-record query context; CSV distinguishes recorded from unknown queries and neutralizes formula-like values. Mixed or unknown query contexts cannot retain an aggregate expected count; a supplied count that cannot apply is explained in `terminationReason`. Visible-page extraction remains partial even if an expected visible count matches; it does not imply complete server-side coverage.
+
+Structured public URLs omit authority credentials while preserving path/query/fragment provenance; private navigation and approval identity remain intact. Newly generated exports sanitize historical structured URLs. Previously created export files, screenshots and recordings are not rewritten: regenerate old text exports from Collections when needed. Page prose and arbitrary query text are not automatic secret-redaction targets.
 
 `checkpoint.create` requires a stopped saved profile. Restore with `checkpoint.restore`, creating a new profile. The manifest declares included files and omitted live state; corruption does not replace the original. Keep the private workspace key for managed proxy secrets. Do not assume cross-OS or device-bound authentication portability.
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Command, CommandResult, Lease, WorkspaceState } from '../shared/types.js';
+import { retainOperationHistory, retainProposalHistory } from '../shared/history.js';
 
 export class ApertureClient {
   readonly endpoint: string;
@@ -51,9 +52,14 @@ export class ApertureClient {
 }
 
 export function compactState(state: WorkspaceState) {
+  const operations = retainOperationHistory(state.operations, 15, 15);
+  const total = state.operations.filter(operation => operation.status === 'uncertain').length;
+  const shown = operations.filter(operation => operation.status === 'uncertain').length;
   return { version: state.version, profiles: state.profiles, sessions: state.sessions, engines: state.engines, settings: state.settings,
     collections: state.collections.map(({records,...collection})=>({...collection,recordCount:records.length})),
-    proposals: state.proposals.slice(0,20), operations: state.operations.slice(0,15), artifacts: state.artifacts, checkpoints: state.checkpoints };
+    proposals: retainProposalHistory(state.proposals,20), operations,
+    uncertainOperations: { total, shown, ...(total > shown ? { note: 'Additional uncertain operations are available in Activity or GET /api/state.' } : {}) },
+    artifacts: state.artifacts, checkpoints: state.checkpoints };
 }
 
 export function publicCommandResult(response: CommandResult) {

@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { BrowserRuntime, Profile } from '../src/shared/types';
 import { createBrowserRuntime } from '../src/runtime/index';
+import { workerUrl } from '../src/runtime/worker';
 
 describe.skipIf(process.env.APERTURE_TEST_FINGERPRINT !== '1')('real fingerprint worker', () => {
   let root: string;
@@ -16,8 +17,13 @@ describe.skipIf(process.env.APERTURE_TEST_FINGERPRINT !== '1')('real fingerprint
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'aperture-worker-test-'));
     await Promise.all(['artifacts', 'uploads'].map(name => mkdir(join(root, name), { mode: 0o700 })));
-    server = createServer((_request, response) => {
+    server = createServer((request, response) => {
       response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      const credentialUrl = `http://synthetic-user:synthetic-password@${request.headers.host}/credential-destination?query=one%2Ftwo&repeat=1&repeat=2#section`;
+      if (request.url?.startsWith('/credential-')) {
+        response.end(`<title>Credential fixture</title><a id="credential-link" href="${credentialUrl}">Visit destination</a><article><a href="${credentialUrl}">Source evidence 中文</a></article>`);
+        return;
+      }
       response.end(`<!doctype html><meta charset="utf-8"><title>Fingerprint fixture</title>
         <h1>Fingerprint fixture 中文</h1><pre id="identity"></pre><p id="visits"></p>
         <script>
@@ -91,6 +97,24 @@ describe.skipIf(process.env.APERTURE_TEST_FINGERPRINT !== '1')('real fingerprint
       await runtime.stop('worker-proxy');
       await replacement.close();
     } finally { proxy.closeAllConnections(); await new Promise<void>(resolve => proxy.close(() => resolve())); }
+  }, 60000);
+
+  test('the worker omits credentials from public page and collected URLs', async () => {
+    await launch('worker-url-privacy', 4000);
+    try {
+      await runtime.act('worker-url-privacy', { type: 'navigate', url: `${base}/credential-start` });
+      await runtime.act('worker-url-privacy', { type: 'click', selector: '#credential-link' });
+      expect((await runtime.verify('worker-url-privacy', { urlIncludes: '/credential-destination', text: 'Source evidence 中文' })).confirmed).toBe(true);
+      const safeUrl = new URL('/credential-destination?query=one%2Ftwo&repeat=1&repeat=2#section', workerUrl(base)).href;
+      const info = await runtime.info('worker-url-privacy');
+      const observation = await runtime.observe('worker-url-privacy');
+      const records = await runtime.extract('worker-url-privacy', { selector: 'article' });
+      expect(info.pages[0].url).toBe(safeUrl);
+      expect(observation.url).toBe(safeUrl);
+      expect(records[0]).toMatchObject({ text: 'Source evidence 中文', href: safeUrl, sourceUrl: safeUrl });
+      expect(JSON.stringify({ info, observation, records })).not.toMatch(/synthetic-user|synthetic-password/);
+      expect((await runtime.verify('worker-url-privacy', { urlIncludes: 'synthetic-user:synthetic-password@' })).confirmed).toBe(true);
+    } finally { await runtime.stop('worker-url-privacy'); }
   }, 60000);
 
   test.skipIf(process.platform !== 'darwin')('Docker remains discoverable with a Finder-like minimal PATH', async () => {

@@ -86,4 +86,6 @@ npm run test:desktop
 
 See [validation](docs/VALIDATION.md), [architecture](docs/ARCHITECTURE.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md) and [design system](DESIGN.md). The complete first-draft specification is in `.scratch/aperture-v1/spec.md`.
 
+The subsequent [review fixes and Claude agreement](docs/REVIEW_FIXES.md) document URL privacy, shared command rules, current-work visibility and record-level query provenance.
+
 Reddit, REDnote, BOSS直聘 and Taobao can be opened as ordinary websites; authenticated workflows on those services are not certified by the local fixture tests. Automatic CAPTCHA providers remain backlog-only behind a provider contract. Billing, managed hosting, team administration and signed distribution are later release work.

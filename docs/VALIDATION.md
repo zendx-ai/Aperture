@@ -1,5 +1,7 @@
 # Validation record
 
+The original first-draft evidence below describes `c0714af`. The subsequent [review-fix record](REVIEW_FIXES.md) contains the latest results: **98 tests**, five verified UI journeys, both browser engines and the rebuilt packaged desktop app, plus Claude Opus 5.5 cross-verification and final approval.
+
 Environment: Intel macOS, Node 26.5.0, Electron 44.5.1, native Chromium 153.0.8010.12 and fingerprint Chromium 150.0.7871.186 in Docker. Local controlled fixtures contain synthetic English/Chinese records and practice notes. No external account posting, CAPTCHA provider, paid proxy or detector benchmark was used.
 
 Final integration status: **passed on 2026-10-03**.

@@ -29,8 +29,21 @@ beforeAll(async () => {
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
     if (request.url === '/never') { response.write('<!doctype html><title>Slow fixture</title>'); return; }
     if (request.url === '/never-headers') return;
+    if (request.url === '/late-verification') {
+      response.end('<p id="status">Waiting</p><script>setTimeout(()=>{document.querySelector("#status").textContent="Late confirmation"},17000)</script>');
+      return;
+    }
     if (request.url === '/flipping') {
       response.end(`<article>state 0</article><script>let i=0;history.replaceState(null,'','/state/0');const timer=setInterval(()=>{i++;history.replaceState(null,'','/state/'+i);document.querySelector('article').textContent='state '+i},10);setTimeout(()=>clearInterval(timer),200)</script>`);
+      return;
+    }
+    const credentialDestination = `http://synthetic-user:synthetic-password@${request.headers.host}/credential-destination?query=one%2Ftwo&repeat=1&repeat=2#section`;
+    if (request.url === '/credential-start') {
+      response.end(`<a id="credential-link" href="${credentialDestination}">Visit destination</a>`);
+      return;
+    }
+    if (request.url?.startsWith('/credential-destination')) {
+      response.end(`<title>Credential destination</title><article><a href="${credentialDestination}">Source evidence 中文</a></article>`);
       return;
     }
     response.end(fixture);
@@ -71,6 +84,79 @@ test('a saved profile retains Unicode input after the real browser restarts', as
   await runtime.launch(await input('second'));
   expect((await runtime.observe('second')).elements.find(element => element.name === 'Message')?.value).toBe('Research 中文 😀');
   await runtime.stop('second');
+});
+
+test('page-initiated credential URLs are private while public provenance retains its query and fragment', async () => {
+  const item = { ...profile('credential-navigation-profile'), startUrl: `${base}/credential-start` };
+  await runtime.launch(await input('credential-navigation', item));
+  try {
+    await runtime.act('credential-navigation', { type: 'click', selector: '#credential-link' });
+    expect((await runtime.verify('credential-navigation', { selector: 'article', text: 'Source evidence 中文' })).confirmed).toBe(true);
+    const safeUrl = `${base}/credential-destination?query=one%2Ftwo&repeat=1&repeat=2#section`;
+    const info = await runtime.info('credential-navigation');
+    const observation = await runtime.observe('credential-navigation');
+    const records = await runtime.extract('credential-navigation', { selector: 'article' });
+    expect(info.pages[0].url).toBe(safeUrl);
+    expect(observation.url).toBe(safeUrl);
+    expect((await runtime.verify('credential-navigation', { urlIncludes: observation.url, timeoutMs: 0 })).confirmed).toBe(true);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ text: 'Source evidence 中文', href: safeUrl, sourceUrl: safeUrl });
+    expect(JSON.stringify({ info, observation, records })).not.toMatch(/synthetic-user|synthetic-password/);
+    // Matching remains private: a public URL projection must not change the actual destination.
+    expect((await runtime.verify('credential-navigation', { urlIncludes: 'synthetic-user:synthetic-password@' })).confirmed).toBe(true);
+    await expect(runtime.act('credential-navigation', { type: 'navigate', url: safeUrl.replace('http://', 'http://synthetic-user:synthetic-password@') })).rejects.toMatchObject({ code: 'INVALID_URL' });
+  } finally { await runtime.stop('credential-navigation'); }
+});
+
+test('private draft identity includes the full browser URL when its public URL is identical', async () => {
+  const originalLaunch = chromium.launchPersistentContext.bind(chromium);
+  let context: BrowserContext | undefined;
+  const launchSpy = vi.spyOn(chromium, 'launchPersistentContext').mockImplementationOnce(async (...args) => {
+    context = await originalLaunch(...args);
+    return context;
+  });
+  try {
+    await runtime.launch(await input('credential-digest', profile('credential-digest-profile')));
+    const page = context!.pages()[0];
+    const urlSpy = vi.spyOn(page, 'url');
+    // Inject only the boundary URL to isolate URL identity from document revision changes.
+    urlSpy.mockReturnValue(base.replace('http://', 'http://first-user:first-password@') + '/same');
+    const firstUrl = (await runtime.observe('credential-digest')).url;
+    const before = await runtime.draftDigest('credential-digest');
+    expect(await runtime.draftDigest('credential-digest')).toBe(before);
+    urlSpy.mockReturnValue(base.replace('http://', 'http://second-user:second-password@') + '/same');
+    expect(await runtime.draftDigest('credential-digest')).not.toBe(before);
+    expect((await runtime.observe('credential-digest')).url).toBe(firstUrl);
+    expect(before).toMatch(/^[0-9a-f]{64}$/);
+    urlSpy.mockReturnValueOnce(`${base}/before`).mockReturnValueOnce(`${base}/after`);
+    await expect(runtime.draftDigest('credential-digest')).rejects.toMatchObject({ code: 'STALE_OBSERVATION' });
+    urlSpy.mockRestore();
+  } finally { launchSpy.mockRestore(); await runtime.stop('credential-digest'); }
+});
+
+test('injected browser errors redact URL credentials before truncation', async () => {
+  const originalLaunch = chromium.launchPersistentContext.bind(chromium);
+  let context: BrowserContext | undefined;
+  const launchSpy = vi.spyOn(chromium, 'launchPersistentContext').mockImplementationOnce(async (...args) => {
+    context = await originalLaunch(...args);
+    return context;
+  });
+  try {
+    await runtime.launch(await input('credential-error', profile('credential-error-profile')));
+    const page = context!.pages()[0];
+    const password = 'synthetic-password-'.repeat(30);
+    const url = `${base.replace('http://', `http://synthetic-user:${password}@`)}/failure?query=one%2Ftwo#section`;
+    vi.spyOn(page, 'reload').mockRejectedValueOnce(new Error(`Browser failed at ${url}`));
+    await expect(runtime.act('credential-error', { type: 'reload' })).rejects.toMatchObject({ code: 'BROWSER_ACTION_FAILED', message: `Browser failed at ${base}/failure?query=one%2Ftwo#section` });
+  } finally { launchSpy.mockRestore(); await runtime.stop('credential-error'); }
+});
+
+test('verification honors a requested timeout beyond fifteen seconds', async () => {
+  const item = { ...profile('late-verification-profile'), startUrl: `${base}/late-verification` };
+  await runtime.launch(await input('late-verification', item));
+  try {
+    expect((await runtime.verify('late-verification', { selector: '#status', text: 'Late confirmation', timeoutMs: 20000 })).confirmed).toBe(true);
+  } finally { await runtime.stop('late-verification'); }
 });
 
 test('collections contain real source evidence and old document references cannot act after navigation', async () => {

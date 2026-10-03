@@ -18,14 +18,17 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { z } from "zod";
 import { PROFILE_NAME_MAX_LENGTH } from "../shared/limits.ts";
+import { actionSchema, commandSchema, extractInputSchema, profileNameSchema as profileName, profileSchema as profileInput, proposalTitleSchema, requestIdSchema, settingsSchema, verificationSchema } from "../shared/commands.ts";
+import { retainOperationHistory, retainProposalHistory, retainSessionHistory } from "../shared/history.ts";
+import { publicUrl, redactUrlCredentialsInText } from "../shared/url.ts";
 import type {
   Artifact,
   BrowserAction,
   BrowserRuntime,
   Checkpoint,
   Collection,
+  CollectionRecord,
   Command,
   CommandData,
   CommandResult,
@@ -56,14 +59,12 @@ export class WorkspaceError extends Error {
     message: string,
     public readonly statusCode = 400,
     public readonly uncertain = false,
+    public readonly details?: string,
   ) {
     super(message);
     this.name = "WorkspaceError";
   }
 }
-const engine = z.enum(["chromium", "fingerprint"]);
-const interaction = z.enum(["instant", "natural"]);
-const profileName = z.string().trim().min(1).max(PROFILE_NAME_MAX_LENGTH);
 function generatedProfileName(name: string, suffix: string): string {
   return (
     name
@@ -72,39 +73,6 @@ function generatedProfileName(name: string, suffix: string): string {
       .trimEnd() + suffix
   );
 }
-const profileInput = z
-  .object({
-    name: profileName,
-    notes: z.string().max(4000).optional(),
-    tags: z.array(z.string().trim().min(1).max(50)).max(30).optional(),
-    color: z
-      .string()
-      .regex(/^#[0-9a-f]{6}$/i)
-      .optional(),
-    engine: engine.optional(),
-    mode: z.enum(["quick", "persistent", "inspect"]).optional(),
-    locale: z.string().min(2).max(60).optional(),
-    timezone: z.string().min(1).max(100).optional(),
-    viewport: z
-      .object({
-        width: z.number().int().min(320).max(7680),
-        height: z.number().int().min(240).max(4320),
-      })
-      .optional(),
-    seed: z.number().int().min(1).max(2147483647).optional(),
-    interaction: interaction.optional(),
-    proxy: z
-      .object({
-        server: z.string().max(2000),
-        username: z.string().max(500).optional(),
-        password: z.string().max(2000).optional(),
-      })
-      .nullable()
-      .optional(),
-    startUrl: z.string().max(8000).optional(),
-    allowUnattendedWrites: z.boolean().optional(),
-  })
-  .strict();
 const defaults: WorkspaceSettings = {
   maxSessions: 3,
   defaultEngine: "chromium",
@@ -573,77 +541,12 @@ export class Workspace {
       );
   }
   private validateAction(action: BrowserAction): BrowserAction {
-    const target = {
-      ref: z.string().min(1).max(500).optional(),
-      selector: z.string().min(1).max(4000).optional(),
-      revision: z.number().int().nonnegative().optional(),
-    };
-    const schema = z.discriminatedUnion("type", [
-      z
-        .object({ type: z.literal("navigate"), url: z.string().max(8000) })
-        .strict(),
-      z.object({ type: z.literal("click"), ...target }).strict(),
-      z
-        .object({
-          type: z.enum(["fill", "type"]),
-          ...target,
-          text: z.string().max(100000),
-        })
-        .strict(),
-      z
-        .object({ type: z.literal("press"), key: z.string().min(1).max(100) })
-        .strict(),
-      z
-        .object({
-          type: z.literal("scroll"),
-          x: z.number().min(-50000).max(50000).optional(),
-          y: z.number().min(-50000).max(50000),
-        })
-        .strict(),
-      z.object({ type: z.enum(["back", "forward", "reload"]) }).strict(),
-      z
-        .object({
-          type: z.literal("newPage"),
-          url: z.string().max(8000).optional(),
-        })
-        .strict(),
-      z
-        .object({
-          type: z.enum(["switchPage", "closePage"]),
-          pageId: z.string().min(1).max(200),
-        })
-        .strict(),
-      z
-        .object({
-          type: z.literal("pointer"),
-          x: z.number().min(0).max(100000),
-          y: z.number().min(0).max(100000),
-          button: z.enum(["left", "right"]).optional(),
-        })
-        .strict(),
-      z
-        .object({
-          type: z.literal("upload"),
-          ...target,
-          fileId: z.string().uuid(),
-        })
-        .strict(),
-    ]);
-    const parsed = schema.safeParse(action);
+    const parsed = actionSchema.safeParse(action);
     if (!parsed.success)
       throw new WorkspaceError("invalid_action", "Browser action is invalid.");
     const result = structuredClone(parsed.data) as BrowserAction;
     if (result.type === "navigate") this.url(result.url);
     if (result.type === "newPage" && result.url) this.url(result.url);
-    if (
-      ["click", "fill", "type", "upload"].includes(result.type) &&
-      !("ref" in result && result.ref) &&
-      !("selector" in result && result.selector)
-    )
-      throw new WorkspaceError(
-        "invalid_action",
-        "Provide an observed reference or selector.",
-      );
     return result;
   }
   private async action(
@@ -724,11 +627,7 @@ export class Workspace {
   }
   private requestKey(_principal: Principal, requestId?: string) {
     if (requestId === undefined) return null;
-    if (
-      typeof requestId !== "string" ||
-      requestId.length < 1 ||
-      requestId.length > 200
-    )
+    if (!requestIdSchema.safeParse(requestId).success)
       throw new WorkspaceError(
         "invalid_request_id",
         "Request ID must contain 1–200 characters.",
@@ -818,15 +717,7 @@ export class Workspace {
     return proposal;
   }
   private verification(value: Verification): Verification {
-    const result = z
-      .object({
-        selector: z.string().min(1).max(4000).optional(),
-        text: z.string().min(1).max(4000).optional(),
-        urlIncludes: z.string().min(1).max(4000).optional(),
-        timeoutMs: z.number().int().min(0).max(30000).optional(),
-      })
-      .strict()
-      .safeParse(value);
+    const result = verificationSchema.safeParse(value);
     if (!result.success)
       throw new WorkspaceError(
         "invalid_verification",
@@ -845,7 +736,7 @@ export class Workspace {
   ): Promise<CommandData> {
     const action = this.validateAction(command.action),
       verification = this.verification(command.verification);
-    const title = z.string().trim().min(1).max(200).safeParse(command.title);
+    const title = proposalTitleSchema.safeParse(command.title);
     if (!title.success)
       throw new WorkspaceError(
         "invalid_title",
@@ -1124,23 +1015,34 @@ export class Workspace {
         "Collection not found.",
         404,
       );
-    return collection;
+    return this.normalizeCollection(collection);
+  }
+  private collectionQuery(records: CollectionRecord[], initialQuery: string): string | null {
+    const queries = new Set(records.map(record => record.query));
+    return queries.size === 0 ? initialQuery : queries.size === 1 ? [...queries][0]! : null;
+  }
+  private normalizeCollection(collection: Collection): Collection {
+    const records = collection.records.map(record => ({
+      ...record,
+      sourceUrl: publicUrl(record.sourceUrl),
+      href: record.href === null ? null : publicUrl(record.href),
+      query: typeof record.query === "string" ? record.query : null,
+    }));
+    const unknownCount = this.collectionQuery(records, collection.query) === null;
+    return {
+      ...collection,
+      records,
+      expectedCount: unknownCount ? null : collection.expectedCount,
+      terminationReason: unknownCount && collection.expectedCount !== null
+        ? collection.terminationReason + " Expected count is unavailable for mixed or unrecorded capture queries."
+        : collection.terminationReason,
+    };
   }
   private async extract(
     command: Extract<Command, { type: "session.extract" }>,
   ): Promise<Collection> {
     const session = this.running(command.sessionId);
-    const parsed = z
-      .object({
-        selector: z.string().min(1).max(4000).optional(),
-        limit: z.number().int().min(1).max(5000).optional(),
-        name: z.string().trim().min(1).max(200).optional(),
-        query: z.string().max(4000).optional(),
-        collectionId: z.string().uuid().optional(),
-        expectedCount: z.number().int().min(0).max(10000000).optional(),
-      })
-      .strict()
-      .safeParse(command.input);
+    const parsed = extractInputSchema.safeParse(command.input);
     if (!parsed.success)
       throw new WorkspaceError(
         "invalid_extraction",
@@ -1165,22 +1067,34 @@ export class Workspace {
       const previous = input.collectionId
         ? this.collection(input.collectionId)
         : null;
-      const unique = new Map(
-        (previous?.records ?? []).map((record) => [
-          this.recordKey(record),
-          record,
-        ]),
-      );
+      const query = input.query ?? input.selector ?? "Visible page content";
+      // Preserve every historical row and its ID, even when URL redaction makes
+      // old identities coincide. Deduplication only filters incoming records.
+      const retained = [...(previous?.records ?? [])];
+      const seen = new Set(retained.map(record => this.recordKey(record)));
       for (const record of records.slice(0, input.limit ?? 200)) {
         if (!record.text && !record.href) continue;
-        const key = this.recordKey(record);
-        if (!unique.has(key))
-          unique.set(key, {
-            ...record,
-            id: key,
-            capturedAt: record.capturedAt || this.date(),
-          });
+        const captured: CollectionRecord = {
+          ...record,
+          sourceUrl: publicUrl(record.sourceUrl),
+          href: record.href === null ? null : publicUrl(record.href),
+          capturedAt: record.capturedAt || this.date(),
+          query,
+        };
+        const key = this.recordKey(captured);
+        if (!seen.has(key)) {
+          seen.add(key);
+          retained.push({ ...captured, id: key });
+        }
       }
+      const scope = this.collectionQuery(retained, previous?.query ?? query);
+      const previousScope = previous ? this.collectionQuery(previous.records, previous.query) : null;
+      const expectedCount = scope !== null && scope === query && input.expectedCount !== undefined
+        ? input.expectedCount
+        : scope !== null && scope === previousScope ? previous?.expectedCount ?? null : null;
+      const countExplanation = input.expectedCount !== undefined && scope !== query
+        ? " Supplied expected count was not applied because it does not cover the saved records' query context."
+        : scope === null ? " Expected count is unavailable for mixed or unrecorded capture queries." : "";
       const at = this.date();
       const collection: Collection = {
         id: previous?.id ?? randomUUID(),
@@ -1191,11 +1105,11 @@ export class Workspace {
           input.query ??
           input.selector ??
           "Visible page content",
-        records: [...unique.values()],
+        records: retained,
         completeness: "partial",
         terminationReason:
-          "Visible matching content only. Pagination and hidden records were not traversed.",
-        expectedCount: input.expectedCount ?? previous?.expectedCount ?? null,
+          "Visible matching content only. Pagination and hidden records were not traversed." + countExplanation,
+        expectedCount,
         createdAt: previous?.createdAt ?? at,
         updatedAt: at,
       };
@@ -1298,6 +1212,7 @@ export class Workspace {
         "capturedAt",
         "parentId",
         "query",
+        "queryRecorded",
         "completeness",
         "boundary",
       ];
@@ -1312,7 +1227,8 @@ export class Workspace {
               r.sourceUrl,
               r.capturedAt,
               r.parentId,
-              collection.query,
+              r.query,
+              r.query !== null,
               collection.completeness,
               collection.terminationReason,
             ]
@@ -1328,11 +1244,11 @@ export class Workspace {
           .replace(/([\\`*_{}\[\]()#+.!|>])/g, "\\$1")
           .replaceAll("<", "&lt;");
       content =
-        `# ${escape(collection.name)}\n\nQuery: ${escape(collection.query)}\n\nCoverage: ${collection.completeness}. ${collection.terminationReason}\n\n` +
+        `# ${escape(collection.name)}\n\nInitial query: ${escape(collection.query)}\n\nCoverage: ${collection.completeness}. ${collection.terminationReason}\n\n` +
         collection.records
           .map(
             (r) =>
-              `- ${escape(r.text)}\n  Source: ${escape(r.sourceUrl)}\n  Captured: ${r.capturedAt}${r.href ? `\n  Link: ${escape(r.href)}` : ""}`,
+              `- ${escape(r.text)}\n  Source: ${escape(r.sourceUrl)}\n  Captured: ${r.capturedAt}\n  Query: ${r.query === null ? "Not recorded (legacy)" : escape(r.query)}${r.href ? `\n  Link: ${escape(r.href)}` : ""}`,
           )
           .join("\n\n");
       mime = "text/markdown; charset=utf-8";
@@ -1495,6 +1411,22 @@ export class Workspace {
       "Browser operation failed. Inspect the current page and configuration.",
       502,
     );
+  }
+  /** Public DTOs are copies: private navigation and approval payloads stay intact. */
+  private publicProjection<T>(value: T): T {
+    const urls = new Set(["url", "href", "sourceUrl", "destination", "startUrl", "server"]);
+    const diagnostics = new Set(["urlIncludes", "error", "evidence", "detail", "details", "summary", "attentionReason"]);
+    const project = (item: unknown, field = ""): unknown => {
+      if (typeof item === "string") {
+        if (urls.has(field)) return publicUrl(item);
+        if (diagnostics.has(field)) return redactUrlCredentialsInText(item);
+        return item;
+      }
+      if (Array.isArray(item)) return item.map(child => project(child, field));
+      if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).map(([key, child]) => [key, project(child, key)]));
+      return item;
+    };
+    return project(value) as T;
   }
   private proxy(profileId: string) {
     const secret = this.store.secret("profile", profileId);
@@ -1936,6 +1868,7 @@ export class Workspace {
   private async expireIdle(): Promise<void> {
     if (this.closed || !this.ready) return;
     if (this.expiring) return this.expiring;
+    if (this.settings().idleTimeoutMinutes === 0) return;
     const work = (async () => {
       const cutoff =
         this.now().getTime() - this.settings().idleTimeoutMinutes * 60000;
@@ -2055,24 +1988,39 @@ export class Workspace {
             ); /* Other failures preserve the last measured values. */
         }
       }
-    return {
+    return this.publicProjection({
       profiles: this.store.list<Profile>("profile"),
-      sessions: this.sessions().slice(0, 100),
-      collections: this.store.list<Collection>("collection"),
-      proposals: this.store.list<Proposal>("proposal").slice(0, 200),
-      operations: this.store.list<Operation>("operation").slice(0, 300),
+      sessions: retainSessionHistory(this.sessions(), 100),
+      collections: this.store.list<Collection>("collection").map(collection => this.normalizeCollection(collection)),
+      proposals: retainProposalHistory(this.store.list<Proposal>("proposal"), 200),
+      operations: retainOperationHistory(this.store.list<Operation>("operation"), 300),
       artifacts: this.store.list<Artifact>("artifact"),
       checkpoints: this.store.list<Checkpoint>("checkpoint"),
       engines: await this.runtime.engines(),
       settings: this.settings(),
       version: "0.1.0",
-    };
+    });
   }
   async execute(
     command: Command,
     principal: Principal,
   ): Promise<CommandResult> {
     this.requireReady();
+    const validated = commandSchema.safeParse(command);
+    if (!validated.success) {
+      const field = validated.error.issues[0]?.path[0];
+      const code = field === "action" ? "invalid_action"
+        : field === "verification" ? "invalid_verification"
+        : field === "requestId" ? "invalid_request_id"
+        : field === "title" ? "invalid_title"
+        : command?.type === "session.extract" && field === "input" ? "invalid_extraction"
+        : field === "type" ? "unsupported_command" : "validation_error";
+      const details = [...new Set(validated.error.issues.map(issue =>
+        issue.path.join(".") || "command",
+      ))].join(", ").slice(0, 1600);
+      throw new WorkspaceError(code, "Command settings are invalid.", 400, false, details);
+    }
+    command = validated.data;
     let data: CommandData;
     switch (command.type) {
       case "profile.create":
@@ -2282,15 +2230,7 @@ export class Workspace {
         break;
       case "settings.update": {
         this.human(principal);
-        const parsed = z
-          .object({
-            maxSessions: z.number().int().min(1).max(10).optional(),
-            defaultEngine: engine.optional(),
-            defaultInteraction: interaction.optional(),
-            idleTimeoutMinutes: z.number().int().min(1).max(1440).optional(),
-          })
-          .strict()
-          .safeParse(command.input);
+        const parsed = settingsSchema.safeParse(command.input);
         if (!parsed.success)
           throw new WorkspaceError(
             "validation_error",
@@ -2313,7 +2253,7 @@ export class Workspace {
           "This command is not implemented.",
         );
     }
-    return { data, state: await this.getState() };
+    return { data: this.publicProjection(data), state: await this.getState() };
   }
   async preview(sessionId: string): Promise<Buffer> {
     this.requireReady();

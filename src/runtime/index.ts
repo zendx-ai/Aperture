@@ -1,7 +1,7 @@
 import { chromium, type BrowserContext, type Browser, type Page, type ElementHandle, type CDPSession } from 'patchright';
 import { existsSync } from 'node:fs';
 import { mkdir, realpath, stat, readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { basename, resolve, sep, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
@@ -10,6 +10,8 @@ import { cleanupWorker, fingerprintAvailability, launchWorker, workerMemory, wor
 import { startRecording, recordingAvailable, type Recorder } from './recording';
 import { cleanupNativeOwner, removeNativeOwner, saveNativeOwner } from './native-owner';
 import { browserDraftDigest } from './draft-digest';
+import { publicUrl, redactUrlCredentialsInText } from '../shared/url';
+import { COMMAND_LIMITS } from '../shared/limits';
 import type { BrowserRuntime, BrowserAction, EngineStatus, Observation, ResearchRecord, RuntimeArtifact, RuntimeLaunch, RuntimeSessionInfo, SessionMetrics, Verification, ExtractInput } from '../shared/types';
 
 export class RuntimeError extends Error {
@@ -81,7 +83,7 @@ function validateProxy(input: RuntimeLaunch['proxy']): void {
 }
 
 function cleanError(error: unknown, running?: Running): string {
-  let message = error instanceof Error ? error.message.split('\n')[0] : 'Browser operation failed';
+  let message = error instanceof Error ? redactUrlCredentialsInText(error.message).split('\n')[0] : 'Browser operation failed';
   for (const secret of [running?.input.proxy?.password, running?.input.proxy?.username]) if (secret) message = message.split(secret).join('[redacted]');
   return message.slice(0, 220);
 }
@@ -157,7 +159,7 @@ export function createBrowserRuntime(options: { dataDir?: string } = {}): Browse
   async function info(id: string): Promise<RuntimeSessionInfo> {
     const session = get(id);
     await Promise.allSettled([...session.pendingPages]);
-    const pages = await Promise.all([...session.pages.values()].filter(item => !item.page.isClosed()).map(async item => ({ id: item.id, url: item.page.url(), title: await item.page.title().catch(() => '') })));
+    const pages = await Promise.all([...session.pages.values()].filter(item => !item.page.isClosed()).map(async item => ({ id: item.id, url: publicUrl(item.page.url()), title: await item.page.title().catch(() => '') })));
     if (Date.now() - session.lastMemorySample > 5000) {
       session.lastMemorySample = Date.now();
       if (session.input.profile.engine === 'fingerprint') {
@@ -219,7 +221,7 @@ export function createBrowserRuntime(options: { dataDir?: string } = {}): Browse
     const title = await state.page.title();
     const text = (await state.page.locator('body').innerText({ timeout: 3000 }).catch(() => '')).slice(0, 20000);
     if (revision !== state.revision) throw new RuntimeError('STALE_OBSERVATION', 'The page navigated while being observed. Read the current page again.');
-    return { sessionId: id, pageId: state.id, revision, url: state.page.url(), title, capturedAt: new Date().toISOString(), text, elements };
+    return { sessionId: id, pageId: state.id, revision, url: publicUrl(state.page.url()), title, capturedAt: new Date().toISOString(), text, elements };
   }
 
   async function target(state: PageState, action: { ref?: string; selector?: string; revision?: number }, signal?: AbortSignal): Promise<ElementHandle> {
@@ -367,14 +369,15 @@ export function createBrowserRuntime(options: { dataDir?: string } = {}): Browse
   async function verify(id: string, verification: Verification): Promise<{ confirmed: boolean; evidence: string }> {
     const session = get(id);
     if (!verification.selector && !verification.text && !verification.urlIncludes) return { confirmed: false, evidence: 'No observable verification condition was provided.' };
-    const deadline = Date.now() + Math.max(0, Math.min(verification.timeoutMs ?? 2500, 15000));
+    const deadline = Date.now() + Math.max(0, Math.min(verification.timeoutMs ?? 2500, COMMAND_LIMITS.verificationMaxTimeoutMs));
     do {
       const page = current(session).page;
       try {
         const locator = verification.selector ? page.locator(verification.selector).first() : page.locator('body');
         const visible = !verification.selector || await locator.isVisible();
         const textMatches = !verification.text || (await locator.innerText({ timeout: 300 })).includes(verification.text);
-        const urlMatches = !verification.urlIncludes || page.url().includes(verification.urlIncludes);
+        const url = page.url();
+        const urlMatches = !verification.urlIncludes || url.includes(verification.urlIncludes) || publicUrl(url).includes(verification.urlIncludes);
         if (visible && textMatches && urlMatches) return { confirmed: true, evidence: `Observed the requested ${[verification.selector && 'visible element', verification.text && 'text', verification.urlIncludes && 'URL'].filter(Boolean).join(', ')} at ${new Date().toISOString()}. This verifies the stated page condition.` };
       } catch {}
       if (Date.now() >= deadline) break;
@@ -470,18 +473,20 @@ export function createBrowserRuntime(options: { dataDir?: string } = {}): Browse
       const session = get(id);
       const state = current(session);
       const revision = state.revision;
+      const privateUrl = state.page.url();
       // tsx preserves nested function names with a module-local __name helper;
       // provide that harmless identity helper inside the serialized page scope.
       const source = `(async () => { const __name = (value) => value; return (${browserDraftDigest.toString()})(${JSON.stringify({ pageId: state.id, revision })}); })()`;
       const digest = await state.page.evaluate<string>(source);
-      if (state.revision !== revision || session.activePageId !== state.id) throw new RuntimeError('STALE_OBSERVATION', 'The page changed while checking the draft. Review the current draft again.');
-      return digest;
+      if (state.revision !== revision || session.activePageId !== state.id || state.page.url() !== privateUrl) throw new RuntimeError('STALE_OBSERVATION', 'The page changed while checking the draft. Review the current draft again.');
+      // Browser location.href may omit userinfo that the actual navigation URL retains.
+      return createHash('sha256').update(JSON.stringify({ privateUrl, digest })).digest('hex');
     },
     async extract(id: string, input: ExtractInput): Promise<ResearchRecord[]> {
       const state = current(get(id));
       const revision = state.revision;
       const page = state.page;
-      const limit = Math.max(1, Math.min(Math.floor(input.limit || 100), 500));
+      const limit = Math.max(1, Math.min(Math.floor(input.limit || 100), COMMAND_LIMITS.extractionMaxRecords));
       try {
         const snapshot = await page.evaluate(({ selector, limit }) => {
           const sourceUrl = location.href;
@@ -496,7 +501,7 @@ export function createBrowserRuntime(options: { dataDir?: string } = {}): Browse
           return { records, sourceUrl, capturedAt };
         }, { selector: input.selector || 'article,[data-record],main li,main p,[role="listitem"]', limit });
         if (revision !== state.revision) throw new RuntimeError('STALE_OBSERVATION', 'The document changed during collection. Read the current page before collecting again.');
-        return snapshot.records.filter(record => record.text).map(record => ({ id: randomUUID(), ...record, sourceUrl: snapshot.sourceUrl, capturedAt: snapshot.capturedAt }));
+        return snapshot.records.filter(record => record.text).map(record => ({ id: randomUUID(), ...record, href: record.href ? publicUrl(record.href) : null, sourceUrl: publicUrl(snapshot.sourceUrl), capturedAt: snapshot.capturedAt }));
       } catch (error) { if (error instanceof RuntimeError) throw error; throw new RuntimeError('EXTRACTION_FAILED', cleanError(error, get(id))); }
     },
     async screenshot(id): Promise<Buffer> { return await current(get(id)).page.screenshot({ type: 'png', timeout: 10000 }); },

@@ -1,3 +1,6 @@
+import type { BrowserAction, Command, ExtractInput, ProfileInput, Verification } from "./commands.js";
+export type { BrowserAction, Command, ExtractInput, ProfileInput, Verification } from "./commands.js";
+
 export type EngineKind = 'chromium' | 'fingerprint';
 export type ProfileMode = 'quick' | 'persistent' | 'inspect';
 export type InteractionMode = 'instant' | 'natural';
@@ -7,23 +10,6 @@ export interface ProxyConfig {
   server: string;
   username?: string;
   password?: string;
-}
-
-export interface ProfileInput {
-  name: string;
-  notes?: string;
-  tags?: string[];
-  color?: string;
-  engine?: EngineKind;
-  mode?: ProfileMode;
-  locale?: string;
-  timezone?: string;
-  viewport?: { width: number; height: number };
-  seed?: number;
-  interaction?: InteractionMode;
-  proxy?: ProxyConfig | null;
-  startUrl?: string;
-  allowUnattendedWrites?: boolean;
 }
 
 export interface Profile {
@@ -97,32 +83,6 @@ export interface Observation {
   elements: ElementReference[];
 }
 
-export type BrowserAction =
-  | { type: 'navigate'; url: string }
-  | { type: 'click'; ref?: string; selector?: string; revision?: number }
-  | { type: 'fill' | 'type'; ref?: string; selector?: string; text: string; revision?: number }
-  | { type: 'press'; key: string }
-  | { type: 'scroll'; x?: number; y: number }
-  | { type: 'back' | 'forward' | 'reload' }
-  | { type: 'newPage'; url?: string }
-  | { type: 'switchPage' | 'closePage'; pageId: string }
-  | { type: 'pointer'; x: number; y: number; button?: 'left' | 'right' }
-  | { type: 'upload'; ref?: string; selector?: string; fileId: string; revision?: number };
-
-export interface Verification {
-  selector?: string;
-  text?: string;
-  urlIncludes?: string;
-  timeoutMs?: number;
-}
-export interface ExtractInput {
-  selector?: string;
-  limit?: number;
-  name?: string;
-  query?: string;
-  collectionId?: string;
-  expectedCount?: number;
-}
 export interface ResearchRecord {
   id: string;
   text: string;
@@ -131,12 +91,17 @@ export interface ResearchRecord {
   capturedAt: string;
   parentId?: string | null;
 }
+export interface CollectionRecord extends ResearchRecord {
+  /** Query at first capture; null means the legacy record's query was not recorded. */
+  query: string | null;
+}
 export interface Collection {
   id: string;
   name: string;
   profileId: string;
+  /** Initial collection query; each record retains its own first-capture query. */
   query: string;
-  records: ResearchRecord[];
+  records: CollectionRecord[];
   completeness: 'partial' | 'complete' | 'unknown';
   terminationReason: string;
   expectedCount: number | null;
@@ -216,34 +181,6 @@ export interface WorkspaceState {
   settings: WorkspaceSettings;
   version: string;
 }
-
-export type Command =
-  | { type: 'profile.create'; input: ProfileInput }
-  | { type: 'profile.update'; profileId: string; input: Partial<ProfileInput> }
-  | { type: 'profile.duplicate'; profileId: string }
-  | { type: 'profile.delete'; profileId: string }
-  | { type: 'session.start'; profileId: string; headless?: boolean }
-  | { type: 'session.quick'; url?: string; engine?: EngineKind }
-  | { type: 'session.stop'; sessionId: string; lease?: Lease }
-  | { type: 'session.takeover'; sessionId: string }
-  | { type: 'session.release'; sessionId: string; lease?: Lease }
-  | { type: 'session.acquire'; sessionId: string; owner: string }
-  | { type: 'session.attention'; sessionId: string; reason: string; lease?: Lease }
-  | { type: 'session.resume'; sessionId: string }
-  | { type: 'session.observe'; sessionId: string; pageId?: string }
-  | { type: 'session.act'; sessionId: string; action: BrowserAction; lease?: Lease; requestId?: string }
-  | { type: 'session.extract'; sessionId: string; input: ExtractInput; lease?: Lease }
-  | { type: 'session.screenshot'; sessionId: string }
-  | { type: 'session.record'; sessionId: string; enabled: boolean }
-  | { type: 'proposal.create'; sessionId: string; title: string; action: BrowserAction; verification: Verification; lease?: Lease; requestId?: string }
-  | { type: 'proposal.approve'; proposalId: string }
-  | { type: 'proposal.reject'; proposalId: string }
-  | { type: 'proposal.verify'; proposalId: string }
-  | { type: 'collection.export'; collectionId: string; format: 'json' | 'csv' | 'markdown' }
-  | { type: 'collection.delete'; collectionId: string }
-  | { type: 'checkpoint.create'; profileId: string }
-  | { type: 'checkpoint.restore'; checkpointId: string; name?: string }
-  | { type: 'settings.update'; input: Partial<WorkspaceSettings> };
 
 export interface CommandData {
   profile?: Profile;
