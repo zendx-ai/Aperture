@@ -22,7 +22,7 @@ npm run package:desktop
 open release/Aperture.app
 ```
 
-The resulting `release/Aperture.app` is unsigned. On this Intel Mac it measures about 36 MB; Chrome and optional FFmpeg are installed separately. The app preserves the former Electron app's `~/Library/Application Support/aperture-browser/workspace` data directory. Set `APERTURE_DATA_DIR` to use an isolated workspace.
+The resulting `release/Aperture.app` is unsigned. On this Intel Mac it measures about 23 MB; Chrome and optional FFmpeg are installed separately. The app preserves the former Electron app's `~/Library/Application Support/aperture-browser/workspace` data directory. Set `APERTURE_DATA_DIR` to use an isolated workspace.
 
 ## Working scope
 

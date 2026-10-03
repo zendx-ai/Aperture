@@ -89,7 +89,7 @@ func run(args []string) error {
 	}
 	// Wails' Objective-C objects on this toolchain target macOS 15. Align the
 	// final binary and bundle metadata instead of advertising older systems.
-	command := exec.Command("go", "build", "-tags", "production", "-ldflags", "-extldflags=-mmacosx-version-min=15.0", "-o", filepath.Join(macOS, "Aperture"), "./cmd/aperture-desktop")
+	command := exec.Command("go", "build", "-tags", "production", "-ldflags", "-s -w -extldflags=-mmacosx-version-min=15.0", "-o", filepath.Join(macOS, "Aperture"), "./cmd/aperture-desktop")
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
 	if err := command.Run(); err != nil {
