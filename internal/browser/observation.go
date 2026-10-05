@@ -2,18 +2,19 @@ package browser
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
 
 	"aperture/internal/domain"
 	"github.com/go-rod/rod"
+	"github.com/google/uuid"
 )
 
 const actionableSelector = `a[href],button,input:not([type="hidden"]),textarea,select,[role="button"],[role="link"],[contenteditable="true"],[tabindex]`
 const elementMetadata = `function() {
- const e=this, r=e.getBoundingClientRect(), s=getComputedStyle(e);
- if (!(r.width>0 && r.height>0) || s.visibility==='hidden' || s.display==='none' || s.opacity==='0') return null;
+` + jsVisible + `
+ const e=this;
+ if (!visible(e)) return null;
  const tag=e.tagName.toLowerCase(),type=tag==='input'?e.type:'';
  const labels=e.labels?Array.from(e.labels).map(x=>x.innerText).join(' '):'';
  const labelled=(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ');
@@ -31,16 +32,14 @@ func (r *Runtime) Observe(ctx context.Context, id, pageID string) (domain.Observ
 	if e != nil {
 		return domain.Observation{}, e
 	}
-	if e = s.syncPages(); e != nil {
-		return domain.Observation{}, failure("SESSION_CLOSED", "The browser is unavailable.")
+	if e = s.syncPages(ctx); e != nil {
+		return domain.Observation{}, inspectionError(ctx, e)
 	}
 	p, e := s.current(pageID)
 	if e != nil {
 		return domain.Observation{}, e
 	}
-	p.mu.Lock()
-	revision := p.revision
-	p.mu.Unlock()
+	revision := p.rev()
 	page := p.page.Context(ctx)
 	items, e := page.Timeout(3 * time.Second).Elements(actionableSelector)
 	if e != nil {
@@ -48,18 +47,20 @@ func (r *Runtime) Observe(ctx context.Context, id, pageID string) (domain.Observ
 	}
 	result := domain.Observation{SessionID: id, PageID: p.id, Revision: revision, CapturedAt: now(), Elements: []domain.ElementReference{}}
 	if len(items) > 150 {
+		for _, unused := range items[150:] {
+			_ = unused.Release()
+		}
 		items = items[:150]
 	}
-	for _, el := range items {
+	for index, el := range items {
 		if ctx.Err() != nil {
+			for _, unused := range items[index:] {
+				_ = unused.Release()
+			}
 			return domain.Observation{}, checkContext(ctx)
 		}
 		v, err := el.Context(ctx).Evaluate(rod.Eval(elementMetadata))
-		if err != nil {
-			_ = el.Release()
-			continue
-		}
-		if v.Value.Raw() == nil {
+		if err != nil || v.Value.Raw() == nil {
 			_ = el.Release()
 			continue
 		}
@@ -68,39 +69,29 @@ func (r *Runtime) Observe(ctx context.Context, id, pageID string) (domain.Observ
 			_ = el.Release()
 			continue
 		}
-		ref := p.id + ":" + itoa(revision) + ":" + randomID()[:8]
+		ref, kept := p.keep(revision, el)
+		if !kept {
+			_ = el.Release()
+			continue
+		}
 		meta.Ref = ref
-		p.mu.Lock()
-		p.refs[ref] = el
-		p.mu.Unlock()
 		result.Elements = append(result.Elements, meta)
 	}
+	p.trimRefs(600)
 	var summary struct{ URL, Title, Text string }
 	e = evalJSON(ctx, page, `() => ({url:location.href,title:document.title,text:(document.body?.innerText||'').slice(0,20000)})`, nil, &summary)
 	if e != nil {
 		return domain.Observation{}, wrapAction(e, s.input.Proxy)
 	}
-	p.mu.Lock()
-	changed := p.revision != revision
-	p.mu.Unlock()
+	changed := p.rev() != revision
 	if changed {
 		return domain.Observation{}, failure("STALE_OBSERVATION", "The page navigated while being observed. Read it again.")
 	}
-	result.URL = publicURL(summary.URL)
+	result.URL = domain.PublicURL(summary.URL)
 	result.Title = summary.Title
 	result.Text = summary.Text
-	p.mu.Lock()
-	for len(p.refs) > 600 {
-		for key, el := range p.refs {
-			_ = el.Release()
-			delete(p.refs, key)
-			break
-		}
-	}
-	p.mu.Unlock()
 	return result, nil
 }
-func itoa(v int) string { return strconv.Itoa(v) }
 
 func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput) ([]domain.ResearchRecord, error) {
 	s, e := r.get(id)
@@ -111,9 +102,7 @@ func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput
 	if e != nil {
 		return nil, e
 	}
-	p.mu.Lock()
-	revision := p.revision
-	p.mu.Unlock()
+	revision := p.rev()
 	selector := in.Selector
 	if selector == "" {
 		selector = "article,[data-record],main li,main p,[role=\"listitem\"]"
@@ -122,7 +111,7 @@ func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput
 	if in.Limit != nil {
 		limit = *in.Limit
 	}
-	limit = bounded(limit, 1, 1000)
+	limit = min(max(limit, 1), 1000)
 	var snapshot struct {
 		Records []struct {
 			Text string  `json:"text"`
@@ -132,16 +121,15 @@ func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput
 		CapturedAt string `json:"capturedAt"`
 	}
 	e = evalJSON(ctx, p.page, `(selector,limit) => {
+`+jsVisible+`
  const sourceUrl=location.href,capturedAt=new Date().toISOString();
- const records=Array.from(document.querySelectorAll(selector)).filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&s.opacity!=='0'}).slice(0,limit).map(e=>{const link=e.matches('a[href]')?e:e.querySelector('a[href]');return {text:(e.innerText||e.textContent||'').trim().slice(0,8000),href:link&&/^https?:/.test(link.href)?link.href:null}});
+ const records=Array.from(document.querySelectorAll(selector)).filter(visible).slice(0,limit).map(e=>{const link=e.matches('a[href]')?e:e.querySelector('a[href]');return {text:(e.innerText||e.textContent||'').trim().slice(0,8000),href:link&&/^https?:/.test(link.href)?link.href:null}});
  return {records,sourceUrl,capturedAt};
 }`, []any{selector, limit}, &snapshot)
 	if e != nil {
 		return nil, failure("EXTRACTION_FAILED", scrub(e, s.input.Proxy))
 	}
-	p.mu.Lock()
-	changed := revision != p.revision
-	p.mu.Unlock()
+	changed := revision != p.rev()
 	if changed {
 		return nil, failure("STALE_OBSERVATION", "The document changed during collection. Read the current page again.")
 	}
@@ -151,10 +139,10 @@ func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput
 			continue
 		}
 		if item.Href != nil {
-			u := publicURL(*item.Href)
+			u := domain.PublicURL(*item.Href)
 			item.Href = &u
 		}
-		records = append(records, domain.ResearchRecord{ID: randomID(), Text: item.Text, Href: item.Href, SourceURL: publicURL(snapshot.SourceURL), CapturedAt: snapshot.CapturedAt})
+		records = append(records, domain.ResearchRecord{ID: uuid.NewString(), Text: item.Text, Href: item.Href, SourceURL: domain.PublicURL(snapshot.SourceURL), CapturedAt: snapshot.CapturedAt})
 	}
 	return records, nil
 }
@@ -166,9 +154,16 @@ func (r *Runtime) Verify(ctx context.Context, id string, v domain.Verification) 
 	if v.TimeoutMS != nil {
 		limit = *v.TimeoutMS
 	}
-	limit = bounded(limit, 0, 10000)
+	limit = min(max(limit, 0), 30000)
 	deadline := time.Now().Add(time.Duration(limit) * time.Millisecond)
+	first := true
 	for {
+		if !first && !time.Now().Before(deadline) {
+			break
+		}
+		if e := checkContext(ctx); e != nil {
+			return domain.VerificationResult{}, e
+		}
 		s, e := r.get(id)
 		if e != nil {
 			return domain.VerificationResult{}, e
@@ -177,9 +172,29 @@ func (r *Runtime) Verify(ctx context.Context, id string, v domain.Verification) 
 		if e != nil {
 			return domain.VerificationResult{}, e
 		}
-		var found bool
-		e = evalJSON(ctx, p.page, `(selector,text,urlPart) => {const e=selector?document.querySelector(selector):document.body;if(!e)return false;const r=e.getBoundingClientRect(),s=getComputedStyle(e);const visible=!selector||(r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none');return visible&&(!text||(e.innerText||'').includes(text))&&(!urlPart||location.href.includes(urlPart))}`, []any{v.Selector, v.Text, v.URLIncludes}, &found)
-		if e == nil && found {
+		var snapshot struct {
+			Matched bool   `json:"matched"`
+			URL     string `json:"url"`
+		}
+		budget := time.Until(deadline)
+		if first && limit == 0 {
+			budget = 500 * time.Millisecond
+		}
+		if budget > 2*time.Second {
+			budget = 2 * time.Second
+		}
+		if budget <= 0 {
+			break
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, budget)
+		e = evalJSON(attemptCtx, p.page, `(selector,text) => {`+jsVisible+`const e=selector?document.querySelector(selector):document.body;if(!e)return {matched:false,url:location.href};const shown=!selector||visible(e);return {matched:shown&&(!text||(e.innerText||'').includes(text)),url:location.href}}`, []any{v.Selector, v.Text}, &snapshot)
+		cancel()
+		first = false
+		if cancelled := checkContext(ctx); cancelled != nil {
+			return domain.VerificationResult{}, cancelled
+		}
+		urlMatches := v.URLIncludes == "" || strings.Contains(snapshot.URL, v.URLIncludes) || strings.Contains(domain.PublicURL(snapshot.URL), v.URLIncludes)
+		if e == nil && snapshot.Matched && urlMatches {
 			return domain.VerificationResult{Confirmed: true, Evidence: "Observed the requested page condition at " + now() + ". This verifies the stated page condition."}, nil
 		}
 		if !time.Now().Before(deadline) {

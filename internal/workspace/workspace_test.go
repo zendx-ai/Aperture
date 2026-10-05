@@ -64,7 +64,7 @@ func (f *fakeBrowser) Observe(_ context.Context, sessionID, pageID string) (doma
 	return domain.Observation{SessionID: sessionID, PageID: "page-1", Revision: 1, URL: f.url, Title: "Research", CapturedAt: "2026-10-03T00:00:00.000Z", Text: "Research", Elements: []domain.ElementReference{}}, nil
 }
 func (f *fakeBrowser) DraftDigest(context.Context, string) (string, error) { return f.draft, nil }
-func (f *fakeBrowser) Act(ctx context.Context, _ string, a domain.BrowserAction) error {
+func (f *fakeBrowser) Act(ctx context.Context, _ string, a domain.BrowserAction, _ ...domain.InputPolicy) error {
 	f.mu.Lock()
 	f.actions = append(f.actions, a)
 	wait := f.wait
@@ -88,6 +88,19 @@ func (f *fakeBrowser) Screenshot(context.Context, string) ([]byte, error) {
 }
 func (f *fakeBrowser) Record(context.Context, string, bool) (*domain.RuntimeArtifact, error) {
 	return nil, nil
+}
+func (f *fakeBrowser) CapturePage(context.Context, string, domain.PageCaptureInput) (domain.PageCapture, error) {
+	return domain.PageCapture{}, nil
+}
+func (f *fakeBrowser) ReadBindingTarget(context.Context, string, domain.BindingTarget) (domain.BindingValue, error) {
+	return domain.BindingValue{}, nil
+}
+func (f *fakeBrowser) SetRunScope(context.Context, string, []string) error { return nil }
+func (f *fakeBrowser) ProfileEngines(context.Context, map[string]string) (map[string]domain.EngineAvailability, error) {
+	return nil, nil
+}
+func (f *fakeBrowser) ConfigureProfileEngine(context.Context, string, domain.ProfileEnginePolicy) error {
+	return nil
 }
 func (f *fakeBrowser) Close() error { return nil }
 func raw(v any) json.RawMessage     { b, _ := json.Marshal(v); return b }
@@ -330,6 +343,9 @@ func TestCleanupReservationAndQuickDisposal(t *testing.T) {
 
 func TestReadsLegacySQLiteAndProxyKeyLayout(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	secretKey := make([]byte, 32)
 	if _, e := rand.Read(secretKey); e != nil {
 		t.Fatal(e)

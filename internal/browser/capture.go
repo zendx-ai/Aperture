@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,11 +14,12 @@ import (
 	"aperture/internal/domain"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
+	"github.com/google/uuid"
 )
 
 func ffmpegBinary() string {
 	if path := os.Getenv("APERTURE_FFMPEG_PATH"); path != "" {
-		if s, e := os.Stat(path); e == nil && !s.IsDir() {
+		if s, e := os.Stat(path); e == nil && runnable(s) {
 			return path
 		}
 	}
@@ -46,14 +46,18 @@ func (r *Runtime) Screenshot(ctx context.Context, id string) ([]byte, error) {
 }
 
 type recorder struct {
-	active   atomic.Bool
-	stopOnce sync.Once
-	stopCh   chan struct{}
-	done     chan struct{}
-	result   *domain.RuntimeArtifact
-	err      error
-	path     string
-	getPage  func() (*rod.Page, error)
+	active    atomic.Bool
+	writing   atomic.Bool
+	stopOnce  sync.Once
+	forceOnce sync.Once
+	stopCh    chan struct{}
+	done      chan struct{}
+	result    *domain.RuntimeArtifact
+	err       error
+	path      string
+	getPage   func() (*rod.Page, error)
+	pipe      io.WriteCloser
+	process   *os.Process
 }
 
 func startRecording(directory string, getPage func() (*rod.Page, error)) (*recorder, error) {
@@ -64,7 +68,7 @@ func startRecording(directory string, getPage func() (*rod.Page, error)) (*recor
 	if e := os.MkdirAll(directory, 0700); e != nil {
 		return nil, e
 	}
-	name := "browser-" + time.Now().UTC().Format("2006-01-02T15-04-05") + "-" + randomID()[:8] + ".webm"
+	name := "browser-" + time.Now().UTC().Format("2006-01-02T15-04-05") + "-" + uuid.NewString()[:8] + ".webm"
 	path := filepath.Join(directory, name)
 	rec := &recorder{stopCh: make(chan struct{}), done: make(chan struct{}), path: path, getPage: getPage}
 	rec.active.Store(true)
@@ -73,15 +77,15 @@ func startRecording(directory string, getPage func() (*rod.Page, error)) (*recor
 	if e != nil {
 		return nil, failure("RECORDING_ERROR", "The video encoder pipe could not open.")
 	}
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
 	if e = cmd.Start(); e != nil {
 		return nil, failure("RECORDING_ERROR", "The video encoder could not start.")
 	}
-	go rec.captureLoop(cmd, pipe, &stderr, name)
+	rec.pipe = pipe
+	rec.process = cmd.Process
+	go rec.captureLoop(cmd, pipe, name)
 	return rec, nil
 }
-func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, stderr *strings.Builder, name string) {
+func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, name string) {
 	defer close(rec.done)
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
@@ -99,12 +103,19 @@ func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, stderr *str
 		if e != nil {
 			return e
 		}
+		select {
+		case <-rec.stopCh:
+			return errRecordingStopped
+		default:
+		}
+		rec.writing.Store(true)
+		defer rec.writing.Store(false)
 		if _, e = pipe.Write(frame); e == nil {
 			frames++
 		}
 		return e
 	}
-	if e := capture(); e != nil {
+	if e := capture(); e != nil && e != errRecordingStopped {
 		rec.err = failure("RECORDING_ERROR", "The first recording frame could not be captured.")
 	}
 	for rec.err == nil {
@@ -116,6 +127,9 @@ func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, stderr *str
 				goto finish
 			}
 			if e := capture(); e != nil {
+				if e == errRecordingStopped {
+					goto finish
+				}
 				rec.err = failure("RECORDING_ERROR", "Recording stopped because the page could not be captured.")
 				goto finish
 			}
@@ -156,9 +170,25 @@ finish:
 }
 func (rec *recorder) stop() (*domain.RuntimeArtifact, error) {
 	rec.stopOnce.Do(func() { close(rec.stopCh) })
-	<-rec.done
+	select {
+	case <-rec.done:
+		return rec.result, rec.err
+	case <-time.After(2 * time.Second):
+	}
+	if rec.writing.Load() {
+		rec.forceOnce.Do(func() { _ = rec.pipe.Close(); _ = rec.process.Kill() })
+	}
+	select {
+	case <-rec.done:
+	case <-time.After(16 * time.Second):
+		rec.forceOnce.Do(func() { _ = rec.pipe.Close(); _ = rec.process.Kill() })
+		return nil, failure("RECORDING_ERROR", "Recording stop timed out; the encoder was terminated.")
+	}
 	return rec.result, rec.err
 }
+
+var errRecordingStopped = fmt.Errorf("recording stopped")
+
 func (r *Runtime) Record(ctx context.Context, id string, enabled bool) (*domain.RuntimeArtifact, error) {
 	s, e := r.get(id)
 	if e != nil {

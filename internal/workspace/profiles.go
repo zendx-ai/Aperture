@@ -44,7 +44,7 @@ func suffixedName(name, suffix string) string {
 	return strings.TrimSpace(name) + suffix
 }
 func validateProfile(p domain.Profile) error {
-	if len(strings.TrimSpace(p.Name)) < 1 || textLength(p.Name) > 100 || len(p.Notes) > 4000 || len(p.Tags) > 30 {
+	if len(strings.TrimSpace(p.Name)) < 1 || textLength(p.Name) > 100 || textLength(p.Notes) > 4000 || len(p.Tags) > 30 || textLength(p.StartURL) > 8000 {
 		return fail("validation_error", "Profile settings are invalid.", 400)
 	}
 	for _, tag := range p.Tags {
@@ -52,13 +52,13 @@ func validateProfile(p domain.Profile) error {
 			return fail("validation_error", "Profile settings are invalid.", 400)
 		}
 	}
-	if !colorPattern.MatchString(p.Color) || !localePattern.MatchString(p.Locale) {
+	if !colorPattern.MatchString(p.Color) || !localePattern.MatchString(p.Locale) || textLength(p.Locale) > 60 || textLength(p.Timezone) > 100 {
 		return fail("invalid_locale", "Locale or timezone is invalid.", 400)
 	}
 	if _, err := time.LoadLocation(p.Timezone); err != nil {
 		return fail("invalid_locale", "Locale or timezone is invalid.", 400)
 	}
-	if p.Engine != "chromium" && p.Engine != "fingerprint" {
+	if !p.Engine.Valid() {
 		return fail("validation_error", "Profile settings are invalid.", 400)
 	}
 	if p.Mode != "quick" && p.Mode != "persistent" && p.Mode != "inspect" {
@@ -85,10 +85,10 @@ func (w *Workspace) createProfile(input domain.ProfileInput, principal domain.Pr
 	}
 	at := now()
 	settings, _ := w.settings()
-	p := domain.Profile{ID: id(), Name: strings.TrimSpace(*input.Name), Notes: "", Tags: []string{}, Color: "#4f8a70", Engine: settings.DefaultEngine, Mode: "persistent", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1365, Height: 900}, Seed: seed(), Interaction: settings.DefaultInteraction, StartURL: "about:blank", CreatedAt: at, UpdatedAt: at}
+	p := domain.Profile{ID: newID(), Name: strings.TrimSpace(*input.Name), Notes: "", Tags: []string{}, Color: "#4f8a70", Engine: settings.DefaultEngine, Mode: "persistent", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1365, Height: 900}, Seed: seed(), Interaction: settings.DefaultInteraction, StartURL: "about:blank", CreatedAt: at, UpdatedAt: at}
 	mergeProfile(&p, input)
 	if proxy != nil {
-		p.Proxy = &domain.PublicProxy{Server: proxy.Server, HasPassword: proxy.Password != ""}
+		p.Proxy = &domain.PublicProxy{Server: proxy.Server, HasUsername: proxy.Username != "", HasPassword: proxy.Password != ""}
 	}
 	p.Tags = dedup(p.Tags)
 	if err = validateProfile(p); err != nil {
@@ -107,7 +107,7 @@ func (w *Workspace) createProfile(input domain.ProfileInput, principal domain.Pr
 		}
 		secret = &v
 	} else {
-		secret = ptr("")
+		secret = new("")
 	}
 	if err = w.store.Set("profile", p.ID, p, secret); err != nil {
 		os.RemoveAll(path)
@@ -115,46 +115,29 @@ func (w *Workspace) createProfile(input domain.ProfileInput, principal domain.Pr
 	}
 	return &p, nil
 }
+func setIf[T any](dst *T, src *T) {
+	if src != nil {
+		*dst = *src
+	}
+}
 func mergeProfile(p *domain.Profile, input domain.ProfileInput) {
 	if input.Name != nil {
 		p.Name = strings.TrimSpace(*input.Name)
 	}
-	if input.Notes != nil {
-		p.Notes = *input.Notes
-	}
+	setIf(&p.Notes, input.Notes)
 	if input.Tags != nil {
 		p.Tags = input.Tags
 	}
-	if input.Color != nil {
-		p.Color = *input.Color
-	}
-	if input.Engine != nil {
-		p.Engine = *input.Engine
-	}
-	if input.Mode != nil {
-		p.Mode = *input.Mode
-	}
-	if input.Locale != nil {
-		p.Locale = *input.Locale
-	}
-	if input.Timezone != nil {
-		p.Timezone = *input.Timezone
-	}
-	if input.Viewport != nil {
-		p.Viewport = *input.Viewport
-	}
-	if input.Seed != nil {
-		p.Seed = *input.Seed
-	}
-	if input.Interaction != nil {
-		p.Interaction = *input.Interaction
-	}
-	if input.StartURL != nil {
-		p.StartURL = *input.StartURL
-	}
-	if input.AllowUnattendedWrites != nil {
-		p.AllowUnattendedWrites = *input.AllowUnattendedWrites
-	}
+	setIf(&p.Color, input.Color)
+	setIf(&p.Engine, input.Engine)
+	setIf(&p.Mode, input.Mode)
+	setIf(&p.Locale, input.Locale)
+	setIf(&p.Timezone, input.Timezone)
+	setIf(&p.Viewport, input.Viewport)
+	setIf(&p.Seed, input.Seed)
+	setIf(&p.Interaction, input.Interaction)
+	setIf(&p.StartURL, input.StartURL)
+	setIf(&p.AllowUnattendedWrites, input.AllowUnattendedWrites)
 }
 func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []byte, principal domain.Principal) (*domain.Profile, error) {
 	w.lifecycleMu.Lock()
@@ -181,14 +164,24 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 		if err != nil {
 			return nil, err
 		}
-		if nextProxy != nil && oldProxy != nil && nextProxy.Server == oldProxy.Server {
+		if nextProxy != nil && oldProxy != nil {
 			var proxyFields map[string]json.RawMessage
 			_ = json.Unmarshal(fields["proxy"], &proxyFields)
-			if _, provided := proxyFields["username"]; !provided && nextProxy.Username == "" {
-				nextProxy.Username = oldProxy.Username
-			}
-			if _, provided := proxyFields["password"]; !provided && nextProxy.Password == "" {
-				nextProxy.Password = oldProxy.Password
+			_, usernameProvided := proxyFields["username"]
+			_, passwordProvided := proxyFields["password"]
+			if nextProxy.Server != oldProxy.Server {
+				replacement := usernameProvided && passwordProvided && nextProxy.Username != "" && nextProxy.Password != ""
+				noCredentials := usernameProvided && passwordProvided && nextProxy.Username == "" && nextProxy.Password == ""
+				if !replacement && !noCredentials {
+					return nil, fail("proxy_credentials_required", "Choose replacement proxy credentials or explicitly use no credentials when changing the proxy server.", 400)
+				}
+			} else {
+				if !usernameProvided && nextProxy.Username == "" {
+					nextProxy.Username = oldProxy.Username
+				}
+				if !passwordProvided && nextProxy.Password == "" {
+					nextProxy.Password = oldProxy.Password
+				}
 			}
 		}
 	}
@@ -196,7 +189,7 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 	p.Tags = dedup(p.Tags)
 	p.UpdatedAt = now()
 	if nextProxy != nil {
-		p.Proxy = &domain.PublicProxy{Server: nextProxy.Server, HasPassword: nextProxy.Password != ""}
+		p.Proxy = &domain.PublicProxy{Server: nextProxy.Server, HasUsername: nextProxy.Username != "", HasPassword: nextProxy.Password != ""}
 	} else {
 		p.Proxy = nil
 	}
@@ -211,7 +204,7 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 		}
 		secret = &v
 	} else {
-		secret = ptr("")
+		secret = new("")
 	}
 	if err = w.store.Set("profile", id, p, secret); err != nil {
 		return nil, err
@@ -238,22 +231,30 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 	return w.createProfile(input, principal)
 }
 func (w *Workspace) deleteProfile(id string) error {
+	w.runMu.Lock()
+	pending, err := w.store.ActiveRuns()
+	if err != nil {
+		w.runMu.Unlock()
+		return err
+	}
+	for _, r := range pending {
+		if r.Config.ProfileID == id && !r.Status.Terminal() {
+			w.runMu.Unlock()
+			return fail("profile_in_use", "Cancel or finish runs using this profile before deleting it.", 409)
+		}
+	}
 	w.lifecycleMu.Lock()
 	defer w.lifecycleMu.Unlock()
 	if err := w.inactive(id); err != nil {
+		w.runMu.Unlock()
 		return err
 	}
-	w.mu.Lock()
-	w.profileLocks[id] = true
-	w.mu.Unlock()
-	defer func() { w.mu.Lock(); delete(w.profileLocks, id); w.mu.Unlock() }()
+	release := w.reserveProfile(id)
+	w.runMu.Unlock()
+	defer release()
 	sessions, _ := w.sessions()
-	for _, s := range sessions {
-		if s.ProfileID == id && s.Status == "crashed" {
-			if _, err := w.runtime.Stop(context.Background(), s.ID); err != nil {
-				return fail("browser_stop_failed", "Previous browser cleanup is incomplete. Retry Stop before reopening this profile.", 502)
-			}
-		}
+	if err := w.stopCrashedSessions(context.Background(), sessions, id); err != nil {
+		return err
 	}
 	if err := os.RemoveAll(filepath.Join(w.dataDir, "profiles", id)); err != nil {
 		return err

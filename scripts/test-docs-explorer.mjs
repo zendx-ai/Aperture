@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import http from "node:http";
+import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 
-// Exercise the standalone document through its public browser controls. Browser
-// state and screenshots stay in the ignored private data directory.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const evidenceDir = path.join(root, ".data", "documentation-explorer");
 await mkdir(evidenceDir, { recursive: true, mode: 0o700 });
@@ -35,23 +32,7 @@ if (!executablePath) {
   throw new Error("Set APERTURE_DOCS_BROWSER_PATH to an installed Chromium executable.");
 }
 
-const server = http.createServer(async (request, response) => {
-  try {
-    const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
-    const filename = path.resolve(root, `.${pathname}`);
-    if (pathname !== "/docs/explainers/write-outcomes.html" || request.method !== "GET") {
-      response.writeHead(403).end();
-      return;
-    }
-    const body = await readFile(filename);
-    const type = filename.endsWith(".html") ? "text/html; charset=utf-8" : "text/plain; charset=utf-8";
-    response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" }).end(body);
-  } catch {
-    response.writeHead(404).end("Not found");
-  }
-});
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const origin = `http://127.0.0.1:${server.address().port}`;
+const origin = "http://127.0.0.1";
 let context;
 try {
   context = await chromium.launchPersistentContext(profileDir, {
@@ -66,11 +47,25 @@ try {
   const externalRequests = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", async (route) => {
-    if (new URL(route.request().url()).origin !== origin) {
-      externalRequests.push(route.request().url());
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) {
+      externalRequests.push(request.url());
       await route.abort();
-    } else {
-      await route.continue();
+      return;
+    }
+    if (url.pathname !== "/docs/explainers/write-outcomes.html" || request.method() !== "GET") {
+      await route.fulfill({ status: 403 });
+      return;
+    }
+    try {
+      await route.fulfill({
+        path: path.join(root, "docs/explainers/write-outcomes.html"),
+        contentType: "text/html; charset=utf-8",
+        headers: { "Cache-Control": "no-store" },
+      });
+    } catch {
+      await route.fulfill({ status: 404, body: "Not found" });
     }
   });
   await page.goto(`${origin}/docs/explainers/write-outcomes.html`);
@@ -158,6 +153,5 @@ try {
   console.log(`PASS: explorer scenarios, verification without replay, reset, keyboard, 1280px/390px, reduced motion, no external requests. Chromium ${context.browser()?.version() ?? "persistent context"}. Evidence: .data/documentation-explorer/`);
 } finally {
   await context?.close();
-  await new Promise((resolve) => server.close(resolve));
   await rm(profileDir, { recursive: true, force: true });
 }

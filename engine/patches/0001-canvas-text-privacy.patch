@@ -1,0 +1,121 @@
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -7,12 +7,15 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdlib>
++#include <limits>
+ #include <memory>
+ #include <optional>
+ #include <utility>
+ 
+ #include "base/check.h"
+ #include "base/check_op.h"
++#include "base/command_line.h"
++#include "base/hash/hash.h"
+ #include "base/location.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -116,6 +119,74 @@
+ namespace {
+ 
+ 
++// Aperture: vary the actual text drawing once, so every read and export sees
++// the same backing pixels. The explicit profile seed is forwarded to every
++// renderer; workers and frames therefore use the same deterministic offset.
++// TextMetrics, non-text drawing, readback buffers and GPU capabilities stay
++// native. Raster quantization can make distinct seeds produce the same image.
++gfx::Vector2dF ApertureCanvasTextOffset() {
++  static const gfx::Vector2dF offset = [] {
++    const base::CommandLine* command_line =
++        base::CommandLine::ForCurrentProcess();
++    if (!command_line->HasSwitch("aperture-canvas-text-seed")) {
++      return gfx::Vector2dF();
++    }
++    const uint32_t seed = base::PersistentHash(
++        command_line->GetSwitchValueASCII("aperture-canvas-text-seed"));
++    // Desired shifts are bounded to less than one quarter of a bitmap pixel.
++    // Keeping them on a fixed binary fraction avoids cross-platform rounding
++    // drift in the offset itself; the native renderer still owns rasterization.
++    const float x = (static_cast<float>(seed & 63u) - 31.5f) / 128.0f;
++    const float y = (static_cast<float>((seed >> 6) & 63u) - 31.5f) / 128.0f;
++    return gfx::Vector2dF(x, y);
++  }();
++  return offset;
++}
++
++void ApplyApertureCanvasTextOffset(gfx::PointF& location,
++                                   const AffineTransform& transform,
++                                   float text_scale_x) {
++  const gfx::Vector2dF bitmap_offset = ApertureCanvasTextOffset();
++  if (bitmap_offset.IsZero() || !transform.IsInvertible() ||
++      !std::isfinite(transform.A()) || !std::isfinite(transform.B()) ||
++      !std::isfinite(transform.C()) || !std::isfinite(transform.D()) ||
++      !std::isfinite(transform.E()) || !std::isfinite(transform.F()) ||
++      !std::isfinite(text_scale_x) || text_scale_x <= 0) {
++    return;
++  }
++
++  // Map a displacement, not a point: translation must not affect the offset.
++  const AffineTransform inverse = transform.Inverse();
++  const double dx = inverse.A() * bitmap_offset.x() +
++                    inverse.C() * bitmap_offset.y();
++  const double dy = inverse.B() * bitmap_offset.x() +
++                    inverse.D() * bitmap_offset.y();
++  const double shifted_x = location.x() + dx;
++  const double shifted_y = location.y() + dy;
++  if (!std::isfinite(shifted_x) || !std::isfinite(shifted_y) ||
++      std::abs(shifted_x) > std::numeric_limits<float>::max() ||
++      std::abs(shifted_y) > std::numeric_limits<float>::max()) {
++    return;
++  }
++  const gfx::PointF shifted(static_cast<float>(shifted_x),
++                           static_cast<float>(shifted_y));
++
++  // Verify the displacement after the same float rounding and maxWidth
++  // normalization the text painter uses. Ill-conditioned transforms or huge
++  // coordinates can otherwise magnify one float ULP into a visible jump.
++  const double actual_dx =
++      (static_cast<double>(shifted.x() / text_scale_x) -
++       static_cast<double>(location.x() / text_scale_x)) * text_scale_x;
++  const double actual_dy = static_cast<double>(shifted.y()) - location.y();
++  const double bitmap_dx = transform.A() * actual_dx + transform.C() * actual_dy;
++  const double bitmap_dy = transform.B() * actual_dx + transform.D() * actual_dy;
++  if (!std::isfinite(bitmap_dx) || !std::isfinite(bitmap_dy) ||
++      std::abs(bitmap_dx) >= 0.25 || std::abs(bitmap_dy) >= 0.25) {
++    return;
++  }
++  location = shifted;
++}
++
+ bool IsContextProviderValid() {
+   base::WeakPtr<WebGraphicsContext3DProviderWrapper> context_provider_wrapper =
+       SharedGpuContext::ContextProviderWrapper();
+@@ -1079,6 +1150,17 @@
+   }
+ 
+   location.Offset(0, TextMetrics::GetFontBaseline(baseline, *font_data));
++
++  const SkMatrix bitmap_transform = paint_canvas->getLocalToDevice().asM33();
++  if (!bitmap_transform.hasPerspective()) {
++    ApplyApertureCanvasTextOffset(
++        location,
++        AffineTransform(bitmap_transform.getScaleX(), bitmap_transform.getSkewY(),
++                        bitmap_transform.getSkewX(), bitmap_transform.getScaleY(),
++                        bitmap_transform.getTranslateX(),
++                        bitmap_transform.getTranslateY()),
++        use_max_width ? ClampTo<float>(width / font_width) : 1.0f);
++  }
+ 
+   bounds.Offset(location.x(), location.y());
+   if (paint_type == CanvasRenderingContext2DState::kStrokePaintType) {
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -3870,6 +3870,7 @@
+       switches::kFingerprintingClientRectsNoise,
+       switches::kFingerprintingCanvasMeasureTextNoise,
+       switches::kFingerprintingCanvasImageDataNoise,
++      "aperture-canvas-text-seed",
+       switches::kForceDeviceScaleFactor,
+       switches::kForceDisplayColorProfile,
+       switches::kForceHighContrast,

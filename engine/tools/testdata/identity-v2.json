@@ -1,0 +1,16 @@
+{
+  "receipt": {
+    "schemaVersion": 2,
+    "engine": "aperture-native-canvas",
+    "version": "150.0.7871.186",
+    "platform": "darwin-arm64",
+    "executable": "Chromium.app/Contents/MacOS/Chromium",
+    "bundle": "Chromium.app",
+    "bundleManifestSha256": "c504eb5ff4a2b2232ef83bc05dbfb4ce43fedf39f0e2c1a959c7a6f5cf67bf81",
+    "sourceSha256": "4ff4b64971c8097631a4f17d2f7fb050e8ede62b1b3c0f1ef0a1fffcac11bbb7",
+    "canvasPatchSha256": "33f01a111bb7178dd4cd3f9271227e46b5649f94486b6652cc386c6cdbb7a306",
+    "recipeSha256": "d1cf404161a1b64b7b67c4ef8c2c5fd536919e2583a6fb762813e25ba31cc86c"
+  },
+  "encoded": "{\"schemaVersion\":2,\"engine\":\"aperture-native-canvas\",\"version\":\"150.0.7871.186\",\"platform\":\"darwin-arm64\",\"executable\":\"Chromium.app/Contents/MacOS/Chromium\",\"bundle\":\"Chromium.app\",\"bundleManifestSha256\":\"c504eb5ff4a2b2232ef83bc05dbfb4ce43fedf39f0e2c1a959c7a6f5cf67bf81\",\"sourceSha256\":\"4ff4b64971c8097631a4f17d2f7fb050e8ede62b1b3c0f1ef0a1fffcac11bbb7\",\"canvasPatchSha256\":\"33f01a111bb7178dd4cd3f9271227e46b5649f94486b6652cc386c6cdbb7a306\",\"recipeSha256\":\"d1cf404161a1b64b7b67c4ef8c2c5fd536919e2583a6fb762813e25ba31cc86c\"}",
+  "buildId": "468fa58c48dda5dd54b7bddf5cd47f315adedb433ccab93d4fc89725a48d33aa"
+}

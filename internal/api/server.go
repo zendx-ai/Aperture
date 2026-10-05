@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -18,13 +19,16 @@ import (
 	"strings"
 	"time"
 
+	"aperture/internal/buildinfo"
 	"aperture/internal/domain"
-)
 
-const Version = "0.1.0"
+	"github.com/google/uuid"
+)
 
 type Workspace interface {
 	State(context.Context) (domain.WorkspaceState, error)
+	Diagnostics(context.Context) (domain.WorkspaceDiagnostics, error)
+	RevokeCredential(context.Context, string) error
 	Execute(context.Context, domain.Command, domain.Principal) (domain.CommandResult, error)
 	Preview(context.Context, string) ([]byte, error)
 	ArtifactFile(string) (path, name, mime string, err error)
@@ -32,142 +36,108 @@ type Workspace interface {
 }
 
 type Options struct {
-	DataDir    string
-	AssetDir   string
-	DevOrigin  string
-	Token      string
-	MCPCommand string
-	MCPArgs    []string
-	CLIExample string
+	DataDir      string
+	AssetDir     string
+	DockerDir    string
+	UISecret     string
+	MCPCommand   string
+	OpenExternal func(string) error
 }
 
 type Server struct {
 	workspace Workspace
 	options   Options
-	token     string
+	tokens    *tokenManager
 	uiToken   string
+	uiSecret  string
 	lab       *practiceLab
 	http      *http.Server
+	listener  net.Listener
 }
 
 func New(workspace Workspace, options Options) (*Server, error) {
 	if workspace == nil {
 		return nil, errors.New("workspace is required")
 	}
-	if options.DataDir == "" {
-		options.DataDir = os.Getenv("APERTURE_DATA_DIR")
-	}
-	if options.DataDir == "" {
-		options.DataDir = ".data"
-	}
 	dataDir, err := filepath.Abs(options.DataDir)
 	if err != nil {
 		return nil, err
 	}
 	options.DataDir = dataDir
-	if err := os.MkdirAll(dataDir, 0700); err != nil {
+	if options.MCPCommand == "" {
+		options.MCPCommand, _ = os.Executable()
+	}
+	if err := privateDirectory(dataDir); err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(dataDir, 0700); err != nil {
-		return nil, err
-	}
-	token, err := loadToken(dataDir, options.Token)
+	tokens, err := openTokens(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	uiToken, err := randomHex(32)
-	if err != nil {
-		return nil, err
+	uiToken := randomHex(32)
+	// Managed browsers can load this origin, so the human cookie needs a secret
+	// only the operator's launch URL carries. Test harnesses may supply one.
+	uiSecret := options.UISecret
+	if uiSecret == "" {
+		uiSecret = randomHex(32)
+	} else if !launchSecret.MatchString(uiSecret) {
+		return nil, errors.New("APERTURE_UI_SECRET must contain at least 32 letters, digits, '-' or '_'")
 	}
 	lab, err := openPracticeLab(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	return &Server{workspace: workspace, options: options, token: token, uiToken: uiToken, lab: lab}, nil
+	return &Server{workspace: workspace, options: options, tokens: tokens, uiToken: uiToken, uiSecret: uiSecret, lab: lab}, nil
 }
 
-func loadToken(dataDir, supplied string) (string, error) {
-	if supplied != "" {
-		if len(supplied) < 20 {
-			return "", errors.New("the local agent token is invalid")
-		}
-		return supplied, nil
-	}
-	path := filepath.Join(dataDir, "agent-token")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		value, e := randomHex(32)
-		if e != nil {
-			return "", e
-		}
-		file, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if errors.Is(e, os.ErrExist) {
-			data, err = os.ReadFile(path)
-		} else if e != nil {
-			return "", e
-		} else {
-			_, err = file.WriteString(value)
-			closeErr := file.Close()
-			if err == nil {
-				err = closeErr
-			}
-			data = []byte(value)
-		}
-	}
-	if err != nil {
-		return "", err
-	}
-	token := strings.TrimSpace(string(data))
-	if len(token) < 20 {
-		return "", errors.New("the local agent token is invalid; restore or replace the private token file")
-	}
-	return token, nil
+// LaunchURL opens the trusted UI at endpoint. The fragment carrying the
+// bootstrap secret is never sent to servers or in referrers; advertise the
+// bare endpoint to API, CLI and MCP clients instead.
+func (s *Server) LaunchURL(endpoint string) string {
+	return endpoint + "/#bootstrap=" + s.uiSecret
 }
 
-func randomHex(n int) (string, error) {
+func randomHex(n int) string {
 	data := make([]byte, n)
-	if _, err := rand.Read(data); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(data), nil
-}
-
-func randomUUID() (string, error) {
-	data := make([]byte, 16)
-	if _, err := rand.Read(data); err != nil {
-		return "", err
-	}
-	data[6] = (data[6] & 15) | 64
-	data[8] = (data[8] & 63) | 128
-	h := hex.EncodeToString(data)
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
+	rand.Read(data)
+	return hex.EncodeToString(data)
 }
 
 func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.serveHTTP) }
 
-func (s *Server) Listen(ctx context.Context, address string) (string, error) {
+func (s *Server) Listen(address string) (string, error) {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return "", err
 	}
 	s.http = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		_ = s.http.Shutdown(shutdownCtx)
-	}()
+	s.listener = listener
 	go func() { _ = s.http.Serve(listener) }()
 	return "http://" + listener.Addr().String(), nil
 }
 
+// StopAccepting closes the listening socket while active requests finish or
+// are cancelled by the workspace. Close still drains those requests afterward.
+func (s *Server) StopAccepting() error {
+	if s.listener == nil {
+		return nil
+	}
+	err := s.listener.Close()
+	if errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
 func (s *Server) Close() error {
+	acceptErr := s.StopAccepting()
+	var shutdownErr error
 	if s.http != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_ = s.http.Shutdown(ctx)
+		shutdownErr = s.http.Shutdown(ctx)
 	}
-	return s.lab.Close()
+	return errors.Join(acceptErr, shutdownErr, s.lab.Close())
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -189,25 +159,30 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil {
 			hostOrigin = "https://" + r.Host
 		}
-		if origin := r.Header.Get("Origin"); (origin != "" && origin != hostOrigin && origin != s.options.DevOrigin) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		if origin := r.Header.Get("Origin"); (origin != "" && origin != hostOrigin) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			writeError(w, 403, "ORIGIN_FORBIDDEN", "This website cannot control your local workspace.", "")
 			return
 		}
 		if r.URL.Path == "/api/health" && r.Method == http.MethodGet {
-			writeJSON(w, 200, map[string]any{"ok": true, "version": Version})
+			writeJSON(w, 200, map[string]any{"ok": true, "version": buildinfo.Current().Version, "build": buildinfo.Current()})
 			return
 		}
 		if r.URL.Path == "/api/bootstrap" && r.Method == http.MethodGet {
+			if !same(r.Header.Get("X-Aperture-Bootstrap"), s.uiSecret) {
+				writeError(w, 401, "BOOTSTRAP_REQUIRED", "Open Aperture from the desktop app or the address printed by aperture serve.", "")
+				return
+			}
 			http.SetCookie(w, &http.Cookie{Name: "aperture_ui", Value: s.uiToken, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 43200, Secure: r.TLS != nil})
-			writeJSON(w, 200, map[string]any{"ok": true, "version": Version})
+			writeJSON(w, 200, map[string]any{"ok": true, "version": buildinfo.Current().Version, "build": buildinfo.Current()})
 			return
 		}
-		principal, ok := s.principal(r)
+		principal, request, done, ok := s.principal(r)
 		if !ok {
 			writeError(w, 401, "AUTH_REQUIRED", "Open Aperture locally or supply your agent token.", "")
 			return
 		}
-		s.api(w, r, principal)
+		defer done()
+		s.api(w, request, principal)
 		return
 	}
 	s.static(w, r)
@@ -228,29 +203,38 @@ func allowedHost(raw string, lab bool) bool {
 	return lab && host == "host.docker.internal"
 }
 
+// launchSecret stays literal inside a URL fragment, so no encoding is needed.
+var launchSecret = regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`)
+
 var clientName = regexp.MustCompile(`^[\w .:@-]{1,100}$`)
 
 func same(a, b string) bool {
 	return len(a) == len(b) && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-func (s *Server) principal(r *http.Request) (domain.Principal, bool) {
+func (s *Server) principal(r *http.Request) (domain.Principal, *http.Request, func(), bool) {
 	if cookie, err := r.Cookie("aperture_ui"); err == nil && same(cookie.Value, s.uiToken) {
-		return domain.Principal{Kind: "human", ID: "local-user"}, true
+		return domain.Principal{Kind: "human", ID: "local-user"}, r, func() {}, true
 	}
-	if authorization := r.Header.Get("Authorization"); strings.HasPrefix(authorization, "Bearer ") && same(strings.TrimPrefix(authorization, "Bearer "), s.token) {
+	ctx, access, done, ok := s.tokens.Authenticate(r.Context(), r.Header.Get("Authorization"))
+	if ok {
 		id := r.Header.Get("X-Aperture-Client")
 		if !clientName.MatchString(id) {
 			id = "api-client"
 		}
-		return domain.Principal{Kind: "agent", ID: id}, true
+		request := r.WithContext(context.WithValue(ctx, tokenContextKey{}, access))
+		return domain.Principal{Kind: "agent", ID: id, CredentialID: access.id}, request, done, true
 	}
-	return domain.Principal{}, false
+	return domain.Principal{}, r, func() {}, false
 }
 
 func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
 	path := r.URL.Path
 	switch {
+	case strings.HasPrefix(path, "/api/connection/tokens"):
+		s.tokenRoutes(w, r, principal)
+	case path == "/api/diagnostics/preview" || path == "/api/diagnostics/export":
+		s.diagnostics(w, r, principal)
 	case path == "/api/state" && r.Method == http.MethodGet:
 		state, err := s.workspace.State(r.Context())
 		if err != nil {
@@ -260,10 +244,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		writeJSON(w, 200, state)
 	case path == "/api/command" && r.Method == http.MethodPost:
 		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
 		var command domain.Command
-		if err := decoder.Decode(&command); err != nil {
+		err := domain.DecodeStrict(r.Body, &command)
+		if err != nil && !errors.Is(err, domain.ErrTrailingJSON) {
 			writeError(w, 400, "INVALID_COMMAND", redact(err.Error()), "command")
 			return
 		}
@@ -271,9 +254,11 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			writeError(w, 400, "INVALID_COMMAND", "Command type is required.", "type")
 			return
 		}
-		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
 			writeError(w, 400, "INVALID_COMMAND", "Supply one JSON command.", "command")
+			return
+		}
+		if !requireScope(w, r, domain.CommandScope(command.Type)) {
 			return
 		}
 		result, err := s.workspace.Execute(r.Context(), command, principal)
@@ -312,11 +297,46 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			return
 		}
 		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			writeWorkspaceError(w, err)
+			return
+		}
+		if !info.Mode().IsRegular() {
+			writeError(w, 404, "NOT_FOUND", "No such artifact.", "")
+			return
+		}
 		w.Header().Set("Content-Disposition", "inline; filename*=UTF-8''"+url.PathEscape(name))
 		w.Header().Set("Content-Type", mime)
-		_, _ = io.Copy(w, file)
+		http.ServeContent(w, r, name, info.ModTime(), file)
 	case path == "/api/uploads" && r.Method == http.MethodPost:
+		if !requireScope(w, r, "run") {
+			return
+		}
 		s.upload(w, r)
+	case path == "/api/open-external" && r.Method == http.MethodPost && s.options.OpenExternal != nil:
+		if principal.Kind != "human" {
+			writeError(w, 403, "HUMAN_REQUIRED", "Open links from the local application.", "")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+		var input struct {
+			URL string `json:"url"`
+		}
+		if err := domain.DecodeStrict(r.Body, &input); err != nil {
+			writeError(w, 400, "INVALID_URL", "Choose an HTTP or HTTPS link.", "")
+			return
+		}
+		parsed, err := url.Parse(input.URL)
+		if err != nil || len(input.URL) > 4096 || parsed == nil || parsed.User != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			writeError(w, 400, "INVALID_URL", "Choose an HTTP or HTTPS link without embedded credentials.", "")
+			return
+		}
+		if err := s.options.OpenExternal(parsed.String()); err != nil {
+			writeError(w, 502, "OPEN_FAILED", "The link could not be opened in your browser.", "")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
 	case path == "/api/connection" && r.Method == http.MethodGet:
 		if principal.Kind != "human" {
 			writeError(w, 403, "HUMAN_REQUIRED", "Connection setup is available in the local application.", "")
@@ -324,24 +344,27 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		}
 		endpoint := "http://" + r.Host
 		mcpCommand := s.options.MCPCommand
-		if mcpCommand == "" {
-			mcpCommand, _ = os.Executable()
+		cli := "APERTURE_DATA_DIR=" + shellQuote(s.options.DataDir) + " APERTURE_URL=" + shellQuote(endpoint) + " " + shellQuote(mcpCommand) + " cli state"
+		fingerprint := "APERTURE_DATA_DIR=" + shellQuote(s.options.DataDir) + " "
+		if s.options.DockerDir != "" {
+			fingerprint += "APERTURE_DOCKER_DIR=" + shellQuote(s.options.DockerDir) + " "
 		}
-		mcpArgs := s.options.MCPArgs
-		if mcpArgs == nil {
-			mcpArgs = []string{"mcp"}
-		}
-		cli := s.options.CLIExample
-		if cli == "" {
-			cli = mcpCommand + " cli state"
-		}
-		writeJSON(w, 200, map[string]any{"endpoint": endpoint, "version": Version, "tokenConfigured": true, "mcp": map[string]any{"command": mcpCommand, "args": mcpArgs, "env": map[string]string{"APERTURE_URL": endpoint, "APERTURE_DATA_DIR": s.options.DataDir}}, "examples": map[string]string{"curl": "curl -H \"Authorization: Bearer $APERTURE_TOKEN\" " + endpoint + "/api/state", "cli": cli}})
+		fingerprint += shellQuote(mcpCommand) + " setup-fingerprint"
+		setup := map[string]string{"chromium": "APERTURE_DATA_DIR=" + shellQuote(s.options.DataDir) + " " + shellQuote(mcpCommand) + " setup-browser", "fingerprint": fingerprint}
+		setup["native-fingerprint"] = "APERTURE_DATA_DIR=" + shellQuote(s.options.DataDir) + " " + shellQuote(mcpCommand) + " setup-native-fingerprint " + shellQuote("<path-to-build-export>")
+		_, tokenConfigured := s.tokens.DefaultSecret()
+		writeJSON(w, 200, map[string]any{"endpoint": endpoint, "version": buildinfo.Current().Version, "tokenConfigured": tokenConfigured, "mcp": map[string]any{"command": mcpCommand, "args": []string{"mcp"}, "env": map[string]string{"APERTURE_URL": endpoint, "APERTURE_DATA_DIR": s.options.DataDir}}, "examples": map[string]string{"curl": "curl -H \"Authorization: Bearer $APERTURE_TOKEN\" " + endpoint + "/api/state", "cli": cli}, "setup": setup})
 	case path == "/api/connection/reveal-token" && r.Method == http.MethodPost:
 		if principal.Kind != "human" {
 			writeError(w, 403, "HUMAN_REQUIRED", "Copy the token from the local application.", "")
 			return
 		}
-		writeJSON(w, 200, map[string]string{"token": s.token})
+		secret, configured := s.tokens.DefaultSecret()
+		if !configured {
+			writeError(w, 410, "TOKEN_REVOKED", "Rotate the local agent token to reconnect.", "")
+			return
+		}
+		writeJSON(w, 200, map[string]string{"token": secret})
 	default:
 		writeError(w, 404, "NOT_FOUND", "No such API route.", "")
 	}
@@ -350,6 +373,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 func validPathID(id string) bool {
 	return id != "" && len(id) <= 200 && !strings.ContainsAny(id, "/\\.")
 }
+
+func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, (20<<20)+4096)
@@ -378,11 +403,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "INVALID_UPLOAD", "Choose a file to upload.", "")
 		return
 	}
-	id, err := randomUUID()
-	if err != nil {
-		writeWorkspaceError(w, err)
-		return
-	}
+	id := uuid.NewString()
 	// The browser runtime resolves upload IDs inside this private directory.
 	uploadDir := filepath.Join(s.options.DataDir, "uploads")
 	if err := os.MkdirAll(uploadDir, 0700); err != nil {
@@ -395,7 +416,8 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		writeWorkspaceError(w, err)
 		return
 	}
-	n, copyErr := io.Copy(file, io.LimitReader(filePart, (20<<20)+1))
+	digest := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(file, digest), io.LimitReader(filePart, (20<<20)+1))
 	closeErr := file.Close()
 	if copyErr != nil || closeErr != nil || n > 20<<20 {
 		_ = os.Remove(target)
@@ -412,7 +434,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		writeWorkspaceError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"fileId": id, "name": name, "bytes": n})
+	writeJSON(w, 200, map[string]any{"fileId": id, "name": name, "bytes": n, "sha256": hex.EncodeToString(digest.Sum(nil))})
 }
 
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
@@ -451,15 +473,9 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, index)
 }
 
-type codedError interface {
-	Error() string
-	CodeValue() string
-}
-
 func writeWorkspaceError(w http.ResponseWriter, err error) {
 	code := "OPERATION_FAILED"
 	status := 400
-	details := ""
 	var withCode interface{ CodeValue() string }
 	if errors.As(err, &withCode) {
 		code = withCode.CodeValue()
@@ -468,17 +484,10 @@ func writeWorkspaceError(w http.ResponseWriter, err error) {
 	if errors.As(err, &withStatus) {
 		status = withStatus.StatusValue()
 	}
-	var withDetails interface{ DetailsValue() string }
-	if errors.As(err, &withDetails) {
-		details = withDetails.DetailsValue()
-	}
 	if status < 400 || status > 599 {
 		status = 400
 	}
-	if strings.Contains(code, "NOT_FOUND") || strings.Contains(code, "not_found") {
-		status = 404
-	}
-	writeError(w, status, code, redact(err.Error()), redact(details))
+	writeError(w, status, code, redact(err.Error()), "")
 }
 
 var credentialURL = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)

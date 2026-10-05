@@ -1,3 +1,6 @@
+import { ClientContext, useWorkspaceClient } from "./client";
+import type { Notify, View } from "./client";
+import { occupied } from "./common";
 import {
   Component,
   StrictMode,
@@ -6,6 +9,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type ComponentProps,
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -16,7 +20,6 @@ import {
   Clock3,
   FolderOpen,
   Layers3,
-  LoaderCircle,
   Monitor,
   Plug,
   Plus,
@@ -26,67 +29,128 @@ import {
   RotateCw,
   Zap,
 } from "lucide-react";
-import type { Command, CommandResult, Profile, WorkspaceState } from "../shared/types";
+import type { Profile } from "../shared/types";
 import { Workspace } from "./workspace";
 import { ProfileEditor } from "./profile-editor";
-import { Library } from "./library";
-import { Settings } from "./settings";
+import { CollectionsPage } from "./collections";
+import { ActivityPage } from "./activity";
+import { ArtifactsPage } from "./artifacts";
+import { CheckpointsPage } from "./checkpoints";
+import { ConnectionsPage } from "./connections";
+import { SettingsPage } from "./settings";
+import { Tasks } from "./tasks";
 import "./styles.css";
 
-export type Execute = (command: Command, successMessage?: string) => Promise<CommandResult | null>;
-export type Notify = (message: string, kind?: "success" | "error") => void;
-export type View =
-  | "browser"
-  | "collections"
-  | "operations"
-  | "artifacts"
-  | "checkpoints"
-  | "connections"
-  | "settings";
+type PageContext = ComponentProps<typeof Workspace> & { onBrowse: () => void };
 
-const navigation: { id: View; label: string; icon: typeof Monitor }[] = [
-  { id: "browser", label: "Browser", icon: Monitor },
-  { id: "collections", label: "Collections", icon: Layers3 },
-  { id: "operations", label: "Activity", icon: Clock3 },
-  { id: "artifacts", label: "Artifacts", icon: FolderOpen },
-  { id: "checkpoints", label: "Checkpoints", icon: RotateCw },
-];
-const descriptions: Record<View, string> = {
-  browser: "Your identities. Your browser work.",
-  collections: "Research records, with their sources and boundaries.",
-  operations: "Review proposed actions and follow what happened.",
-  artifacts: "Screenshots, recordings and exported research.",
-  checkpoints: "Saved state with an explicit restore contract.",
-  connections: "Bring the agents you already use.",
-  settings: "Control how your local workspace runs.",
+const navigation: Record<
+  View,
+  {
+    label: string;
+    icon: typeof Monitor;
+    description: string;
+    bottom?: boolean;
+    render: (app: PageContext) => ReactNode;
+  }
+> = {
+  browser: {
+    label: "Browser",
+    icon: Monitor,
+    description: "Your identities. Your browser work.",
+    render: (app) => <Workspace {...app} />,
+  },
+  tasks: {
+    label: "Tasks",
+    icon: Check,
+    description: "Repeatable collection, with results you can inspect.",
+    render: (app) => <Tasks state={app.state} onOpenSession={app.onSelectSession} />,
+  },
+  collections: {
+    label: "Collections",
+    icon: Layers3,
+    description: "Research records, with their sources and boundaries.",
+    render: (app) => <CollectionsPage state={app.state} onBrowse={app.onBrowse} />,
+  },
+  operations: {
+    label: "Activity",
+    icon: Clock3,
+    description: "Review proposed actions and follow what happened.",
+    render: (app) => (
+      <ActivityPage
+        state={app.state}
+        onBrowse={app.onBrowse}
+        onSelectProfile={app.onSelectProfile}
+      />
+    ),
+  },
+  artifacts: {
+    label: "Artifacts",
+    icon: FolderOpen,
+    description: "Screenshots, recordings and exported research.",
+    render: (app) => <ArtifactsPage state={app.state} onBrowse={app.onBrowse} />,
+  },
+  checkpoints: {
+    label: "Checkpoints",
+    icon: RotateCw,
+    description: "Saved state with an explicit restore contract.",
+    render: (app) => <CheckpointsPage state={app.state} onSelectProfile={app.onSelectProfile} />,
+  },
+  connections: {
+    label: "Connections",
+    icon: Plug,
+    description: "Bring the agents you already use.",
+    bottom: true,
+    render: () => <ConnectionsPage />,
+  },
+  settings: {
+    label: "Settings",
+    icon: Settings2,
+    description: "Control how your local workspace runs.",
+    bottom: true,
+    render: (app) => <SettingsPage state={app.state} />,
+  },
 };
+const navigationIds = Object.keys(navigation) as View[];
 
-async function responseJson<T>(response: Response): Promise<T> {
-  const value = await response.json();
-  if (!response.ok)
-    throw new Error(value.error?.message || `The request failed (${response.status}).`);
-  return value as T;
+function NavButton({
+  id,
+  view,
+  onSelect,
+  pendingProposals,
+}: {
+  id: View;
+  view: View;
+  onSelect: (id: View) => void;
+  pendingProposals: number;
+}) {
+  const { label, icon: Icon } = navigation[id];
+  return (
+    <button
+      className={`nav-item ${view === id ? "is-active" : ""}`}
+      aria-current={view === id ? "page" : undefined}
+      title={label}
+      onClick={() => onSelect(id)}
+    >
+      <Icon size={18} />
+      <span>{label}</span>
+      {id === "operations" && pendingProposals > 0 && (
+        <span className="nav-count">{pendingProposals}</span>
+      )}
+    </button>
+  );
 }
 
 function App() {
-  const [state, setState] = useState<WorkspaceState | null>(null);
   const [view, setView] = useState<View>("browser");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [profileEditor, setProfileEditor] = useState<Profile | "new" | null>(null);
   const [deleteProfile, setDeleteProfile] = useState<Profile | null>(null);
-  const [connectionError, setConnectionError] = useState<string | null>(null);
-  const [pending, setPending] = useState(0);
-  const [pendingLabel, setPendingLabel] = useState("");
   const [toasts, setToasts] = useState<
     { id: number; message: string; kind: "success" | "error" }[]
   >([]);
-  const pendingRef = useRef(0);
-  const revision = useRef(0);
   const toastId = useRef(0);
   const toastTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const bootstrap = useRef(false);
-  const refreshInFlight = useRef(false);
   const deleteDialog = useRef<HTMLDialogElement>(null);
 
   const notify = useCallback<Notify>((message, kind = "success") => {
@@ -100,86 +164,32 @@ function App() {
     );
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (pendingRef.current > 0 || refreshInFlight.current) return;
-    refreshInFlight.current = true;
-    const ticket = ++revision.current;
-    try {
-      if (!bootstrap.current) {
-        await responseJson(await fetch("/api/bootstrap", { credentials: "include" }));
-        bootstrap.current = true;
-      }
-      const next = await responseJson<WorkspaceState>(
-        await fetch("/api/state", { credentials: "include", cache: "no-store" }),
-      );
-      if (ticket !== revision.current) return;
-      setState(next);
-      setConnectionError(null);
-    } catch (error) {
-      if (ticket === revision.current)
-        setConnectionError(
-          error instanceof Error ? error.message : "The workspace could not be reached.",
-        );
-    } finally {
-      refreshInFlight.current = false;
-    }
-  }, []);
-
   useEffect(() => {
-    void refresh();
-    const interval = setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 2500);
-    const onVisible = () => {
-      if (!document.hidden) void refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisible);
-      toastTimers.current.forEach(clearTimeout);
-    };
-  }, [refresh]);
+    // The desktop shell reports failed link handoffs here; WebView alerts are invisible.
+    const onNotice = (event: Event) => notify(String((event as CustomEvent).detail), "error");
+    window.addEventListener("aperture:notice", onNotice);
+    return () => window.removeEventListener("aperture:notice", onNotice);
+  }, [notify]);
 
-  const execute = useCallback<Execute>(
-    async (command, successMessage) => {
-      const ticket = ++revision.current;
-      pendingRef.current += 1;
-      setPending(pendingRef.current);
-      setPendingLabel(
-        command.type === "session.start" || command.type === "session.quick"
-          ? "Starting browser…"
-          : command.type === "checkpoint.restore"
-            ? "Restoring checkpoint…"
-            : "Working…",
-      );
-      try {
-        const result = await responseJson<CommandResult>(
-          await fetch("/api/command", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(command),
-          }),
-        );
-        if (ticket === revision.current) setState(result.state);
-        setConnectionError(null);
-        if (successMessage) notify(successMessage);
-        return result;
-      } catch (error) {
-        notify(
-          error instanceof Error ? error.message : "The command could not be completed.",
-          "error",
-        );
-        return null;
-      } finally {
-        pendingRef.current -= 1;
-        setPending(pendingRef.current);
-        if (pendingRef.current === 0) void refresh();
-      }
-    },
-    [notify, refresh],
-  );
+  const client = useWorkspaceClient(notify);
+  const { state, connectionError, refresh, execute, pendingFor, busy } = client;
+  const quickStarting = pendingFor((command) => command.type === "session.quick");
+  const practiceStarting = pendingFor((command) => {
+    if (command.type === "profile.create") return !!command.input.tags?.includes("practice");
+    const profileId =
+      "profileId" in command
+        ? command.profileId
+        : "sessionId" in command
+          ? state?.sessions.find((session) => session.id === command.sessionId)?.profileId
+          : undefined;
+    return (
+      !!profileId &&
+      !!state?.profiles.some(
+        (profile) => profile.id === profileId && profile.tags.includes("practice"),
+      )
+    );
+  });
+  useEffect(() => () => toastTimers.current.forEach(clearTimeout), []);
 
   useEffect(() => {
     if (!state) return;
@@ -242,297 +252,249 @@ function App() {
     }
   }
 
-  const activeSessions =
-    state?.sessions.filter(
-      (session) =>
-        session.status === "running" || session.status === "starting" || session.cleanupPending,
-    ) ?? [];
+  const activeSessions = state?.sessions.filter(occupied) ?? [];
   const pendingProposals =
     state?.proposals.filter((proposal) => proposal.status === "pending").length ?? 0;
-  const viewTitle = [
-    ...navigation,
-    { id: "connections", label: "Connections" },
-    { id: "settings", label: "Settings" },
-  ].find((item) => item.id === view)?.label;
+  const viewTitle = navigation[view].label;
 
   return (
-    <div className="app-shell">
-      <a className="skip-link" href="#main-content">
-        Skip to workspace
-      </a>
-      <aside className="app-rail" aria-label="Workspace navigation">
-        <button
-          className="brand"
-          onClick={() => setView("browser")}
-          aria-label="Aperture browser workspace"
-        >
-          <Aperture size={26} strokeWidth={1.65} />
-          <span>
-            Aperture<span className="brand-dot">.</span>
-          </span>
-        </button>
-        <div className="workspace-name">
-          <span className="workspace-monogram">A</span>
-          <span>
-            Local workspace<small>On this device</small>
-          </span>
-        </div>
-        <nav className="main-nav">
-          {navigation.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              className={`nav-item ${view === id ? "is-active" : ""}`}
-              aria-current={view === id ? "page" : undefined}
-              title={label}
-              onClick={() => setView(id)}
-            >
-              <Icon size={18} />
-              <span>{label}</span>
-              {id === "operations" && pendingProposals > 0 && (
-                <span className="nav-count">{pendingProposals}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-        <div className="rail-bottom">
+    <ClientContext value={client}>
+      <div className="app-shell">
+        <a className="skip-link" href="#main-content">
+          Skip to workspace
+        </a>
+        <aside className="app-rail" aria-label="Workspace navigation">
           <button
-            className={`nav-item ${view === "connections" ? "is-active" : ""}`}
-            title="Connections"
-            onClick={() => setView("connections")}
-            aria-current={view === "connections" ? "page" : undefined}
+            className="brand"
+            onClick={() => setView("browser")}
+            aria-label="Aperture browser workspace"
           >
-            <Plug size={18} />
-            <span>Connections</span>
-          </button>
-          <button
-            className={`nav-item ${view === "settings" ? "is-active" : ""}`}
-            title="Settings"
-            onClick={() => setView("settings")}
-            aria-current={view === "settings" ? "page" : undefined}
-          >
-            <Settings2 size={18} />
-            <span>Settings</span>
-          </button>
-          <button
-            className="nav-item practice-nav"
-            title="Open practice workspace"
-            onClick={() => void practice()}
-            disabled={
-              pending > 0 ||
-              !state?.engines.some((engine) => engine.id === "chromium" && engine.available)
-            }
-          >
-            <CircleHelp size={18} />
-            <span>Practice workspace</span>
-            <ArrowUpRight size={14} />
-          </button>
-          <div className="rail-status">
-            <span className={`status-dot ${connectionError ? "error" : state ? "live" : ""}`} />
+            <Aperture size={26} strokeWidth={1.65} />
             <span>
-              {connectionError
-                ? "Connection interrupted"
-                : state
-                  ? "Local service connected"
-                  : "Connecting…"}
+              Aperture<span className="brand-dot">.</span>
             </span>
-            <small>{state ? `v${state.version}` : ""}</small>
+          </button>
+          <div className="workspace-name">
+            <span className="workspace-monogram">A</span>
+            <span>
+              Local workspace<small>On this device</small>
+            </span>
           </div>
-        </div>
-      </aside>
-      <div className="app-main">
-        <header className="app-header">
-          <div>
-            <h1>{viewTitle}</h1>
-            <p>{descriptions[view]}</p>
-          </div>
-          <div className="header-actions">
-            {state && (
-              <span
-                className="capacity"
-                title={`${activeSessions.length} occupied session slots; maximum ${state.settings.maxSessions}`}
-              >
-                <span className={`status-dot ${activeSessions.length ? "live" : ""}`} />
-                {activeSessions.length}
-                <span className="capacity-label"> / {state.settings.maxSessions} in use</span>
+          <nav className="main-nav">
+            {navigationIds
+              .filter((id) => !navigation[id].bottom)
+              .map((id) => (
+                <NavButton
+                  key={id}
+                  id={id}
+                  view={view}
+                  onSelect={setView}
+                  pendingProposals={pendingProposals}
+                />
+              ))}
+          </nav>
+          <div className="rail-bottom">
+            {navigationIds
+              .filter((id) => navigation[id].bottom)
+              .map((id) => (
+                <NavButton
+                  key={id}
+                  id={id}
+                  view={view}
+                  onSelect={setView}
+                  pendingProposals={pendingProposals}
+                />
+              ))}
+            <button
+              className="nav-item practice-nav"
+              title={practiceStarting ? "Starting practice browser…" : "Open practice workspace"}
+              aria-label={practiceStarting ? "Starting practice browser…" : undefined}
+              onClick={() => void practice()}
+              disabled={
+                busy ||
+                practiceStarting ||
+                !state?.engines.some((engine) => engine.id === "chromium" && engine.available)
+              }
+            >
+              <CircleHelp size={18} />
+              <span>{practiceStarting ? "Starting practice…" : "Practice workspace"}</span>
+              <ArrowUpRight size={14} />
+            </button>
+            <div className="rail-status">
+              <span className={`status-dot ${connectionError ? "error" : state ? "live" : ""}`} />
+              <span>
+                {connectionError
+                  ? "Connection interrupted"
+                  : state
+                    ? "Local service connected"
+                    : "Connecting…"}
               </span>
-            )}
-            <button
-              className="button secondary"
-              onClick={() => void quickSession()}
-              disabled={!state || pending > 0}
-            >
-              <Zap size={15} />
-              <span>Quick session</span>
-            </button>
-            <button
-              className="button primary"
-              onClick={() => setProfileEditor("new")}
-              disabled={!state}
-            >
-              <Plus size={16} />
-              <span>New profile</span>
-            </button>
+              <small>{state ? `v${state.version}` : ""}</small>
+            </div>
           </div>
-        </header>
-        <div className="toast-stack" aria-live="polite">
-          {toasts.map((toast) => (
-            <div
-              key={toast.id}
-              className={`toast ${toast.kind}`}
-              role={toast.kind === "error" ? "alert" : "status"}
-            >
-              {toast.kind === "success" ? <Check size={17} /> : <AlertCircle size={17} />}
-              <span>{toast.message}</span>
+        </aside>
+        <div className="app-main">
+          <header className="app-header">
+            <div>
+              <h1>{viewTitle}</h1>
+              <p>{navigation[view].description}</p>
+            </div>
+            <div className="header-actions">
+              {state && (
+                <span
+                  className="capacity"
+                  title={`${activeSessions.length} occupied session slots; maximum ${state.settings.maxSessions}`}
+                >
+                  <span className={`status-dot ${activeSessions.length ? "live" : ""}`} />
+                  {activeSessions.length}
+                  <span className="capacity-label"> / {state.settings.maxSessions} in use</span>
+                </span>
+              )}
               <button
-                aria-label="Dismiss notification"
-                onClick={() =>
-                  setToasts((current) => current.filter((item) => item.id !== toast.id))
-                }
+                className="button secondary"
+                onClick={() => void quickSession()}
+                disabled={!state || busy}
+                aria-label={quickStarting ? "Starting browser…" : undefined}
               >
-                <X size={15} />
+                <Zap size={15} />
+                <span>{quickStarting ? "Starting…" : "Quick session"}</span>
+              </button>
+              <button
+                className="button primary"
+                onClick={() => setProfileEditor("new")}
+                disabled={!state}
+              >
+                <Plus size={16} />
+                <span>New profile</span>
               </button>
             </div>
-          ))}
-        </div>
-        {pending > 0 && (
-          <div className="working-status" role="status">
-            <LoaderCircle size={14} className="spin" />
-            {pendingLabel}
-          </div>
-        )}
-        {connectionError && state && (
-          <div className="connection-banner" role="alert">
-            <AlertCircle size={16} />
-            <span>{connectionError} Displaying the last received state.</span>
-            <button
-              onClick={() => {
-                bootstrap.current = false;
-                void refresh();
-              }}
-            >
-              Reconnect
-            </button>
-          </div>
-        )}
-        <main
-          id="main-content"
-          className={`main-content ${view === "browser" ? "browser-main" : ""}`}
-        >
-          {!state ? (
-            connectionError ? (
-              <div className="center-state">
-                <AlertCircle size={32} />
-                <h2>Could not reach your workspace</h2>
-                <p>{connectionError}</p>
+          </header>
+          <div className="toast-stack" aria-live="polite">
+            {toasts.map((toast) => (
+              <div
+                key={toast.id}
+                className={`toast ${toast.kind}`}
+                role={toast.kind === "error" ? "alert" : "status"}
+              >
+                {toast.kind === "success" ? <Check size={17} /> : <AlertCircle size={17} />}
+                <span>{toast.message}</span>
                 <button
-                  className="button primary"
-                  onClick={() => {
-                    bootstrap.current = false;
-                    void refresh();
-                  }}
+                  aria-label="Dismiss notification"
+                  onClick={() =>
+                    setToasts((current) => current.filter((item) => item.id !== toast.id))
+                  }
                 >
-                  <RotateCw size={16} />
-                  Retry connection
+                  <X size={15} />
                 </button>
               </div>
-            ) : (
-              <div className="loading-workspace" aria-label="Loading workspace" aria-busy="true">
-                <div className="skeleton loading-line" />
-                <div className="skeleton loading-line short" />
-                <div className="skeleton loading-panel" />
-              </div>
-            )
-          ) : view === "browser" ? (
-            <Workspace
-              state={state}
-              selectedProfileId={selectedProfileId}
-              selectedSessionId={selectedSessionId}
-              onSelectProfile={selectProfile}
-              onSelectSession={selectSession}
-              onEdit={setProfileEditor}
-              onDelete={setDeleteProfile}
-              onCreate={() => setProfileEditor("new")}
-              onStart={startProfile}
-              onPractice={practice}
-              execute={execute}
-              notify={notify}
-              busy={pending > 0}
-            />
-          ) : view === "connections" || view === "settings" ? (
-            <Settings
-              view={view}
-              state={state}
-              execute={execute}
-              notify={notify}
-              busy={pending > 0}
-            />
-          ) : (
-            <Library
-              view={view}
-              state={state}
-              execute={execute}
-              busy={pending > 0}
-              onSelectProfile={selectProfile}
-              onBrowse={() => setView("browser")}
-            />
+            ))}
+          </div>
+          {connectionError && state && (
+            <div className="connection-banner" role="alert">
+              <AlertCircle size={16} />
+              <span>{connectionError} Displaying the last received state.</span>
+              <button onClick={() => void refresh()}>Reconnect</button>
+            </div>
           )}
-        </main>
-      </div>
-      {profileEditor && state && (
-        <ProfileEditor
-          profile={profileEditor === "new" ? null : profileEditor}
-          engines={state.engines}
-          settings={state.settings}
-          busy={pending > 0}
-          onClose={() => setProfileEditor(null)}
-          onSave={async (input) => {
-            const result = await execute(
-              profileEditor === "new"
-                ? {
-                    type: "profile.create",
-                    input: { name: input.name ?? "Untitled profile", ...input },
-                  }
-                : { type: "profile.update", profileId: profileEditor.id, input },
-              profileEditor === "new" ? "Profile created." : "Profile saved.",
-            );
-            if (result) {
-              setProfileEditor(null);
-              if (result.data.profile) selectProfile(result.data.profile.id);
-            }
-          }}
-        />
-      )}
-      <dialog
-        ref={deleteDialog}
-        className="confirmation-dialog"
-        onCancel={() => setDeleteProfile(null)}
-        onClose={() => setDeleteProfile(null)}
-      >
-        <h2>Delete {deleteProfile?.name}?</h2>
-        <p>This removes the saved profile. Stop its running session before deleting it.</p>
-        <div className="dialog-actions">
-          <button className="button secondary" onClick={() => setDeleteProfile(null)}>
-            Keep profile
-          </button>
-          <button
-            className="button danger"
-            disabled={pending > 0}
-            onClick={async () => {
-              if (
-                deleteProfile &&
-                (await execute(
-                  { type: "profile.delete", profileId: deleteProfile.id },
-                  "Profile deleted.",
-                ))
-              )
-                setDeleteProfile(null);
-            }}
+          <main
+            id="main-content"
+            className={`main-content ${view === "browser" ? "browser-main" : ""}`}
           >
-            Delete profile
-          </button>
+            {!state ? (
+              connectionError ? (
+                <div className="center-state">
+                  <AlertCircle size={32} />
+                  <h2>Could not reach your workspace</h2>
+                  <p>{connectionError}</p>
+                  <button className="button primary" onClick={() => void refresh()}>
+                    <RotateCw size={16} />
+                    Retry connection
+                  </button>
+                </div>
+              ) : (
+                <div className="loading-workspace" aria-label="Loading workspace" aria-busy="true">
+                  <div className="skeleton loading-line" />
+                  <div className="skeleton loading-line short" />
+                  <div className="skeleton loading-panel" />
+                </div>
+              )
+            ) : (
+              navigation[view].render({
+                state,
+                selectedProfileId,
+                selectedSessionId,
+                onSelectProfile: selectProfile,
+                onSelectSession: selectSession,
+                onEdit: setProfileEditor,
+                onDelete: setDeleteProfile,
+                onCreate: () => setProfileEditor("new"),
+                onStart: startProfile,
+                onPractice: practice,
+                practiceStarting,
+                onManageRules: () => setView("settings"),
+                onBrowse: () => setView("browser"),
+              })
+            )}
+          </main>
         </div>
-      </dialog>
-    </div>
+        {profileEditor && state && (
+          <ProfileEditor
+            profile={profileEditor === "new" ? null : profileEditor}
+            engines={state.engines}
+            profileEngines={state.profileEngines}
+            settings={state.settings}
+            busy={busy}
+            onClose={() => setProfileEditor(null)}
+            onSave={async (input) => {
+              const result = await execute(
+                profileEditor === "new"
+                  ? {
+                      type: "profile.create",
+                      input,
+                    }
+                  : { type: "profile.update", profileId: profileEditor.id, input },
+                { success: profileEditor === "new" ? "Profile created." : "Profile saved." },
+              );
+              if (result) {
+                setProfileEditor(null);
+                if (result.data.profile) selectProfile(result.data.profile.id);
+              }
+            }}
+          />
+        )}
+        <dialog
+          ref={deleteDialog}
+          className="confirmation-dialog"
+          aria-labelledby="delete-profile-title"
+          onCancel={() => setDeleteProfile(null)}
+          onClose={() => setDeleteProfile(null)}
+        >
+          <h2 id="delete-profile-title">Delete {deleteProfile?.name}?</h2>
+          <p>This removes the saved profile. Stop its running session before deleting it.</p>
+          <div className="dialog-actions">
+            <button className="button secondary" onClick={() => setDeleteProfile(null)}>
+              Keep profile
+            </button>
+            <button
+              className="button danger"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  deleteProfile &&
+                  (await execute(
+                    { type: "profile.delete", profileId: deleteProfile.id },
+                    { success: "Profile deleted." },
+                  ))
+                )
+                  setDeleteProfile(null);
+              }}
+            >
+              Delete profile
+            </button>
+          </div>
+        </dialog>
+      </div>
+    </ClientContext>
   );
 }
 

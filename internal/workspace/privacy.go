@@ -2,78 +2,100 @@ package workspace
 
 import (
 	"aperture/internal/domain"
-	"encoding/json"
-	"net/url"
 	"regexp"
+	"slices"
 )
 
-var authorityCredentials = regexp.MustCompile(`(?i)^(\s*(?:[a-z][a-z\d+.-]*:)?//)[^/?#\\]*@`)
 var diagnosticURLs = regexp.MustCompile(`(?i)\b[a-z][a-z\d+.-]*://[^\s<>" ]+`)
 
-func publicURL(v string) string {
-	if authorityCredentials.MatchString(v) {
-		return authorityCredentials.ReplaceAllString(v, "${1}")
-	}
-	u, err := url.Parse(v)
-	if err != nil || u.User == nil {
-		return v
-	}
-	u.User = nil
-	return u.String()
+func redactText(s string) string {
+	return diagnosticURLs.ReplaceAllStringFunc(s, domain.PublicURL)
 }
 
-func redactText(s string) string {
-	return diagnosticURLs.ReplaceAllStringFunc(s, publicURL)
+// Copy nested values before redaction so private state retains its original data.
+func publicProfile(p domain.Profile) domain.Profile {
+	p.StartURL = domain.PublicURL(p.StartURL)
+	if p.Proxy != nil {
+		proxy := *p.Proxy
+		proxy.Server = domain.PublicURL(proxy.Server)
+		p.Proxy = &proxy
+	}
+	return p
 }
-func project(v any) any {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return v
+func publicSession(s domain.Session) domain.Session {
+	s.CredentialID = ""
+	s.Pages = slices.Clone(s.Pages)
+	for i := range s.Pages {
+		s.Pages[i].URL = domain.PublicURL(s.Pages[i].URL)
 	}
-	var x any
-	if json.Unmarshal(b, &x) != nil {
-		return v
-	}
-	return projectValue(x, "")
+	s.AttentionReason = publicDiagnostic(s.AttentionReason)
+	return s
 }
-func projectValue(v any, field string) any {
-	switch t := v.(type) {
-	case string:
-		switch field {
-		case "url", "href", "sourceUrl", "destination", "startUrl", "server":
-			return publicURL(t)
-		case "urlIncludes", "error", "evidence", "detail", "details", "summary", "attentionReason":
-			return redactText(t)
-		}
-		return t
-	case []any:
-		for i := range t {
-			t[i] = projectValue(t[i], field)
-		}
-		return t
-	case map[string]any:
-		for k, c := range t {
-			t[k] = projectValue(c, k)
-		}
-		return t
+func publicDiagnostic(value *string) *string {
+	if value == nil {
+		return nil
 	}
-	return v
+	return new(redactText(*value))
+}
+func publicProposal(p domain.Proposal) domain.Proposal {
+	p.Destination = domain.PublicURL(p.Destination)
+	p.Action = publicAction(p.Action)
+	p.Action.URL = domain.PublicURL(p.Action.URL)
+	p.Verification.URLIncludes = redactText(p.Verification.URLIncludes)
+	p.Error = publicDiagnostic(p.Error)
+	p.Evidence = publicDiagnostic(p.Evidence)
+	return p
+}
+func publicCollection(c domain.Collection) domain.Collection {
+	c.Records = slices.Clone(c.Records)
+	return normalizeCollection(c)
 }
 func publicState(s domain.WorkspaceState) domain.WorkspaceState {
-	b, _ := json.Marshal(project(s))
-	json.Unmarshal(b, &s)
 	for i := range s.Profiles {
-		if s.Profiles[i].Proxy != nil {
-			s.Profiles[i].Proxy.Username = ""
-		}
+		s.Profiles[i] = publicProfile(s.Profiles[i])
+	}
+	for i := range s.Sessions {
+		s.Sessions[i] = publicSession(s.Sessions[i])
+	}
+	for i := range s.Collections {
+		s.Collections[i] = publicCollection(s.Collections[i])
+	}
+	for i := range s.Proposals {
+		s.Proposals[i] = publicProposal(s.Proposals[i])
+	}
+	for i := range s.Operations {
+		s.Operations[i].Summary = redactText(s.Operations[i].Summary)
+		s.Operations[i].Detail = publicDiagnostic(s.Operations[i].Detail)
 	}
 	return s
 }
-func publicData(d domain.CommandData) domain.CommandData {
-	b, _ := json.Marshal(project(d))
-	json.Unmarshal(b, &d)
-	if d.Profile != nil && d.Profile.Proxy != nil {
-		d.Profile.Proxy.Username = ""
+func (w *Workspace) publicData(d domain.CommandData) domain.CommandData {
+	if d.Run != nil {
+		w.runMu.Lock()
+		r := w.projectRunLocked(*d.Run)
+		w.runMu.Unlock()
+		d.Run = &r
+	}
+	if d.Profile != nil {
+		v := publicProfile(*d.Profile)
+		d.Profile = &v
+	}
+	if d.Session != nil {
+		v := publicSession(*d.Session)
+		d.Session = &v
+	}
+	if d.Collection != nil {
+		v := publicCollection(*d.Collection)
+		d.Collection = &v
+	}
+	if d.Proposal != nil {
+		v := publicProposal(*d.Proposal)
+		d.Proposal = &v
+	}
+	if d.Observation != nil {
+		v := *d.Observation
+		v.URL = domain.PublicURL(v.URL)
+		d.Observation = &v
 	}
 	return d
 }

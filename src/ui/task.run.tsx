@@ -1,0 +1,573 @@
+import { useCommand, query } from "./client";
+import { download, PageButtons, moveTab, errorMessage, usePoll } from "./common";
+import { useCallback, useState } from "react";
+import { ArrowUpRight, Download, Pause, Play, RefreshCw, Square } from "lucide-react";
+import type { WorkspaceState } from "../shared/types";
+import type {
+  CapturedRecord,
+  Page,
+  RecordPage,
+  Run,
+  RunComparison,
+  RunEvent,
+  TaskCommand,
+  RunStatus,
+} from "../shared/task.types";
+import type { CommandDraft } from "./client";
+
+const runPhase: Record<RunStatus, "active" | "waiting" | "terminal"> = {
+  queued: "active",
+  running: "active",
+  pausing: "active",
+  cancelling: "active",
+  paused: "waiting",
+  "waiting-human": "waiting",
+  completed: "terminal",
+  cancelled: "terminal",
+  failed: "terminal",
+  uncertain: "terminal",
+};
+export function statusLabel(status: string) {
+  return status.replaceAll("-", " ").replaceAll("_", " ");
+}
+
+export function TaskRun({
+  runId,
+  state,
+  onOpenSession,
+  onRepeat,
+  baselineRunId,
+  onAccepted,
+}: {
+  runId: string;
+  state: WorkspaceState;
+  onOpenSession: (sessionId: string, profileId: string) => void;
+  onRepeat: (run: Run) => void;
+  baselineRunId?: string;
+  onAccepted: (runId: string) => void;
+}) {
+  const [run, setRun] = useState<Run | null>(null);
+  const [records, setRecords] = useState<RecordPage | null>(null);
+  const [events, setEvents] = useState<Page<RunEvent> | null>(null);
+  const [comparison, setComparison] = useState<RunComparison | null>(null);
+
+  const [loadError, setLoadError] = useState("");
+  const {
+    run: runCommand,
+    busy,
+    error,
+  } = useCommand((command) => "runId" in command && command.runId === runId);
+  const [note, setNote] = useState("");
+  const [partial, setPartial] = useState(false);
+  const [tab, setTab] = useState<"records" | "events" | "compare">("records");
+  const [recordCursor, setRecordCursor] = useState<string | undefined>();
+  const [eventCursor, setEventCursor] = useState<string | undefined>();
+  const [compareCursor, setCompareCursor] = useState<string | undefined>();
+  const [refreshKey, setRefreshKey] = useState(0);
+  const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
+
+  usePoll(
+    async (signal) => {
+      try {
+        const next = await query({ type: "run.get", runId }, signal);
+        if (!next.data.run) throw new Error("The service returned no run.");
+        if (signal.aborted) return;
+        setRun(next.data.run);
+        const command: TaskCommand =
+          tab === "records"
+            ? { type: "run.records", runId, input: { cursor: recordCursor } }
+            : tab === "events"
+              ? { type: "run.events", runId, input: { cursor: eventCursor } }
+              : { type: "run.compare", runId, input: { cursor: compareCursor } };
+        const page = await query(command, signal);
+        if (signal.aborted) return;
+        if (page.data.records) setRecords(page.data.records);
+        if (page.data.events) setEvents(page.data.events);
+        if (page.data.comparison) setComparison(page.data.comparison);
+        setLoadError("");
+      } catch (reason) {
+        if (!signal.aborted) setLoadError(errorMessage(reason, "The run could not be loaded."));
+      }
+    },
+    2500,
+    [runId, tab, recordCursor, eventCursor, compareCursor, refreshKey],
+  );
+
+  async function mutate(command: CommandDraft) {
+    const result = await runCommand(command);
+    if (result) {
+      refresh();
+      if (result.data.run) setRun(result.data.run);
+    }
+    return result;
+  }
+  const session = state.sessions.find((item) => item.id === run?.sessionId);
+  const live = !!run && runPhase[run.status] === "active";
+  const canResume = run?.status === "waiting-human" || run?.status === "paused";
+  const terminal = !!run && runPhase[run.status] === "terminal";
+  const fields = run
+    ? [...run.config.collection.fields, ...(run.config.collection.detail?.fields ?? [])]
+    : [];
+  return (
+    <section className="task-run" aria-label="Run details" aria-busy={busy}>
+      {(error || loadError) && (
+        <p className="form-error" role="alert">
+          {error || loadError}{" "}
+          <button className="button quiet" onClick={refresh}>
+            Retry loading
+          </button>
+        </p>
+      )}
+      {!run ? (
+        <p role="status">Loading run…</p>
+      ) : (
+        <>
+          <div className="task-heading">
+            <div>
+              <h3>{run.name}</h3>
+              <p>
+                <span className={`run-status status-${run.status}`}>{statusLabel(run.status)}</span>{" "}
+                · {new Date(run.createdAt).toLocaleString()} · Task revision {run.taskRevision}
+              </p>
+            </div>
+            <button className="button quiet" onClick={refresh} aria-label="Refresh run">
+              <RefreshCw size={16} />
+            </button>
+          </div>
+          <div className="run-progress" aria-label="Run progress">
+            <span>
+              <strong>{run.progress.records}</strong> records
+            </span>
+            <span>
+              <strong>{run.progress.pages}</strong> pages
+            </span>
+            <span>
+              <strong>{run.progress.conflicts}</strong> conflicts
+            </span>
+            <span>
+              <strong>{run.progress.missing}</strong> missing values
+            </span>
+            <span>{run.progress.stage || "Waiting to start"}</span>
+          </div>
+          <p className="task-hint">
+            {statusLabel(run.result.completeness)}
+            {run.result.stopReason ? ` · ${statusLabel(run.result.stopReason)}` : ""}. Active{" "}
+            {(run.clocks.activeMs / 1000).toFixed(1)}s · Human wait{" "}
+            {(run.clocks.humanWaitMs / 1000).toFixed(1)}s.
+          </p>
+          {run.lastError && run.lastError !== run.attention?.message && (
+            <p className="task-notice">{run.lastError}</p>
+          )}
+          {run.cleanupPending && (
+            <p className="task-notice">
+              Browser cleanup is pending. Its session slot remains reserved until closure is
+              confirmed.
+            </p>
+          )}
+          {!!run.result.issues?.length && (
+            <details>
+              <summary>Result limitations ({run.result.issues.length})</summary>
+              <ul>
+                {run.result.issues.map((issue, index) => (
+                  <li key={index}>{issue}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <div className="task-actions">
+            {session?.status === "running" && (
+              <button
+                className="button secondary"
+                onClick={() => onOpenSession(session.id, session.profileId)}
+              >
+                <ArrowUpRight size={14} />
+                Open browser
+              </button>
+            )}
+            {live && run.status !== "cancelling" && (
+              <button
+                className="button secondary"
+                disabled={busy || run.status === "pausing"}
+                onClick={() => void mutate({ type: "run.pause", runId })}
+              >
+                <Pause size={14} />
+                Pause
+              </button>
+            )}
+            {!terminal && (
+              <button
+                className="button secondary"
+                disabled={busy || run.status === "cancelling"}
+                onClick={() => void mutate({ type: "run.cancel", runId })}
+              >
+                <Square size={14} />
+                Cancel run
+              </button>
+            )}
+            {terminal && (
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={async () => {
+                  const result = await mutate({
+                    type: "run.repeat",
+                    runId,
+                  });
+                  if (result?.data.run) onRepeat(result.data.run);
+                }}
+              >
+                <Play size={14} />
+                Repeat original configuration
+              </button>
+            )}
+          </div>
+          {canResume && (
+            <div className="run-attention">
+              <h4>{run.attention?.message ?? "Run paused"}</h4>
+              <p>
+                {run.attention
+                  ? `Respond by ${new Date(run.attention.deadline).toLocaleString()}. `
+                  : ""}
+                Review the browser and saved results before resuming. Button-based pagination may
+                restart from the source and deduplicate records.
+              </p>
+              <label>
+                Recovery note
+                <textarea
+                  rows={2}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="For example: signed in and confirmed the search filters"
+                />
+              </label>
+              <button
+                className="button primary"
+                disabled={busy}
+                onClick={async () => {
+                  const result = await mutate({
+                    type: "run.resume",
+                    runId,
+                    input: { expectedEpoch: run.epoch, attentionId: run.attention?.id, note },
+                  });
+                  if (result) setNote("");
+                }}
+              >
+                Resume run
+              </button>
+            </div>
+          )}
+          <div
+            className="task-tabs"
+            role="tablist"
+            aria-label="Run output"
+            onKeyDown={(event) =>
+              moveTab(event, ["records", "events", "compare"], tab, setTab, "run-tab-", true)
+            }
+          >
+            {(["records", "events", "compare"] as const).map((value) => (
+              <button
+                key={value}
+                id={`run-tab-${value}`}
+                role="tab"
+                aria-controls="run-output"
+                aria-selected={tab === value}
+                tabIndex={tab === value ? 0 : -1}
+                onClick={() => setTab(value)}
+              >
+                {value === "compare"
+                  ? "Compare with baseline"
+                  : value === "records"
+                    ? "Records"
+                    : "Activity"}
+              </button>
+            ))}
+          </div>
+          <div id="run-output" role="tabpanel" aria-labelledby={`run-tab-${tab}`}>
+            {tab === "records" && (
+              <>
+                <p className="task-hint">
+                  {records
+                    ? `${records.total} saved records · showing ${records.items.length}`
+                    : "Loading records…"}
+                  . Values preserve source text; missing values are explicit.
+                </p>
+                {records && (
+                  <RecordTable
+                    records={records.items}
+                    fields={fields.map((field) => ({
+                      name: field.name,
+                      label: field.label ?? field.name,
+                    }))}
+                  />
+                )}
+                <PageButtons
+                  hasPrevious={!!recordCursor}
+                  next={records?.nextCursor}
+                  onFirst={() => {
+                    setRecords(null);
+                    setRecordCursor(undefined);
+                  }}
+                  onNext={(cursor) => {
+                    setRecords(null);
+                    setRecordCursor(cursor);
+                  }}
+                />
+              </>
+            )}
+            {tab === "events" && (
+              <>
+                <ol className="run-events">
+                  {events?.items.map((event) => (
+                    <li key={event.sequence}>
+                      <time>{new Date(event.at).toLocaleTimeString()}</time>
+                      <div>
+                        <strong>{statusLabel(event.kind)}</strong>
+                        <p>{event.message}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+                {events?.total === 0 && <p>No events recorded yet.</p>}
+                <PageButtons
+                  hasPrevious={!!eventCursor}
+                  next={events?.nextCursor}
+                  onFirst={() => {
+                    setEvents(null);
+                    setEventCursor(undefined);
+                  }}
+                  onNext={(cursor) => {
+                    setEvents(null);
+                    setEventCursor(cursor);
+                  }}
+                />
+              </>
+            )}
+            {tab === "compare" &&
+              (comparison ? (
+                <>
+                  <p className={comparison.compatible ? "task-hint" : "task-notice"}>
+                    {comparison.reason || `Compared with accepted run ${comparison.baselineRunId}.`}
+                  </p>
+                  <div className="run-progress">
+                    {Object.entries(comparison.counts).map(([kind, count]) => (
+                      <span key={kind}>
+                        <strong>{count}</strong> {statusLabel(kind)}
+                      </span>
+                    ))}
+                  </div>
+                  <ul className="run-changes">
+                    {comparison.changes.map((change, index) => (
+                      <li key={`${change.key}-${index}`}>
+                        <strong>{statusLabel(change.kind)}</strong>
+                        <code>{change.key}</code>
+                        <details>
+                          <summary>Inspect values</summary>
+                          <pre>
+                            {JSON.stringify(
+                              { before: change.before?.fields, after: change.after?.fields },
+                              null,
+                              2,
+                            )}
+                          </pre>
+                        </details>
+                      </li>
+                    ))}
+                  </ul>
+                  <PageButtons
+                    hasPrevious={!!compareCursor}
+                    next={comparison.nextCursor}
+                    onFirst={() => {
+                      setComparison(null);
+                      setCompareCursor(undefined);
+                    }}
+                    onNext={(cursor) => {
+                      setComparison(null);
+                      setCompareCursor(cursor);
+                    }}
+                  />
+                </>
+              ) : (
+                <p>Loading comparison…</p>
+              ))}
+          </div>
+          <div className="run-delivery">
+            <h4>{terminal ? "Review and export" : "Export saved progress"}</h4>
+            <p className="task-hint">
+              {terminal
+                ? "Accept a reviewed result as this task’s comparison baseline."
+                : "Export a snapshot of the records saved so far; the run can still add records."}{" "}
+              Partial runs never establish that an unseen record was removed.
+            </p>
+            {terminal &&
+              (baselineRunId === run.id ? (
+                <p>Accepted as the current baseline.</p>
+              ) : (
+                <>
+                  {run.result.completeness !== "complete-within-scope" && (
+                    <label className="task-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={partial}
+                        onChange={(e) => setPartial(e.target.checked)}
+                      />
+                      I reviewed the limitations and accept this partial result.
+                    </label>
+                  )}
+                  <button
+                    className="button secondary"
+                    disabled={
+                      busy || (run.result.completeness !== "complete-within-scope" && !partial)
+                    }
+                    onClick={async () => {
+                      const result = await mutate({
+                        type: "run.accept",
+                        runId,
+                        input: {
+                          expectedResultRevision: run.result.revision,
+                          acknowledgePartial: partial,
+                        },
+                      });
+                      if (result?.data.run) onAccepted(result.data.run.id);
+                    }}
+                  >
+                    Accept as baseline
+                  </button>
+                </>
+              ))}
+            <div className="task-actions">
+              {run.config.formats.map((format) => (
+                <button
+                  key={format}
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={async () => {
+                    const result = await mutate({
+                      type: "run.export",
+                      runId,
+                      format,
+                    });
+                    if (result?.data.artifact) {
+                      download(
+                        `/api/artifacts/${encodeURIComponent(result.data.artifact.id)}/file`,
+                        result.data.artifact.name,
+                      );
+                    }
+                  }}
+                >
+                  <Download size={14} />
+                  Export {format.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            {run.result.artifactIds.map((id) => {
+              const artifact = state.artifacts.find((item) => item.id === id);
+              return (
+                <a
+                  className="run-artifact"
+                  key={id}
+                  href={`/api/artifacts/${encodeURIComponent(id)}/file`}
+                  download
+                >
+                  {artifact?.name ?? "Download saved export"}
+                </a>
+              );
+            })}
+          </div>
+          <details className="run-identity">
+            <summary>Run identity and configuration</summary>
+            <p>
+              Profile{" "}
+              {state.profiles.find((profile) => profile.id === run.config.profileId)?.name ??
+                run.config.profileId}{" "}
+              · {run.identity.engine || "Engine pending"} {run.identity.engineVersion} ·{" "}
+              {run.identity.locale} · {run.identity.timezone}
+            </p>
+            <p className="task-hint">Run ID: {run.id}</p>
+            <pre>{JSON.stringify(run.config, null, 2)}</pre>
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
+function RecordTable({
+  records,
+  fields,
+}: {
+  records: CapturedRecord[];
+  fields: { name: string; label: string }[];
+}) {
+  if (!records.length)
+    return (
+      <p className="task-empty">
+        No records saved on this page. Check the run status and limitations above.
+      </p>
+    );
+  return (
+    <div className="run-table-scroll" tabIndex={0} role="region" aria-label="Collected records">
+      <table className="run-table">
+        <thead>
+          <tr>
+            <th scope="col">Source</th>
+            {fields.map((field) => (
+              <th scope="col" key={field.name}>
+                {field.label}
+              </th>
+            ))}
+            <th scope="col">Quality</th>
+          </tr>
+        </thead>
+        <tbody>
+          {records.map((record) => (
+            <tr key={record.id}>
+              <td>
+                <SourceReference url={record.sourceUrl} sequence={record.pageSequence} />
+                <small>{new Date(record.capturedAt).toLocaleString()}</small>
+              </td>
+              {fields.map((field) => {
+                const value = record.fields[field.name];
+                return (
+                  <td key={field.name}>
+                    {value?.value !== null && value?.value !== undefined ? (
+                      <span className="exact-value">{value.value}</span>
+                    ) : (
+                      <span className="missing-value">
+                        Missing: {value?.missingReason || "not captured"}
+                      </span>
+                    )}
+                    {value?.truncated && <small>Truncated at capture limit</small>}
+                  </td>
+                );
+              })}
+              <td>{record.conflict ? "Key conflict" : record.keyStatus}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+function SourceReference({ url, sequence }: { url: string; sequence: number }) {
+  const [status, setStatus] = useState("");
+  return (
+    <details className="record-source">
+      <summary>Page {sequence} source</summary>
+      <p>{url}</p>
+      <button
+        className="button quiet"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(url);
+            setStatus("Source URL copied.");
+          } catch {
+            setStatus("Select the source URL above to copy it.");
+          }
+        }}
+      >
+        Copy source URL
+      </button>
+      {status && <small role="status">{status}</small>}
+    </details>
+  );
+}

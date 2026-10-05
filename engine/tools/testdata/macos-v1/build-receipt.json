@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "engine": "aperture-native-canvas",
+  "version": "150.0.7871.186",
+  "platform": "darwin-amd64",
+  "executable": "Chromium.app/Contents/MacOS/Chromium",
+  "bundle": "Chromium.app",
+  "sourceSha256": "6ad189ace456a83fade855d5a647cd8ad9e7966da4404b1187218dca3d9eddaa",
+  "canvasPatchSha256": "9d77abfec471169f40b343e3a0f75adabb9d378ee33abbb98bd1e74370e16df3",
+  "bundleManifestSha256": "5e40807a0399884e5068eee3fa4fdd8e4cc6616844b8a35ba91cd8bf605abb2b",
+  "builtAtUTC": "2026-10-04T12:00:00+00:00",
+  "source": {
+    "url": "https://example.test/source",
+    "bytes": 14,
+    "sha256": "6ad189ace456a83fade855d5a647cd8ad9e7966da4404b1187218dca3d9eddaa"
+  },
+  "repositories": {
+    "upstream": {
+      "url": "https://example.test/upstream",
+      "commit": "pinned",
+      "verifiedCommit": "pinned"
+    }
+  },
+  "declaredRecipePatches": [
+    {
+      "set": "upstream",
+      "path": "upstream.patch",
+      "sha256": "d6e2aad98408f1a37ed2d52140e70ac46107f54486dd21dad60dfbaad83bc43c"
+    },
+    {
+      "set": "aperture",
+      "path": "patches/owned.patch",
+      "sha256": "9d77abfec471169f40b343e3a0f75adabb9d378ee33abbb98bd1e74370e16df3"
+    }
+  ],
+  "sourceChecks": {
+    "sourceArchiveHashAndSize": "verified",
+    "toolchainArchiveHashes": "verified",
+    "toolingPinnedCommitsAndTrackedFiles": "verified",
+    "ownedCanvasPatchReverseDryRun": "passed",
+    "gnArgumentsMatchRecipe": "verified",
+    "completeUpstreamPatchApplication": "not independently checked",
+    "additionalSourceEdits": "not independently audited"
+  },
+  "toolchain": {
+    "assets": {
+      "asset": {
+        "download_filename": "asset.tar.xz",
+        "sha256": "cd77a72949092cc86d24b87251dc1977fc7e8f8980096ed5af8fd9613f647e17"
+      }
+    },
+    "clang": "fixture toolchain version",
+    "rustc": "fixture toolchain version",
+    "xcode": "fixture toolchain version",
+    "sdk": "fixture toolchain version",
+    "python": "3.14.6",
+    "bindgenSourceRevision": "d874de8d646d9b8a3e7ba2db2bcd52f2fba8f1f5",
+    "esbuild": {
+      "version": "0.25.1",
+      "platform": "darwin-x64"
+    }
+  },
+  "configuration": {
+    "gnArgs": "target_cpu = \"x64\"\n",
+    "gnArgsSha256": "74eb1f6fadc01cfe3d74da5edca1825c8e9218f508bf401b2d14c86535f74177"
+  },
+  "signing": {
+    "mode": "ad-hoc",
+    "identity": "-",
+    "notarized": false,
+    "verified": true,
+    "details": {
+      "Signature": "adhoc",
+      "Identifier": "org.chromium.Chromium"
+    }
+  },
+  "buildVerification": {
+    "chromeTargetUpToDate": true,
+    "renderingContracts": "Run separately; export does not claim runtime acceptance"
+  }
+}

@@ -1,5 +1,30 @@
 # Validation record
 
+## Production expansion · 2026-10-03
+
+The [production expansion validation record](../.scratch/aperture-production/validation.md) tracks the current Tasks/Runs, browser, security and release work, including failed attempts and their repairs. It distinguishes controlled local acceptance from the exact candidate's release gates and external qualification. Earlier dated results below retain their original scope.
+
+## Optional input pacing · 2026-10-03
+
+The [input-pacing verification record](input-pacing-validation.md) covers the temporary Fast/Natural choice, saved website rules, effective mode/source and their ergonomic review. The final run passed **71 Go tests**, **7 UI journeys**, selected race checks, vet, frontend/build/docs checks and the rebuilt Wails desktop smoke with **13 MCP tools**. It records four Go skips, prior intermittent failures, Claude consultation timeout and exact review/runtime limits. This is evidence for the optional pacing change in the shared working tree.
+
+## Defect review and optimization · 2026-10-03
+
+The [review report](review-2026-10-03.md) records 30 confirmed regressions in the Wails/Go migration and their repairs. Fixes are uncommitted. The final local browser, UI and package integration checks passed; the intermittent observation below remains unresolved.
+
+- `go test -race ./cmd/... ./desktop/... ./internal/... -count=1 -timeout=180s` passed after integration, including the real native-browser tests. `go vet ./cmd/... ./desktop/... ./internal/...`, `npm run typecheck`, `npm run check`, `gofmt -l cmd desktop internal` and `git diff --check` passed.
+- New workspace regressions exercise concurrent lease acquisition, control cancellation, append preservation, proposal retry convergence, independent settings patches, browser-loss recording cleanup, atomic artifact registration, receipt-storage failure, legacy checkpoint ordering, strict tagged commands, Unicode limits, and shutdown during an active command. The concurrent workspace tests also passed ten repetitions under the race detector.
+- Native identity tests compare the exposed UA major with the running browser and verify `navigator.language`, Intl locale and HTTP `Accept-Language`. They preserve the engine's low/high entropy UA data, including architecture, bitness, platform version and full version list. A canceled first page configuration is retried by a fresh inspection.
+- `npm run test:fingerprint` passed the full native and Docker browser suite after the last fix. `APERTURE_FFMPEG_PATH=... npm run test:recording` passed real WebM creation using an isolated temporary FFmpeg installation, which was then removed. The encoder is not bundled. The hung-encoder regression separately verifies bounded shutdown when the encoder consumes no input.
+- `npm run build` and the final `npm run test:e2e` passed, including all **five** UI journeys. `npm run test:desktop` rebuilt the **23 MB**, unsigned Intel macOS app and passed its real Wails window, single-instance activation, visible startup failure, native external-link route, local API/UI, 12 MCP tools, CLI and clean shutdown.
+- A matched 1,000-record State benchmark ran 20 iterations three times with each projection/storage implementation and the same fake browser. The original code took **41–46 ms/read**, **8.4–8.5 MB/read**, and about **52,422 allocations/read**. The repaired path took **11–13 ms/read**, about **2.6 MB/read**, and **11,205 allocations/read**. These are controlled projection/storage measurements, not total application memory or end-to-end agent latency.
+
+One initial UI run rejected the second natural fill with `stale_observation` (focus changed). Two subsequent full UI runs passed. A headed reproduction with the same fields/text and concurrent State/PNG polling every 200 ms passed **10/10**, in addition to three earlier runs without polling. A final `APERTURE_TEST_HEADED=1 go test -race ./internal/browser -run TestNaturalSequentialPracticeFieldsHeaded -count=1 -timeout=60s` also passed. The original trace did not capture the target's focused element, so these results do not establish the cause or rule out a product race. The strict focus guard remains; errors now distinguish failed CDP focus inspection from an actual focus mismatch. The UI test explicitly selects natural input and saves target observations/screenshots on failure. The headed regression is opt-in through `APERTURE_TEST_HEADED=1`, with display checks.
+
+Official Chrome for Testing 154.0.8037.92 installation was verified in an isolated directory. A local fixture separately checks repair of a corrupt same-version installation without replacing files used by a running browser. External platform accounts, anti-bot acceptance, paid proxies, signed distribution and other operating systems remain outside this review's runtime evidence.
+
+The repository-wide `npm run docs:check` was also run during concurrent documentation work. Its latest result reports five links to the still-missing `docs/guide.md` and `docs/assets/README.md`. That separate work was preserved; the application integration results above do not imply that the documentation check passed.
+
 ## Wails 3 and Go migration · 2026-10-03
 
 Environment: Intel macOS 15.7.5, Go 1.26.5, React 19.3, TypeScript 7.0.2 and Vite+ 1.0.0. Native and fingerprint tests use controlled local pages. External accounts, paid proxies and anti-bot detector benchmarks were not used.

@@ -2,9 +2,9 @@
 
 DO NOT send optional commentary.
 
-The user delegated implementation decisions and requested a working first draft. Do not consult Claude. Automatic CAPTCHA providers remain backlog-only.
+The user delegated implementation decisions. Use Sol for routine implementation; consult Astra and Claude Opus 5.5 for decisions that need ultra-level reasoning. Record actual model provenance and distinguish incomplete consultations from completed reviews. Automatic CAPTCHA providers remain backlog-only.
 
-Read `CONTEXT.md` for domain terms. Read `.scratch/aperture-v1/spec.md` and its individual issues when implementing or reviewing the first draft. Local tracker conventions live in `docs/agents/issue-tracker.md`.
+Read `CONTEXT.md` for domain terms and `.scratch/aperture-production/spec.md` with its individual tickets for the current production effort. The original draft remains in `.scratch/aperture-v1/spec.md`. Local tracker conventions live in `docs/agents/issue-tracker.md`.
 
 ## Agent skills
 

@@ -1,0 +1,120 @@
+package workspace
+
+import (
+	"aperture/internal/buildinfo"
+	"aperture/internal/domain"
+	"context"
+	"time"
+)
+
+// RevokeCredential drains only the named bearer credential's mediated work.
+// Internal Run browser controllers have separate identities and are reached
+// through their creator Run, never by a caller-chosen client label.
+func (w *Workspace) RevokeCredential(ctx context.Context, credentialID string) error {
+	if credentialID == "" {
+		return fail("validation_error", "Credential identity is required.", 400)
+	}
+	ctx, done, e := w.beginCall(ctx)
+	if e != nil {
+		return e
+	}
+	defer done()
+	w.runMu.Lock()
+	runs, e := w.store.ActiveRuns()
+	w.runMu.Unlock()
+	if e != nil {
+		return e
+	}
+	for _, r := range runs {
+		if r.CredentialID != credentialID || r.Status.Terminal() {
+			continue
+		}
+		result, e := w.controlRun(ctx, domain.Command{Type: "run.cancel", RunID: r.ID, RequestID: "credential-revoke:" + r.ID + ":" + fmtInt(r.Epoch)}, domain.Principal{Kind: "human", ID: "credential-administrator"})
+		if e != nil {
+			return e
+		}
+		if result.Run.Status != "cancelled" || result.Run.CleanupPending {
+			return fail("revocation_pending", "Credential revoked; browser work is still draining.", 503)
+		}
+	}
+	sessions, e := w.sessions()
+	if e != nil {
+		return e
+	}
+	drain := []string{}
+	w.controlMu.Lock()
+	for _, prior := range sessions {
+		s, e := w.session(prior.ID)
+		if e != nil {
+			w.controlMu.Unlock()
+			return e
+		}
+		if s.CredentialID == credentialID && reserved(s) && (s.Control == "agent" || s.CleanupPending) {
+			// Rotation can retain the same registry ID. Remove the independent
+			// failed-stop capability as well as revoking the live input grant;
+			// generation alone cannot revoke that original cleanup receipt.
+			if e = w.store.Remove("cleanup-grant", s.ID); e != nil {
+				w.controlMu.Unlock()
+				return e
+			}
+			if _, e = w.revokeLocked(s, "attention", nil, "Agent credential revoked. Human control is available."); e != nil {
+				w.controlMu.Unlock()
+				return e
+			}
+			drain = append(drain, s.ID)
+		}
+	}
+	w.controlMu.Unlock()
+	for _, id := range drain {
+		finished := make(chan struct{})
+		go func(id string) { m := w.lock(id); m.Lock(); m.Unlock(); close(finished) }(id)
+		select {
+		case <-finished:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+			return fail("revocation_pending", "Credential revoked; an interrupted action is still draining.", 503)
+		}
+	}
+	return nil
+}
+func (w *Workspace) Diagnostics(ctx context.Context) (domain.WorkspaceDiagnostics, error) {
+	ctx, done, e := w.beginCall(ctx)
+	if e != nil {
+		return domain.WorkspaceDiagnostics{}, e
+	}
+	defer done()
+	if e = ctx.Err(); e != nil {
+		return domain.WorkspaceDiagnostics{}, e
+	}
+	var profiles []domain.Profile
+	var tasks []domain.Task
+	var runs []domain.Run
+	if e = w.store.List("profile", &profiles); e != nil {
+		return domain.WorkspaceDiagnostics{}, e
+	}
+	if e = w.store.List("task", &tasks); e != nil {
+		return domain.WorkspaceDiagnostics{}, e
+	}
+	if e = w.store.List("run", &runs); e != nil {
+		return domain.WorkspaceDiagnostics{}, e
+	}
+	sessions, e := w.sessions()
+	if e != nil {
+		return domain.WorkspaceDiagnostics{}, e
+	}
+	d := domain.WorkspaceDiagnostics{Version: buildinfo.Current().Version, Profiles: len(profiles), Sessions: len(sessions), Tasks: len(tasks), Runs: len(runs), EngineKinds: []domain.EngineKind{}}
+	seen := map[domain.EngineKind]bool{}
+	for _, p := range profiles {
+		if !seen[p.Engine] {
+			d.EngineKinds = append(d.EngineKinds, p.Engine)
+			seen[p.Engine] = true
+		}
+	}
+	for _, r := range runs {
+		if !r.Status.Terminal() {
+			d.ActiveRuns++
+		}
+	}
+	return d, nil
+}

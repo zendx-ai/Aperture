@@ -3,14 +3,12 @@ package browser
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -18,36 +16,29 @@ import (
 	"time"
 
 	"aperture/internal/domain"
+	"github.com/go-rod/rod/lib/proto"
+	"github.com/google/uuid"
 )
 
 func TestRealNativeBrowserWorkspaceFlow(t *testing.T) {
 	if os.Getenv("APERTURE_TEST_RECORDING") == "1" && !recordingAvailable() {
 		t.Fatal("APERTURE_TEST_RECORDING requires ffmpeg or APERTURE_FFMPEG_PATH")
 	}
-	if len((&Runtime{dataDir: t.TempDir()}).nativeExecutables()) == 0 {
-		t.Skip("native Chrome unavailable")
-	}
+	requireNativeChrome(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(`<!doctype html><title>Practice</title><main><input id="draft"><button id="publish" onclick="document.querySelector('#result').textContent='Published '+document.querySelector('#draft').value">Publish</button><p id="result"></p><article data-record><a href="/source">中文 source</a></article></main>`))
 	}))
 	defer server.Close()
 	root := t.TempDir()
-	for _, dir := range []string{"profile", "artifacts", "uploads"} {
-		if e := os.MkdirAll(filepath.Join(root, dir), 0700); e != nil {
-			t.Fatal(e)
-		}
-	}
-	r := New(root)
+	prepareTestDirectories(t, root)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	id := randomID()
-	launch := domain.RuntimeLaunch{SessionID: id, Profile: domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 900, Height: 700}, Interaction: "instant", StartURL: server.URL}, DataDir: filepath.Join(root, "profile"), ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"), Headless: true}
-	info, e := r.Launch(ctx, launch)
+	id := uuid.NewString()
+	r, info, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 900, Height: 700}, Interaction: "instant", StartURL: server.URL})
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer r.Close()
 	if info.Version == "" || info.ActivePageID == nil {
 		t.Fatalf("incomplete runtime info: %+v", info)
 	}
@@ -120,8 +111,8 @@ func TestRealPagesAndUpload(t *testing.T) {
 				if status := fingerprintAvailability(context.Background()); !status.available {
 					t.Fatalf("fingerprint worker unavailable: %s", status.reason)
 				}
-			} else if len((&Runtime{dataDir: t.TempDir()}).nativeExecutables()) == 0 {
-				t.Skip("native Chrome unavailable")
+			} else {
+				requireNativeChrome(t)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -129,11 +120,7 @@ func TestRealPagesAndUpload(t *testing.T) {
 			}))
 			defer server.Close()
 			root := t.TempDir()
-			for _, dir := range []string{"profile", "artifacts", "uploads"} {
-				if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
+			prepareTestDirectories(t, root)
 			fileID := "92f84ee5-69db-4523-9c57-8da8a3c87171"
 			if err := os.WriteFile(filepath.Join(root, "uploads", fileID), []byte("中文 document"), 0600); err != nil {
 				t.Fatal(err)
@@ -143,10 +130,9 @@ func TestRealPagesAndUpload(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
-			runtime := New(root)
-			defer runtime.Close()
+			runtime := testRuntime(t, root)
 			sessionID := "upload-" + engine
-			input := domain.RuntimeLaunch{SessionID: sessionID, Profile: domain.Profile{Engine: domain.EngineKind(engine), Seed: 1440, Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 900, Height: 700}, Interaction: "instant", StartURL: server.URL}, DataDir: filepath.Join(root, "profile"), ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"), Headless: true}
+			input := sessionLaunch(root, sessionID, domain.Profile{Engine: domain.EngineKind(engine), Seed: 1440, Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 900, Height: 700}, Interaction: "instant", StartURL: server.URL})
 			if _, err := runtime.Launch(ctx, input); err != nil {
 				t.Fatal(err)
 			}
@@ -199,357 +185,8 @@ func TestRealPagesAndUpload(t *testing.T) {
 	}
 }
 
-func TestRealFingerprintWorkerFlow(t *testing.T) {
-	if os.Getenv("APERTURE_TEST_FINGERPRINT") != "1" {
-		t.Skip("set APERTURE_TEST_FINGERPRINT=1 to run the Docker worker test")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-	if status := fingerprintAvailability(ctx); !status.available {
-		t.Fatalf("fingerprint worker unavailable: %s", status.reason)
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<!doctype html><title>Worker</title><main><p id="identity"></p><p id="visits"></p><input id="draft"><button id="save" onclick="localStorage.setItem('draft',document.querySelector('#draft').value);document.querySelector('#result').textContent='Saved'">Save</button><p id="result"></p><article data-record>中文 source</article></main><script>document.querySelector('#identity').textContent=JSON.stringify({hardwareConcurrency:navigator.hardwareConcurrency,locale:Intl.DateTimeFormat().resolvedOptions().locale,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone});const visits=Number(localStorage.getItem('visits')||0)+1;localStorage.setItem('visits',visits);document.querySelector('#visits').textContent='Visit '+visits</script>`))
-	}))
-	defer server.Close()
-	root := t.TempDir()
-	for _, dir := range []string{"profile", "other", "artifacts", "uploads"} {
-		if e := os.MkdirAll(filepath.Join(root, dir), 0700); e != nil {
-			t.Fatal(e)
-		}
-	}
-	r := New(root)
-	defer r.Close()
-	start := func(id, dir string, seed int) {
-		t.Helper()
-		_, e := r.Launch(ctx, domain.RuntimeLaunch{SessionID: id, Profile: domain.Profile{Engine: "fingerprint", Seed: seed, Locale: "zh-CN", Timezone: "Asia/Singapore", Viewport: domain.Viewport{Width: 1024, Height: 768}, Interaction: "instant", StartURL: server.URL}, DataDir: filepath.Join(root, dir), ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"), Headless: true})
-		if e != nil {
-			t.Fatal(e)
-		}
-	}
-	identity := func(id string) struct {
-		HardwareConcurrency int    `json:"hardwareConcurrency"`
-		Locale              string `json:"locale"`
-		Timezone            string `json:"timezone"`
-	} {
-		t.Helper()
-		records, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#identity"})
-		if e != nil || len(records) != 1 {
-			t.Fatalf("identity records %+v: %v", records, e)
-		}
-		var value struct {
-			HardwareConcurrency int    `json:"hardwareConcurrency"`
-			Locale              string `json:"locale"`
-			Timezone            string `json:"timezone"`
-		}
-		if e = json.Unmarshal([]byte(records[0].Text), &value); e != nil {
-			t.Fatal(e)
-		}
-		return value
-	}
-	start("worker-1", "profile", 1000)
-	ob, e := r.Observe(ctx, "worker-1", "")
-	if e != nil || !strings.Contains(ob.Text, "中文 source") {
-		t.Fatalf("observation %+v: %v", ob, e)
-	}
-	before := identity("worker-1")
-	if before.Locale != "zh-CN" || before.Timezone != "Asia/Singapore" {
-		t.Fatalf("identity %+v", before)
-	}
-	if e = r.Act(ctx, "worker-1", domain.BrowserAction{Type: "fill", Selector: "#draft", Text: "中文 👋"}); e != nil {
-		t.Fatal(e)
-	}
-	if e = r.Act(ctx, "worker-1", domain.BrowserAction{Type: "click", Selector: "#save"}); e != nil {
-		t.Fatal(e)
-	}
-	result, e := r.Verify(ctx, "worker-1", domain.Verification{Selector: "#result", Text: "Saved"})
-	if e != nil || !result.Confirmed {
-		t.Fatalf("verification %+v: %v", result, e)
-	}
-	image, e := r.Screenshot(ctx, "worker-1")
-	if e != nil || len(image) < 1000 {
-		t.Fatalf("screenshot %d bytes: %v", len(image), e)
-	}
-	if _, e = r.Stop(ctx, "worker-1"); e != nil {
-		t.Fatal(e)
-	}
-	start("worker-2", "profile", 1000)
-	after := identity("worker-2")
-	if after != before {
-		t.Fatalf("seed changed after restart: %+v %+v", before, after)
-	}
-	visits, e := r.Verify(ctx, "worker-2", domain.Verification{Text: "Visit 2"})
-	if e != nil || !visits.Confirmed {
-		t.Fatalf("persistent state failed: %+v %v", visits, e)
-	}
-	if _, e = r.Stop(ctx, "worker-2"); e != nil {
-		t.Fatal(e)
-	}
-	start("worker-other", "other", 2000)
-	different := identity("worker-other")
-	if different.HardwareConcurrency == before.HardwareConcurrency {
-		t.Fatalf("seed did not change measured hardwareConcurrency: %+v %+v", before, different)
-	}
-	if _, e = r.Stop(ctx, "worker-other"); e != nil {
-		t.Fatal(e)
-	}
-}
-
-func TestOfficialChromeForTestingSetup(t *testing.T) {
-	if os.Getenv("APERTURE_TEST_BROWSER_SETUP") != "1" {
-		t.Skip("set APERTURE_TEST_BROWSER_SETUP=1 for an isolated official Chrome download")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
-	defer cancel()
-	root := t.TempDir()
-	path, err := SetupBrowser(ctx, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(path, filepath.Join(root, "engines", "chrome")+string(filepath.Separator)) {
-		t.Fatalf("browser was installed outside private data: %s", path)
-	}
-	if found := nativeBrowserPath(root); found != path {
-		t.Fatalf("installed browser failed digest verification: %s", found)
-	}
-	out, err := exec.CommandContext(ctx, path, "--version").Output()
-	if err != nil || !strings.Contains(string(out), "Google Chrome for Testing") {
-		t.Fatalf("installed browser version unavailable: %q %v", out, err)
-	}
-	status, err := New(root).Engines(ctx)
-	if err != nil || !status[0].Available {
-		t.Fatalf("installed engine not discoverable: %+v %v", status, err)
-	}
-}
-
-func TestQWERTYHandAndFingerReachPacing(t *testing.T) {
-	// The same left pinky moves between A and Q; switching from A to J changes hands.
-	// Natural typing adds this cost to its browser-observed key flight delay.
-	a, q, j := desktopKeys["a"], desktopKeys["q"], desktopKeys["j"]
-	if a == nil || q == nil || j == nil || a.finger != q.finger || a.hand == j.hand {
-		t.Fatal("US-QWERTY hand/finger map changed")
-	}
-	sameFinger := reachCost(q, a)
-	oppositeHand := reachCost(j, a)
-	if sameFinger < 20 || oppositeHand != -5 || sameFinger-oppositeHand < 25 {
-		t.Fatalf("QWERTY reach cost lost: same finger %.1f ms, opposite hand %.1f ms", sameFinger, oppositeHand)
-	}
-	if reachCost(desktopKeys["!"], desktopKeys["1"]) != 17 {
-		t.Fatal("shifted punctuation lost its physical key position")
-	}
-	if reachCost(desktopKeys["a"], desktopKeys[" "]) != 0 {
-		t.Fatal("space must not impose a hand reach cost")
-	}
-}
-
-func TestFingerprintAuthenticatedProxy(t *testing.T) {
-	if os.Getenv("APERTURE_TEST_FINGERPRINT") != "1" {
-		t.Skip("set APERTURE_TEST_FINGERPRINT=1 to run the Docker worker proxy test")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	if status := fingerprintAvailability(ctx); !status.available {
-		t.Fatalf("fingerprint worker unavailable: %s", status.reason)
-	}
-	var authenticated atomic.Int64
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("<title>Proxied worker</title><p>Reached fixture</p>"))
-	}))
-	defer target.Close()
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		expected := "Basic " + base64.StdEncoding.EncodeToString([]byte("worker-user:worker-secret"))
-		if r.Header.Get("Proxy-Authorization") != expected {
-			w.Header().Set("Proxy-Authenticate", `Basic realm="fixture"`)
-			w.WriteHeader(407)
-			return
-		}
-		authenticated.Add(1)
-		u, e := url.Parse(target.URL)
-		if e != nil {
-			w.WriteHeader(500)
-			return
-		}
-		u.Path = r.URL.Path
-		request, _ := http.NewRequestWithContext(r.Context(), "GET", u.String(), nil)
-		response, e := http.DefaultClient.Do(request)
-		if e != nil {
-			w.WriteHeader(502)
-			return
-		}
-		defer response.Body.Close()
-		w.WriteHeader(response.StatusCode)
-		_, _ = io.Copy(w, response.Body)
-	}))
-	defer proxy.Close()
-	root := t.TempDir()
-	for _, dir := range []string{"profile", "artifacts", "uploads"} {
-		if e := os.MkdirAll(filepath.Join(root, dir), 0700); e != nil {
-			t.Fatal(e)
-		}
-	}
-	r := New(root)
-	defer r.Close()
-	id := randomID()
-	_, e := r.Launch(ctx, domain.RuntimeLaunch{SessionID: id, Profile: domain.Profile{Engine: "fingerprint", Seed: 3000, Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: target.URL}, Proxy: &domain.ProxyConfig{Server: proxy.URL, Username: "worker-user", Password: "worker-secret"}, DataDir: filepath.Join(root, "profile"), ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"), Headless: true})
-	if e != nil {
-		t.Fatal(e)
-	}
-	if authenticated.Load() == 0 {
-		t.Fatal("fingerprint navigation bypassed authenticated proxy")
-	}
-	ob, e := r.Observe(ctx, id, "")
-	if e != nil || ob.Title != "Proxied worker" {
-		t.Fatalf("worker proxy observation %+v: %v", ob, e)
-	}
-	if _, e = r.Stop(ctx, id); e != nil {
-		t.Fatal(e)
-	}
-}
-
-func TestNaturalInputTrustedEventsAndCancellation(t *testing.T) {
-	if len((&Runtime{dataDir: t.TempDir()}).nativeExecutables()) == 0 {
-		t.Skip("native Chrome unavailable")
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Input</title><textarea id="draft"></textarea><div style="height:1200px"></div><button id="bottom" onclick="document.querySelector('#outcome').textContent='clicked'">Bottom</button><p id="outcome"></p><button id="reset" onclick="events.length=0;keyTimes.length=0;document.querySelector('#state').textContent=JSON.stringify({value:document.querySelector('#draft').value,events})">Reset</button><pre id="state"></pre><pre id="timing"></pre><script>const events=[],keyTimes=[];for(const type of ['keydown','keyup','pointermove','pointerdown','pointerup','click','wheel'])document.addEventListener(type,e=>{events.push({type,key:e.key,shift:e.shiftKey,trusted:e.isTrusted,x:e.clientX,y:e.clientY,at:e.timeStamp});if(type==='keydown'){keyTimes.push({key:e.key,at:e.timeStamp});document.querySelector('#timing').textContent=JSON.stringify(keyTimes)}document.querySelector('#state').textContent=JSON.stringify({value:document.querySelector('#draft').value,events})},{capture:true})</script>`))
-	}))
-	defer server.Close()
-	root := t.TempDir()
-	for _, dir := range []string{"profile", "artifacts", "uploads"} {
-		if e := os.MkdirAll(filepath.Join(root, dir), 0700); e != nil {
-			t.Fatal(e)
-		}
-	}
-	r := New(root)
-	defer r.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
-	defer cancel()
-	id := randomID()
-	_, e := r.Launch(ctx, domain.RuntimeLaunch{SessionID: id, Profile: domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, Interaction: "natural", StartURL: server.URL}, DataDir: filepath.Join(root, "profile"), ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"), Headless: true})
-	if e != nil {
-		t.Fatal(e)
-	}
-	text := "Ab!+ 中文 👩‍💻\n"
-	if e = r.Act(ctx, id, domain.BrowserAction{Type: "fill", Selector: "#draft", Text: text}); e != nil {
-		t.Fatal(e)
-	}
-	if e = r.Act(ctx, id, domain.BrowserAction{Type: "press", Key: "+"}); e != nil {
-		t.Fatal(e)
-	}
-	if e = r.Act(ctx, id, domain.BrowserAction{Type: "scroll", Y: floatPtr(180)}); e != nil {
-		t.Fatal(e)
-	}
-	if e = r.Act(ctx, id, domain.BrowserAction{Type: "click", Selector: "#bottom"}); e != nil {
-		t.Fatal(e)
-	}
-	verified, e := r.Verify(ctx, id, domain.Verification{Selector: "#outcome", Text: "clicked"})
-	if e != nil || !verified.Confirmed {
-		t.Fatalf("natural click: %+v %v", verified, e)
-	}
-	state := inputState(t, r, ctx, id)
-	if state.Value != text+"+" {
-		t.Fatalf("natural input changed text: %q", state.Value)
-	}
-	var moves, wheels int
-	var shifted, plus bool
-	down := map[string]int{}
-	for _, event := range state.Events {
-		if !event.Trusted {
-			t.Fatalf("synthetic event: %+v", event)
-		}
-		if event.Type == "pointermove" {
-			moves++
-		}
-		if event.Type == "wheel" {
-			wheels++
-		}
-		if event.Type == "keydown" {
-			down[event.Key]++
-			if event.Key == "A" && event.Shift {
-				shifted = true
-			}
-			if event.Key == "+" {
-				plus = true
-			}
-		}
-		if event.Type == "keyup" {
-			down[event.Key]--
-		}
-	}
-	if moves < 5 || wheels < 2 || !shifted || !plus {
-		t.Fatalf("natural event coverage moves=%d wheels=%d shifted=%v plus=%v", moves, wheels, shifted, plus)
-	}
-	for key, count := range down {
-		if count != 0 {
-			t.Fatalf("held key %q after action: %d", key, count)
-		}
-	}
-	if e = r.Act(ctx, id, domain.BrowserAction{Type: "fill", Selector: "#draft", Text: strings.Repeat("aq", 16) + " " + strings.Repeat("aj", 16)}); e != nil {
-		t.Fatal(e)
-	}
-	timingRecords, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#timing"})
-	if e != nil || len(timingRecords) != 1 {
-		t.Fatalf("timing extraction: %+v %v", timingRecords, e)
-	}
-	var keyTimes []struct {
-		Key string  `json:"key"`
-		At  float64 `json:"at"`
-	}
-	if e = json.Unmarshal([]byte(timingRecords[0].Text), &keyTimes); e != nil {
-		t.Fatal(e)
-	}
-	var sameTotal, oppositeTotal float64
-	var sameCount, oppositeCount int
-	for i := 1; i < len(keyTimes); i++ {
-		if keyTimes[i-1].Key != "a" {
-			continue
-		}
-		gap := keyTimes[i].At - keyTimes[i-1].At
-		if keyTimes[i].Key == "q" {
-			sameTotal += gap
-			sameCount++
-		}
-		if keyTimes[i].Key == "j" {
-			oppositeTotal += gap
-			oppositeCount++
-		}
-	}
-	if sameCount < 12 || oppositeCount < 12 || sameTotal/float64(sameCount) <= oppositeTotal/float64(oppositeCount)+8 {
-		t.Fatalf("browser key timing lost QWERTY reach difference: same %.1f ms (%d), opposite %.1f ms (%d)", sameTotal/float64(sameCount), sameCount, oppositeTotal/float64(oppositeCount), oppositeCount)
-	}
-	if e = r.Act(ctx, id, domain.BrowserAction{Type: "click", Selector: "#reset"}); e != nil {
-		t.Fatal(e)
-	}
-	short, cancelTyping := context.WithCancel(ctx)
-	go func() { time.Sleep(130 * time.Millisecond); cancelTyping() }()
-	err := r.Act(short, id, domain.BrowserAction{Type: "type", Selector: "#draft", Text: strings.Repeat("a", 150)})
-	var coded *Error
-	if !errors.As(err, &coded) || coded.Code != "ACTION_CANCELLED" {
-		t.Fatalf("cancellation: %v", err)
-	}
-	state = inputState(t, r, ctx, id)
-	down = map[string]int{}
-	for _, event := range state.Events {
-		if event.Type == "keydown" {
-			down[event.Key]++
-		}
-		if event.Type == "keyup" {
-			down[event.Key]--
-		}
-	}
-	for key, count := range down {
-		if count != 0 {
-			t.Fatalf("held key %q after cancellation: %d", key, count)
-		}
-	}
-}
-
 func TestNativeAuthenticatedProxyNoDirectFallback(t *testing.T) {
-	if len((&Runtime{dataDir: t.TempDir()}).nativeExecutables()) == 0 {
-		t.Skip("native Chrome unavailable")
-	}
+	requireNativeChrome(t)
 	var viaProxy atomic.Int64
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("<title>Through proxy</title><p>Fetched</p>"))
@@ -579,17 +216,14 @@ func TestNativeAuthenticatedProxyNoDirectFallback(t *testing.T) {
 	}))
 	defer proxy.Close()
 	root := t.TempDir()
-	for _, dir := range []string{"profile", "artifacts", "uploads"} {
-		if e := os.MkdirAll(filepath.Join(root, dir), 0700); e != nil {
-			t.Fatal(e)
-		}
-	}
-	r := New(root)
-	defer r.Close()
+	prepareTestDirectories(t, root)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	id := randomID()
-	_, e := r.Launch(ctx, domain.RuntimeLaunch{SessionID: id, Profile: domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: target.URL}, Proxy: &domain.ProxyConfig{Server: proxy.URL, Username: "test-user", Password: "test-secret"}, DataDir: filepath.Join(root, "profile"), ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"), Headless: true})
+	id := uuid.NewString()
+	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: target.URL}, func(in *domain.RuntimeLaunch) {
+		in.Proxy = &domain.ProxyConfig{Server: proxy.URL, Username: "test-user", Password: "test-secret"}
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -601,30 +235,247 @@ func TestNativeAuthenticatedProxyNoDirectFallback(t *testing.T) {
 		t.Fatalf("proxy observation %+v: %v", ob, e)
 	}
 }
-func floatPtr(v float64) *float64 { return &v }
-func inputState(t *testing.T, r *Runtime, ctx context.Context, id string) struct {
-	Value  string `json:"value"`
-	Events []struct {
-		Type, Key      string
-		Shift, Trusted bool
-		X, Y, At       float64
-	} `json:"events"`
-} {
-	t.Helper()
-	records, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#state"})
-	if e != nil || len(records) != 1 {
-		t.Fatalf("events extract: %+v %v", records, e)
-	}
-	var state struct {
-		Value  string `json:"value"`
-		Events []struct {
-			Type, Key      string
-			Shift, Trusted bool
-			X, Y, At       float64
-		} `json:"events"`
-	}
-	if e = json.Unmarshal([]byte(records[0].Text), &state); e != nil {
+
+func TestNewestObservationReferencesSurviveBoundedEviction(t *testing.T) {
+	requireNativeChrome(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<title>References</title><p id="count">0</p><main id="buttons"></main><script>document.querySelector('#buttons').innerHTML=Array.from({length:160},(_,i)=>'<button onclick="document.querySelector(\'#count\').textContent=String(Number(document.querySelector(\'#count\').textContent)+1)">Item '+i+'</button>').join('')</script>`)
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	id := uuid.NewString()
+	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: server.URL})
+	if e != nil {
 		t.Fatal(e)
 	}
-	return state
+	var first, last domain.Observation
+	for i := 0; i < 5; i++ {
+		ob, err := r.Observe(ctx, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ob.Elements) != 150 {
+			t.Fatalf("observation %d returned %d refs", i, len(ob.Elements))
+		}
+		if i == 0 {
+			first = ob
+		}
+		last = ob
+	}
+	if e = r.Act(ctx, id, domain.BrowserAction{Type: "click", Ref: first.Elements[0].Ref, Revision: &first.Revision}); e == nil {
+		t.Fatal("old ref remained after bounded eviction")
+	}
+	for _, ref := range last.Elements[10:30] {
+		if e = r.Act(ctx, id, domain.BrowserAction{Type: "click", Ref: ref.Ref, Revision: &last.Revision}); e != nil {
+			t.Fatalf("new observation ref was evicted: %v", e)
+		}
+	}
+	result, e := r.Verify(ctx, id, domain.Verification{Selector: "#count", Text: "20"})
+	if e != nil || !result.Confirmed {
+		t.Fatalf("latest refs did not act: %+v %v", result, e)
+	}
+}
+
+func TestVerificationDeadlineCancellationAndPublicURL(t *testing.T) {
+	requireNativeChrome(t)
+	var ready atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/ready" {
+			if ready.Load() {
+				_, _ = io.WriteString(w, "ready")
+			}
+			return
+		}
+		if r.URL.Path == "/target" {
+			_, _ = io.WriteString(w, `<title>Target</title><p>arrived</p>`)
+			return
+		}
+		destination := "http://fixture-user:fixture-pass@" + r.Host + "/target?q=1#part"
+		_, _ = io.WriteString(w, `<title>Verification</title><a id="go" href="`+destination+`">Go</a><p id="late"></p><script>async function poll(){if(await(await fetch('/ready')).text()==='ready')document.querySelector('#late').textContent='Ready after ten seconds';else setTimeout(poll,50)}poll()</script>`)
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	id := uuid.NewString()
+	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: server.URL})
+	if e != nil {
+		t.Fatal(e)
+	}
+	long := 13000
+	start := time.Now()
+	// Anchor readiness to the verification call, not page startup. Browser
+	// launch/ownership/metrics work may legitimately consume part of a page timer.
+	readyTimer := time.AfterFunc(10500*time.Millisecond, func() { ready.Store(true) })
+	defer readyTimer.Stop()
+	verified, e := r.Verify(ctx, id, domain.Verification{Selector: "#late", Text: "Ready after ten seconds", TimeoutMS: &long})
+	if e != nil || !verified.Confirmed || time.Since(start) < 10*time.Second {
+		t.Fatalf("accepted 13s verification deadline was truncated: %+v %v elapsed=%s", verified, e, time.Since(start))
+	}
+	zero := 0
+	start = time.Now()
+	immediate, e := r.Verify(ctx, id, domain.Verification{Text: "absent immediate marker", TimeoutMS: &zero})
+	if e != nil || immediate.Confirmed || time.Since(start) > 2*time.Second {
+		t.Fatalf("zero-time verification did not make one bounded check: %+v %v elapsed=%s", immediate, e, time.Since(start))
+	}
+	verifyCtx, stop := context.WithCancel(ctx)
+	go func() { time.Sleep(200 * time.Millisecond); stop() }()
+	thirty := 30000
+	start = time.Now()
+	_, e = r.Verify(verifyCtx, id, domain.Verification{Text: "never appears", TimeoutMS: &thirty})
+	var coded *Error
+	if !errors.As(e, &coded) || coded.Code != "ACTION_CANCELLED" || time.Since(start) > 2*time.Second {
+		t.Fatalf("verification cancellation: %v elapsed=%s", e, time.Since(start))
+	}
+	if e = r.Act(ctx, id, domain.BrowserAction{Type: "click", Selector: "#go"}); e != nil {
+		t.Fatal(e)
+	}
+	safe := server.URL + "/target?q=1#part"
+	result, e := r.Verify(ctx, id, domain.Verification{URLIncludes: safe, Text: "arrived"})
+	if e != nil || !result.Confirmed {
+		t.Fatalf("public URL did not verify: %+v %v", result, e)
+	}
+	ob, e := r.Observe(ctx, id, "")
+	if e != nil || ob.URL != safe {
+		t.Fatalf("observation did not redact URL credentials: %+v %v", ob, e)
+	}
+}
+
+func TestEngineVersionReadsDuringNativeLaunch(t *testing.T) {
+	requireNativeChrome(t)
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	r := testRuntime(t, root)
+	r.availabilityMu.Lock()
+	r.availabilityAt = time.Now()
+	r.availability = availability{reason: "worker unavailable in concurrency test"}
+	r.availabilityMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	readErrors := make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-done:
+				readErrors <- nil
+				return
+			default:
+			}
+			if _, e := r.Engines(ctx); e != nil {
+				readErrors <- e
+				return
+			}
+		}
+	}()
+	id := uuid.NewString()
+	info, e := r.Launch(ctx, sessionLaunch(root, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: "about:blank"}))
+	close(done)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = <-readErrors; e != nil {
+		t.Fatal(e)
+	}
+	engines, e := r.Engines(ctx)
+	if e != nil || engines[0].Version == nil || *engines[0].Version != info.Version {
+		t.Fatalf("engine version diverged from launched browser: %+v %v", engines, e)
+	}
+}
+
+func TestCancelledInspectionKeepsLivePage(t *testing.T) {
+	requireNativeChrome(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `<title>Still live</title><button id="act">Act</button>`)
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	id := uuid.NewString()
+	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: server.URL})
+	if e != nil {
+		t.Fatal(e)
+	}
+	cancelled, stop := context.WithCancel(ctx)
+	stop()
+	for _, inspect := range []func(context.Context) error{func(c context.Context) error { _, err := r.Info(c, id); return err }, func(c context.Context) error { _, err := r.Observe(c, id, ""); return err }} {
+		started := time.Now()
+		err := inspect(cancelled)
+		var coded *Error
+		if !errors.As(err, &coded) || coded.Code != "ACTION_CANCELLED" || time.Since(started) > 2*time.Second {
+			t.Fatalf("cancelled inspection misclassified: %v elapsed=%s", err, time.Since(started))
+		}
+	}
+	if _, e = r.Info(ctx, id); e != nil {
+		t.Fatalf("fresh inspection could not reuse live session: %v", e)
+	}
+	before, e := r.Observe(ctx, id, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = r.Act(ctx, id, domain.BrowserAction{Type: "reload"}); e != nil {
+		t.Fatal(e)
+	}
+	if e = r.Act(ctx, id, domain.BrowserAction{Type: "click", Ref: before.Elements[0].Ref, Revision: &before.Revision}); e == nil {
+		t.Fatal("page navigation failed to revoke old reference after canceled inspection")
+	}
+	after, e := r.Observe(ctx, id, "")
+	if e != nil || after.Revision <= before.Revision {
+		t.Fatalf("page events ended with canceled inspection: before=%d after=%d err=%v", before.Revision, after.Revision, e)
+	}
+}
+
+func TestCancelledFirstPageSetupRetriesOnFreshInspection(t *testing.T) {
+	requireNativeChrome(t)
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	id := uuid.NewString()
+	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: "about:blank"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, _ := r.get(id)
+	created, e := (proto.TargetCreateTarget{URL: "about:blank"}).Call(s.browser.Context(ctx))
+	if e != nil {
+		t.Fatal(e)
+	}
+	page, e := s.pageFromTarget(ctx, created.TargetID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	stale, stop := context.WithCancel(ctx)
+	stop()
+	_, setupErr := s.addPage(stale, page)
+	if setupErr == nil {
+		t.Fatal("canceled page setup succeeded")
+	}
+	s.mu.Lock()
+	published := false
+	for _, known := range s.pages {
+		if known.page.TargetID == created.TargetID {
+			published = true
+		}
+	}
+	s.mu.Unlock()
+	if published {
+		t.Fatal("failed page setup poisoned session pages")
+	}
+	info, e := r.Info(ctx, id)
+	if e != nil || len(info.Pages) != 2 {
+		t.Fatalf("fresh inspection did not retry page setup: %+v %v", info, e)
+	}
 }

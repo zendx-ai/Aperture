@@ -24,7 +24,7 @@ func validateVerification(v *domain.Verification) error {
 	if v == nil {
 		return fail("invalid_verification", "Verification settings are invalid.", 400)
 	}
-	if len(v.Selector) > 4000 || len(v.Text) > 4000 || len(v.URLIncludes) > 4000 {
+	if !validSelector(v.Selector) || textLength(v.Text) > 4000 || textLength(v.URLIncludes) > 4000 {
 		return fail("invalid_verification", "Verification settings are invalid.", 400)
 	}
 	if v.TimeoutMS != nil && (*v.TimeoutMS < 0 || *v.TimeoutMS > 30000) {
@@ -47,11 +47,8 @@ func (w *Workspace) propose(ctx context.Context, c domain.Command, p domain.Prin
 		return data, err
 	}
 	title := strings.TrimSpace(c.Title)
-	if title == "" || len([]rune(title)) > 200 {
+	if title == "" || textLength(title) > 200 {
 		return data, fail("invalid_title", "Provide a short proposal title.", 400)
-	}
-	if len(c.RequestID) > 200 {
-		return data, fail("invalid_request_id", "Request ID must contain 1–200 characters.", 400)
 	}
 	canonical := canonicalJSON(map[string]any{"type": c.Type, "sessionId": c.SessionID, "title": title, "action": c.Action, "verification": c.Verification})
 	h := hash(canonical)
@@ -82,7 +79,7 @@ func (w *Workspace) propose(ctx context.Context, c domain.Command, p domain.Prin
 	}
 	session, _ := w.session(c.SessionID)
 	at := now()
-	proposal := domain.Proposal{ID: id(), SessionID: session.ID, ProfileID: session.ProfileID, Title: title, Destination: observation.URL, Action: publicAction(*c.Action), Verification: *c.Verification, Status: "pending", CreatedAt: at, UpdatedAt: at}
+	proposal := domain.Proposal{ID: newID(), SessionID: session.ID, ProfileID: session.ProfileID, Title: title, Destination: observation.URL, Action: publicAction(*c.Action), Verification: *c.Verification, Status: "pending", CreatedAt: at, UpdatedAt: at}
 	payload := proposalPayload{Action: *c.Action, Verification: *c.Verification, Target: proposalTarget{PageID: observation.PageID, Revision: observation.Revision, URL: observation.URL, DraftDigest: digest}}
 	sealed, err := w.seal(payload)
 	if err != nil {
@@ -102,6 +99,12 @@ func (w *Workspace) propose(ctx context.Context, c domain.Command, p domain.Prin
 		return nil
 	})
 	if err != nil {
+		if c.RequestID != "" {
+			if prior, lookupErr := w.previousRequest(c.RequestID, h); lookupErr == nil && prior != nil && prior.ProposalID != "" {
+				data.Proposal, err = w.proposalPointer(prior.ProposalID)
+				return data, err
+			}
+		}
 		return data, err
 	}
 	if p.Kind == "agent" {
@@ -142,7 +145,7 @@ func (w *Workspace) transitionProposal(proposal domain.Proposal, operationStatus
 	operation.Status = operationStatus
 	if complete {
 		operation.Detail = &detail
-		operation.CompletedAt = ptr(now())
+		operation.CompletedAt = new(now())
 	} else {
 		operation.Detail = nil
 		operation.CompletedAt = nil
@@ -199,11 +202,11 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 		operationStatus := "failed"
 		if dispatched {
 			current.Status = "uncertain"
-			current.Error = ptr("Dispatch began, but the final outcome could not be verified. Inspect before retrying.")
+			current.Error = new("Dispatch began, but the final outcome could not be verified. Inspect before retrying.")
 			operationStatus = "uncertain"
 		} else {
 			current.Status = "failed"
-			current.Error = ptr(asError(cause).Message)
+			current.Error = new(asError(cause).Message)
 		}
 		current.UpdatedAt = now()
 		if err := w.transitionProposal(current, operationStatus, *current.Error, true); err != nil {
@@ -229,7 +232,7 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 		return failure(fail("draft_changed", "Draft inputs changed after preparation. Review the current content and prepare a new proposal.", 409))
 	}
 	before := payload.Verification
-	before.TimeoutMS = ptr(100)
+	before.TimeoutMS = new(100)
 	result, err := w.verifyResult(ctx, proposal.SessionID, before)
 	if err != nil {
 		return failure(err)
@@ -240,11 +243,17 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 	if err = w.checkGeneration(proposal.SessionID, p, generation, lease); err != nil {
 		return failure(err)
 	}
-	inputCtx, cancel := context.WithCancel(ctx)
-	w.setInput(proposal.SessionID, cancel)
-	defer func() { w.clearInput(proposal.SessionID); cancel() }()
+	policy, err := w.inputPolicy(proposal.SessionID)
+	if err != nil {
+		return failure(err)
+	}
+	inputCtx, cancel, err := w.beginInput(ctx, proposal.SessionID, p, generation, lease)
+	if err != nil {
+		return failure(err)
+	}
+	defer cancel()
 	dispatched = true
-	err = w.runtime.Act(inputCtx, proposal.SessionID, payload.Action)
+	err = w.runtime.Act(inputCtx, proposal.SessionID, payload.Action, policy)
 	if err != nil {
 		return failure(err)
 	}

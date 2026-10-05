@@ -1,0 +1,54 @@
+chrome_pgo_phase=0
+clang_use_chrome_plugins=false
+disable_fieldtrial_testing_config=true
+enable_hangout_services_extension=false
+enable_mdns=false
+enable_remoting=false
+enable_reporting=false
+enable_service_discovery=false
+enable_widevine=true
+exclude_unwind_tables=true
+google_api_key=""
+google_default_client_id=""
+google_default_client_secret=""
+safe_browsing_mode=0
+treat_warnings_as_errors=false
+use_official_google_api_keys=false
+use_unofficial_version_number=false
+v8_drumbrake_bounds_checks=true
+
+blink_symbol_level=0
+enable_iterator_debugging=false
+enable_mse_mpeg2ts_stream_parser=true
+enable_rust=true
+enable_swiftshader=true
+enable_updater=false
+fatal_linker_warnings=false
+ffmpeg_branding="Chrome"
+is_clang=true
+is_debug=false
+is_official_build=true
+proprietary_codecs=true
+symbol_level=1
+use_sysroot=false
+
+# Aperture private native-rendering validation build.
+target_os = "mac"
+target_cpu = "x64"
+is_official_build = false
+is_component_build = false
+use_system_xcode = true
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+chrome_pgo_phase = 0
+use_remoteexec = false
+use_siso = false
+enable_mdns = true
+use_thin_lto = false
+# Explicit versions for the pinned macOS compiler and nightly Rust.
+clang_version = "22"
+rustc_version = "rustc1960nightly90048564220260408"
+# LLVM22 treats -fmodule-name on a PCH as a C++ module interface.
+# Build without the optional precompiled-header optimization.
+enable_precompiled_headers = false

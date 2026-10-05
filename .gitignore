@@ -20,3 +20,6 @@
 .env.*
 !.env.example
 .vitest/
+__pycache__/
+/.scratch/native-rendering-engine
+/.scratch/rendering-repair-*/

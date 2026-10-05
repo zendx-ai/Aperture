@@ -58,6 +58,10 @@ Evidence and precise citations:
 
 ## First paid release
 
+The [production expansion](../.scratch/aperture-production/spec.md) implements the next core: versioned configurable Tasks, durable Runs, rendered field capture, pagination and detail pages, exact bindings, reviewable partial output, comparisons, scoped credentials, diagnostics and explicit release gates. Its [live community research](../.scratch/aperture-production/research/live-demand.md) adds original X posts and current competitor counterevidence. These are implementation and validation claims, not proof of paying demand or superiority. The inventory above retains the original draft/expansion distinction; use the [Tasks guide](tasks.md) and current acceptance tickets for the new subset.
+
+The [2026-10-03 feature roadmap](feature-roadmap-2026-10-03.md) governs the next addition order. It narrows the paid experiment to one authorized customer-portal retrieval/comparison/export job and one accepted output, with a thin Tasks/Runs view over the existing browser and external-agent interfaces. Start with read/collect work and on-demand Repeat; the named social/job/shopping platforms remain compatibility-research candidates. Scheduling, embedded-model orchestration, teams and cloud are demand-gated expansion. The broader inventory remains intact.
+
 Start with local operator licensing and BYO agents/models/proxies. Test **$29/operator/month** with a usable **14-day trial**, both hypotheses. Compare real choices around $19/$29/$39. Unlimited stored profiles can coexist with clearly measured active capacity. Do not bundle unlimited proxy traffic, model tokens or bespoke site maintenance. Keep exports and honest recovery available during evaluation.
 
 Validate against the strongest free/local alternative and a hosted browser under matched tasks, network, accounts and model settings. Measure accepted output correctness, missed/duplicated records, unintended effects, human repair minutes, warm/cold latency, peak memory and total cost. Include long drafts, stale pages, dropped responses, process restarts and challenge handoff.

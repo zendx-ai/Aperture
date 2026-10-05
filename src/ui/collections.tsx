@@ -1,0 +1,314 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  ChevronDown,
+  Download,
+  ExternalLink,
+  Layers3,
+  Search,
+  Trash2,
+} from "lucide-react";
+import type { Collection, WorkspaceState } from "../shared/types";
+import { useClient } from "./client";
+import { download, pageLabel } from "./common";
+import { color, date, Empty, profileName, safeUrl } from "./library.common";
+
+export function CollectionsPage({
+  state,
+  onBrowse,
+}: {
+  state: WorkspaceState;
+  onBrowse: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null);
+  const collections = state.collections
+    .filter((item) =>
+      `${item.name} ${item.query} ${item.records.map((record) => record.query ?? "").join(" ")}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
+    )
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const implicitCollection = state.collections.reduce<Collection | undefined>(
+    (latest, item) => (!latest || item.updatedAt > latest.updatedAt ? item : latest),
+    undefined,
+  );
+  useEffect(() => {
+    if (!selectedCollectionId && implicitCollection) setSelectedCollectionId(implicitCollection.id);
+  }, [implicitCollection, selectedCollectionId]);
+  const selectedCollection = selectedCollectionId
+    ? state.collections.find((item) => item.id === selectedCollectionId)
+    : implicitCollection;
+  return (
+    <div className="collections-layout">
+      <section className="collection-catalogue" aria-label="Saved collections">
+        <div className="pane-heading">
+          <h2>
+            Saved collections <span className="count">{state.collections.length}</span>
+          </h2>
+        </div>
+        <label className="search-field">
+          <Search size={15} />
+          <input
+            aria-label="Search collections"
+            placeholder="Search collections"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </label>
+        <div className="collection-list">
+          {collections.map((item) => (
+            <button
+              key={item.id}
+              className={`collection-select ${selectedCollection?.id === item.id ? "selected" : ""}`}
+              onClick={() => setSelectedCollectionId(item.id)}
+            >
+              <Layers3 size={17} />
+              <span>
+                <strong>{item.name}</strong>
+                <small>
+                  {item.records.length} records · {date(item.updatedAt)}
+                </small>
+                <span className={`badge ${color(item.completeness)}`}>{item.completeness}</span>
+              </span>
+            </button>
+          ))}
+          {!collections.length && (
+            <div className="list-empty">
+              <Layers3 size={24} />
+              <p>{search ? "No matching collections" : "Research lives here"}</p>
+              <span>
+                {search
+                  ? "Try another name or research note."
+                  : "Use Collect in a browser session to save your first set of records."}
+              </span>
+            </div>
+          )}
+        </div>
+      </section>
+      <section className="collection-detail" aria-label="Collection records">
+        {!selectedCollection ? (
+          <Empty icon={Layers3} title="Keep the source with the insight" onBrowse={onBrowse}>
+            Collect records from a page, review what was captured and export the result with its
+            boundaries intact.
+          </Empty>
+        ) : (
+          <CollectionDetail
+            key={selectedCollection.id}
+            collection={selectedCollection}
+            profileName={profileName(state, selectedCollection.profileId)}
+            onDeleted={() => setSelectedCollectionId(null)}
+          />
+        )}
+      </section>
+    </div>
+  );
+}
+function CollectionDetail({
+  collection,
+  profileName,
+  onDeleted,
+}: {
+  collection: Collection;
+  profileName: string;
+  onDeleted: () => void;
+}) {
+  const { execute, busy } = useClient();
+  const [recordLimit, setRecordLimit] = useState(50);
+  const [deleteCollection, setDeleteCollection] = useState(false);
+  async function exportCollection(collection: Collection, format: "json" | "csv" | "markdown") {
+    const result = await execute({
+      type: "collection.export",
+      collectionId: collection.id,
+      format,
+    });
+    if (result?.data.artifact) {
+      download(
+        `/api/artifacts/${encodeURIComponent(result.data.artifact.id)}/file`,
+        result.data.artifact.name,
+        true,
+      );
+    }
+  }
+
+  return (
+    <>
+      <div className="library-heading">
+        <div>
+          <h2>{collection.name}</h2>
+          <p>
+            {profileName} <span className="subtle-divider">·</span> Updated{" "}
+            {date(collection.updatedAt)}
+          </p>
+        </div>
+        <div className="button-row">
+          <details className="export-menu">
+            <summary className="button secondary">
+              <Download size={14} />
+              Export
+              <ChevronDown size={13} />
+            </summary>
+            <div className="export-options">
+              {(["json", "csv", "markdown"] as const).map((format) => (
+                <button
+                  key={format}
+                  disabled={busy}
+                  onClick={() => void exportCollection(collection, format)}
+                >
+                  {format === "markdown" ? "Markdown" : format.toUpperCase()}
+                  <Download size={13} />
+                </button>
+              ))}
+            </div>
+          </details>
+          <button
+            className="icon-button"
+            aria-label="Delete collection"
+            title="Delete collection"
+            disabled={busy}
+            onClick={() => setDeleteCollection(true)}
+          >
+            <Trash2 size={16} />
+          </button>
+        </div>
+      </div>
+      {deleteCollection && (
+        <div className="inline-confirmation">
+          <span>Delete this collection and its saved records?</span>
+          <div className="button-row">
+            <button className="button small secondary" onClick={() => setDeleteCollection(false)}>
+              Keep
+            </button>
+            <button
+              className="button small danger"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  await execute(
+                    { type: "collection.delete", collectionId: collection.id },
+                    { success: "Collection deleted." },
+                  )
+                ) {
+                  setDeleteCollection(false);
+                  onDeleted();
+                }
+              }}
+            >
+              Delete collection
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="collection-boundary">
+        <span className={`badge ${color(collection.completeness)}`}>{collection.completeness}</span>
+        <p>{collection.terminationReason}</p>
+        <span>
+          {collection.records.length} records
+          {collection.expectedCount !== null ? ` · ${collection.expectedCount} expected` : ""}
+        </span>
+      </div>
+      {collection.query && (
+        <div className="collection-query">
+          <Search size={15} />
+          <span>Initial query: {collection.query}</span>
+        </div>
+      )}
+      {collection.records.length ? (
+        <>
+          <div className="records-table-wrap">
+            <table className="records-table">
+              <thead>
+                <tr>
+                  <th scope="col">Record</th>
+                  <th scope="col">Source</th>
+                  <th scope="col">Captured</th>
+                </tr>
+              </thead>
+              <tbody>
+                {collection.records.slice(0, recordLimit).map((record, index) => (
+                  <tr key={record.id}>
+                    <td>
+                      <div className="record-content">
+                        <span className="record-index">{index + 1}</span>
+                        <div>
+                          {record.text.length > 280 ? (
+                            <details className="record-expanded">
+                              <summary>
+                                {record.text.slice(0, 240)}… <span>Read more</span>
+                              </summary>
+                              <p>{record.text}</p>
+                            </details>
+                          ) : (
+                            <p>{record.text}</p>
+                          )}
+                          <small className="record-parent">
+                            {record.query === null
+                              ? "Query not recorded (legacy)"
+                              : `Query: ${record.query || "(empty)"}`}
+                          </small>
+                          {record.parentId && (
+                            <small className="record-parent">Reply to {record.parentId}</small>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      {safeUrl(record.sourceUrl) ? (
+                        <a
+                          className="source-link"
+                          href={safeUrl(record.sourceUrl)!}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          title={record.sourceUrl}
+                        >
+                          {pageLabel(record.sourceUrl)}
+                          <ArrowUpRight size={12} />
+                        </a>
+                      ) : (
+                        <span className="muted break-word">{record.sourceUrl}</span>
+                      )}
+                      {safeUrl(record.href) && (
+                        <a
+                          className="record-item-link"
+                          href={safeUrl(record.href)!}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          Open item <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </td>
+                    <td>
+                      <time dateTime={record.capturedAt}>{date(record.capturedAt)}</time>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {collection.records.length > recordLimit && (
+            <div className="load-more">
+              <button
+                className="button secondary"
+                onClick={() => setRecordLimit((limit) => limit + 50)}
+              >
+                Show next {Math.min(50, collection.records.length - recordLimit)} records
+              </button>
+              <span>
+                {recordLimit} of {collection.records.length} shown
+              </span>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="compact-empty">
+          <p>No records matched this collection.</p>
+          <span>
+            Its query and capture boundary are still retained. Adjust the selector in the browser to
+            collect again.
+          </span>
+        </div>
+      )}
+    </>
+  );
+}

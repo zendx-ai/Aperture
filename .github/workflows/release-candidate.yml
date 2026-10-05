@@ -1,0 +1,44 @@
+name: Local candidate qualification
+# Manual only. This workflow does not publish artifacts or acquire credentials.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  macos-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.8'
+          cache: true
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '26.5.0'
+          cache: npm
+      - run: npm ci
+      - name: Inspect native tools
+        run: |
+          test -x '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+          command -v ffmpeg
+      - run: npm run package:desktop
+      - name: Strict release audit
+        run: npm run release:audit -- --checks --smoke
+      - name: Preserve exact candidate and safe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aperture-macos-intel-candidate
+          path: |
+            release/Aperture.app
+            release/Aperture.manifest.json
+            release/gates.json
+          if-no-files-found: error
+          retention-days: 14

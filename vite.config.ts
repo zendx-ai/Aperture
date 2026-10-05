@@ -8,5 +8,4 @@ export default defineConfig({
     strictPort: true,
     proxy: { "/api": "http://127.0.0.1:4318", "/lab": "http://127.0.0.1:4318" },
   },
-  build: { outDir: "dist", sourcemap: false },
 });

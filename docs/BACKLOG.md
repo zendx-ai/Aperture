@@ -2,9 +2,14 @@
 
 The local draft's 40 stories are tracked separately from this expansion inventory. Order follows the commercial blueprint and measured customer needs.
 
+The [2026-10-03 feature roadmap](feature-roadmap-2026-10-03.md) combines refreshed competitor/community evidence and a Claude Opus 5.5 discussion into 44 proposed additions or deepenings, with a narrow paid pilot and explicit demand gates. Its recommendations are not shipped capabilities or PMF evidence.
+
 ## Next paid-release work
 
-- Validate recurring external workflows with account owners: source-backed Reddit/REDnote research and reviewed publication first; BOSS直聘/Taobao next. Maintain explicit supported actions, versions, pagination limits and outcome evidence.
+The [production expansion](../.scratch/aperture-production/spec.md) implements the configurable Tasks/Runs core, exact bindings, scoped connections, diagnostics and release gates. Its acceptance evidence is tracked in the effort's tickets; these changes do not demonstrate customer demand or qualify every engine/platform. Use the [Tasks guide](tasks.md) for the implemented operator flow.
+
+- Validate the implemented collection/comparison/export flow against one recurring, authorized customer job with a paying pilot cohort. The [2026-10-03 roadmap](feature-roadmap-2026-10-03.md) supplies the next hypotheses; live demand evidence and delegated decisions are in the [production map](../.scratch/aperture-production/map.md).
+- Keep Reddit/REDnote, BOSS直聘 and Taobao as scoped workflow-research candidates rather than a fixed paid-release sequence. Maintain explicit supported actions, versions, pagination limits and outcome evidence. Continue uncertain-write verification on the owned practice site; add external publication only when a specific paid workflow and its permission/confirmation contract justify it.
 - Build comparative reliability/performance fixtures against pinned alternatives. Publish measured results and uncertainty, not generalized anti-detection rankings.
 - Improve engine coherence: repair/replace the upstream canvas preset, validate correlated traits, pin profiles to tested engine versions, monitor security updates and test rollback/migration.
 - Add proxy exit-IP, region, timezone/DNS/WebRTC consistency preflight with explicit mismatch handling. Preserve fail-closed network behavior.
@@ -21,8 +26,8 @@ A future provider integration needs a credential vault, explicit provider choice
 
 - Bulk import/edit/start/stop, templates, folders, trash/restore, and migration previews.
 - Richer multi-frame/accessibility observation, schemas, task receipts and safe batching.
-- Managed browser downloads, PDF, extensions, bookmarks and scoped agent credentials.
-- Saved scripts, scheduling, queues and cancellation; visual RPA/synchronizer only with a buyer case.
+- Managed website downloads, PDF, extensions and bookmarks. Scoped agent credentials and artifact downloads are implemented; arbitrary website-download validation is a separate expansion.
+- General saved scripts and scheduling/background triggers after repeated customer use. Typed collection Runs already have bounded queues and cancellation. Embedded-model planning, visual RPA and synchronizer require a separate buyer case.
 - Resource policy controls with measured tradeoffs, warm pools and explicit memory limits.
 - Agent Cast integration for annotations and action-aligned local replay; optional sharing with retention/redaction. Current WebM recording is a built-in implementation, not full Agent Cast/Loom integration.
 - Team permissions and encrypted profile sync, remote runners, cloud capacity and usage budgets.

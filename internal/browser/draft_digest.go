@@ -2,10 +2,8 @@ package browser
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
 
-	"aperture/internal/domain"
 	"github.com/go-rod/rod"
 )
 
@@ -32,9 +30,7 @@ func (r *Runtime) DraftDigest(ctx context.Context, id string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	p.mu.Lock()
-	revision := p.revision
-	p.mu.Unlock()
+	revision := p.rev()
 	info, e := p.page.Context(ctx).Info()
 	if e != nil {
 		return "", wrapAction(e, s.input.Proxy)
@@ -44,16 +40,13 @@ func (r *Runtime) DraftDigest(ctx context.Context, id string) (string, error) {
 	if e != nil {
 		return "", wrapAction(e, s.input.Proxy)
 	}
-	p.mu.Lock()
-	changed := p.revision != revision
-	p.mu.Unlock()
+	changed := p.rev() != revision
 	current, e := p.page.Context(ctx).Info()
 	if e != nil || changed || current.URL != privateURL {
 		return "", failure("STALE_OBSERVATION", "The page changed while checking the draft. Review it again.")
 	}
-	binding := `{"privateUrl":` + decodeJSON(privateURL) + `,"digest":` + decodeJSON(v.Value.Str()) + `}`
-	sum := sha256.Sum256([]byte(binding))
-	return hex.EncodeToString(sum[:]), nil
+	urlJSON, _ := json.Marshal(privateURL)
+	digestJSON, _ := json.Marshal(v.Value.Str())
+	binding := `{"privateUrl":` + string(urlJSON) + `,"digest":` + string(digestJSON) + `}`
+	return sha256Hex([]byte(binding)), nil
 }
-
-var _ domain.BrowserRuntime = (*Runtime)(nil)

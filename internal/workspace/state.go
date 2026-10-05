@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"aperture/internal/buildinfo"
 	"aperture/internal/domain"
 	"context"
 	"os"
@@ -9,13 +10,18 @@ import (
 )
 
 func (w *Workspace) State(ctx context.Context) (domain.WorkspaceState, error) {
+	ctx, done, err := w.beginCall(ctx)
+	if err != nil {
+		return domain.WorkspaceState{}, err
+	}
+	defer done()
+	return w.state(ctx)
+}
+func (w *Workspace) state(ctx context.Context) (domain.WorkspaceState, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.WorkspaceState{}, err
 	}
-	if w.closing {
-		return domain.WorkspaceState{}, fail("workspace_closed", "The workspace is not open.", 503)
-	}
-	w.expireIdle(ctx)
+	live := map[string]domain.RuntimeSessionInfo{}
 	sessions, err := w.sessions()
 	if err != nil {
 		return domain.WorkspaceState{}, err
@@ -26,15 +32,7 @@ func (w *Workspace) State(ctx context.Context) (domain.WorkspaceState, error) {
 		}
 		info, err := w.runtime.Info(ctx, s.ID)
 		if err == nil {
-			current, e := w.session(s.ID)
-			if e == nil && current.Status == "running" {
-				current.EngineVersion = info.Version
-				current.Pages = info.Pages
-				current.ActivePageID = info.ActivePageID
-				current.Metrics = info.Metrics
-				current.Recording = info.Recording
-				w.saveSession(current, nil)
-			}
+			live[s.ID] = info
 		} else {
 			code := asError(err).Code
 			if code == "session_closed" || code == "session_not_found" {
@@ -48,25 +46,38 @@ func (w *Workspace) State(ctx context.Context) (domain.WorkspaceState, error) {
 	if err != nil {
 		return domain.WorkspaceState{}, err
 	}
+	for i := range sessions {
+		s := &sessions[i]
+		if info, ok := live[s.ID]; ok && s.Status == "running" && !s.CleanupPending {
+			s.EngineVersion = info.Version
+			s.Pages = info.Pages
+			s.ActivePageID = info.ActivePageID
+			s.Metrics = info.Metrics
+			s.Recording = info.Recording
+		}
+	}
 	var state domain.WorkspaceState
 	if err = w.store.List("profile", &state.Profiles); err != nil {
 		return state, err
 	}
-	state.Sessions = limitSessions(sessions, 100)
+	state.Sessions = limitSettled(sessions, 100, func(s domain.Session) bool {
+		return reserved(s) || s.Status == "crashed"
+	})
 	if err = w.store.List("collection", &state.Collections); err != nil {
 		return state, err
-	}
-	for i := range state.Collections {
-		state.Collections[i] = normalizeCollection(state.Collections[i])
 	}
 	if err = w.store.List("proposal", &state.Proposals); err != nil {
 		return state, err
 	}
-	state.Proposals = limitProposals(state.Proposals, 200)
+	state.Proposals = limitSettled(state.Proposals, 200, func(p domain.Proposal) bool {
+		return p.Status == "pending" || p.Status == "executing" || p.Status == "uncertain"
+	})
 	if err = w.store.List("operation", &state.Operations); err != nil {
 		return state, err
 	}
-	state.Operations = limitOperations(state.Operations, 300)
+	state.Operations = limitSettled(state.Operations, 300, func(o domain.Operation) bool {
+		return o.Status == "running" || o.Status == "waiting" || o.Status == "uncertain"
+	})
 	if err = w.store.List("artifact", &state.Artifacts); err != nil {
 		return state, err
 	}
@@ -77,64 +88,77 @@ func (w *Workspace) State(ctx context.Context) (domain.WorkspaceState, error) {
 	if err != nil {
 		return state, asError(err)
 	}
+	canvasProfiles := map[string]string{}
+	for _, p := range state.Profiles {
+		if p.Engine == "native-fingerprint" {
+			canvasProfiles[p.ID] = filepath.Join(w.dataDir, "profiles", p.ID)
+		}
+	}
+	state.ProfileEngines, err = w.runtime.ProfileEngines(ctx, canvasProfiles)
+	if err != nil {
+		return state, asError(err)
+	}
 	state.Settings, err = w.settings()
 	if err != nil {
 		return state, err
 	}
-	state.Version = "0.1.0"
-	if state.Profiles == nil {
-		state.Profiles = []domain.Profile{}
+	tasks, e := w.store.TaskSummaries()
+	if e != nil {
+		return state, e
 	}
-	if state.Sessions == nil {
-		state.Sessions = []domain.Session{}
+	state.TaskCount = len(tasks)
+	state.Tasks = tasks
+	if len(state.Tasks) > 100 {
+		state.Tasks = state.Tasks[:100]
 	}
-	if state.Collections == nil {
-		state.Collections = []domain.Collection{}
+	state.TasksOmitted = state.TaskCount - len(state.Tasks)
+	runs, e := w.store.RunSummaries()
+	if e != nil {
+		return state, e
 	}
-	if state.Proposals == nil {
-		state.Proposals = []domain.Proposal{}
+	state.RunCount = len(runs)
+	state.Runs = []domain.RunSummary{}
+	for _, r := range runs {
+		if !r.Status.Terminal() {
+			state.UnresolvedRunCount++
+		}
 	}
-	if state.Operations == nil {
-		state.Operations = []domain.Operation{}
+	for _, priority := range []int{0, 1, 2} {
+		for _, r := range runs {
+			rank := 1
+			if r.Status == "running" || r.Status == "waiting-human" || r.Status == "pausing" || r.Status == "cancelling" {
+				rank = 0
+			} else if r.Status.Terminal() {
+				rank = 2
+			}
+			if rank == priority && len(state.Runs) < 100 {
+				state.Runs = append(state.Runs, r)
+			}
+		}
 	}
-	if state.Artifacts == nil {
-		state.Artifacts = []domain.Artifact{}
-	}
-	if state.Checkpoints == nil {
-		state.Checkpoints = []domain.Checkpoint{}
-	}
+	state.RunsOmitted = state.RunCount - len(state.Runs)
+
+	state.Version = buildinfo.Current().Version
 	if state.Engines == nil {
 		state.Engines = []domain.EngineStatus{}
 	}
+	addInputPacing(&state)
 	return publicState(state), nil
 }
 
 func (w *Workspace) expireIdle(ctx context.Context) {
-	settings, _ := w.settings()
-	if settings.IdleTimeoutMinutes == 0 {
+	settings, err := w.settings()
+	if err != nil || settings.IdleTimeoutMinutes == 0 {
 		return
 	}
-	sessions, _ := w.sessions()
+	sessions, err := w.sessions()
+	if err != nil {
+		return
+	}
 	cutoff := time.Now().Add(-time.Duration(settings.IdleTimeoutMinutes) * time.Minute)
 	for _, s := range sessions {
-		if s.Status != "running" || s.Control != "agent" {
-			continue
-		}
-		w.mu.Lock()
-		at, ok := w.activity[s.ID]
-		busy := w.inputs[s.ID] != nil || w.stopping[s.ID] != nil
-		w.mu.Unlock()
-		if busy {
-			continue
-		}
-		if !ok {
-			at, _ = time.Parse(time.RFC3339Nano, s.StartedAt)
-		}
-		if at.Before(cutoff) {
-			current, err := w.session(s.ID)
-			if err == nil && current.Status == "running" && current.Control == "agent" {
-				_, _ = w.stop(ctx, s.ID)
-			}
+		if s.Status == "running" && s.Control == "agent" {
+			_, _ = w.stopAuthorized(ctx, s.ID, nil, nil, &cutoff)
 		}
 	}
 }
@@ -142,25 +166,23 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 	m := w.lock(id)
 	m.Lock()
 	defer m.Unlock()
+	w.controlMu.Lock()
 	s, err := w.session(id)
 	if err != nil || !active(s) {
+		w.controlMu.Unlock()
 		return err
 	}
 	w.retainCleanupGrant(s)
-	if _, err := w.revoke(id, "attention", nil, "The browser closed outside the workspace. Inspect saved state before continuing."); err != nil {
-		return err
-	}
-	s, err = w.session(id)
-	if err != nil {
-		return err
-	}
 	s.Status = "crashed"
 	s.CleanupPending = true
 	s.StoppedAt = nil
 	s.Recording = false
-	if err := w.saveSession(s, ptr("")); err != nil {
+	updated, err := w.revokeLocked(s, "attention", nil, "The browser closed outside the workspace. Inspect saved state before continuing.")
+	w.controlMu.Unlock()
+	if err != nil {
 		return err
 	}
+	s = *updated
 	var proposals []domain.Proposal
 	if err := w.store.List("proposal", &proposals); err != nil {
 		return err
@@ -170,7 +192,7 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 		paired[p.ID] = true
 		if p.SessionID == id && p.Status == "executing" {
 			p.Status = "uncertain"
-			p.Error = ptr("Browser closed before verification.")
+			p.Error = new("Browser closed before verification.")
 			p.UpdatedAt = now()
 			if err := w.transitionProposal(p, "uncertain", *p.Error, true); err != nil {
 				return err
@@ -186,8 +208,8 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 			continue
 		}
 		op.Status = "uncertain"
-		op.Detail = ptr("Browser closed before the outcome could be verified.")
-		op.CompletedAt = ptr(now())
+		op.Detail = new("Browser closed before the outcome could be verified.")
+		op.CompletedAt = new(now())
 		if err := w.store.Set("operation", op.ID, op, nil); err != nil {
 			return err
 		}
@@ -195,15 +217,14 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 	_, err = w.runtime.Stop(ctx, id)
 	if err == nil {
 		if p, e := w.profile(s.ProfileID); e == nil && p.Mode == "quick" {
-			if os.RemoveAll(filepath.Join(w.dataDir, "profiles", p.ID)) == nil {
-				if err := w.store.Remove("profile", p.ID); err != nil {
-					return err
-				}
+			if err := os.RemoveAll(filepath.Join(w.dataDir, "profiles", p.ID)); err != nil {
+				return err
+			}
+			if err := w.store.Remove("profile", p.ID); err != nil {
+				return err
 			}
 		}
-		s.CleanupPending = false
-		s.StoppedAt = ptr(now())
-		if err := w.saveSession(s, ptr("")); err != nil {
+		if _, err := w.updateSession(id, new(""), func(s *domain.Session) { s.CleanupPending = false; s.StoppedAt = new(now()) }); err != nil {
 			return err
 		}
 		if err := w.store.Remove("cleanup-grant", id); err != nil {
@@ -212,40 +233,14 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 	}
 	return nil
 }
-func limitSessions(v []domain.Session, n int) []domain.Session {
-	out := []domain.Session{}
+func limitSettled[T any](values []T, n int, unsettled func(T) bool) []T {
+	out := []T{}
 	completed := 0
-	for _, s := range v {
-		if reserved(s) || s.Status == "crashed" {
-			out = append(out, s)
+	for _, value := range values {
+		if unsettled(value) {
+			out = append(out, value)
 		} else if completed < n {
-			out = append(out, s)
-			completed++
-		}
-	}
-	return out
-}
-func limitProposals(v []domain.Proposal, n int) []domain.Proposal {
-	out := []domain.Proposal{}
-	completed := 0
-	for _, p := range v {
-		if p.Status == "pending" || p.Status == "executing" || p.Status == "uncertain" {
-			out = append(out, p)
-		} else if completed < n {
-			out = append(out, p)
-			completed++
-		}
-	}
-	return out
-}
-func limitOperations(v []domain.Operation, n int) []domain.Operation {
-	out := []domain.Operation{}
-	completed := 0
-	for _, o := range v {
-		if o.Status == "running" || o.Status == "waiting" || o.Status == "uncertain" {
-			out = append(out, o)
-		} else if completed < n {
-			out = append(out, o)
+			out = append(out, value)
 			completed++
 		}
 	}

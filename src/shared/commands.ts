@@ -1,5 +1,7 @@
 // React's compile-time view of the Go command contract. Validation and policy
 // live in internal/workspace; keep the wire shapes aligned through E2E tests.
+import type { EngineKind, InputMode, InputRule } from "./types.js";
+import type { TaskCommand } from "./task.types";
 
 type Target = { ref?: string; selector?: string; revision?: number };
 
@@ -20,7 +22,7 @@ export interface ProfileInput {
   notes?: string;
   tags?: string[];
   color?: string;
-  engine?: "chromium" | "fingerprint";
+  engine?: EngineKind;
   mode?: "quick" | "persistent" | "inspect";
   locale?: string;
   timezone?: string;
@@ -48,7 +50,7 @@ export interface Verification {
   timeoutMs?: number;
 }
 
-interface Lease {
+export interface Lease {
   sessionId: string;
   owner: string;
   generation: number;
@@ -56,24 +58,39 @@ interface Lease {
 }
 
 export type Command =
+  | TaskCommand
+  | {
+      type: "profile.enginePolicy";
+      profileId: string;
+      input: {
+        family: "regular" | "testing";
+        keychain: "system" | "legacy-mock";
+        acknowledged: true;
+      };
+      requestId: string;
+    }
   | { type: "profile.create"; input: ProfileInput }
   | { type: "profile.update"; profileId: string; input: Partial<ProfileInput> }
   | { type: "profile.duplicate" | "profile.delete"; profileId: string }
-  | { type: "session.start"; profileId: string; headless?: boolean }
-  | { type: "session.quick"; url?: string; engine?: "chromium" | "fingerprint" }
+  | { type: "session.start"; profileId: string; headless?: boolean; inputMode?: InputMode }
+  | {
+      type: "session.quick";
+      url?: string;
+      engine?: EngineKind;
+      inputMode?: InputMode;
+    }
   | { type: "session.takeover" | "session.resume" | "session.screenshot"; sessionId: string }
-  | { type: "session.stop" | "session.release"; sessionId: string; lease?: Lease }
-  | { type: "session.acquire"; sessionId: string; owner: string }
-  | { type: "session.attention"; sessionId: string; reason: string; lease?: Lease }
+  | { type: "session.stop" | "session.release"; sessionId: string }
+  | { type: "session.pacing"; sessionId: string; inputMode: InputMode }
+  | { type: "session.attention"; sessionId: string; reason: string }
   | { type: "session.observe"; sessionId: string; pageId?: string }
   | {
       type: "session.act";
       sessionId: string;
       action: BrowserAction;
-      lease?: Lease;
       requestId?: string;
     }
-  | { type: "session.extract"; sessionId: string; input: ExtractInput; lease?: Lease }
+  | { type: "session.extract"; sessionId: string; input: ExtractInput }
   | { type: "session.record"; sessionId: string; enabled: boolean }
   | {
       type: "proposal.create";
@@ -81,7 +98,6 @@ export type Command =
       title: string;
       action: BrowserAction;
       verification: Verification;
-      lease?: Lease;
       requestId?: string;
     }
   | { type: "proposal.approve" | "proposal.reject" | "proposal.verify"; proposalId: string }
@@ -93,8 +109,11 @@ export type Command =
       type: "settings.update";
       input: {
         maxSessions?: number;
-        defaultEngine?: "chromium" | "fingerprint";
+        defaultEngine?: EngineKind;
         defaultInteraction?: "instant" | "natural";
         idleTimeoutMinutes?: number;
+        inputRules?: InputRule[];
+        // Rejects the update with settings_conflict if the saved rules changed.
+        expectedInputRules?: InputRule[];
       };
     };

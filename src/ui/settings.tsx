@@ -1,284 +1,59 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Copy, Globe2, KeyRound, LockKeyhole, Plug, RotateCw } from "lucide-react";
-import type { EngineKind, InteractionMode, WorkspaceState } from "../shared/types";
-import type { Execute, Notify } from "./app";
+import { useRef, useState, type FormEvent } from "react";
+import { Copy, Globe2, LockKeyhole } from "lucide-react";
+import type {
+  EngineKind,
+  InteractionMode,
+  WorkspaceSettings,
+  WorkspaceState,
+} from "../shared/types";
 import { COMMAND_LIMITS as limits } from "../shared/limits";
+import { useClient } from "./client";
+import { copyConnectionText, useConnectionInfo } from "./connection";
+import { WebsiteRules } from "./website-rules";
+import { Diagnostics } from "./access";
+import { EnginePolicy } from "./engine.policy";
 
-interface ConnectionInfo {
-  endpoint: string;
-  version: string;
-  tokenConfigured: boolean;
-  mcp: {
-    command: string;
-    args: string[];
-    env: { APERTURE_URL: string; APERTURE_DATA_DIR: string };
-  };
-  examples: { curl: string; cli: string };
-}
-interface Props {
-  view: "connections" | "settings";
-  state: WorkspaceState;
-  execute: Execute;
-  notify: Notify;
-  busy: boolean;
-}
+type SettingsField = "maxSessions" | "defaultEngine" | "defaultInteraction" | "idleTimeoutMinutes";
+type DirtySettings = Partial<Record<SettingsField, number>>;
 
-function shellQuote(value: string) {
-  return `'${value.replaceAll("'", "'\"'\"'")}'`;
-}
-
-export function Settings({ view, state, execute, notify, busy }: Props) {
-  const [maxSessions, setMaxSessions] = useState(state.settings.maxSessions);
-  const [defaultEngine, setDefaultEngine] = useState<EngineKind>(state.settings.defaultEngine);
-  const [interaction, setInteraction] = useState<InteractionMode>(
-    state.settings.defaultInteraction,
-  );
-  const [idle, setIdle] = useState(state.settings.idleTimeoutMinutes);
-  const [connection, setConnection] = useState<ConnectionInfo | null>(null);
-  const [connectionError, setConnectionError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [copyingToken, setCopyingToken] = useState(false);
-  const [reload, setReload] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setConnectionError("");
-    fetch("/api/connection", { credentials: "include", signal: controller.signal })
-      .then(async (response) => {
-        const data = await response.json();
-        if (!response.ok)
-          throw new Error(data.error?.message || "Connection instructions are unavailable.");
-        setConnection(data as ConnectionInfo);
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted)
-          setConnectionError(
-            error instanceof Error ? error.message : "Could not load connection instructions.",
-          );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [reload]);
-
-  const setupCommand = (engine: EngineKind) =>
-    `${connection ? shellQuote(connection.mcp.command) : "aperture"} setup-${engine === "chromium" ? "browser" : "fingerprint"}`;
-
-  async function copy(text: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      notify(`${label} copied.`);
-    } catch {
-      notify("Clipboard access was denied. Select and copy the displayed text instead.", "error");
-    }
-  }
-
-  async function copyToken() {
-    setCopyingToken(true);
-    try {
-      const response = await fetch("/api/connection/reveal-token", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error?.message || "The token could not be retrieved.");
-      if (typeof data.token !== "string") throw new Error("The service returned no token.");
-      await navigator.clipboard.writeText(data.token);
-      notify("API token copied to your clipboard.");
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "The token could not be copied.", "error");
-    } finally {
-      setCopyingToken(false);
-    }
+export function SettingsPage({ state }: { state: WorkspaceState }) {
+  const { execute, notify, busy } = useClient();
+  const { connection, loading } = useConnectionInfo();
+  const copy = (text: string, label: string) => copyConnectionText(text, label, notify);
+  const setupCommand = (engine: EngineKind) => connection?.setup[engine] ?? "";
+  const [draft, setDraft] = useState<Partial<WorkspaceSettings>>({});
+  // An edit during a pending save stays dirty even if it restores the submitted value.
+  const edits = useRef<DirtySettings>({});
+  const maxSessions = draft.maxSessions ?? state.settings.maxSessions;
+  const defaultEngine = draft.defaultEngine ?? state.settings.defaultEngine;
+  const interaction = draft.defaultInteraction ?? state.settings.defaultInteraction;
+  const idle = draft.idleTimeoutMinutes ?? state.settings.idleTimeoutMinutes;
+  function update<K extends SettingsField>(field: K, value: WorkspaceSettings[K]) {
+    edits.current[field] = (edits.current[field] ?? 0) + 1;
+    setDraft((current) => ({ ...current, [field]: value }));
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    await execute(
+    const submitted = { ...edits.current };
+    const result = await execute(
       {
         type: "settings.update",
-        input: {
-          maxSessions,
-          defaultEngine,
-          defaultInteraction: interaction,
-          idleTimeoutMinutes: idle,
-        },
+        input: draft,
       },
-      "Workspace settings saved.",
+      { success: "Workspace settings saved." },
     );
+    if (result)
+      setDraft((current) => {
+        const next = { ...current };
+        for (const field of Object.keys(submitted) as SettingsField[]) {
+          if (edits.current[field] === submitted[field]) delete next[field];
+        }
+        return next;
+      });
   }
 
-  if (view === "connections")
-    return (
-      <div className="settings-page connections-page">
-        <section className="settings-intro">
-          <Plug size={27} strokeWidth={1.5} />
-          <div>
-            <h2>One workspace. Your own agents.</h2>
-            <p>
-              Connect through MCP, the HTTP API or the CLI. Every supported connection uses the same
-              profiles, control ownership and operation history.
-            </p>
-          </div>
-        </section>
-        {connectionError && (
-          <div className="inline-error connection-error" role="alert">
-            <span>{connectionError}</span>
-            <button
-              className="button small secondary"
-              onClick={() => setReload((value) => value + 1)}
-            >
-              <RotateCw size={13} />
-              Retry
-            </button>
-          </div>
-        )}
-        {loading && !connection ? (
-          <div
-            className="connection-skeleton"
-            aria-busy="true"
-            aria-label="Loading connection instructions"
-          >
-            <div className="skeleton loading-line" />
-            <div className="skeleton loading-panel" />
-          </div>
-        ) : (
-          connection && (
-            <>
-              <section className="settings-section">
-                <div className="settings-description">
-                  <h3>Local endpoint</h3>
-                  <p>Use this service address from agents running on this device.</p>
-                </div>
-                <div className="settings-controls">
-                  <div className="copy-field">
-                    <code>{connection.endpoint}</code>
-                    <button
-                      className="icon-button"
-                      aria-label="Copy service endpoint"
-                      onClick={() => void copy(connection.endpoint, "Endpoint")}
-                    >
-                      <Copy size={15} />
-                    </button>
-                  </div>
-                  <span className="field-help">
-                    <span className={`status-dot ${connection.tokenConfigured ? "live" : ""}`} />
-                    {connection.tokenConfigured
-                      ? "Authentication configured"
-                      : "Authentication not configured"}{" "}
-                    · API {connection.version}
-                  </span>
-                </div>
-              </section>
-              <section className="settings-section">
-                <div className="settings-description">
-                  <h3>MCP connection</h3>
-                  <p>
-                    Add this server entry to your agent's MCP configuration. The server connects to
-                    your local workspace.
-                  </p>
-                </div>
-                <div className="settings-controls">
-                  <div className="code-block">
-                    <div>
-                      <span>MCP configuration</span>
-                      <button
-                        className="icon-button"
-                        aria-label="Copy MCP configuration"
-                        onClick={() =>
-                          void copy(
-                            JSON.stringify({ mcpServers: { aperture: connection.mcp } }, null, 2),
-                            "MCP configuration",
-                          )
-                        }
-                      >
-                        <Copy size={14} />
-                      </button>
-                    </div>
-                    <pre>
-                      {JSON.stringify({ mcpServers: { aperture: connection.mcp } }, null, 2)}
-                    </pre>
-                  </div>
-                </div>
-              </section>
-              <section className="settings-section">
-                <div className="settings-description">
-                  <h3>HTTP API</h3>
-                  <p>
-                    A token grants control of this workspace. Copy it only when configuring a
-                    trusted agent.
-                  </p>
-                </div>
-                <div className="settings-controls">
-                  <button
-                    className="button secondary"
-                    disabled={copyingToken || !connection.tokenConfigured}
-                    onClick={() => void copyToken()}
-                  >
-                    <KeyRound size={15} />
-                    {copyingToken ? "Copying token…" : "Copy API token"}
-                  </button>
-                  <p className="field-help">
-                    The token is retrieved only when you press this button.
-                  </p>
-                  <div className="code-block">
-                    <div>
-                      <span>Example request</span>
-                      <button
-                        className="icon-button"
-                        aria-label="Copy HTTP example"
-                        onClick={() => void copy(connection.examples.curl, "HTTP example")}
-                      >
-                        <Copy size={14} />
-                      </button>
-                    </div>
-                    <pre>{connection.examples.curl}</pre>
-                  </div>
-                </div>
-              </section>
-              <section className="settings-section">
-                <div className="settings-description">
-                  <h3>Command line</h3>
-                  <p>Run browser commands from a terminal or an existing automation.</p>
-                </div>
-                <div className="settings-controls">
-                  <div className="code-block">
-                    <div>
-                      <span>CLI example</span>
-                      <button
-                        className="icon-button"
-                        aria-label="Copy CLI example"
-                        onClick={() => void copy(connection.examples.cli, "CLI example")}
-                      >
-                        <Copy size={14} />
-                      </button>
-                    </div>
-                    <pre>{connection.examples.cli}</pre>
-                  </div>
-                </div>
-              </section>
-              <section className="connection-principles">
-                <LockKeyhole size={17} />
-                <p>
-                  Take control in the browser viewer to interrupt an agent's mediated input. Release
-                  control when you are ready for the agent to continue.
-                </p>
-              </section>
-            </>
-          )
-        )}
-      </div>
-    );
-
-  const dirty =
-    maxSessions !== state.settings.maxSessions ||
-    defaultEngine !== state.settings.defaultEngine ||
-    interaction !== state.settings.defaultInteraction ||
-    idle !== state.settings.idleTimeoutMinutes;
+  const dirty = Object.keys(draft).length > 0;
   return (
     <div className="settings-page">
       <form onSubmit={(event) => void save(event)}>
@@ -295,7 +70,7 @@ export function Settings({ view, state, execute, notify, busy }: Props) {
               Default browser engine
               <select
                 value={defaultEngine}
-                onChange={(event) => setDefaultEngine(event.target.value as EngineKind)}
+                onChange={(event) => update("defaultEngine", event.target.value as EngineKind)}
               >
                 {state.engines.map((engine) => (
                   <option key={engine.id} value={engine.id} disabled={!engine.available}>
@@ -309,11 +84,19 @@ export function Settings({ view, state, execute, notify, busy }: Props) {
               Default input pacing
               <select
                 value={interaction}
-                onChange={(event) => setInteraction(event.target.value as InteractionMode)}
+                aria-label="Default input pacing"
+                aria-describedby="default-pacing-help"
+                onChange={(event) =>
+                  update("defaultInteraction", event.target.value as InteractionMode)
+                }
               >
-                <option value="instant">Immediate</option>
+                <option value="instant">Fast</option>
                 <option value="natural">Natural</option>
               </select>
+              <span id="default-pacing-help" className="field-help">
+                Fast skips added delays. Natural varies mouse and keyboard timing. Website rules can
+                override this default.
+              </span>
             </label>
           </div>
         </section>
@@ -332,7 +115,7 @@ export function Settings({ view, state, execute, notify, busy }: Props) {
                   max={limits.maxSessions}
                   required
                   value={maxSessions}
-                  onChange={(event) => setMaxSessions(Number(event.target.value))}
+                  onChange={(event) => update("maxSessions", Number(event.target.value))}
                 />
               </label>
               <label className="field">
@@ -343,7 +126,7 @@ export function Settings({ view, state, execute, notify, busy }: Props) {
                   max={limits.idleMaxMinutes}
                   required
                   value={idle}
-                  onChange={(event) => setIdle(Number(event.target.value))}
+                  onChange={(event) => update("idleTimeoutMinutes", Number(event.target.value))}
                 />
               </label>
             </div>
@@ -360,6 +143,9 @@ export function Settings({ view, state, execute, notify, busy }: Props) {
           </button>
         </div>
       </form>
+      <WebsiteRules rules={state.settings.inputRules} execute={execute} busy={busy} />
+      <EnginePolicy state={state} />
+      <Diagnostics notify={notify} />
       <section className="engine-section">
         <h2>Browser engines</h2>
         <p className="muted">Availability and capabilities are reported by the local runtime.</p>
@@ -374,6 +160,9 @@ export function Settings({ view, state, execute, notify, busy }: Props) {
                 <span className={`badge ${engine.available ? "positive" : "neutral"}`}>
                   {engine.available ? "Available" : "Unavailable"}
                 </span>
+                {engine.qualification && (
+                  <span className="badge neutral">Qualification: {engine.qualification}</span>
+                )}
               </div>
               <p>{engine.description}</p>
               {engine.version && (
@@ -395,9 +184,13 @@ export function Settings({ view, state, execute, notify, busy }: Props) {
                 <div className="engine-install">
                   <span>Set up on this device</span>
                   <div className="copy-field">
-                    <code>{setupCommand(engine.id)}</code>
+                    <code>
+                      {setupCommand(engine.id) ||
+                        (loading ? "Loading setup command…" : "Setup instructions unavailable.")}
+                    </code>
                     <button
                       className="icon-button"
+                      disabled={!setupCommand(engine.id)}
                       aria-label={`Copy ${engine.name} setup command`}
                       onClick={() => void copy(setupCommand(engine.id), "Setup command")}
                     >

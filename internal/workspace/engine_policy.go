@@ -1,0 +1,58 @@
+package workspace
+
+import (
+	"aperture/internal/domain"
+	"aperture/internal/store"
+	"context"
+	"path/filepath"
+)
+
+func (w *Workspace) configureEnginePolicy(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandData, error) {
+	var d domain.CommandData
+	if e := human(p); e != nil {
+		return d, e
+	}
+	var policy domain.ProfileEnginePolicy
+	if e := strict(c.Input, &policy); e != nil {
+		return d, e
+	}
+	if !policy.Acknowledged || (policy.Family != "regular" && policy.Family != "testing") || (policy.Keychain != "system" && policy.Keychain != "legacy-mock") {
+		return d, fail("validation_error", "Explicitly acknowledge a supported browser family and keychain policy.", 400)
+	}
+	m := w.lock("engine-policy:" + c.ProfileID)
+	m.Lock()
+	defer m.Unlock()
+	if retry, e := w.taskRetry(c, p); e != nil {
+		return d, e
+	} else if retry != nil {
+		return w.taskRequestResult(*retry)
+	}
+	profile, e := w.profile(c.ProfileID)
+	if e != nil {
+		return d, e
+	}
+	if profile.Engine != "chromium" || profile.Mode == "quick" {
+		return d, fail("engine_policy_unsupported", "Engine policy is supported for saved native Chromium profiles.", 409)
+	}
+	checkpoint, e := w.checkpoint(ctx, c.ProfileID)
+	if e != nil {
+		return d, e
+	}
+	d.Checkpoint = checkpoint
+	w.lifecycleMu.Lock()
+	if e = w.inactive(c.ProfileID); e != nil {
+		w.lifecycleMu.Unlock()
+		return d, e
+	}
+	release := w.reserveProfile(c.ProfileID)
+	w.lifecycleMu.Unlock()
+	defer release()
+	if e = w.runtime.ConfigureProfileEngine(ctx, filepath.Join(w.dataDir, "profiles", c.ProfileID), policy); e != nil {
+		return d, asError(e)
+	}
+	e = w.store.Transaction(func(tx *store.Tx) error {
+		return saveTaskRequest(tx, c, p, taskRequest{ProfileID: profile.ID, CheckpointID: checkpoint.ID})
+	})
+	d.Profile = &profile
+	return d, e
+}

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -36,7 +38,7 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 	defer api.Close()
 	t.Setenv("APERTURE_URL", api.URL)
 	t.Setenv("APERTURE_TOKEN", "test-token")
-	client, err := NewClient("mcp-test", false)
+	client, err := NewClient(t.TempDir(), "mcp-test", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +60,21 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 12 {
+	if len(listed.Tools) != 18 {
 		t.Fatalf("got %d MCP tools", len(listed.Tools))
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name == "aperture_control" && strings.Contains(strings.ToLower(tool.Description), "resume") {
+			t.Fatalf("agent control still advertises human-only session resume: %q", tool.Description)
+		}
+	}
+	received = domain.Command{}
+	resume, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_control", Arguments: map[string]any{"sessionId": "paused-session", "operation": "resume"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resume.IsError || !strings.Contains(resume.Content[0].(*mcp.TextContent).Text, "person must resume") || received.Type != "" {
+		t.Fatalf("legacy resume did not fail locally with human guidance: result=%#v command=%#v", resume, received)
 	}
 	state, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_workspace", Arguments: map[string]any{}})
 	if err != nil {
@@ -74,5 +89,90 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 	}
 	if created.IsError || received.Type != "profile.create" || !strings.Contains(string(received.Input), "Research") {
 		t.Fatalf("MCP command mismatch: %#v %#v", created, received)
+	}
+	run, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_run", Arguments: map[string]any{"operation": "start", "taskId": "task-1", "requestId": "retry-run-1"}})
+	if err != nil || run.IsError || received.Type != "run.start" || received.TaskID != "task-1" || received.RequestID != "retry-run-1" {
+		t.Fatalf("run command mismatch: %#v %#v %v", run, received, err)
+	}
+	rows, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_run_output", Arguments: map[string]any{"runId": "run-1", "view": "records", "cursor": "next-page"}})
+	if err != nil || rows.IsError || received.Type != "run.records" || !strings.Contains(string(received.Input), "next-page") {
+		t.Fatalf("run output mismatch: %#v %#v %v", rows, received, err)
+	}
+	for _, input := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"aperture_tasks", map[string]any{"operation": "list"}},
+		{"aperture_run_output", map[string]any{"view": "list"}},
+		{"aperture_run_output", map[string]any{"view": "records", "runId": "run-1"}},
+		{"aperture_run_output", map[string]any{"view": "events", "runId": "run-1"}},
+		{"aperture_run_output", map[string]any{"view": "compare", "runId": "run-1"}},
+	} {
+		result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: input.name, Arguments: input.args})
+		if err != nil || result.IsError {
+			t.Fatalf("default page query: %v %#v", err, result)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(received.Input, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := fields["limit"]; exists {
+			t.Fatalf("omitted limit overrides server default: %s", received.Input)
+		}
+	}
+	for _, input := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"aperture_control", map[string]any{"operation": "invalid", "sessionId": "s"}},
+		{"aperture_tasks", map[string]any{"operation": "invalid"}},
+		{"aperture_run", map[string]any{"operation": "invalid"}},
+		{"aperture_run_output", map[string]any{"view": "invalid"}},
+	} {
+		result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: input.name, Arguments: input.args})
+		if err != nil || !result.IsError || len(result.Content) != 1 {
+			t.Fatalf("%s: %v %#v", input.name, err, result)
+		}
+		var problem map[string]string
+		if err := json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &problem); err != nil || problem["error"] == "" {
+			t.Errorf("%s does not use the JSON MCP error shape: %v %#v", input.name, err, result)
+		}
+	}
+}
+
+func TestMCPToolsHaveCommandReferenceRows(t *testing.T) {
+	ctx := context.Background()
+	server := NewMCPServer(&Client{})
+	peer := mcp.NewClient(&mcp.Implementation{Name: "docs-test", Version: "0.1.0"}, nil)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := peer.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	listed, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Tools) == 0 {
+		t.Fatal("no MCP tools registered")
+	}
+	reference, err := os.ReadFile("../../docs/reference/commands.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]bool{}
+	for _, match := range regexp.MustCompile("(?m)^\\|\\s*`([^`]+)`\\s*\\|").FindAllStringSubmatch(string(reference), -1) {
+		rows[match[1]] = true
+	}
+	for _, tool := range listed.Tools {
+		if !rows[tool.Name] {
+			t.Errorf("MCP tool %s has no command reference row", tool.Name)
+		}
 	}
 }

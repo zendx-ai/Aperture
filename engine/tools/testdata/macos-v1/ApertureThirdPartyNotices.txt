@@ -1,0 +1,22 @@
+Aperture native Chromium rendering engine: third-party notices
+Chromium version: 150.0.7871.186
+Chromium source: https://example.test/source
+Chromium source SHA-256: 6ad189ace456a83fade855d5a647cd8ad9e7966da4404b1187218dca3d9eddaa
+upstream: https://example.test/upstream at pinned
+Aperture Canvas text privacy patch: patches/owned.patch
+Canvas patch SHA-256: 9d77abfec471169f40b343e3a0f75adabb9d378ee33abbb98bd1e74370e16df3
+The patch identifier above names the source-recipe file, not an app resource.
+Additional dependency notices are available by opening chrome://credits in this browser.
+build-receipt.json beside Chromium.app separates verified checks from declared recipe inputs.
+
+===== BEGIN Chromium license =====
+CHROMIUM-LICENSE
+===== END Chromium license =====
+
+===== BEGIN ungoogled Chromium license =====
+UNGOOGLED-CHROMIUM-LICENSE
+===== END ungoogled Chromium license =====
+
+===== BEGIN ungoogled Chromium macOS license =====
+UNGOOGLED-MACOS-LICENSE
+===== END ungoogled Chromium macOS license =====

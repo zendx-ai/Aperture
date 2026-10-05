@@ -10,7 +10,7 @@ This reference describes the Go controller on 2026-10-03. The [tagged wire contr
 | --- | --- |
 | HTTP agent | Send `Authorization: Bearer <private token>` and a stable `X-Aperture-Client`. Retain the `data.lease` returned by an agent start or acquisition and send it on commands that require control. |
 | CLI | `npm run cli -- …` calls the running local service. `APERTURE_CLIENT` defaults to `cli`. Grants persist privately at `<data-dir>/clients/<hex-encoded-client-name>.json` and are attached automatically. Use a distinct client name for each independent controller. |
-| MCP | `npm run mcp` serves stdio and calls the same local service. Each process defaults to `mcp-<pid>` unless `APERTURE_CLIENT` is set. Grants live in that process's memory, so a new connection cannot recover the old token by using the same name. A human must release a stranded ownership before reacquisition. |
+| MCP | `npm run -s mcp` serves stdio (`-s` keeps npm's banner off the protocol stream) and calls the same local service. Each process defaults to `mcp-<pid>` unless `APERTURE_CLIENT` is set. Grants live in that process's memory, so a new connection cannot recover the old token by using the same name. A human must release a stranded ownership before reacquisition. |
 | Human UI | The trusted local UI bootstraps an HttpOnly, SameSite Strict cookie. The server assigns `human/local-user`; an agent bearer token cannot select a human role. Use the application for human-only operations. |
 
 CLI/MCP use `APERTURE_URL` (default `http://127.0.0.1:4318`) and `APERTURE_DATA_DIR` (default `.data` relative to their working directory). They read `<data-dir>/agent-token`, unless `APERTURE_TOKEN` supplies it. Use the Connections configuration for the packaged desktop's different data path. Agent adapters accept only loopback URLs without credentials, query or fragment. Client names accept 1–100 ASCII letters/digits/underscores, spaces, `.`, `:`, `@` and `-`; invalid/missing raw HTTP names become `api-client`.
@@ -31,8 +31,9 @@ Every command requires `type`. Supply only the listed fields. `?` marks an optio
 | `profile.update` | `profileId`, `input: partial ProfileInput` | Profile must be inactive. Returns `profile`. Any change to unattended-write policy is human-only. |
 | `profile.duplicate` | `profileId` | Inactive profile; copies configuration into a new `profile` with a new seed and unattended writes disabled. Website state is not copied. |
 | `profile.delete` | `profileId` | Inactive profile; completes old crashed-browser cleanup before deleting its profile directory and record. Returns empty `data`. |
+| `profile.enginePolicy` | `profileId`, `input: {family: "regular" or "testing", keychain: "system" or "legacy-mock", acknowledged: true}`, `requestId` | Human/admin, stopped persistent native profile. Creates a checkpoint before explicitly recording browser/keychain compatibility. Saved logins are not automatically converted. Returns `profile` and recovery evidence. |
 | `session.start` | `profileId`, `headless?: boolean`, `inputMode?: InputMode` | Inactive profile and capacity required. Returns `session` and, for an agent, `lease`. `headless` defaults to false; the fingerprint engine still runs through its Linux worker. Input mode defaults to `rules`. |
-| `session.quick` | `url?: string`, `engine?: "chromium" or "fingerprint"`, `inputMode?: InputMode` | Creates a quick profile and starts it, subject to capacity. URL defaults to `about:blank`; engine uses the workspace default. Returns `session` and agent `lease`. Input mode defaults to `rules`. |
+| `session.quick` | `url?: string`, `engine?: "chromium", "fingerprint" or "native-fingerprint"`, `inputMode?: InputMode` | Creates a quick profile and starts it, subject to capacity. URL defaults to `about:blank`; engine uses the workspace default. Returns `session` and agent `lease`. Input mode defaults to `rules`. |
 | `session.stop` | `sessionId`, `lease?: Lease` | Human may stop any session. Agent needs current control, or its retained original grant when retrying incomplete cleanup. Already unreserved sessions return without dispatch. Returns `session`. |
 | `session.acquire` | `sessionId`, `owner`, `inputMode?: InputMode` | Running, unowned session outside attention. `owner` must equal the authenticated client. Returns `session` and a new `lease`; existing ownership is not renewed by acquisition. Input mode defaults to `rules`. |
 | `session.pacing` | `sessionId`, `inputMode: InputMode`, `lease?: Lease` | Control required. Sets `rules`, `instant` or `natural` for the current grant, between actions. Returns `session` with the effective pacing and its source. Control changes reset this override; profile identity stays unchanged. |
@@ -42,7 +43,7 @@ Every command requires `type`. Supply only the listed fields. `?` marks an optio
 | `session.attention` | `sessionId`, `reason`, `lease?: Lease` | Running session; agent needs control. Nonblank reason is retained up to 500 bytes. Revokes input and pauses for human attention. Returns `session`. |
 | `session.observe` | `sessionId`, `pageId?: string` | Running session; no lease required. Returns `observation` of the requested page or active page. Observing another page does not switch the active page. |
 | `session.act` | `sessionId`, `action: BrowserAction`, `lease?: Lease`, `requestId?: string` | Control required. Returns `session`; its operation receipt describes dispatch, not a website transaction confirmation. |
-| `session.extract` | `sessionId`, `input: ExtractInput`, `lease?: Lease` | Running session; reads its active page and saves `collection`. The current Workspace accepts the lease field but does not require control for collection. |
+| `session.extract` | `sessionId`, `input: ExtractInput`, `lease?: Lease` | Running session; control required. Reads its active page and saves `collection`. |
 | `session.screenshot` | `sessionId` | Running session; no lease required. Saves current page PNG and returns `artifact`. |
 | `session.record` | `sessionId`, `enabled: boolean` | Human-only and control required; runtime must support recording. Start returns `session`; a completed recording returns `artifact`. |
 | `proposal.create` | `sessionId`, `title`, `action: BrowserAction`, `verification: Verification`, `lease?: Lease`, `requestId?: string` | Control required. Trimmed title must be 1–200 text units. Saves `proposal`; defaults to pending human review. An agent with explicit profile permission dispatches immediately through the same checks. |
@@ -57,6 +58,41 @@ Every command requires `type`. Supply only the listed fields. `?` marks an optio
 
 ## Input objects
 
+### Tasks and Runs
+
+The [Tasks guide](../tasks.md) explains configuration and recovery. The authoritative shapes are [domain Tasks](../../internal/domain/tasks.go) and the [frontend contract](../../src/shared/task.types.ts). Mutations require a stable `requestId`; an identical retry reuses it. `task.defaults` supplies current limits. Lists, records, events and comparisons are bounded and return opaque continuation cursors.
+
+| Command | Fields in addition to `type` | Conditions and returned data |
+| --- | --- | --- |
+| `task.defaults` | None | Returns `taskDefaults`: limits, maximum limits and schema bounds. |
+| `task.list` | `input?: {query?, cursor?, limit?}` | Returns `tasks`, a page of saved definitions. |
+| `task.get` | `taskId` | Returns `task`. |
+| `task.save` | `input: {id?, expectedRevision?, name, description?, config}`, `requestId` | Create or revise a Task; update requires current revision. Human/admin scope. Returns `task`. |
+| `task.archive` | `taskId`, `input: {expectedRevision, archived}`, `requestId` | Archive or restore a Task definition. Human/admin scope. Returns `task`. |
+| `task.preview` | `sessionId`, `taskId?`, `input?: {config}`, `lease?` | Read the open page using saved or supplied configuration. Control required; no navigation or input. Returns `preview`. |
+| `run.start` | `taskId`, `input?: {taskRevision?}`, `requestId` | Snapshot the Task and queue a Run. Returns `run`; inspect its status. |
+| `run.repeat` | `runId`, `requestId` | Queue the original Run configuration again. Returns new `run`. |
+| `run.get` | `runId` | Returns the durable `run`, clocks, limits and outcome. |
+| `run.list` | `input?: {taskId?, status?, cursor?, limit?}` | Returns a page of `runs`. |
+| `run.records` | `runId`, `input?: {cursor?, limit?}` | Returns `records` with snapshot and continuation cursor. |
+| `run.events` | `runId`, `input?: {cursor?, limit?}` | Returns an ordered page of `events`. |
+| `run.compare` | `runId`, `input?: {baselineRunId?, cursor?, limit?}` | Uses the explicit or accepted baseline. Returns `comparison` with scope compatibility and qualified change categories. |
+| `run.pause` | `runId`, `requestId` | Fence current work and preserve progress. Returns `run`. |
+| `run.cancel` | `runId`, `requestId` | Cancel remaining work and retain saved rows. Returns `run`; cleanup may remain pending. |
+| `run.resume` | `runId`, `input: {expectedEpoch, attentionId?, note?}`, `requestId` | Resume eligible, authorized work under a fresh generation. Returns `run`. |
+| `run.accept` | `runId`, `input: {expectedResultRevision, acknowledgePartial?}`, `requestId` | Human-only. Accept reviewed output as baseline. Partial output needs explicit acknowledgment. Returns `run`. |
+| `run.export` | `runId`, `format: "json", "csv" or "markdown"`, `requestId` | Export saved output and evidence; returns `artifact`. Download `/api/artifacts/<id>/file`. |
+| `session.bind` | `sessionId`, `input: FieldBinding`, `lease?`, `requestId` | Control required. Assign exact source text or staged file and verify readback. Returns `binding`; does not submit the form. |
+
+`TaskConfig` contains `recipe: {kind: "portal-collect", version: 1}`, `profileId`, string `parameters`, `source`, `collection`, `limits`, `allowedOrigins`, `inputMode` and export `formats`. Fields preserve source strings even for decimal/date types. `FieldBinding` is `{selector, value}`; value kinds are `parameter`, `text`, `record` or `file`. Parameters resolve from a Task's snapshot; direct `session.bind` must use a self-contained text, record or file reference.
+
+Task selectors, including row, field, condition, binding, filter, pagination and detail selectors, are limited to 4,000 UTF-16 code units. `task.defaults` supplies `maxFields` and `maxBindings`; those limits apply to each field list and the source binding list. Invalid configuration fields return `validation_error` with `Task configuration is invalid at <path>.`, for example `collection.rows` or `limits.maxPages`. Invalid recipe/configuration JSON retains strict decoding errors; unavailable profiles, invalid origins and exact-value references retain their own error categories. List, record, event and comparison page limits default to 100 and must be 1–500. An invalid limit returns `validation_error` with `Page limit must be between 1 and 500.`.
+
+Run export snapshots stored metadata and the record watermark before staging. A concurrent change returns HTTP 409 `run_state_conflict` with `Run changed while the export was being staged. Retry from the saved result.`; discarded staging creates no artifact. Identical request replay or an already cached export can return its committed artifact.
+
+
+Run authorization and session control are separate. Page content cannot broaden allowed origins, increase limits, resume a Run or approve a write. A run-scoped credential may execute a saved Task but cannot edit it or change profile policy. See [token scopes](../API.md) for transport authorization.
+
 Unless stated as bytes, text limits below are UTF-16 code units, matching the client contract. This matters for emoji, which can consume two units. `input` objects reject unknown fields and null values, except `ProfileInput.proxy: null`, which clears a proxy.
 
 ### ProfileInput
@@ -69,7 +105,7 @@ On creation, `name` is required and the remaining fields use defaults. Updates c
 | `notes` | String, default empty, at most 4,000 units. |
 | `tags` | String array, default empty. Deduplicated before validation; at most 30 distinct nonblank tags, each at most 50 units. `[]` clears tags. |
 | `color` | String, default `#4f8a70`; exactly `#` plus six hex digits. |
-| `engine` | `chromium` or `fingerprint`; defaults to workspace `defaultEngine`. Native Chromium preserves host rendering identity; only the fingerprint worker advertises seeded identity. |
+| `engine` | `chromium`, `fingerprint` or `native-fingerprint`; defaults to workspace `defaultEngine`. Ordinary Chromium preserves host rendering identity; the Linux worker advertises its experimental seeded preset; native Canvas privacy varies supported Canvas text drawing while retaining actual host identity and graphics. Check engine availability and capabilities before launch. |
 | `mode` | `persistent` (default), `inspect` or `quick`. Persistent and inspect retain browser files after Stop. Quick deletes its profile and browser files after successful cleanup. Inspect is not a read-only security boundary. |
 | `locale` | String, default `en-US`, at most 60 units, matching `^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$`. |
 | `timezone` | String, default `UTC`, at most 100 units; must resolve through Go's timezone database, for example `Asia/Singapore`. |
@@ -117,7 +153,7 @@ Each field is optional. Settings changes are human-only.
 | Field | Type, default and constraint |
 | --- | --- |
 | `maxSessions` | Integer 1–10, initial default 3. |
-| `defaultEngine` | `chromium` or `fingerprint`, initial `chromium`; applies to new profiles. |
+| `defaultEngine` | `chromium`, `fingerprint` or `native-fingerprint`, initial `chromium`; applies to new profiles. |
 | `defaultInteraction` | `instant` (Fast) or `natural`, initial `instant`; applies to new profiles. Existing saved settings and profile choices are retained. |
 | `idleTimeoutMinutes` | Integer 0–1,440, initial 15. Zero disables idle expiry. Cleanup applies to running sessions in agent control; human and attention sessions remain open. |
 | `inputRules` | Array of at most 100 website rules. Replaces the saved rule list; `[]` clears it. Rules affect input on matching websites when the current grant uses `rules`. |
@@ -203,7 +239,7 @@ Use generated Connections configuration for the executable, arguments and enviro
 | `aperture_workspace` | No fields; compact state. |
 | `aperture_create_profile` | ProfileInput directly → `profile.create`. |
 | `aperture_start` | `profileId` with optional `headless`, `inputMode` → `session.start`; otherwise optional `url`, `engine`, `inputMode` → `session.quick`. Quick has no headless option. |
-| `aperture_control` | `sessionId`, `operation` (`acquire`, `release`, `stop`, `attention`, `resume`), optional `reason`. Acquire fills owner automatically and accepts optional `inputMode`; other operations reject that option. Attention has a default reason. `resume` is exposed but rejected for agents with `human_required`; a person resumes in the app. |
+| `aperture_control` | `sessionId`, `operation` (`acquire`, `release`, `stop`, `attention`), optional `reason`. Acquire fills owner automatically and accepts optional `inputMode`; other operations reject that option. Attention has a default reason. A person resumes a paused Session in the app. |
 | `aperture_set_input_mode` | `sessionId`, `inputMode` (`rules`, `instant` or `natural`) → `session.pacing`, using this connection's current grant. |
 | `aperture_observe` | `sessionId`, optional `pageId` → `session.observe`. |
 | `aperture_act` | `sessionId`, `action`, optional `requestId` → `session.act`. |
@@ -213,5 +249,10 @@ Use generated Connections configuration for the executable, arguments and enviro
 | `aperture_export` | `collectionId`, `format` → `collection.export`. |
 | `aperture_screenshot` | `sessionId` → `session.screenshot`. |
 | `aperture_checkpoint` | `checkpointId`, optional `name` → restore; otherwise `profileId` → create. Supply one of the two IDs. |
+| `aperture_tasks` | `operation`: defaults/list/get/preview/archive, with relevant Task/session IDs, list cursor or revision. Preview uses the retained lease. |
+| `aperture_save_task` | Name, full typed config, optional ID/expectedRevision/description/requestId. Requires admin scope. |
+| `aperture_run` | `operation`: start/repeat/pause/cancel/resume/export, with relevant Task/Run IDs and revision/epoch/format. |
+| `aperture_run_output` | `view`: list/get/records/events/compare, with Task/Run IDs, cursor/limit and optional baseline. |
+| `aperture_bind` | Session ID, exact `binding`, optional stable request ID. Uses retained control grant. |
 
 The [agent adapter](../../internal/agent/client.go) owns token discovery and private grants; [CLI](../../internal/agent/cli.go) and [MCP](../../internal/agent/mcp.go) own these convenience forms. Contract regressions belong at the [Workspace command tests](../../internal/workspace/review_test.go), [HTTP boundary](../../internal/api/server_test.go) and [MCP boundary](../../internal/agent/mcp_test.go). Test source records coverage intent; dated runs are recorded in [Validation](../VALIDATION.md).

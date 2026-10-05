@@ -9,6 +9,8 @@ Aperture coordinates persistent browser identities and browser work shared betwe
 **Profile**: A saved browser identity, its configuration and private website state. It survives the end of a session.
 _Avoid_: Account (a website account is separate).
 
+**Engine**: A browser implementation selected by a profile, with an explicit version, platform, capabilities and availability. The desktop interface is separate from the engine.
+
 **Session**: One running browser instance using a profile or disposable identity.
 _Avoid_: Profile when referring to a running process.
 
@@ -19,6 +21,19 @@ _Avoid_: Profile when referring to a running process.
 **Observation**: A dated view of one page, including its address, document identity, text and actionable elements.
 
 **Collection**: Saved research records with their source, capture time and completeness bounds. Each record retains its first capture's query; missing legacy query provenance is explicitly unknown. A later duplicate does not overwrite that original context.
+
+**Task**: A saved, versioned description of repeatable browser work, including its profile, source, fields, limits and permitted destinations.
+
+**Recipe**: The supported procedure a Task follows. A recipe defines what kinds of steps and evidence a Run can produce.
+
+**Run**: One durable attempt to execute a Task revision. It preserves the original configuration, collected records, progress, limitations and outcome.
+_Avoid_: Session when referring to the work rather than its running browser.
+
+**Attention**: A Run's request for a person to resolve a specific obstacle within a declared response window. Resume records the decision and gives the Run a new control generation.
+
+**Binding**: An exact source value assigned to a browser field, with a check of the resulting value. A binding does not itself confirm a submission.
+
+**Result packet**: A Run's records, provenance, completeness statement and limitations, together with its exported artifacts. Accepting a packet establishes a comparison baseline; it does not make incomplete data complete.
 
 **Proposal**: A declared consequential browser action prepared for review before dispatch.
 

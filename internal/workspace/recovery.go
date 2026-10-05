@@ -8,24 +8,36 @@ import (
 )
 
 func (w *Workspace) recover(ctx context.Context) error {
-	settings, _ := w.settings()
+	settings, err := w.settings()
+	if err != nil {
+		return err
+	}
 	if settings.MaxSessions == 0 {
 		if err := w.store.Set("settings", "default", defaults(), nil); err != nil {
 			return err
 		}
 	}
-	sessions, _ := w.sessions()
+	sessions, err := w.sessions()
+	if err != nil {
+		return err
+	}
 	for _, s := range sessions {
 		if !reserved(s) && s.Status != "crashed" {
 			continue
 		}
 		w.retainCleanupGrant(s)
-		_, err := w.runtime.Stop(ctx, s.ID)
+		var err error
+		if !confirmedClean(s) {
+			_, err = w.runtime.Stop(ctx, s.ID)
+		}
 		cleaned := err == nil
 		if cleaned {
 			if p, e := w.profile(s.ProfileID); e == nil && p.Mode == "quick" {
-				os.RemoveAll(filepath.Join(w.dataDir, "profiles", p.ID))
-				w.store.Remove("profile", p.ID)
+				if err := os.RemoveAll(filepath.Join(w.dataDir, "profiles", p.ID)); err != nil {
+					cleaned = false
+				} else if err := w.store.Remove("profile", p.ID); err != nil {
+					return err
+				}
 			}
 		}
 		s.Status = "crashed"
@@ -35,12 +47,14 @@ func (w *Workspace) recover(ctx context.Context) error {
 		s.Recording = false
 		s.CleanupPending = !cleaned
 		if cleaned {
-			s.StoppedAt = ptr(now())
-			s.AttentionReason = ptr("Workspace restarted. Inspect saved state before continuing.")
+			s.StoppedAt = new(now())
+			s.AttentionReason = new("Workspace restarted. Inspect saved state before continuing.")
 		} else {
-			s.AttentionReason = ptr("Cleanup is incomplete after restart. Retry Stop before reopening this profile.")
+			s.AttentionReason = new("Cleanup is incomplete after restart. Retry Stop before reopening this profile.")
 		}
-		w.saveSession(s, ptr(""))
+		if err := w.saveSession(s, new("")); err != nil {
+			return err
+		}
 	}
 	var props []domain.Proposal
 	if err := w.store.List("proposal", &props); err != nil {
@@ -62,7 +76,7 @@ func (w *Workspace) recover(ctx context.Context) error {
 		changed := false
 		if p.Status == "executing" || (p.Status == "pending" && op.Status != "waiting") {
 			p.Status = "uncertain"
-			p.Error = ptr("The workspace stopped before this proposal's outcome was recorded. Inspect before retrying.")
+			p.Error = new("The workspace stopped before this proposal's outcome was recorded. Inspect before retrying.")
 			p.UpdatedAt = now()
 			status = "uncertain"
 			detail = *p.Error
@@ -92,8 +106,8 @@ func (w *Workspace) recover(ctx context.Context) error {
 			continue
 		}
 		o.Status = "uncertain"
-		o.Detail = ptr("The workspace stopped before the outcome was recorded. Inspect before retrying.")
-		o.CompletedAt = ptr(now())
+		o.Detail = new("The workspace stopped before the outcome was recorded. Inspect before retrying.")
+		o.CompletedAt = new(now())
 		if err := w.store.Set("operation", o.ID, o, nil); err != nil {
 			return err
 		}

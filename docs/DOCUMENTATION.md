@@ -33,7 +33,7 @@ npm run docs:check
 npm run docs:test
 ```
 
-`docs:check` checks maintained local Markdown/HTML links and fragments, referenced npm scripts, command/action coverage against the Go tagged union, and MCP tool coverage against the adapter. It does not validate external website availability, prose truth or engine behavior. `docs:test` checks the interactive explorer through a real browser; see its output for the browser used.
+`docs:check` checks maintained local Markdown/HTML links and fragments and referenced npm scripts. Go tests in `internal/domain` and `internal/agent` enforce command/action and MCP tool reference coverage. These checks do not validate external website availability, prose truth or engine behavior. `docs:test` checks the interactive explorer through a real browser; see its output for the browser used.
 
 Open [write-outcomes.html](explainers/write-outcomes.html) directly in a browser. To preview the documentation over loopback, run this from the repository root and open `http://127.0.0.1:4330/explainers/write-outcomes.html`:
 

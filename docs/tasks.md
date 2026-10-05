@@ -1,0 +1,113 @@
+# Collect repeatable results
+
+A Task saves a source, profile, field schema and collection limits. A Run executes one revision and saves records as it goes. Closing the Tasks view does not cancel the Run. Use the Run's Pause or Cancel action when you need to stop work.
+
+## Try the complete flow
+
+1. Open **Tasks → Set up practice task**. Aperture creates a separate persistent profile and opens an editable configuration for local sample pages.
+2. Enter a Task name and choose **Save task**. The configured source has five synthetic products across three pages. Its IDs and prices deliberately include leading and trailing zeroes.
+3. Choose **Run task**. Inspect the status, pages, records and limitations. `queued` means waiting for execution, not success.
+4. Review the records and choose **Accept as baseline**. If a Run is partial, read its limitations and explicitly acknowledge them first.
+5. Choose **Repeat original configuration**, then **Compare with baseline**. Identical records should be unchanged. Export JSON or CSV to inspect the saved values outside Aperture.
+
+This proves the local collection path only. It does not qualify a third-party website, account or detector.
+
+## Configure your source
+
+Create a persistent profile first. Sign in using its browser when the source requires an account, then stop that Session to free the Profile for a Run. Saved website state remains in the Profile. A new Run queues while another Session reserves the same Profile. Then create a Task:
+
+| Setting | Meaning |
+| --- | --- |
+| Source URL | The page where each fresh Run begins. |
+| Allowed origins | Every HTTP(S) origin the Run may navigate to. Origins include scheme, host and non-default port; they contain no path. |
+| Ready when visible | A CSS selector that shows the intended page is ready. |
+| Ask for login when visible | A selector identifying a login or access screen that needs human attention. |
+| Row selector | The repeated container for one record. |
+| Fields | Named values read within each row as visible text, input value or an attribute. A blank field selector reads the row itself. |
+| Stable key | One or more fields that identify the same record across pages and repeat Runs. Missing keys and conflicting duplicates remain visible. |
+| Verified empty state | A selector proving the search returned no records. Zero rows alone is not evidence of a complete empty result. |
+| Pagination | One page, next link, next button or load more. A missing or broken control must not silently become full-site completeness. |
+| Limits | Time, pages, records, detail pages and bytes. The interface obtains defaults and maximums from the controller. Reaching a bound is reported. |
+
+**Preview open page** reads a running Session for this Profile. It does not navigate to the source or apply filters. Open and prepare the page from Browser before using Preview. Agents need the Session's current control grant.
+
+Values stay strings, including decimal values, Unicode, punctuation and whitespace. Trimming is explicit. A decimal field does not convert `0007.50` into a floating-point number. Source URL, capture time, page identity and revision accompany each record.
+
+Expand a record's **Page source** to inspect or copy its URL. To revisit it with the same identity, open that Profile in Browser and use the copied address. The trusted desktop interface does not navigate into collected website content.
+
+## Use parameters, exact bindings and detail pages
+
+Choose **Advanced JSON / import** to edit the full typed configuration. Export configuration saves a reusable JSON file. Importing JSON does not execute code; saving validates every field in the Workspace. The button labelled **Discard JSON changes** returns to the previous visual configuration.
+
+- `parameters` maps names to exact strings.
+- `source.queryBindings` maps URL query keys to parameter names.
+- `source.expectedPathPrefix` explicitly permits a known source redirect path. By default the Run checks the requested path, so a same-origin login redirect cannot silently become the source.
+- `source.bindings` assigns parameters, literal text or versioned saved values to selectors before collection. `source.applyFilter` identifies the filter control and optional readiness condition.
+- `collection.detail` follows a configured link for one level of additional fields. Detail failures remain limitations in the result.
+- `collection.next.ready` can declare readiness after a button or load-more action.
+- `formats` selects JSON, CSV and/or Markdown exports.
+
+For example, these fragments bind the same exact search string to a URL query and an input. Include only the mechanism your source uses:
+
+```json
+{
+  "parameters": { "search": "台灯 19.90" },
+  "source": {
+    "url": "https://example.com/search",
+    "queryBindings": { "q": "search" },
+    "bindings": [
+      { "selector": "input[name=q]", "value": { "kind": "parameter", "name": "search" } }
+    ],
+    "applyFilter": { "selector": "button[type=submit]" }
+  }
+}
+```
+
+This is a configuration fragment, not a complete Task or a supported-site claim. Keep passwords and session secrets in the private browser profile, not in task parameters. Record bindings include the record's content digest; file bindings include the staged file's digest and size. Readback verifies the field value, not that a website accepted a submission. Consequential writes still use the [Proposal workflow](reference/commands.md#request-ids-and-uncertain-outcomes).
+
+## Recover a Run
+
+When a Run waits for attention, open its browser, resolve the stated obstacle and return to the Run. Add a recovery note and choose **Resume run** within its response window. Aperture releases a Run-owned browser after its 10-minute hold expires; resuming then starts a replacement browser and re-establishes the configured source before work continues. Active processing time and human waiting time are shown separately. Expired authorization requires a fresh Run.
+
+Pause and cancellation fence older work. Saved rows remain available. After a controller restart, inspect an interrupted Run before resuming. Link pagination can retain a next URL. Button and load-more workflows may restart from the source and deduplicate; the interface states this rather than promising restoration of arbitrary page memory.
+
+Changing a Task creates a new revision. Existing Runs keep their original configuration. **Run task** uses the current saved revision; **Repeat original configuration** uses the selected Run's snapshot. If another client changes the Task, reload it before editing or starting again.
+
+## Run transition fields
+
+`status` records the Run lifecycle. `progress.stage` records the current execution phase while running and matches the settled pause or terminal status. `starting` and `waiting-for-profile` describe worker startup and a queued retry.
+
+| Transition | Saved fields |
+| --- | --- |
+| Pause or cancel requested | `pausing` or `cancelling` and the matching stage. `finishedAt` is cleared and output is partial. The request is saved before browser work drains. |
+| Pause or human attention settled | `paused` or `waiting-human`, the matching stage and a new `suspendedAt`. `finishedAt` is cleared. Existing attention history remains; a new request receives a new attention ID and deadline. |
+| Terminal outcome | `completed`, `cancelled`, `failed` or `uncertain`, with the matching stage and `finishedAt`. `suspendedAt` and `clocks.activeStartedAt` are cleared. Output is partial unless clean `source_exhausted` evidence satisfies the completeness checks. |
+| Explicit resume | A new epoch, `queued` status and stage, with stop reason, error, finish and suspension fields cleared. Saved-output completeness and rows are retained. A resolved attention retains its human note and identity. |
+
+Transitions outside the owning worker increment `epoch` once to reject stale callbacks. Worker outcomes and drain finishers retain the current epoch. Active time is charged before an epoch changes, then `clocks.activeStartedAt` is cleared when execution stops. A restart retains the existing bounded reservation for an interrupted browser step.
+
+`clocks.humanWaitMs` charges an unresolved attention interval once when the interval ends, through the earlier of the end time and its deadline. Negative intervals charge zero. Reads project an open interval without persisting it. Expiry produces `failed` with `authority_expired` or `attention_expired`; it does not create a human resolution. `cleanupPending` reports unfinished browser cleanup independently of a terminal Run outcome.
+
+## Interpret results
+
+`complete-within-scope` refers to the configured collection and its observable stopping condition. It does not mean every record on a website. Partial, unknown, missing, conflicting and truncated data remain explicit. CSV escapes spreadsheet formula prefixes; JSON is the best format for preserving exact values and full evidence.
+
+Comparison uses stable keys and compatible scope. A record absent from a partial or changed search is **not observed**, not removed. Accepting partial results records your review; it does not erase their limitations. A later edit to selectors or parameters can make a baseline incompatible.
+
+Outputs are paged. Continue using the returned cursor to read more; do not interpret one page as the full result. Data remains in the private workspace until explicitly managed. There is no hidden “keep only the last N Runs” deletion policy.
+
+## Use your agent
+
+The CLI and MCP share the same controller. See [command reference](reference/commands.md) for exact shapes and [Connections](API.md) for scoped tokens.
+
+```sh
+npm run cli -- task-defaults
+npm run cli -- tasks
+npm run cli -- run TASK_ID
+npm run cli -- run-status RUN_ID
+npm run cli -- records RUN_ID
+npm run cli -- events RUN_ID
+npm run cli -- run-export RUN_ID json
+```
+
+Replace IDs with values returned by the service. Adapters generate request IDs for Task/Run mutations when absent. If a response is lost, the error includes the ID: use the raw `command` interface with the identical command and that ID. The UI retains a failed mutation's ID for an identical retry while the app remains open. No client should blindly repeat an uncertain website write.

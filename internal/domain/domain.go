@@ -15,7 +15,7 @@ type ProxyConfig struct {
 }
 type PublicProxy struct {
 	Server      string `json:"server"`
-	Username    string `json:"username,omitempty"`
+	HasUsername bool   `json:"hasUsername"`
 	HasPassword bool   `json:"hasPassword"`
 }
 type Viewport struct {
@@ -72,6 +72,10 @@ type SessionMetrics struct {
 	Actions        int64    `json:"actions"`
 }
 type Session struct {
+	EngineFamily    string         `json:"engineFamily,omitempty"`
+	Qualification   string         `json:"qualification,omitempty"`
+	KeychainMode    string         `json:"keychainMode,omitempty"`
+	CredentialID    string         `json:"credentialId,omitempty"`
 	ID              string         `json:"id"`
 	ProfileID       string         `json:"profileId"`
 	Engine          EngineKind     `json:"engine"`
@@ -88,6 +92,8 @@ type Session struct {
 	AttentionReason *string        `json:"attentionReason"`
 	Metrics         SessionMetrics `json:"metrics"`
 	Recording       bool           `json:"recording"`
+	InputMode       InputMode      `json:"inputMode"`
+	Pacing          InputPacing    `json:"pacing"`
 }
 type Lease struct {
 	SessionID  string `json:"sessionId"`
@@ -96,8 +102,9 @@ type Lease struct {
 	Token      string `json:"token"`
 }
 type Principal struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
+	CredentialID string `json:"-"`
+	Kind         string `json:"kind"`
+	ID           string `json:"id"`
 }
 type ElementReference struct {
 	Ref   string `json:"ref"`
@@ -196,6 +203,7 @@ type Operation struct {
 	CompletedAt *string `json:"completedAt"`
 }
 type Artifact struct {
+	SHA256    string  `json:"sha256,omitempty"`
 	ID        string  `json:"id"`
 	Name      string  `json:"name"`
 	Kind      string  `json:"kind"`
@@ -216,47 +224,71 @@ type Checkpoint struct {
 	Exclusions  []string   `json:"exclusions"`
 }
 type EngineStatus struct {
-	ID           EngineKind `json:"id"`
-	Name         string     `json:"name"`
-	Available    bool       `json:"available"`
-	Version      *string    `json:"version"`
-	Description  string     `json:"description"`
-	Reason       string     `json:"reason,omitempty"`
-	Capabilities []string   `json:"capabilities"`
+	EngineFamily  string     `json:"engineFamily,omitempty"`
+	Qualification string     `json:"qualification,omitempty"`
+	KeychainMode  string     `json:"keychainMode,omitempty"`
+	ID            EngineKind `json:"id"`
+	Name          string     `json:"name"`
+	Available     bool       `json:"available"`
+	Version       *string    `json:"version"`
+	Description   string     `json:"description"`
+	Reason        string     `json:"reason,omitempty"`
+	Capabilities  []string   `json:"capabilities"`
 }
 type WorkspaceSettings struct {
 	MaxSessions        int             `json:"maxSessions"`
 	DefaultEngine      EngineKind      `json:"defaultEngine"`
 	DefaultInteraction InteractionMode `json:"defaultInteraction"`
 	IdleTimeoutMinutes int             `json:"idleTimeoutMinutes"`
+	InputRules         []InputRule     `json:"inputRules"`
 }
 type WorkspaceState struct {
-	Profiles    []Profile         `json:"profiles"`
-	Sessions    []Session         `json:"sessions"`
-	Collections []Collection      `json:"collections"`
-	Proposals   []Proposal        `json:"proposals"`
-	Operations  []Operation       `json:"operations"`
-	Artifacts   []Artifact        `json:"artifacts"`
-	Checkpoints []Checkpoint      `json:"checkpoints"`
-	Engines     []EngineStatus    `json:"engines"`
-	Settings    WorkspaceSettings `json:"settings"`
-	Version     string            `json:"version"`
+	TaskCount          int                           `json:"taskCount"`
+	RunCount           int                           `json:"runCount"`
+	TasksOmitted       int                           `json:"tasksOmitted"`
+	RunsOmitted        int                           `json:"runsOmitted"`
+	UnresolvedRunCount int                           `json:"unresolvedRunCount"`
+	ProfileEngines     map[string]EngineAvailability `json:"profileEngines,omitempty"`
+	Tasks              []TaskSummary                 `json:"tasks"`
+	Runs               []RunSummary                  `json:"runs"`
+	Profiles           []Profile                     `json:"profiles"`
+	Sessions           []Session                     `json:"sessions"`
+	Collections        []Collection                  `json:"collections"`
+	Proposals          []Proposal                    `json:"proposals"`
+	Operations         []Operation                   `json:"operations"`
+	Artifacts          []Artifact                    `json:"artifacts"`
+	Checkpoints        []Checkpoint                  `json:"checkpoints"`
+	Engines            []EngineStatus                `json:"engines"`
+	Settings           WorkspaceSettings             `json:"settings"`
+	Version            string                        `json:"version"`
 }
 type CommandData struct {
-	Profile     *Profile     `json:"profile,omitempty"`
-	Session     *Session     `json:"session,omitempty"`
-	Lease       *Lease       `json:"lease,omitempty"`
-	Observation *Observation `json:"observation,omitempty"`
-	Collection  *Collection  `json:"collection,omitempty"`
-	Proposal    *Proposal    `json:"proposal,omitempty"`
-	Artifact    *Artifact    `json:"artifact,omitempty"`
-	Checkpoint  *Checkpoint  `json:"checkpoint,omitempty"`
+	Task         *Task           `json:"task,omitempty"`
+	Run          *Run            `json:"run,omitempty"`
+	Tasks        *TaskPage       `json:"tasks,omitempty"`
+	Runs         *RunPage        `json:"runs,omitempty"`
+	Records      *RecordPage     `json:"records,omitempty"`
+	Events       *EventPage      `json:"events,omitempty"`
+	Comparison   *RunComparison  `json:"comparison,omitempty"`
+	Preview      *PageCapture    `json:"preview,omitempty"`
+	Binding      *BindingReceipt `json:"binding,omitempty"`
+	TaskDefaults *TaskDefaults   `json:"taskDefaults,omitempty"`
+	Profile      *Profile        `json:"profile,omitempty"`
+	Session      *Session        `json:"session,omitempty"`
+	Lease        *Lease          `json:"lease,omitempty"`
+	Observation  *Observation    `json:"observation,omitempty"`
+	Collection   *Collection     `json:"collection,omitempty"`
+	Proposal     *Proposal       `json:"proposal,omitempty"`
+	Artifact     *Artifact       `json:"artifact,omitempty"`
+	Checkpoint   *Checkpoint     `json:"checkpoint,omitempty"`
 }
 type CommandResult struct {
 	Data  CommandData    `json:"data"`
 	State WorkspaceState `json:"state"`
 }
 type Command struct {
+	TaskID       string          `json:"taskId,omitempty"`
+	RunID        string          `json:"runId,omitempty"`
 	Type         string          `json:"type"`
 	Input        json.RawMessage `json:"input,omitempty"`
 	ProfileID    string          `json:"profileId,omitempty"`
@@ -278,22 +310,27 @@ type Command struct {
 	Enabled      *bool           `json:"enabled,omitempty"`
 	Format       string          `json:"format,omitempty"`
 	Name         string          `json:"name,omitempty"`
+	InputMode    InputMode       `json:"inputMode,omitempty"`
 }
 type RuntimeLaunch struct {
-	SessionID   string       `json:"sessionId"`
-	Profile     Profile      `json:"profile"`
-	Proxy       *ProxyConfig `json:"proxy"`
-	DataDir     string       `json:"dataDir"`
-	Headless    bool         `json:"headless"`
-	ArtifactDir string       `json:"artifactDir"`
-	UploadDir   string       `json:"uploadDir"`
+	AllowedOrigins []string     `json:"allowedOrigins,omitempty"`
+	SessionID      string       `json:"sessionId"`
+	Profile        Profile      `json:"profile"`
+	Proxy          *ProxyConfig `json:"proxy"`
+	DataDir        string       `json:"dataDir"`
+	Headless       bool         `json:"headless"`
+	ArtifactDir    string       `json:"artifactDir"`
+	UploadDir      string       `json:"uploadDir"`
 }
 type RuntimeSessionInfo struct {
-	Version      string         `json:"version"`
-	Pages        []PageInfo     `json:"pages"`
-	ActivePageID *string        `json:"activePageId"`
-	Metrics      SessionMetrics `json:"metrics"`
-	Recording    bool           `json:"recording"`
+	EngineFamily  string         `json:"engineFamily,omitempty"`
+	Qualification string         `json:"qualification,omitempty"`
+	KeychainMode  string         `json:"keychainMode,omitempty"`
+	Version       string         `json:"version"`
+	Pages         []PageInfo     `json:"pages"`
+	ActivePageID  *string        `json:"activePageId"`
+	Metrics       SessionMetrics `json:"metrics"`
+	Recording     bool           `json:"recording"`
 }
 type RuntimeArtifact struct {
 	Path     string `json:"path"`
@@ -312,10 +349,16 @@ type BrowserRuntime interface {
 	Info(context.Context, string) (RuntimeSessionInfo, error)
 	Observe(context.Context, string, string) (Observation, error)
 	DraftDigest(context.Context, string) (string, error)
-	Act(context.Context, string, BrowserAction) error
+	Act(context.Context, string, BrowserAction, ...InputPolicy) error
 	Extract(context.Context, string, ExtractInput) ([]ResearchRecord, error)
 	Verify(context.Context, string, Verification) (VerificationResult, error)
 	Screenshot(context.Context, string) ([]byte, error)
 	Record(context.Context, string, bool) (*RuntimeArtifact, error)
+	CapturePage(context.Context, string, PageCaptureInput) (PageCapture, error)
+	ReadBindingTarget(context.Context, string, BindingTarget) (BindingValue, error)
+	SetRunScope(context.Context, string, []string) error
+	// ProfileEngines receives native Canvas profile IDs mapped to their private directories.
+	ProfileEngines(context.Context, map[string]string) (map[string]EngineAvailability, error)
+	ConfigureProfileEngine(context.Context, string, ProfileEnginePolicy) error
 	Close() error
 }

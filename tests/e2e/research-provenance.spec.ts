@@ -1,16 +1,12 @@
+import { api } from "./api";
 import { expect, test } from "@playwright/test";
-import type { Command, CommandResult } from "../../src/shared/types";
 
 test("appended research keeps each query in real browser captures, exports, and the collection view", async ({
   page,
 }) => {
   await page.goto("/");
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
-  async function command(value: Command) {
-    const response = await page.request.post("/api/command", { data: value });
-    expect(response.ok(), await response.text()).toBeTruthy();
-    return ((await response.json()) as CommandResult).data;
-  }
+  const { command } = api(page.request);
   const name = `Query provenance ${Date.now()}`;
   const firstQuery = "First reading: first two visible records";
   const appendedQuery = "Second reading: bilingual research";

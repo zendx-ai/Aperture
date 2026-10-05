@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "version": "150.0.7871.186",
+  "platform": "darwin-arm64",
+  "source": {
+    "url": "https://commondatastorage.googleapis.com/chromium-browser-official/chromium-150.0.7871.186-lite.tar.xz",
+    "bytes": 1668536212,
+    "sha256": "4ff4b64971c8097631a4f17d2f7fb050e8ede62b1b3c0f1ef0a1fffcac11bbb7"
+  },
+  "repositories": {
+    "ungoogled-chromium": {
+      "url": "https://github.com/ungoogled-software/ungoogled-chromium.git",
+      "tag": "150.0.7871.186-1",
+      "commit": "fd0378e4f20fa09e21b09beca71573d435d787cf"
+    },
+    "ungoogled-chromium-macos": {
+      "url": "https://github.com/ungoogled-software/ungoogled-chromium-macos.git",
+      "tag": "150.0.7871.46-1.1",
+      "commit": "eac6746277461b4f4a747340ad11910ddcfa9120"
+    }
+  },
+  "canvasPatch": {
+    "path": "patches/0001-canvas-text-privacy.patch",
+    "sha256": "33f01a111bb7178dd4cd3f9271227e46b5649f94486b6652cc386c6cdbb7a306"
+  },
+  "assets": {
+    "llvm": {
+      "version": "22.1.0",
+      "url": "https://github.com/implicitfield/llvm-macos-buildbot/releases/download/22.1.0-x86-64/clang+llvm-22.1.0-x86-64-apple-darwin24.0.tar.xz",
+      "download_filename": "clang+llvm-22.1.0-x86-64-apple-darwin24.0.tar.xz",
+      "strip_leading_dirs": "clang+llvm-22.1.0-x86-64-apple-darwin24.0",
+      "sha512": "99ed71801934a9a64df976663377958ec3649a1bd322303251e4ca3e2965180c88142f9eae9dabd1192d0886f9076a2cc4966bc558868e782e95d033907bb7bc",
+      "output_path": "third_party/llvm-build/Release+Asserts"
+    },
+    "nodejs": {
+      "version": "24.12.0",
+      "url": "https://nodejs.org/dist/v24.12.0/node-v24.12.0-darwin-x64.tar.xz",
+      "download_filename": "node-v24.12.0-darwin-x64.tar.xz",
+      "strip_leading_dirs": "node-v24.12.0-darwin-x64",
+      "sha512": "3c1d16659764852555b0e23063e75c2fe64b7423d817093c5215a712ef6e16869279d78ccc85ed98d45694c333ad941c6fff289337ed6af869b18880972d0998",
+      "output_path": "third_party/node/mac/node-darwin-x64"
+    },
+    "rust": {
+      "version": "2026-04-09",
+      "url": "https://static.rust-lang.org/dist/2026-04-09/rust-nightly-x86_64-apple-darwin.tar.xz",
+      "download_filename": "rust-nightly-2026-04-09-x86_64-apple-darwin.tar.xz",
+      "output_path": "third_party/rust-toolchain",
+      "strip_leading_dirs": "rust-nightly-x86_64-apple-darwin",
+      "sha256": "de447019e51d8b215f53b4c38b9226d42af6d098f767930cea626808fd7a1712"
+    },
+    "rustTargetStd": {
+      "version": "1.96.0-nightly (900485642 2026-04-08)",
+      "target": "aarch64-apple-darwin",
+      "url": "https://static.rust-lang.org/dist/2026-04-09/rust-std-nightly-aarch64-apple-darwin.tar.xz",
+      "download_filename": "rust-std-nightly-2026-04-09-aarch64-apple-darwin.tar.xz",
+      "sha256": "6209ba4c0985fb88a9fab6213c14de3b909993acfa8a10522fb281a17b5b659f",
+      "output_path": "third_party/rust-toolchain/rustc/lib/rustlib/aarch64-apple-darwin",
+      "channelManifestUrl": "https://static.rust-lang.org/dist/2026-04-09/channel-rust-nightly.toml",
+      "channelManifestSha256": "21a4a4cee4d6a8c7253ec406ad9cef732cf8549620acb743fa6647ae06b2ebe4",
+      "bytes": 27438456,
+      "componentPath": "rust-std-nightly-aarch64-apple-darwin/rust-std-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin"
+    }
+  },
+  "esbuild": {
+    "version": "0.25.1",
+    "url": "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.25.1.tgz",
+    "integrity": "sha512-hxVnwL2Dqs3fM1IWq8Iezh0cX7ZGdVhbTfnOy5uURtao5OIVCEyj9xIzemDi7sRvKsuSdtCAhMKarxqtlyVyfA=="
+  },
+  "python": "3.14.6",
+  "pythonPackages": {
+    "ninja": "1.13.2",
+    "PySocks": "1.7.1",
+    "httplib2": "0.32.0"
+  },
+  "bindgenSourceRevision": "d874de8d646d9b8a3e7ba2db2bcd52f2fba8f1f5",
+  "xcode": {
+    "version": "26.3",
+    "build": "17C529",
+    "sdk": "26.2",
+    "metal": "17C7003j"
+  },
+  "concurrency": {
+    "ninjaJobsDefault": 32,
+    "ninjaJobsEnvironment": "APERTURE_NINJA_JOBS",
+    "pythonCpuCount": 4,
+    "arm64NinjaJobsRecommended": 16
+  },
+  "hostPlatform": "darwin-amd64",
+  "buildOutput": "out/Arm64"
+}

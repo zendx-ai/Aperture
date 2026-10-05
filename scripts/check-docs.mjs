@@ -2,12 +2,11 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 
-const args = process.argv.slice(2);
-if (args.length && (args.length !== 2 || args[0] !== '--root')) {
-  console.error('Usage: node scripts/check-docs.mjs [--root CHECKOUT]');
+if (process.argv.length > 2) {
+  console.error('Usage: node scripts/check-docs.mjs');
   process.exit(2);
 }
-const root = resolve(args[1] ?? process.cwd());
+const root = process.cwd();
 const errors = [];
 const report = (file, message) => errors.push(`${relative(root, file)}: ${message}`);
 const read = (path) => readFileSync(path, 'utf8');
@@ -78,40 +77,10 @@ for (const file of files) {
   }
 }
 
-const contractFile = resolve(root, 'internal/domain/commands.go');
-const referenceFile = resolve(root, 'docs/reference/commands.md');
-let commands = [];
-let actions = [];
-let mcpTools = [];
-let rows = new Set();
-try {
-  const contract = read(contractFile);
-  const variants = (name) => {
-    const block = contract.match(new RegExp(`var ${name} = map\\[string\\]string\\{([\\s\\S]*?)\\n\\}`));
-    if (!block) throw new Error(`cannot locate ${name}; update the source reader for the changed contract format`);
-    return [...block[1].matchAll(/"([^"]+)"\s*:/g)].map((m) => m[1]);
-  };
-  commands = variants('commandFields');
-  actions = variants('actionFields');
-  rows = new Set([...read(referenceFile).matchAll(/^\|\s*`([^`]+)`\s*\|/gm)].map((m) => m[1]));
-  for (const name of [...commands, ...actions]) {
-    if (!rows.has(name)) report(referenceFile, `missing command/action row: ${name}`);
-  }
-} catch (error) { report(referenceFile, `cannot verify contract coverage: ${error.message}`); }
-
-try {
-  const source = read(resolve(root, 'internal/agent/mcp.go'));
-  mcpTools = [...source.matchAll(/\btool\(\s*"(aperture_[^"]+)"/g)].map((m) => m[1]);
-  if (!mcpTools.length) throw new Error('cannot locate registered tools; update the source reader for the changed adapter format');
-  for (const name of mcpTools) {
-    if (!rows.has(name)) report(referenceFile, `missing MCP tool row: ${name}`);
-  }
-} catch (error) { report(referenceFile, `cannot verify MCP coverage: ${error.message}`); }
-
 if (errors.length) {
   for (const error of errors) console.error(error);
   console.error(`Documentation check failed: ${errors.length} issue(s).`);
   process.exitCode = 1;
 } else {
-  console.log(`Documentation OK: ${files.length} files; local targets/fragments; npm scripts; ${commands.length} commands, ${actions.length} actions and ${mcpTools.length} MCP tools covered.`);
+  console.log(`Documentation OK: ${files.length} files; local targets/fragments; npm scripts.`);
 }

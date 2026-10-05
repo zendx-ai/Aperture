@@ -2,7 +2,6 @@ package api
 
 import (
 	"database/sql"
-	"encoding/json"
 	"html/template"
 	"io"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"aperture/internal/domain"
 
 	_ "modernc.org/sqlite"
 )
@@ -56,6 +57,8 @@ var practiceRecords = []struct{ ID, Title, Text, Category string }{
 
 func (lab *practiceLab) Handle(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/lab/tasks" && r.Method == http.MethodGet:
+		serveTaskPractice(w, r)
 	case r.URL.Path == "/lab/posts" && r.Method == http.MethodGet:
 		lab.list(w)
 	case r.URL.Path == "/lab/posts" && r.Method == http.MethodPost:
@@ -118,9 +121,7 @@ func (lab *practiceLab) publish(w http.ResponseWriter, r *http.Request) {
 		Body  string `json:"body"`
 		Mode  string `json:"mode"`
 	}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
+	if err := domain.DecodeStrict(r.Body, &input); err != nil {
 		writeError(w, 400, "INVALID_POST", "Provide a valid practice note.", "")
 		return
 	}

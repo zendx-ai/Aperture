@@ -1,3 +1,4 @@
+import { api } from "./api";
 import { expect, test } from "@playwright/test";
 import type { WorkspaceState } from "../../src/shared/types";
 
@@ -6,13 +7,11 @@ test("settings disable idle expiry and new profiles use the configured engine an
 }) => {
   await page.goto("/");
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
-  const before = (await (await page.request.get("/api/state")).json()) as WorkspaceState;
+  const before = await api(page.request).state();
   try {
-    const defaults = await page.request.post("/api/command", {
-      data: {
-        type: "settings.update",
-        input: { defaultEngine: "fingerprint", defaultInteraction: "natural" },
-      },
+    const defaults = await api(page.request).commandResponse({
+      type: "settings.update",
+      input: { defaultEngine: "fingerprint", defaultInteraction: "natural" },
     });
     expect(defaults.ok()).toBeTruthy();
     await page.reload();
@@ -21,14 +20,50 @@ test("settings disable idle expiry and new profiles use the configured engine an
     await expect(page.getByRole("combobox", { name: "Browser engine", exact: true })).toHaveValue(
       "fingerprint",
     );
-    await expect(page.getByRole("combobox", { name: "Input pacing", exact: true })).toHaveValue(
-      "natural",
-    );
+    await expect(
+      page.getByRole("combobox", { name: "Default input pacing", exact: true }),
+    ).toHaveValue("natural");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByLabel("Idle timeout · minutes", { exact: true }).fill("0");
-    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    const idle = page.getByLabel("Idle timeout · minutes", { exact: true });
+    await idle.fill("0");
+    const refreshed = await api(page.request).commandResponse({
+      type: "settings.update",
+      input: { maxSessions: before.settings.maxSessions === 1 ? 2 : 1 },
+    });
+    expect(refreshed.ok()).toBeTruthy();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByLabel("Maximum sessions", { exact: true })).toHaveValue(
+      before.settings.maxSessions === 1 ? "2" : "1",
+    );
+    await expect(idle).toHaveValue("0");
+    const inputs: unknown[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/command", async (route) => {
+      const command = route.request().postDataJSON();
+      if (command.type !== "settings.update") return route.continue();
+      inputs.push(command.input);
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({ response });
+    });
+    const save = page.getByRole("button", { name: "Save changes", exact: true });
+    await save.click();
+    await expect(save).toBeDisabled();
+    await idle.fill("1");
+    await idle.fill("0");
+    release();
     await expect(page.getByText("Workspace settings saved.", { exact: true })).toBeVisible();
+    await expect(save).toBeEnabled();
+    await expect(page.getByText("You have unsaved changes.", { exact: true })).toBeVisible();
+    expect(inputs).toEqual([{ idleTimeoutMinutes: 0 }]);
+    await page.unroute("**/api/command");
+    await save.click();
+    await expect(save).toBeDisabled();
+    await expect(page.getByText("Your settings are up to date.", { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
     await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -37,9 +72,7 @@ test("settings disable idle expiry and new profiles use the configured engine an
       page.getByText("Set to 0 to keep idle agent sessions open.", { exact: false }),
     ).toBeVisible();
   } finally {
-    await page.request.post("/api/command", {
-      data: { type: "settings.update", input: before.settings },
-    });
+    await api(page.request).commandResponse({ type: "settings.update", input: before.settings });
   }
 });
 
@@ -48,7 +81,7 @@ test("an unavailable configured engine stays selected and blocks creation until 
 }) => {
   await page.goto("/");
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
-  const before = (await (await page.request.get("/api/state")).json()) as WorkspaceState;
+  const before = await api(page.request).state();
   const createdName = `Explicit engine choice ${Date.now()}`;
   let createRequests = 0;
   page.on("request", (request) => {
@@ -60,8 +93,9 @@ test("an unavailable configured engine stays selected and blocks creation until 
       createRequests++;
   });
   try {
-    const settings = await page.request.post("/api/command", {
-      data: { type: "settings.update", input: { defaultEngine: "fingerprint" } },
+    const settings = await api(page.request).commandResponse({
+      type: "settings.update",
+      input: { defaultEngine: "fingerprint" },
     });
     expect(settings.ok()).toBeTruthy();
     await page.route("**/api/state", async (route) => {
@@ -100,31 +134,30 @@ test("an unavailable configured engine stays selected and blocks creation until 
     await dialog.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
     await expect(dialog.getByRole("alert")).toContainText("Choose an available engine");
     expect(createRequests).toBe(0);
-    const blocked = (await (await page.request.get("/api/state")).json()) as WorkspaceState;
+    const blocked = await api(page.request).state();
     expect(blocked.profiles.some((profile) => profile.name === createdName)).toBe(false);
     await engine.selectOption("chromium");
     await expect(dialog.getByRole("button", { name: "Create profile", exact: true })).toBeEnabled();
     await dialog.getByRole("button", { name: "Create profile", exact: true }).click();
     await expect(dialog).not.toBeVisible();
     expect(createRequests).toBe(1);
-    const after = (await (await page.request.get("/api/state")).json()) as WorkspaceState;
+    const after = await api(page.request).state();
     expect(after.profiles.find((profile) => profile.name === createdName)?.engine).toBe("chromium");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const connection = (await (await page.request.get("/api/connection")).json()) as {
       mcp: { command: string };
+      setup: { fingerprint: string };
     };
-    await expect(page.locator(".engine-install code")).toContainText(connection.mcp.command);
-    await expect(page.locator(".engine-install code")).toContainText("setup-fingerprint");
+    const setup = page.locator(".engine-install code").filter({ hasText: " setup-fingerprint" });
+    await expect(setup).toHaveText(connection.setup.fingerprint);
+    await expect(setup).toContainText("APERTURE_DATA_DIR=");
+    await expect(setup).toContainText("setup-fingerprint");
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
-    const state = (await (await page.request.get("/api/state")).json()) as WorkspaceState;
+    const state = await api(page.request).state();
     const created = state.profiles.find((profile) => profile.name === createdName);
     if (created)
-      await page.request.post("/api/command", {
-        data: { type: "profile.delete", profileId: created.id },
-      });
-    await page.request.post("/api/command", {
-      data: { type: "settings.update", input: before.settings },
-    });
+      await api(page.request).commandResponse({ type: "profile.delete", profileId: created.id });
+    await api(page.request).commandResponse({ type: "settings.update", input: before.settings });
   }
 });

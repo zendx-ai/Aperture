@@ -151,12 +151,23 @@ func sameFiles(a, b []savedFile) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i := range a {
-		if a[i] != b[i] {
+	expected := make(map[string]savedFile, len(a))
+	for _, entry := range a {
+		if !safeRelative(entry.Path) {
 			return false
 		}
+		if _, duplicate := expected[entry.Path]; duplicate {
+			return false
+		}
+		expected[entry.Path] = entry
 	}
-	return true
+	for _, entry := range b {
+		if value, ok := expected[entry.Path]; !ok || value != entry {
+			return false
+		}
+		delete(expected, entry.Path)
+	}
+	return len(expected) == 0
 }
 func (w *Workspace) checkpoint(ctx context.Context, profileID string) (*domain.Checkpoint, error) {
 	w.lifecycleMu.Lock()
@@ -164,26 +175,20 @@ func (w *Workspace) checkpoint(ctx context.Context, profileID string) (*domain.C
 		w.lifecycleMu.Unlock()
 		return nil, err
 	}
-	w.mu.Lock()
-	w.profileLocks[profileID] = true
-	w.mu.Unlock()
+	release := w.reserveProfile(profileID)
 	w.lifecycleMu.Unlock()
-	defer func() { w.mu.Lock(); delete(w.profileLocks, profileID); w.mu.Unlock() }()
+	defer release()
 	profile, _ := w.profile(profileID)
 	sessions, _ := w.sessions()
-	for _, s := range sessions {
-		if s.ProfileID == profileID && s.Status == "crashed" {
-			if _, err := w.runtime.Stop(ctx, s.ID); err != nil {
-				return nil, fail("browser_stop_failed", "Previous browser cleanup is incomplete. Retry Stop before reopening this profile.", 502)
-			}
-		}
+	if err := w.stopCrashedSessions(ctx, sessions, profileID); err != nil {
+		return nil, err
 	}
 	source := filepath.Join(w.dataDir, "profiles", profileID)
 	entries, err := listFiles(source)
 	if err != nil {
 		return nil, fail("checkpoint_failed", "Checkpoint could not be verified. The original profile was preserved.", 409)
 	}
-	checkpointID := id()
+	checkpointID := newID()
 	tmp := filepath.Join(w.dataDir, "checkpoints", "."+checkpointID+".tmp")
 	dst := filepath.Join(w.dataDir, "checkpoints", checkpointID)
 	if err = os.Mkdir(tmp, 0700); err != nil {
@@ -269,7 +274,7 @@ func (w *Workspace) restore(id, name string) (*domain.Profile, error) {
 		name = suffixedName(manifest.Profile.Name, " restored")
 	}
 	p := manifest.Profile
-	p.ID = idGen()
+	p.ID = newID()
 	p.Name = strings.TrimSpace(name)
 	p.Mode = "persistent"
 	p.AllowUnattendedWrites = false
@@ -288,7 +293,7 @@ func (w *Workspace) restore(id, name string) (*domain.Profile, error) {
 		}
 	}
 	if proxy != nil {
-		p.Proxy = &domain.PublicProxy{Server: proxy.Server, HasPassword: proxy.Password != ""}
+		p.Proxy = &domain.PublicProxy{Server: proxy.Server, HasUsername: proxy.Username != "", HasPassword: proxy.Password != ""}
 	} else {
 		p.Proxy = nil
 	}
@@ -322,4 +327,3 @@ func (w *Workspace) restore(id, name string) (*domain.Profile, error) {
 	}
 	return &p, nil
 }
-func idGen() string { return id() }

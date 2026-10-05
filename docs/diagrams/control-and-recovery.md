@@ -32,7 +32,7 @@ Source: [session start/stop](../../internal/workspace/sessions.go), [profile lif
 
 ## Controller and lease lifetime
 
-An agent needs a Lease to send mediated input. The Lease binds the session, authenticated client, generation and private token. Observing, collecting, taking a screenshot and verifying a proposal do not require ownership. This permits inspection while a person controls the browser.
+An agent needs a Lease to send mediated input. The Lease binds the session, authenticated client, generation and private token. Observing, taking a screenshot and verifying a proposal do not require ownership; collecting does. This permits inspection while a person controls the browser.
 
 ```mermaid
 stateDiagram-v2

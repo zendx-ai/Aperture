@@ -10,36 +10,41 @@ Development needs Go 1.26+, Node.js/npm for the React build, and an installed Ch
 
 ```sh
 npm ci
-npm run setup:browser
 npm run build
 npm start
 ```
 
-Open **http://127.0.0.1:4318**. The **Practice workspace** is a synthetic local website: create a profile, collect five visible records, export them, and try a reviewed practice post without using an external account.
+Open the **Open Aperture** address it prints. Its `#bootstrap=` fragment grants this browser window the local operator's authority; the bare `http://127.0.0.1:4318` address alone does not, so a browser controlled by an agent cannot claim it. The **Practice workspace** is a synthetic local website: create a profile, collect five visible records, export them, and try a reviewed practice post without using an external account.
 
-For the Wails 3 desktop app, stop the standalone server first, then run `npm run desktop`. `npm run dev` starts the Go service and the Vite+ development server on ports 4318 and 4317. To build a local macOS app:
+For repeatable work, open **Tasks → Set up practice task** and follow the [Tasks guide](docs/tasks.md). The native runtime prefers installed regular Chrome. `npm run setup:browser` installs a separate Chrome for Testing build for explicit testing use; it is not a maintained everyday-browser substitute.
+
+For the Wails 3 desktop app, stop the standalone server first, then run `npm run desktop`. `npm run dev` starts the Go service and the Vite+ development server on ports 4318 and 4317 and prints the development UI's launch address. To build a local macOS app:
 
 ```sh
 npm run package:desktop
 open release/Aperture.app
 ```
 
-The resulting `release/Aperture.app` is unsigned. On this Intel Mac it measures about 23 MB; Chrome and optional FFmpeg are installed separately. The app preserves the former Electron app's `~/Library/Application Support/aperture-browser/workspace` data directory. Set `APERTURE_DATA_DIR` to use an isolated workspace.
+The resulting `release/Aperture.app` is an unsigned candidate until the [release gates](docs/RELEASE.md) pass. The packager creates an inventory and exact file hashes; Chrome and optional FFmpeg are installed separately. The app preserves the former Electron app's `~/Library/Application Support/aperture-browser/workspace` data directory. Set `APERTURE_DATA_DIR` to use an isolated workspace.
 
 ## Working scope
 
 - Persistent profiles with search, tags, duplication, proxy configuration, locale, timezone, viewport and stable seed; disposable quick sessions.
-- Native Chrome for Testing and an explicitly labelled experimental fingerprint Chromium worker. Target websites run in these separate browsers, never inside the Wails interface webview.
+- Maintained native Chrome, explicitly classified testing/legacy modes, an experimental Linux fingerprint worker and an explicit source-built native Canvas privacy option. Target websites run in separate browser processes, outside the Wails interface webview.
 - [Fast, Natural or website-based input pacing](docs/NATURAL_INPUT.md), multiple pages, live preview, Unicode text, file uploads, PNG screenshots and optional WebM recording. Recording requires `ffmpeg` on `PATH` or `APERTURE_FFMPEG_PATH`.
 - Revocable agent leases, human takeover, manual login/challenge handoff, capacity limits, idle agent-session cleanup and measured resources.
 - Durable collections with source URLs, capture time, per-record query context, deduplication and JSON/CSV/Markdown export.
+- Versioned Tasks and durable Runs: configurable field schemas, exact-value bindings, pagination, detail pages, bounded progress, human recovery, partial results, baseline comparisons and exports.
 - Reviewed declared writes, local request deduplication, observable confirmation and uncertain-outcome reconciliation without automatic replay.
 - Integrity-checked checkpoints of stopped profiles and restoration into a new profile.
 - Authenticated loopback HTTP, a Go CLI and stdio MCP tools. **Connections** shows the configuration for the running workspace; the [command reference](docs/reference/commands.md#mcp-mapping) lists every tool.
+- Named read/run/admin connection tokens, rotation/revocation and a previewable diagnostics export. Scopes coordinate authenticated clients; they do not sandbox arbitrary programs running as the same operating-system user.
 
 ## Fingerprint engine
 
 Start Docker Desktop and run `npm run setup:fingerprint`, then choose **Fingerprint Chromium · Linux worker** for a profile. The image uses a separately pinned Chromium 150 binary. Native Chromium preserves its real host rendering identity; the Linux worker has a different, seed-based identity and resource cost. Engine capabilities are shown in the UI. See [engine provenance and limitations](docker/ENGINE-NOTICE.md) before redistribution. No live anti-bot pass rate or account-ban safety has been established.
+
+For **Native Chromium · Canvas privacy**, use the separate [native engine build and installation guide](engine/README.md). This Intel macOS option varies Canvas text drawing while preserving native text measurements, image exports and actual host graphics. It requires a verified local build export and stays unavailable until one is installed. The source build, rendering matrix and installed-engine flows passed on the current Intel Mac; see [rendering validation](docs/rendering-validation.md). Existing profiles keep their selected engine.
 
 ## Agent connection
 
@@ -57,7 +62,7 @@ npm run cli -- stop SESSION_ID
 
 ## State and trust
 
-The repository service stores private state in `.data/`; the packaged app uses its macOS Application Support directory. Only one controller process may own a workspace at a time. Stop the app before backing up the complete directory, including its encryption key. Proxy passwords are encrypted at rest and excluded from public state. Browser cookies, collections and recordings are sensitive local files; the workspace does not encrypt the entire database.
+The repository service stores private state in `.data/`; the packaged app uses its macOS Application Support directory. Only one controller process may own a workspace at a time. Stop the app before backing up the complete directory, including its encryption key. Missing or mismatched keys fail closed when encrypted state exists. Proxy passwords are encrypted at rest and excluded from public state. Browser cookies, collections and recordings are sensitive local files; the workspace does not encrypt the entire database.
 
 The service binds to loopback, authenticates clients and rejects hostile web origins. Target-page content is untrusted agent data. Review applies to declared writes; generic low-level clicks can also submit forms, so use proposals for consequential actions. A confirmed page condition is evidence, not an exactly-once transaction guarantee.
 
@@ -72,9 +77,10 @@ npm run test:browser
 npm run test:recording    # optional; set APERTURE_FFMPEG_PATH or install ffmpeg
 npm run test:e2e
 npm run test:fingerprint    # requires Docker Desktop and the worker image
+npm run package:desktop
 npm run test:desktop        # requires an interactive Intel macOS 15+ session
 ```
 
-The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [migration review](docs/wails-go-review.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. The focused 40-story spec is in `.scratch/aperture-v1/spec.md`.
+The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [3 October defect review](docs/review-2026-10-03.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. The focused 40-story spec is in `.scratch/aperture-v1/spec.md`.
 
 Reddit, REDnote, BOSS直聘 and Taobao can be opened as ordinary websites, but authenticated workflows there are not certified by the local tests. Automatic CAPTCHA providers are backlog-only. Billing, managed hosting, team administration and signed commercial distribution are later work.

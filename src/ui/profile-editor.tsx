@@ -6,21 +6,34 @@ import type {
   InteractionMode,
   Profile,
   ProfileInput,
+  ProfileEngineStatus,
   ProfileMode,
   WorkspaceSettings,
 } from "../shared/types";
 import { COMMAND_LIMITS as limits, PROFILE_NAME_MAX_LENGTH } from "../shared/limits";
+import { resolveProfileEngine } from "./profile-engine";
 
 interface Props {
   profile: Profile | null;
   engines: EngineStatus[];
+  profileEngines?: Record<string, ProfileEngineStatus>;
   settings: Pick<WorkspaceSettings, "defaultEngine" | "defaultInteraction">;
   busy: boolean;
   onClose: () => void;
-  onSave: (input: Partial<ProfileInput>) => Promise<void>;
+  onSave: (input: ProfileInput) => Promise<void>;
 }
 
-export function ProfileEditor({ profile, engines, settings, busy, onClose, onSave }: Props) {
+type ProxyCredentials = "keep" | "replace" | "clear";
+
+export function ProfileEditor({
+  profile,
+  engines,
+  profileEngines,
+  settings,
+  busy,
+  onClose,
+  onSave,
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(profile?.name ?? "");
   const [notes, setNotes] = useState(profile?.notes ?? "");
@@ -41,14 +54,21 @@ export function ProfileEditor({ profile, engines, settings, busy, onClose, onSav
   const [writes, setWrites] = useState(profile?.allowUnattendedWrites ?? false);
   const [proxyEnabled, setProxyEnabled] = useState(!!profile?.proxy);
   const [proxyServer, setProxyServer] = useState(profile?.proxy?.server ?? "");
-  const [proxyUsername, setProxyUsername] = useState(profile?.proxy?.username ?? "");
+  const [proxyCredentials, setProxyCredentials] = useState<ProxyCredentials>(
+    profile?.proxy ? "keep" : "clear",
+  );
+  const [proxyUsername, setProxyUsername] = useState("");
   const [proxyPassword, setProxyPassword] = useState("");
-  const [proxyChanged, setProxyChanged] = useState(false);
   const [validation, setValidation] = useState("");
-  const selectedEngine = engines.find((item) => item.id === engine);
+  const storedEngine = profile ? resolveProfileEngine(engines, profile, profileEngines) : undefined;
+  const engineOptions = engines.map((item) =>
+    storedEngine && item.id === storedEngine.id ? storedEngine : item,
+  );
+  const selectedEngine = engineOptions.find((item) => item.id === engine);
   const creationBlocked = !profile && !selectedEngine?.available;
   const unavailableNotice =
     "Choose an available engine or install the selected engine before creating this profile.";
+  const proxyServerChanged = !!profile?.proxy && proxyServer.trim() !== profile.proxy.server;
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -72,12 +92,20 @@ export function ProfileEditor({ profile, engines, settings, busy, onClose, onSav
       setValidation("Enter the proxy server, or turn the proxy off.");
       return;
     }
-    if (proxyEnabled && proxyChanged && profile?.proxy?.hasPassword && !proxyPassword) {
-      setValidation("Re-enter the proxy password when changing this proxy configuration.");
+    if (proxyEnabled && proxyServerChanged && proxyCredentials === "keep") {
+      setValidation("Choose replacement credentials or no credentials for the new proxy server.");
+      return;
+    }
+    if (
+      proxyEnabled &&
+      proxyCredentials === "replace" &&
+      (!proxyUsername.trim() || !proxyPassword)
+    ) {
+      setValidation("Enter both a proxy username and password.");
       return;
     }
     setValidation("");
-    const input: Partial<ProfileInput> = {
+    const input: ProfileInput = {
       name: name.trim(),
       notes,
       tags: [
@@ -98,12 +126,19 @@ export function ProfileEditor({ profile, engines, settings, busy, onClose, onSav
       startUrl: startUrl.trim() || "about:blank",
       allowUnattendedWrites: writes,
     };
-    if (!profile || proxyChanged)
+    if (
+      !profile ||
+      proxyEnabled !== !!profile.proxy ||
+      (proxyEnabled && (proxyServerChanged || proxyCredentials !== "keep"))
+    )
       input.proxy = proxyEnabled
         ? {
             server: proxyServer.trim(),
-            ...(proxyUsername ? { username: proxyUsername } : {}),
-            ...(proxyPassword ? { password: proxyPassword } : {}),
+            ...(proxyCredentials === "replace"
+              ? { username: proxyUsername.trim(), password: proxyPassword }
+              : proxyCredentials === "clear"
+                ? { username: "", password: "" }
+                : {}),
           }
         : null;
     await onSave(input);
@@ -163,7 +198,7 @@ export function ProfileEditor({ profile, engines, settings, busy, onClose, onSav
                   setValidation("");
                 }}
               >
-                {engines.map((item) => (
+                {engineOptions.map((item) => (
                   <option
                     key={item.id}
                     value={item.id}
@@ -188,6 +223,7 @@ export function ProfileEditor({ profile, engines, settings, busy, onClose, onSav
             <Globe2 size={16} />
             <p>
               {selectedEngine?.description || "Choose an installed browser engine."}
+              {selectedEngine?.version && <span>Version {selectedEngine.version}</span>}
               {selectedEngine?.reason && <span>{selectedEngine.reason}</span>}
               {creationBlocked && <span>{unavailableNotice}</span>}
             </p>
@@ -218,18 +254,18 @@ export function ProfileEditor({ profile, engines, settings, busy, onClose, onSav
               <span className="field-help">Separate tags with commas.</span>
             </label>
             <label className="field">
-              Input pacing
+              Default input pacing
               <select
-                aria-label="Input pacing"
+                aria-label="Default input pacing"
                 aria-describedby="profile-pacing-help"
                 value={interaction}
                 onChange={(event) => setInteraction(event.target.value as InteractionMode)}
               >
-                <option value="instant">Immediate</option>
+                <option value="instant">Fast</option>
                 <option value="natural">Natural</option>
               </select>
               <span id="profile-pacing-help" className="field-help">
-                Changes input timing, not account guarantees.
+                Used when no website rule or current-control override applies.
               </span>
             </label>
           </div>
@@ -286,19 +322,21 @@ export function ProfileEditor({ profile, engines, settings, busy, onClose, onSav
                 </label>
               </div>
               <label className="field">
-                Identity seed
+                {engine === "native-fingerprint" ? "Canvas text seed" : "Identity seed"}
                 <input
                   type="number"
                   min={1}
                   max={limits.seedMax}
                   value={seed}
                   onChange={(event) => setSeed(Number(event.target.value))}
-                  disabled={engine !== "fingerprint"}
+                  disabled={engine === "chromium"}
                 />
                 <span className="field-help">
-                  {engine === "fingerprint"
-                    ? "Keep this seed stable for the same engine identity."
-                    : "Native Chromium retains this device’s rendering identity."}
+                  {engine === "native-fingerprint"
+                    ? "Keep this seed stable for the same Canvas text rendering. Other device traits stay native."
+                    : engine === "fingerprint"
+                      ? "Keep this seed stable for the same engine identity."
+                      : "Native Chromium retains this device’s rendering identity."}
                 </span>
               </label>
             </div>
@@ -312,10 +350,7 @@ export function ProfileEditor({ profile, engines, settings, busy, onClose, onSav
                 <input
                   type="checkbox"
                   checked={proxyEnabled}
-                  onChange={(event) => {
-                    setProxyEnabled(event.target.checked);
-                    setProxyChanged(true);
-                  }}
+                  onChange={(event) => setProxyEnabled(event.target.checked)}
                 />
                 <span>Use a proxy for this profile</span>
               </label>
@@ -325,47 +360,68 @@ export function ProfileEditor({ profile, engines, settings, busy, onClose, onSav
                     Proxy server
                     <input
                       value={proxyServer}
-                      onChange={(event) => {
-                        setProxyServer(event.target.value);
-                        setProxyChanged(true);
-                      }}
+                      onChange={(event) => setProxyServer(event.target.value)}
                       placeholder="http://proxy.example:8080"
                       required={proxyEnabled}
                       spellCheck={false}
                     />
                   </label>
-                  <div className="form-grid">
-                    <label className="field">
-                      Username
-                      <input
-                        autoComplete="off"
-                        value={proxyUsername}
-                        onChange={(event) => {
-                          setProxyUsername(event.target.value);
-                          setProxyChanged(true);
-                        }}
-                      />
-                    </label>
-                    <label className="field">
-                      Password
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={proxyPassword}
-                        onChange={(event) => {
-                          setProxyPassword(event.target.value);
-                          setProxyChanged(true);
-                        }}
-                        placeholder={profile?.proxy?.hasPassword ? "Saved securely" : "Optional"}
-                      />
-                    </label>
-                  </div>
-                  <p className="field-help">
+                  <label className="field">
+                    Proxy credentials
+                    <select
+                      value={proxyCredentials}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        if (value === "keep" || value === "replace" || value === "clear")
+                          setProxyCredentials(value);
+                      }}
+                    >
+                      {profile?.proxy && <option value="keep">Keep saved credentials</option>}
+                      <option value="replace">Replace credentials</option>
+                      <option value="clear">Use no credentials</option>
+                    </select>
+                  </label>
+                  {proxyCredentials === "replace" && (
+                    <div className="form-grid">
+                      <label className="field">
+                        Username
+                        <input
+                          autoComplete="off"
+                          value={proxyUsername}
+                          onChange={(event) => setProxyUsername(event.target.value)}
+                          required
+                        />
+                      </label>
+                      <label className="field">
+                        Password
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={proxyPassword}
+                          onChange={(event) => setProxyPassword(event.target.value)}
+                          required
+                        />
+                      </label>
+                    </div>
+                  )}
+                  <div className="field-help">
                     <LockKeyhole size={12} />
-                    {profile?.proxy?.hasPassword
-                      ? "The saved password is hidden. Re-enter it if you change this proxy."
-                      : "Credentials are kept outside public profile summaries."}
-                  </p>
+                    <span>
+                      {profile?.proxy?.hasUsername
+                        ? "A username is saved securely."
+                        : "No username is saved."}
+                    </span>
+                    <span>
+                      {profile?.proxy?.hasPassword
+                        ? "A password is saved securely."
+                        : "No password is saved."}
+                    </span>
+                    <span>
+                      {proxyServerChanged && proxyCredentials === "keep"
+                        ? " Saved credentials cannot be sent to a different proxy server."
+                        : ""}
+                    </span>
+                  </div>
                 </>
               )}
             </div>

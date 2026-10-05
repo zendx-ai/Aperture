@@ -4,7 +4,7 @@
 
 ## Platform
 
-desktop and local web
+web
 
 ## Stack
 
@@ -24,7 +24,7 @@ Hypothesis to validate: a complete local operating experience reduces repeated s
 
 ## Operating Context
 
-Research/search/collection is primary; posting and other user-directed operations also matter. Reddit and REDnote are initial validation references, with BOSS直聘 and Taobao following. A controlled local practice site supplies repeatable verification without posting to real accounts. Existing agents connect through API, CLI and MCP. Human login and challenge handoff remain normal states.
+The web interface runs in Wails on desktop or through the local service. Research/search/collection is primary; posting and other user-directed operations also matter. The first commercial experiment is a recurring authorized portal collection/comparison/export job. Reddit, REDnote, BOSS直聘 and Taobao remain scoped workflow-research candidates. A controlled local practice site supplies repeatable verification without posting to real accounts. Existing agents connect through API, CLI and MCP. Human login and challenge handoff remain normal states.
 
 ## Capabilities and Constraints
 

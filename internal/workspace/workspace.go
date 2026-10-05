@@ -12,8 +12,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,27 +23,49 @@ import (
 
 	"aperture/internal/domain"
 	"aperture/internal/store"
+
+	"github.com/google/uuid"
 )
 
 type Error struct {
 	Code       string `json:"code"`
 	Message    string `json:"message"`
 	StatusCode int    `json:"-"`
-	Details    string `json:"details,omitempty"`
-	Uncertain  bool   `json:"-"`
 }
 
-func (e *Error) Error() string        { return e.Message }
-func (e *Error) CodeValue() string    { return e.Code }
-func (e *Error) StatusValue() int     { return e.StatusCode }
-func (e *Error) DetailsValue() string { return e.Details }
+func (e *Error) Error() string     { return e.Message }
+func (e *Error) CodeValue() string { return e.Code }
+func (e *Error) StatusValue() int  { return e.StatusCode }
 func fail(code, message string, status int) *Error {
 	return &Error{Code: code, Message: message, StatusCode: status}
 }
+
+var safeRuntimeMessages = map[string]string{
+	"target_ambiguous":              "The selector matched more than one element. Choose a unique selector or a current element reference before retrying.",
+	"scope_violation":               "The browser reached a destination outside the allowed origins. Review the source and origin settings; wider scope requires a new Run.",
+	"source_mismatch":               "The current page does not match the configured source. Inspect the source address and readiness condition.",
+	"engine_unavailable":            "The selected browser is unavailable. Install or qualify it, or choose a supported engine in the Profile.",
+	"engine_launch_failed":          "The selected browser could not start. Check its installation and profile engine policy, then inspect cleanup status before retrying.",
+	"engine_policy_invalid":         "The profile browser policy is invalid. Resolve its engine and keychain policy explicitly before launch.",
+	"legacy_engine_review_required": "This profile requires an explicit browser and keychain compatibility choice. Use its engine-policy action, which preserves a checkpoint.",
+	"engine_downgrade_blocked":      "The selected browser is older than the saved profile version. Choose a compatible browser before reopening it.",
+	"engine_version_unavailable":    "The browser version could not be verified. Check the selected browser installation before retrying.",
+	"worker_ownership_error":        "Worker ownership could not be verified. Inspect cleanup and stop the owned worker before reopening the profile.",
+	"browser_timeout":               "The browser operation exceeded its deadline. Inspect the current page and engine status before retrying.",
+}
+
+var runtimeErrorCode = regexp.MustCompile(`^[a-z_]{1,80}$`)
+
 func asError(err error) *Error {
 	var e *Error
 	if errors.As(err, &e) {
 		return e
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fail("browser_timeout", safeRuntimeMessages["browser_timeout"], 504)
+	}
+	if errors.Is(err, context.Canceled) {
+		return fail("action_cancelled", "Browser work was interrupted. Inspect the current page before retrying.", 409)
 	}
 	var coded interface {
 		CodeValue() string
@@ -53,24 +73,22 @@ func asError(err error) *Error {
 	}
 	if errors.As(err, &coded) {
 		code := strings.ToLower(coded.CodeValue())
-		if regexp.MustCompile(`^[a-z_]{1,80}$`).MatchString(code) {
+		if runtimeErrorCode.MatchString(code) {
 			status := 502
-			if code == "session_closed" || code == "page_closed" || code == "stale_observation" || code == "target_not_found" || code == "action_cancelled" {
+			if code == "session_closed" || code == "page_closed" || code == "stale_observation" || code == "target_not_found" || code == "target_ambiguous" || code == "action_cancelled" {
 				status = 409
 			}
-			return fail(code, coded.MessageValue(), status)
+			message := coded.MessageValue()
+			if safe, ok := safeRuntimeMessages[code]; ok {
+				message = safe
+			}
+			return fail(code, message, status)
 		}
 	}
 	return fail("browser_operation_failed", "Browser operation failed. Inspect the current page and configuration.", 502)
 }
 
-func id() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&15 | 0x40
-	b[8] = b[8]&63 | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
+func newID() string        { return uuid.NewString() }
 func now() string          { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
 func hash(v []byte) string { sum := sha256.Sum256(v); return hex.EncodeToString(sum[:]) }
 
@@ -86,7 +104,6 @@ func canonicalJSON(v any) []byte {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
-func ptr[T any](v T) *T { return &v }
 func textLength(s string) int {
 	n := 0
 	for _, r := range s {
@@ -101,25 +118,82 @@ func reserved(s domain.Session) bool {
 	return s.Status == "starting" || s.Status == "running" || s.CleanupPending
 }
 func active(s domain.Session) bool { return s.Status == "starting" || s.Status == "running" }
+
+// confirmedClean is a crashed session whose cleanup was already proven, or
+// which never reached the runtime. Retrying Stop cannot add evidence and,
+// without launch ownership records, would wrongly demand proof again.
+func confirmedClean(s domain.Session) bool {
+	return s.Status == "crashed" && !s.CleanupPending && s.StoppedAt != nil
+}
 func defaults() domain.WorkspaceSettings {
-	return domain.WorkspaceSettings{MaxSessions: 3, DefaultEngine: "chromium", DefaultInteraction: "natural", IdleTimeoutMinutes: 15}
+	return domain.WorkspaceSettings{MaxSessions: 3, DefaultEngine: "chromium", DefaultInteraction: "instant", IdleTimeoutMinutes: 15, InputRules: []domain.InputRule{}}
 }
 
+// Optional scheduling barriers are installed only by the regression harness.
+// They must not issue browser work or Workspace mutations inside a transition.
+type authorityScheduling struct {
+	admission   func(domain.Command)
+	commit      func()
+	validated   func()
+	control     func(domain.Command)
+	exportStage func()
+}
+
+func (h *authorityScheduling) atAdmission(c domain.Command) {
+	if h != nil && h.admission != nil {
+		h.admission(c)
+	}
+}
+func (h *authorityScheduling) atCommit() {
+	if h != nil && h.commit != nil {
+		h.commit()
+	}
+}
+func (h *authorityScheduling) atValidated() {
+	if h != nil && h.validated != nil {
+		h.validated()
+	}
+}
+func (h *authorityScheduling) atControl(c domain.Command) {
+	if h != nil && h.control != nil {
+		h.control(c)
+	}
+}
+func (h *authorityScheduling) atExportStage() {
+	if h != nil && h.exportStage != nil {
+		h.exportStage()
+	}
+}
+
+// When nested, locks follow Session queue -> runMu -> lifecycleMu or controlMu
+// -> mu. runMu guards worker clocks/maps and serializes Run documents and task
+// request replay/commit. Takeover releases controlMu before acquiring runMu;
+// browser work and file streaming must not hold runMu.
 type Workspace struct {
-	dataDir      string
-	runtime      domain.BrowserRuntime
-	store        *store.Store
-	key          []byte
-	mu           sync.Mutex
-	lifecycleMu  sync.Mutex
-	sessionLocks map[string]*sync.Mutex
-	inputs       map[string]context.CancelFunc
-	profileLocks map[string]bool
-	stopping     map[string]chan struct{}
-	activity     map[string]time.Time
-	idleCancel   context.CancelFunc
-	idleDone     chan struct{}
-	closing      bool
+	authorityScheduling *authorityScheduling
+	runMu               sync.Mutex
+	runWorkers          map[string]*runWorker
+	dataDir             string
+	runtime             domain.BrowserRuntime
+	store               *store.Store
+	key                 []byte
+	mu                  sync.Mutex
+	lifecycleMu         sync.Mutex
+	controlMu           sync.Mutex
+	collectionMu        sync.Mutex
+	calls               sync.WaitGroup
+	callContext         context.Context
+	callCancel          context.CancelFunc
+	closeOnce           sync.Once
+	closeErr            error
+	sessionLocks        map[string]*sync.Mutex
+	inputs              map[string]context.CancelFunc
+	profileLocks        map[string]bool
+	stopping            map[string]chan struct{}
+	activity            map[string]time.Time
+	idleCancel          context.CancelFunc
+	idleDone            chan struct{}
+	closing             bool
 }
 
 func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
@@ -128,6 +202,9 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 	}
 	abs, err := filepath.Abs(dataDir)
 	if err != nil {
+		return nil, err
+	}
+	if err = checkWorkspaceKeyBeforeCreate(abs); err != nil {
 		return nil, err
 	}
 	for _, dir := range []string{"", "profiles", "artifacts", "uploads", "checkpoints"} {
@@ -167,10 +244,25 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 		return nil, err
 	}
 	w := &Workspace{dataDir: abs, runtime: runtime, store: st, key: key, sessionLocks: map[string]*sync.Mutex{}, inputs: map[string]context.CancelFunc{}, profileLocks: map[string]bool{}, stopping: map[string]chan struct{}{}, activity: map[string]time.Time{}}
+	if err = w.verifyWorkspaceKey(); err != nil {
+		st.Close()
+		return nil, err
+	}
+	w.runWorkers = map[string]*runWorker{}
+	w.callContext, w.callCancel = context.WithCancel(context.Background())
 	if err = w.recover(context.Background()); err != nil {
 		st.Close()
 		return nil, err
 	}
+	if err = w.recoverRunExports(); err != nil {
+		st.Close()
+		return nil, err
+	}
+	if err = w.recoverRuns(); err != nil {
+		st.Close()
+		return nil, err
+	}
+	w.startRunLoop()
 	idleCtx, cancel := context.WithCancel(context.Background())
 	w.idleCancel = cancel
 	w.idleDone = make(chan struct{})
@@ -190,37 +282,48 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 	return w, nil
 }
 func (w *Workspace) Close() error {
+	w.closeOnce.Do(func() {
+		w.mu.Lock()
+		w.closing = true
+		w.callCancel()
+		if w.idleCancel != nil {
+			w.idleCancel()
+		}
+		for _, cancel := range w.inputs {
+			cancel()
+		}
+		w.mu.Unlock()
+		if w.idleDone != nil {
+			<-w.idleDone
+		}
+		w.calls.Wait()
+		sessions, _ := w.sessions()
+		for _, s := range sessions {
+			if reserved(s) {
+				_, _ = w.stop(context.Background(), s.ID)
+			}
+		}
+		runtimeErr := w.runtime.Close()
+		for i := range w.key {
+			w.key[i] = 0
+		}
+		w.closeErr = errors.Join(runtimeErr, w.store.Close())
+	})
+	return w.closeErr
+}
+
+// beginCall prevents storage/key teardown while a public operation is active.
+func (w *Workspace) beginCall(ctx context.Context) (context.Context, func(), error) {
 	w.mu.Lock()
 	if w.closing {
 		w.mu.Unlock()
-		return nil
+		return nil, nil, fail("workspace_closed", "The workspace is not open.", 503)
 	}
-	w.closing = true
-	if w.idleCancel != nil {
-		w.idleCancel()
-	}
-	for _, cancel := range w.inputs {
-		cancel()
-	}
+	w.calls.Add(1)
 	w.mu.Unlock()
-	if w.idleDone != nil {
-		<-w.idleDone
-	}
-	sessions, _ := w.sessions()
-	for _, s := range sessions {
-		if reserved(s) {
-			_, _ = w.stop(context.Background(), s.ID)
-		}
-	}
-	err := w.runtime.Close()
-	for i := range w.key {
-		w.key[i] = 0
-	}
-	e := w.store.Close()
-	if err != nil {
-		return err
-	}
-	return e
+	call, cancel := context.WithCancel(ctx)
+	detach := context.AfterFunc(w.callContext, cancel)
+	return call, func() { detach(); cancel(); w.calls.Done() }, nil
 }
 func (w *Workspace) lock(id string) *sync.Mutex {
 	w.mu.Lock()
@@ -248,6 +351,9 @@ func (w *Workspace) settings() (domain.WorkspaceSettings, error) {
 	if !ok {
 		return defaults(), nil
 	}
+	if settings.InputRules == nil {
+		settings.InputRules = []domain.InputRule{}
+	}
 	return settings, nil
 }
 func (w *Workspace) sessions() ([]domain.Session, error) {
@@ -267,40 +373,32 @@ func (w *Workspace) session(id string) (domain.Session, error) {
 	return v, nil
 }
 func (w *Workspace) saveSession(s domain.Session, leaseHash *string) error {
+	if s.InputMode == "" || s.Owner == nil || !active(s) {
+		s.InputMode = "rules"
+	}
+	s.Pacing = domain.InputPacing{}
 	return w.store.SaveSession(s.ID, s.ProfileID, s.Status, s, leaseHash)
 }
+func get[T any](s *store.Store, kind, id, message string) (T, error) {
+	var value T
+	ok, err := s.Get(kind, id, &value)
+	if err == nil && !ok {
+		err = fail(kind+"_not_found", message, 404)
+	}
+	return value, err
+}
 func (w *Workspace) profile(id string) (domain.Profile, error) {
-	var v domain.Profile
-	ok, err := w.store.Get("profile", id, &v)
-	if err != nil {
-		return v, err
-	}
-	if !ok {
-		return v, fail("profile_not_found", "Profile not found.", 404)
-	}
-	return v, nil
+	return get[domain.Profile](w.store, "profile", id, "Profile not found.")
 }
 func (w *Workspace) proposal(id string) (domain.Proposal, error) {
-	var v domain.Proposal
-	ok, err := w.store.Get("proposal", id, &v)
-	if err != nil {
-		return v, err
-	}
-	if !ok {
-		return v, fail("proposal_not_found", "Proposal not found.", 404)
-	}
-	return v, nil
+	return get[domain.Proposal](w.store, "proposal", id, "Proposal not found.")
 }
 func (w *Workspace) collection(id string) (domain.Collection, error) {
-	var v domain.Collection
-	ok, err := w.store.Get("collection", id, &v)
+	value, err := get[domain.Collection](w.store, "collection", id, "Collection not found.")
 	if err != nil {
-		return v, err
+		return value, err
 	}
-	if !ok {
-		return v, fail("collection_not_found", "Collection not found.", 404)
-	}
-	return normalizeCollection(v), nil
+	return normalizeCollection(value), nil
 }
 func (w *Workspace) running(id string) (domain.Session, error) {
 	s, err := w.session(id)
@@ -336,16 +434,25 @@ func (w *Workspace) inactive(id string) error {
 	}
 	return nil
 }
+func (w *Workspace) reserveProfile(id string) func() {
+	w.mu.Lock()
+	w.profileLocks[id] = true
+	w.mu.Unlock()
+	return func() { w.mu.Lock(); delete(w.profileLocks, id); w.mu.Unlock() }
+}
+func (w *Workspace) aead() (cipher.AEAD, error) {
+	block, err := aes.NewCipher(w.key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
 func (w *Workspace) seal(v any) (string, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return "", err
 	}
-	block, err := aes.NewCipher(w.key)
-	if err != nil {
-		return "", err
-	}
-	g, err := cipher.NewGCM(block)
+	g, err := w.aead()
 	if err != nil {
 		return "", err
 	}
@@ -362,11 +469,7 @@ func (w *Workspace) unseal(s string, out any) error {
 	if err != nil || len(raw) < 28 {
 		return errors.New("invalid encrypted value")
 	}
-	block, err := aes.NewCipher(w.key)
-	if err != nil {
-		return err
-	}
-	g, err := cipher.NewGCM(block)
+	g, err := w.aead()
 	if err != nil {
 		return err
 	}
@@ -399,6 +502,9 @@ func normalizeProxy(p *domain.ProxyConfig) (*domain.ProxyConfig, error) {
 	if p == nil || p.Server == "" {
 		return nil, nil
 	}
+	if textLength(p.Server) > 2000 || textLength(p.Username) > 500 || textLength(p.Password) > 2000 {
+		return nil, fail("invalid_proxy", "Proxy settings exceed the supported limits.", 400)
+	}
 	u, err := url.Parse(p.Server)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5") || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fail("invalid_proxy", "Use an HTTP, HTTPS, or SOCKS5 proxy host and port.", 400)
@@ -414,27 +520,64 @@ func normalizeProxy(p *domain.ProxyConfig) (*domain.ProxyConfig, error) {
 	return &v, nil
 }
 func strict(raw json.RawMessage, out any) error {
-	if len(raw) == 0 {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return fail("validation_error", "Command input is required.", 400)
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(out); err != nil {
+	var shape any
+	if err := json.Unmarshal(raw, &shape); err != nil {
 		return fail("validation_error", "Command settings are invalid.", 400)
 	}
-	var extra any
-	if d.Decode(&extra) != io.EOF {
+	_, allowProxy := out.(*domain.ProfileInput)
+	var validNulls func(any, string) bool
+	validNulls = func(value any, path string) bool {
+		if value == nil {
+			return allowProxy && path == "proxy"
+		}
+		switch v := value.(type) {
+		case map[string]any:
+			for key, child := range v {
+				next := key
+				if path != "" {
+					next = path + "." + key
+				}
+				if !validNulls(child, next) {
+					return false
+				}
+			}
+		case []any:
+			for _, child := range v {
+				if !validNulls(child, path+"[]") {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	if !validNulls(shape, "") {
+		return fail("validation_error", "Command settings cannot contain null values.", 400)
+	}
+	if err := domain.DecodeStrict(bytes.NewReader(raw), out); err != nil {
 		return fail("validation_error", "Command settings are invalid.", 400)
 	}
 	return nil
 }
 func (w *Workspace) Preview(ctx context.Context, sessionID string) ([]byte, error) {
+	ctx, done, err := w.beginCall(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	if _, err := w.running(sessionID); err != nil {
 		return nil, err
 	}
 	return w.runtime.Screenshot(ctx, sessionID)
 }
 func (w *Workspace) ArtifactFile(id string) (path, name, mime string, err error) {
+	_, done, e := w.beginCall(context.Background())
+	if e != nil {
+		return "", "", "", e
+	}
+	defer done()
 	var a domain.Artifact
 	ok, e := w.store.Get("artifact", id, &a)
 	if e != nil {

@@ -2,6 +2,7 @@ package browser
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"net/http"
 	"net/url"
@@ -109,7 +111,7 @@ func SetupBrowser(ctx context.Context, dataDir string) (string, error) {
 		part = strings.TrimSpace(part)
 		if strings.HasPrefix(part, "md5=") {
 			expected, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(part, "md5="))
-			if err != nil || !equalBytes(expected, md5sum.Sum(nil)) {
+			if err != nil || !bytes.Equal(expected, md5sum.Sum(nil)) {
 				return "", fmt.Errorf("Chrome archive transfer checksum did not match")
 			}
 		}
@@ -233,21 +235,33 @@ func SetupBrowser(ctx context.Context, dataDir string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	installed := filepath.Join(root, stable.Version)
-	if _, e = os.Stat(installed); os.IsNotExist(e) {
-		if e = os.Rename(stage, installed); e != nil {
-			return "", e
+	return publishBrowserInstall(root, stable.Version, rel, sum, source, stage)
+}
+func publishBrowserInstall(root, version, rel string, sum [32]byte, source, stage string) (string, error) {
+	current := nativeBrowserPath(filepath.Dir(filepath.Dir(root)))
+	if current != "" {
+		if b, e := os.ReadFile(filepath.Join(root, "manifest.json")); e == nil {
+			var previous struct{ Version, SHA256 string }
+			if json.Unmarshal(b, &previous) == nil && previous.Version == version && previous.SHA256 == hex.EncodeToString(sum[:]) {
+				return current, nil
+			}
 		}
 	}
-	manifest := struct{ Version, Executable, SHA256, Source string }{stable.Version, filepath.Join(stable.Version, rel), hex.EncodeToString(sum[:]), source}
+	generation := version + "-" + hex.EncodeToString(sum[:6]) + "-" + uuid.NewString()[:8]
+	installed := filepath.Join(root, generation)
+	if e := os.Rename(stage, installed); e != nil {
+		return "", e
+	}
+	manifest := struct{ Version, Executable, SHA256, Source string }{version, filepath.Join(generation, rel), hex.EncodeToString(sum[:]), source}
 	b, e := json.Marshal(manifest)
 	if e != nil {
 		return "", e
 	}
-	tempManifest := filepath.Join(root, "manifest.json.tmp")
+	tempManifest := filepath.Join(root, "manifest."+uuid.NewString()+".tmp")
 	if e = os.WriteFile(tempManifest, b, 0600); e != nil {
 		return "", e
 	}
+	defer os.Remove(tempManifest)
 	if e = os.Rename(tempManifest, filepath.Join(root, "manifest.json")); e != nil {
 		return "", e
 	}
@@ -289,16 +303,6 @@ func fileSHA256(path string) ([32]byte, error) {
 	}
 	copy(result[:], h.Sum(nil))
 	return result, nil
-}
-func equalBytes(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	var difference byte
-	for i := range a {
-		difference |= a[i] ^ b[i]
-	}
-	return difference == 0
 }
 
 // SetupFingerprint builds the pinned worker recipe; the Dockerfile checks the

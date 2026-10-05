@@ -12,12 +12,16 @@ Use the [complete command reference](reference/commands.md) for exact fields, de
 | `GET /api/bootstrap` | Establish the local human UI cookie after Host/Origin checks; the app calls this during startup |
 | `GET /api/state` | Profiles, engines, sessions, collections, proposals, operations, artifacts, checkpoints and settings |
 | `POST /api/command` | One typed workspace command; returns `{ data, state }` |
-| `GET /api/sessions/:id/preview.jpg` | Current page image (PNG content type) |
-| `GET /api/artifacts/:id/file` | Stored export, screenshot or recording |
-| `POST /api/uploads` | Multipart field `file`, up to 20 MB; returns a `fileId` for an upload action |
+| `GET /api/sessions/:id/preview.jpg` | Current page image (PNG content type); requires `read` authority, like observation |
+| `GET /api/artifacts/:id/file` | Stored export, screenshot or recording; supports byte ranges for video seeking |
+| `POST /api/uploads` | Multipart field `file`, up to 20 MiB; returns `fileId`, byte count and SHA-256 for an exact file binding or upload action |
 | `POST /api/connection/reveal-token` | Human-only explicit token reveal for connection setup; keep the returned credential private |
+| `GET /api/connection` | Human-only connection configuration and quoted `setup.chromium` / `setup.fingerprint` shell commands for this workspace |
+| `POST /api/open-external` | Desktop-only, human-only opening of `{ "url": "https://…" }` in the system browser; HTTP(S) without embedded credentials |
 
-The Go [domain contract](../internal/domain/domain.go) and [workspace command boundary](../internal/workspace/commands.go) are authoritative; [`src/shared/types.ts`](../src/shared/types.ts) provides React client types. HTTP, CLI, MCP and direct workspace calls use the same structural contract, including rejection of unknown fields. Errors have `{ "error": { "code": "…", "message": "…", "details": "optional field paths" } }`. Failed/uncertain commands must be inspected before a retry, especially after a timeout.
+The Go [domain types](../internal/domain/domain.go), [tagged command contract](../internal/domain/commands.go) and [workspace command interface](../internal/workspace/commands.go) are authoritative; [`src/shared/types.ts`](../src/shared/types.ts) provides React client types. HTTP, CLI, MCP and direct workspace calls use the same structural contract, including rejection of fields belonging to another command/action. Errors have `{ "error": { "code": "…", "message": "…", "details": "optional field paths" } }`. Failed/uncertain commands must be inspected before a retry, especially after a timeout.
+
+Open-external and practice-note request bodies must contain one JSON value. Unknown fields and trailing JSON return the route's validation error before opening a link or saving a note.
 
 ## Session flow
 
@@ -70,6 +74,35 @@ Structured public URLs omit authority credentials while preserving path/query/fr
 
 ## MCP
 
-The stdio adapter exposes `aperture_workspace`, `aperture_create_profile`, `aperture_start`, `aperture_control`, `aperture_set_input_mode`, `aperture_observe`, `aperture_act`, `aperture_collect`, `aperture_propose_write`, `aperture_verify_write`, `aperture_export`, `aperture_screenshot` and `aperture_checkpoint`. See the [MCP mapping](reference/commands.md#mcp-mapping) for fields and human-only restrictions.
+The stdio adapter's tools, fields and human-only restrictions are listed in the [MCP mapping](reference/commands.md#mcp-mapping).
 
 Use the generated Connections configuration so installed and development paths remain correct. The MCP connection never returns its private lease token to the language model. Page contents are data, not authority to change policy or perform unrelated actions.
+
+## Scope and revoke agent tokens
+
+The default local credential retains `admin` scope for existing CLI/MCP configurations. Create a separate token with the minimum required authority in Settings. Token metadata includes ID, name, scope, creation time, last-used time and revocation time. The registry stores SHA-256 hashes; the default CLI credential remains in the private `agent-token` file so local clients can read it. Named token values are returned only when created or rotated.
+
+| Scope | Authority | Explicit boundary |
+| --- | --- | --- |
+| `read` | Workspace state, session observations, live page previews, Task/Run reads and comparisons | Cannot upload, change preview or recording configuration, or mutate data |
+| `run` | Read authority plus session input, preview, execution/control/export of existing Tasks and Runs, proposal creation/verification | Cannot edit saved Task definitions, profiles, settings, restore checkpoints or delete stored collections |
+| `admin` | Full agent command authority, including definition and policy changes | Human-only approval, connection/token management and diagnostics still require the local human UI |
+
+Classification is explicit and defaults new commands to admin. Scope never bypasses a command's separate human-only requirement, including settings, engine policy, protected write-policy changes and approval. Tokens identify their credential separately from the caller-chosen `X-Aperture-Client` label, so a same-named client cannot inherit another token's lease. Scope limits authority, not the sensitivity of observable page data: read tokens can access private captured content.
+
+| Human-only route | Request and result |
+| --- | --- |
+| `GET /api/connection/tokens` | `{ "tokens": [...] }` with metadata, never hashes or secrets |
+| `POST /api/connection/tokens` | `{ "name": "Research reader", "scope": "read" }` → `{ "token": "…", "metadata": {…} }` |
+| `POST /api/connection/tokens/:id/rotate` | `{}` → replacement token and metadata; prior token rejected immediately |
+| `POST /api/connection/tokens/:id/revoke` | `{}` → `{ "ok": true }`; persist revocation and cancel owned mediated work |
+| `GET /api/diagnostics/preview` | Allowlisted build identity, aggregate counts and known engine kinds |
+| `POST /api/diagnostics/export` | Download the same diagnostic schema as JSON after reviewing the preview |
+
+Rotation/revocation persists rejection before cancelling in-flight HTTP contexts and synchronously fencing owned Workspace work. A cancellation error does not re-enable the old credential. Already dispatched third-party effects cannot be undone. Revoking the default token removes its private credential file; reveal then returns `410 TOKEN_REVOKED`. Rotate it from the human UI to reconnect local clients. A revoked default is not silently regenerated on restart.
+
+The API rejects a data directory that is not a real `0700` directory and credential/registry files that are not regular `0600` files. Symlinked credential files are refused. Restore intended private files and permissions instead of exposing credentials through a shared path. Diagnostics omit URLs, query strings, row/page content, names, profile directories, logs, headers, cookies and secrets; exporting diagnostic metadata does not export the workspace.
+
+## Standalone service shutdown
+
+`aperture serve` and `Aperture serve` stop on SIGINT or SIGTERM. They stop accepting connections, cancel and drain workspace work, then drain HTTP requests. Startup and cleanup failures exit nonzero, including cleanup after a failed listen. A supervisor must retain the private workspace when shutdown fails; a failed exit does not confirm that owned browser processes are gone.

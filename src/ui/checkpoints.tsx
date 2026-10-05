@@ -1,0 +1,192 @@
+import { useState, type FormEvent } from "react";
+import { Plus, RotateCw, ShieldCheck } from "lucide-react";
+import type { WorkspaceState } from "../shared/types";
+import { PROFILE_NAME_MAX_LENGTH } from "../shared/limits";
+import { useClient } from "./client";
+import { bytes, occupied } from "./common";
+import { date } from "./library.common";
+
+function defaultRestoreName(name: string) {
+  const suffix = " restored";
+  let prefix = "";
+  for (const character of name) {
+    if (prefix.length + character.length + suffix.length > PROFILE_NAME_MAX_LENGTH) break;
+    prefix += character;
+  }
+  return prefix.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "") + suffix;
+}
+
+export function CheckpointsPage({
+  state,
+  onSelectProfile,
+}: {
+  state: WorkspaceState;
+  onSelectProfile: (id: string) => void;
+}) {
+  const { execute, busy } = useClient();
+  const [checkpointProfileId, setCheckpointProfileId] = useState("");
+  const [restoreId, setRestoreId] = useState<string | null>(null);
+  const [restoreName, setRestoreName] = useState("");
+  const checkpointProfileReserved = (id: string) =>
+    state.sessions.some((session) => session.profileId === id && occupied(session));
+  async function saveCheckpoint(event: FormEvent) {
+    event.preventDefault();
+    if (checkpointProfileId && !checkpointProfileReserved(checkpointProfileId))
+      await execute(
+        { type: "checkpoint.create", profileId: checkpointProfileId },
+        { success: "Checkpoint saved." },
+      );
+  }
+  return (
+    <div className="library-page checkpoint-page">
+      <div className="checkpoint-intro">
+        <div>
+          <h2>A restore point, with clear boundaries</h2>
+          <p>
+            Checkpoints preserve the state listed in their manifest. Restoring creates a new
+            profile; some websites may still require you to sign in again.
+          </p>
+        </div>
+        <RotateCw size={29} strokeWidth={1.3} />
+      </div>
+      <form className="checkpoint-create" onSubmit={(event) => void saveCheckpoint(event)}>
+        <label className="field">
+          Save a checkpoint of
+          <select
+            value={checkpointProfileId}
+            required
+            onChange={(event) => setCheckpointProfileId(event.target.value)}
+          >
+            <option value="">Choose a saved profile</option>
+            {state.profiles
+              .filter((profile) => profile.mode !== "quick")
+              .map((profile) => (
+                <option
+                  key={profile.id}
+                  value={profile.id}
+                  disabled={checkpointProfileReserved(profile.id)}
+                >
+                  {profile.name}
+                  {checkpointProfileReserved(profile.id) ? " · stop session first" : ""}
+                </option>
+              ))}
+          </select>
+        </label>
+        <button
+          className="button primary"
+          disabled={busy || !checkpointProfileId || checkpointProfileReserved(checkpointProfileId)}
+          title={
+            checkpointProfileReserved(checkpointProfileId)
+              ? "Stop this session before saving a checkpoint"
+              : "Save supported profile state"
+          }
+        >
+          <Plus size={15} />
+          Save checkpoint
+        </button>
+      </form>
+      {!state.checkpoints.length ? (
+        <div className="compact-empty">
+          <RotateCw size={26} />
+          <p>No checkpoints saved yet</p>
+          <span>Choose a saved profile above to preserve the supported state.</span>
+        </div>
+      ) : (
+        <div className="checkpoint-list">
+          {state.checkpoints
+            .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+            .map((checkpoint) => (
+              <article className="checkpoint-row" key={checkpoint.id}>
+                <div className="checkpoint-title">
+                  <div>
+                    <h3>{checkpoint.profileName}</h3>
+                    <p>
+                      {date(checkpoint.createdAt)} · {bytes(checkpoint.bytes)} ·{" "}
+                      {state.engines.find((engine) => engine.id === checkpoint.engine)?.name ??
+                        checkpoint.engine}
+                    </p>
+                  </div>
+                  <button
+                    className="button secondary small"
+                    disabled={busy}
+                    onClick={() => {
+                      setRestoreId(restoreId === checkpoint.id ? null : checkpoint.id);
+                      setRestoreName(defaultRestoreName(checkpoint.profileName));
+                    }}
+                  >
+                    <RotateCw size={13} />
+                    Restore as new profile
+                  </button>
+                </div>
+                <div className="checkpoint-coverage">
+                  <div>
+                    <h4>Included</h4>
+                    <ul>
+                      {checkpoint.coverage.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <h4>Outside this checkpoint</h4>
+                    <ul>
+                      {checkpoint.exclusions.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+                <div className="checkpoint-integrity">
+                  <ShieldCheck size={13} />
+                  <span>Integrity</span>
+                  <code title={checkpoint.integrity}>{checkpoint.integrity.slice(0, 24)}…</code>
+                </div>
+                {restoreId === checkpoint.id && (
+                  <form
+                    className="restore-form"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      const result = await execute(
+                        {
+                          type: "checkpoint.restore",
+                          checkpointId: checkpoint.id,
+                          name: restoreName.trim(),
+                        },
+                        { success: "Checkpoint restored into a new profile." },
+                      );
+                      if (result?.data.profile) {
+                        setRestoreId(null);
+                        onSelectProfile(result.data.profile.id);
+                      }
+                    }}
+                  >
+                    <label className="field">
+                      New profile name
+                      <input
+                        required
+                        maxLength={PROFILE_NAME_MAX_LENGTH}
+                        value={restoreName}
+                        onChange={(event) => setRestoreName(event.target.value)}
+                      />
+                    </label>
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => setRestoreId(null)}
+                      >
+                        Cancel
+                      </button>
+                      <button className="button primary" disabled={busy}>
+                        Restore checkpoint
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </article>
+            ))}
+        </div>
+      )}
+    </div>
+  );
+}

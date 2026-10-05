@@ -1,4 +1,11 @@
+export interface EngineIdentity {
+  engineFamily?: string;
+  qualification?: string;
+  keychainMode?: string;
+}
+
 import type { BrowserAction, Verification } from "./commands.js";
+import type { TaskCommandData, TaskSummary, RunSummary } from "./task.types";
 export type {
   BrowserAction,
   Command,
@@ -7,9 +14,21 @@ export type {
   Verification,
 } from "./commands.js";
 
-export type EngineKind = "chromium" | "fingerprint";
+export type EngineKind = "chromium" | "fingerprint" | "native-fingerprint";
 export type ProfileMode = "quick" | "persistent" | "inspect";
 export type InteractionMode = "instant" | "natural";
+export type InputMode = "rules" | InteractionMode;
+export interface InputRule {
+  hostname: string;
+  includeSubdomains: boolean;
+  mode: InteractionMode;
+}
+export interface InputPacing {
+  mode: InteractionMode;
+  source: "task" | "website" | "profile";
+  hostname?: string;
+  rule?: InputRule;
+}
 export type ControlState = "agent" | "human" | "attention";
 
 export interface Profile {
@@ -25,7 +44,7 @@ export interface Profile {
   viewport: { width: number; height: number };
   seed: number;
   interaction: InteractionMode;
-  proxy: { server: string; username?: string; hasPassword: boolean } | null;
+  proxy: { server: string; hasUsername: boolean; hasPassword: boolean } | null;
   startUrl: string;
   allowUnattendedWrites: boolean;
   createdAt: string;
@@ -46,7 +65,7 @@ export interface SessionMetrics {
   failedRequests: number;
   actions: number;
 }
-export interface Session {
+export interface Session extends EngineIdentity {
   id: string;
   profileId: string;
   engine: EngineKind;
@@ -64,18 +83,10 @@ export interface Session {
   attentionReason: string | null;
   metrics: SessionMetrics;
   recording: boolean;
+  inputMode: InputMode;
+  pacing: InputPacing;
 }
 
-export interface Lease {
-  sessionId: string;
-  owner: string;
-  generation: number;
-  token: string;
-}
-export interface Principal {
-  kind: "human" | "agent";
-  id: string;
-}
 export interface ElementReference {
   ref: string;
   role: string;
@@ -147,9 +158,10 @@ export interface Operation {
   completedAt: string | null;
 }
 export interface Artifact {
+  sha256?: string;
   id: string;
   name: string;
-  kind: "screenshot" | "recording" | "json" | "csv" | "markdown";
+  kind: "screenshot" | "recording" | "json" | "csv" | "markdown" | "run-result";
   profileId: string | null;
   mimeType: string;
   bytes: number;
@@ -166,7 +178,7 @@ export interface Checkpoint {
   coverage: string[];
   exclusions: string[];
 }
-export interface EngineStatus {
+export interface EngineStatus extends EngineIdentity {
   id: EngineKind;
   name: string;
   available: boolean;
@@ -175,13 +187,23 @@ export interface EngineStatus {
   reason?: string;
   capabilities: string[];
 }
+export type ProfileEngineStatus = Pick<EngineStatus, "available" | "version" | "reason">;
+
 export interface WorkspaceSettings {
   maxSessions: number;
   defaultEngine: EngineKind;
   defaultInteraction: InteractionMode;
   idleTimeoutMinutes: number;
+  inputRules: InputRule[];
 }
 export interface WorkspaceState {
+  tasks: TaskSummary[];
+  runs: RunSummary[];
+  taskCount: number;
+  runCount: number;
+  tasksOmitted: number;
+  runsOmitted: number;
+  unresolvedRunCount: number;
   profiles: Profile[];
   sessions: Session[];
   collections: Collection[];
@@ -190,14 +212,14 @@ export interface WorkspaceState {
   artifacts: Artifact[];
   checkpoints: Checkpoint[];
   engines: EngineStatus[];
+  profileEngines?: Record<string, ProfileEngineStatus>;
   settings: WorkspaceSettings;
   version: string;
 }
 
-export interface CommandData {
+export interface CommandData extends TaskCommandData {
   profile?: Profile;
   session?: Session;
-  lease?: Lease;
   observation?: Observation;
   collection?: Collection;
   proposal?: Proposal;
@@ -207,9 +229,4 @@ export interface CommandData {
 export interface CommandResult {
   data: CommandData;
   state: WorkspaceState;
-}
-export interface ApiError {
-  code: string;
-  message: string;
-  details?: string;
 }

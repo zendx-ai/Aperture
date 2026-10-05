@@ -1,0 +1,188 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"aperture/internal/domain"
+)
+
+func TestConcurrentSendProtectsLeasesAndKeepsRequestsConcurrent(t *testing.T) {
+	var active, peak atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var command domain.Command
+		if err := json.NewDecoder(r.Body).Decode(&command); err != nil {
+			t.Errorf("decode command: %v", err)
+			return
+		}
+		current := active.Add(1)
+		for {
+			old := peak.Load()
+			if current <= old || peak.CompareAndSwap(old, current) {
+				break
+			}
+		}
+		defer active.Add(-1)
+		time.Sleep(2 * time.Millisecond)
+		if command.Type == "session.act" && command.Lease == nil {
+			t.Errorf("action %s has no retained lease", command.SessionID)
+		}
+		result := domain.CommandResult{State: domain.WorkspaceState{Version: "0.1.0"}}
+		if command.Type == "session.acquire" {
+			result.Data.Lease = &domain.Lease{SessionID: command.SessionID, Owner: "race-test", Generation: 1, Token: "private"}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result)
+	}))
+	defer server.Close()
+	t.Setenv("APERTURE_URL", server.URL)
+	t.Setenv("APERTURE_TOKEN", "test-token")
+	t.Setenv("APERTURE_DATA_DIR", t.TempDir())
+	client, err := NewClient(os.Getenv("APERTURE_DATA_DIR"), "race-test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(makeCommand func(int) domain.Command, count int) {
+		t.Helper()
+		var group sync.WaitGroup
+		errors := make(chan error, count)
+		for i := 0; i < count; i++ {
+			group.Add(1)
+			go func(i int) {
+				defer group.Done()
+				_, err := client.Send(context.Background(), makeCommand(i))
+				if err != nil {
+					errors <- err
+				}
+			}(i)
+		}
+		group.Wait()
+		close(errors)
+		for err := range errors {
+			t.Error(err)
+		}
+	}
+	run(func(i int) domain.Command {
+		return domain.Command{Type: "session.acquire", SessionID: fmt.Sprintf("session-%02d", i)}
+	}, 50)
+	run(func(i int) domain.Command {
+		return domain.Command{Type: "session.act", SessionID: fmt.Sprintf("session-%02d", i), Action: &domain.BrowserAction{Type: "reload"}}
+	}, 50)
+	run(func(i int) domain.Command {
+		return domain.Command{Type: "session.release", SessionID: fmt.Sprintf("session-%02d", i)}
+	}, 25)
+	if peak.Load() < 2 {
+		t.Fatalf("network requests were serialized: peak=%d", peak.Load())
+	}
+	var saved [][2]json.RawMessage
+	contents, readErr := os.ReadFile(client.leaseFile())
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if err := json.Unmarshal(contents, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 25 {
+		t.Fatalf("persisted %d leases, expected 25", len(saved))
+	}
+	for path, mode := range map[string]os.FileMode{client.leaseFile(): 0600, filepath.Dir(client.leaseFile()): 0700} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != mode {
+			t.Fatalf("%s permissions: %o", path, info.Mode().Perm())
+		}
+	}
+	reloaded, err := NewClient(os.Getenv("APERTURE_DATA_DIR"), "race-test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.leases) != 25 {
+		t.Fatalf("reloaded %d leases, expected 25", len(reloaded.leases))
+	}
+}
+
+func TestCompactStateKeepsNewestBoundedHistory(t *testing.T) {
+	state := domain.WorkspaceState{Proposals: []domain.Proposal{}, Operations: []domain.Operation{}}
+	for i := 0; i < 30; i++ {
+		state.Proposals = append(state.Proposals, domain.Proposal{ID: fmt.Sprintf("p-%02d", i), Status: "confirmed"})
+		state.Operations = append(state.Operations, domain.Operation{ID: fmt.Sprintf("u-%02d", i), Status: "uncertain"}, domain.Operation{ID: fmt.Sprintf("c-%02d", i), Status: "succeeded"})
+	}
+	state.Proposals = append([]domain.Proposal{{ID: "pending", Status: "pending"}}, state.Proposals...)
+	state.Operations = append([]domain.Operation{{ID: "running", Status: "running"}}, state.Operations...)
+	compact := CompactState(state).(map[string]any)
+	proposals := compact["proposals"].([]domain.Proposal)
+	if len(proposals) != 21 || proposals[0].ID != "pending" || proposals[1].ID != "p-00" || proposals[20].ID != "p-19" {
+		t.Fatalf("wrong proposal window: %#v", proposals)
+	}
+	operations := compact["operations"].([]domain.Operation)
+	if len(operations) != 31 || operations[0].ID != "running" || operations[1].ID != "u-00" || operations[15].ID != "u-14" || operations[16].ID != "c-00" || operations[30].ID != "c-14" {
+		t.Fatalf("wrong operation window: %#v", operations)
+	}
+	summary := compact["uncertainOperations"].(map[string]any)
+	if summary["total"] != 30 || summary["shown"] != 15 {
+		t.Fatalf("wrong uncertain summary: %#v", summary)
+	}
+}
+
+func TestSuccessfulResponseLargerThanFormerLimit(t *testing.T) {
+	const count = 5000
+	text := strings.Repeat("x", 7000)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{},"state":{"collections":[{"id":"large","records":[`)
+		record, _ := json.Marshal(domain.CollectionRecord{ResearchRecord: domain.ResearchRecord{Text: text}})
+		for i := 0; i < count; i++ {
+			if i > 0 {
+				_, _ = io.WriteString(w, ",")
+			}
+			_, _ = w.Write(record)
+		}
+		_, _ = io.WriteString(w, `]}]}}`)
+	}))
+	defer server.Close()
+	t.Setenv("APERTURE_URL", server.URL)
+	t.Setenv("APERTURE_TOKEN", "test-token")
+	client, err := NewClient(t.TempDir(), "large-test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.Send(context.Background(), domain.Command{Type: "session.observe", SessionID: "session"})
+	if err != nil {
+		t.Fatalf("valid response was truncated: %v", err)
+	}
+	if len(result.State.Collections[0].Records) != count {
+		t.Fatal("response records lost")
+	}
+	compact := CompactState(result.State).(map[string]any)
+	summaries := compact["collections"].([]map[string]any)
+	if summaries[0]["recordCount"] != count {
+		t.Fatal("compact count mismatch")
+	}
+	if _, found := summaries[0]["records"]; found {
+		t.Fatal("compact state retained records")
+	}
+}
+
+func TestLocalEndpointAcceptsTrailingSlash(t *testing.T) {
+	t.Setenv("APERTURE_URL", "http://127.0.0.1:4318/")
+	client, err := NewClient(t.TempDir(), "endpoint-test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.Endpoint != "http://127.0.0.1:4318" {
+		t.Fatal("endpoint was not normalized")
+	}
+}

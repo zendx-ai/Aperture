@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"aperture/internal/domain"
+	"aperture/internal/store"
 )
 
 func collectionQuery(records []domain.CollectionRecord, initial string) *string {
@@ -30,9 +31,9 @@ func collectionQuery(records []domain.CollectionRecord, initial string) *string 
 func normalizeCollection(c domain.Collection) domain.Collection {
 	for i := range c.Records {
 		r := &c.Records[i]
-		r.SourceURL = publicURL(r.SourceURL)
+		r.SourceURL = domain.PublicURL(r.SourceURL)
 		if r.Href != nil {
-			v := publicURL(*r.Href)
+			v := domain.PublicURL(*r.Href)
 			r.Href = &v
 		}
 	}
@@ -49,7 +50,19 @@ func recordKey(r domain.ResearchRecord) string {
 	return hash(canonicalJSON(map[string]any{"text": r.Text, "href": r.Href, "sourceUrl": r.SourceURL, "parentId": r.ParentID}))
 }
 
-func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.ExtractInput) (*domain.Collection, error) {
+func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.ExtractInput, p domain.Principal, lease *domain.Lease) (*domain.Collection, error) {
+	generation, grantErr := w.grant(sessionID, p, lease)
+	if grantErr != nil {
+		return nil, grantErr
+	}
+	m := w.lock(sessionID)
+	m.Lock()
+	defer m.Unlock()
+	inputCtx, cancel, grantErr := w.beginInput(ctx, sessionID, p, generation, lease)
+	if grantErr != nil {
+		return nil, grantErr
+	}
+	defer cancel()
 	session, err := w.running(sessionID)
 	if err != nil {
 		return nil, err
@@ -58,9 +71,22 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 	if input.Limit != nil {
 		limit = *input.Limit
 	}
-	if limit < 1 || limit > 500 || len(input.Selector) > 4000 || textLength(input.Name) > 200 || textLength(input.Query) > 4000 {
+	if limit < 1 || limit > 500 || !validSelector(input.Selector) || textLength(input.Name) > 200 || textLength(input.Query) > 4000 || input.ExpectedCount != nil && (*input.ExpectedCount < 0 || *input.ExpectedCount > 10000000) {
 		return nil, fail("invalid_extraction", "Collection settings are invalid.", 400)
 	}
+	input.Limit = &limit
+	records, err := w.runtime.Extract(inputCtx, sessionID, input)
+	if err == nil {
+		err = inputCtx.Err()
+	}
+	if err != nil {
+		return nil, asError(err)
+	}
+	if err = w.checkGeneration(sessionID, p, generation, lease); err != nil {
+		return nil, err
+	}
+	w.collectionMu.Lock()
+	defer w.collectionMu.Unlock()
 	var previous *domain.Collection
 	if input.CollectionID != "" {
 		p, e := w.collection(input.CollectionID)
@@ -72,11 +98,6 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 		}
 		previous = &p
 	}
-	input.Limit = &limit
-	records, err := w.runtime.Extract(ctx, sessionID, input)
-	if err != nil {
-		return nil, asError(err)
-	}
 	w.touch(sessionID)
 	query := input.Query
 	if query == "" {
@@ -86,13 +107,14 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 		query = "Visible page content"
 	}
 	at := now()
-	c := domain.Collection{ID: id(), Name: input.Name, ProfileID: session.ProfileID, Query: query, Records: []domain.CollectionRecord{}, Completeness: "partial", TerminationReason: "Visible matching content only. Pagination and hidden records were not traversed.", CreatedAt: at, UpdatedAt: at}
+	c := domain.Collection{ID: newID(), Name: input.Name, ProfileID: session.ProfileID, Query: query, Records: []domain.CollectionRecord{}, Completeness: "partial", TerminationReason: "Visible matching content only. Pagination and hidden records were not traversed.", CreatedAt: at, UpdatedAt: at}
 	if c.Name == "" {
 		c.Name = "Visible research"
 	}
 	if previous != nil {
 		c = *previous
 		c.UpdatedAt = at
+		c.TerminationReason = "Visible matching content only. Pagination and hidden records were not traversed."
 	}
 	seen := map[string]bool{}
 	for _, r := range c.Records {
@@ -105,9 +127,9 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 		if r.Text == "" && r.Href == nil {
 			continue
 		}
-		r.SourceURL = publicURL(r.SourceURL)
+		r.SourceURL = domain.PublicURL(r.SourceURL)
 		if r.Href != nil {
-			v := publicURL(*r.Href)
+			v := domain.PublicURL(*r.Href)
 			r.Href = &v
 		}
 		if r.CapturedAt == "" {
@@ -139,23 +161,33 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 	if scope == nil {
 		c.TerminationReason += " Expected count is unavailable for mixed or unrecorded capture queries."
 	}
+	w.controlMu.Lock()
+	defer w.controlMu.Unlock()
+	if actual, e := w.grantLocked(sessionID, p, lease); e != nil || actual != generation {
+		if e != nil {
+			return nil, e
+		}
+		return nil, fail("stale_lease", "Control changed before capture committed.", 409)
+	}
 	if err = w.store.Set("collection", c.ID, c, nil); err != nil {
 		return nil, err
 	}
 	return &c, nil
 }
 func (w *Workspace) saveArtifact(name, kind string, profileID *string, mime string, data []byte) (*domain.Artifact, error) {
-	id := id()
+	id := newID()
 	path := filepath.Join(w.dataDir, "artifacts", id)
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		return nil, err
 	}
 	a := domain.Artifact{ID: id, Name: filepath.Base(name), Kind: kind, ProfileID: profileID, MIMEType: mime, Bytes: int64(len(data)), CreatedAt: now()}
-	if err := w.store.Set("artifact", id, a, nil); err != nil {
-		os.Remove(path)
-		return nil, err
-	}
-	if err := w.store.Set("artifact-path", id, path, nil); err != nil {
+	if err := w.store.Transaction(func(tx *store.Tx) error {
+		if err := tx.Set("artifact", id, a, nil); err != nil {
+			return err
+		}
+		return tx.Set("artifact-path", id, path, nil)
+	}); err != nil {
+		_ = os.Remove(path)
 		return nil, err
 	}
 	return &a, nil
@@ -181,11 +213,13 @@ func (w *Workspace) runtimeArtifact(source domain.RuntimeArtifact, profileID str
 		return nil, fail("invalid_artifact", "The browser artifact is not a file.", 500)
 	}
 	os.Chmod(path, 0600)
-	a := domain.Artifact{ID: id(), Name: filepath.Base(source.Name), Kind: "recording", ProfileID: &profileID, MIMEType: source.MIMEType, Bytes: info.Size(), CreatedAt: now()}
-	if e = w.store.Set("artifact", a.ID, a, nil); e != nil {
-		return nil, e
-	}
-	if e = w.store.Set("artifact-path", a.ID, path, nil); e != nil {
+	a := domain.Artifact{ID: newID(), Name: filepath.Base(source.Name), Kind: "recording", ProfileID: &profileID, MIMEType: source.MIMEType, Bytes: info.Size(), CreatedAt: now()}
+	if e = w.store.Transaction(func(tx *store.Tx) error {
+		if err := tx.Set("artifact", a.ID, a, nil); err != nil {
+			return err
+		}
+		return tx.Set("artifact-path", a.ID, path, nil)
+	}); e != nil {
 		return nil, e
 	}
 	return &a, nil
@@ -224,12 +258,15 @@ func (w *Workspace) exportCollection(collectionID, format string) (*domain.Artif
 		var b strings.Builder
 		b.WriteRune('\ufeff')
 		heads := []string{"text", "href", "sourceUrl", "capturedAt", "parentId", "query", "queryRecorded", "completeness", "boundary"}
-		for i, h := range heads {
-			if i > 0 {
-				b.WriteByte(',')
+		writeRow := func(cells []string) {
+			for i, cell := range cells {
+				if i > 0 {
+					b.WriteByte(',')
+				}
+				b.WriteString(csvEscape(cell))
 			}
-			b.WriteString(csvEscape(h))
 		}
+		writeRow(heads)
 		for _, r := range c.Records {
 			b.WriteString("\r\n")
 			href, parent, query := "", "", ""
@@ -245,12 +282,7 @@ func (w *Workspace) exportCollection(collectionID, format string) (*domain.Artif
 				recorded = "true"
 			}
 			cells := []string{r.Text, href, r.SourceURL, r.CapturedAt, parent, query, recorded, c.Completeness, c.TerminationReason}
-			for i, v := range cells {
-				if i > 0 {
-					b.WriteByte(',')
-				}
-				b.WriteString(csvEscape(v))
-			}
+			writeRow(cells)
 		}
 		content = b.String()
 		mime = "text/csv; charset=utf-8"

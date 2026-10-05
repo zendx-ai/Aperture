@@ -2,21 +2,21 @@ package desktop
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"fmt"
+	"html"
 	"os"
-	"os/signal"
+	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
-	"sync"
-	"syscall"
+	"time"
 
 	"aperture/internal/api"
-	"aperture/internal/browser"
-	"aperture/internal/workspace"
+	"aperture/internal/launch"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 // DataDir preserves Electron's existing macOS appUserData/workspace location.
@@ -74,16 +74,7 @@ func FindDockerDir() (string, error) {
 	return "", errors.New("fingerprint worker build files are missing from this installation")
 }
 
-type Service struct {
-	Server    *api.Server
-	Workspace *workspace.Workspace
-	URL       string
-	cancel    context.CancelFunc
-	closeOnce sync.Once
-	closeErr  error
-}
-
-func StartService(parent context.Context, requireAssets bool) (*Service, error) {
+func startService(requireAssets bool, openExternal func(string) error) (*launch.Service, error) {
 	dataDir, err := DataDir()
 	if err != nil {
 		return nil, err
@@ -97,87 +88,111 @@ func StartService(parent context.Context, requireAssets bool) (*Service, error) 
 	} else {
 		assets, _ = FindAssetDir()
 	}
-	runtime := browser.New(dataDir)
-	ws, err := workspace.New(dataDir, runtime)
+	dockerDir, _ := FindDockerDir()
+	port, err := launch.Port()
 	if err != nil {
-		_ = runtime.Close()
 		return nil, err
 	}
-	exe, _ := os.Executable()
-	server, err := api.New(ws, api.Options{DataDir: dataDir, AssetDir: assets, MCPCommand: exe, MCPArgs: []string{"mcp"}})
-	if err != nil {
-		_ = ws.Close()
-		return nil, err
-	}
-	port := 4318
-	if text := os.Getenv("APERTURE_PORT"); text != "" {
-		port, err = strconv.Atoi(text)
-		if err != nil || port < 0 || port > 65535 {
-			_ = server.Close()
-			_ = ws.Close()
-			return nil, fmt.Errorf("invalid APERTURE_PORT: %q", text)
-		}
-	}
-	ctx, cancel := context.WithCancel(parent)
-	endpoint, err := server.Listen(ctx, fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		cancel()
-		_ = server.Close()
-		_ = ws.Close()
-		return nil, err
-	}
-	return &Service{Server: server, Workspace: ws, URL: endpoint, cancel: cancel}, nil
-}
-
-func (service *Service) Close() error {
-	service.closeOnce.Do(func() {
-		service.cancel()
-		serverErr := service.Server.Close()
-		workspaceErr := service.Workspace.Close()
-		if serverErr != nil {
-			service.closeErr = serverErr
-		} else {
-			service.closeErr = workspaceErr
-		}
-	})
-	return service.closeErr
+	return launch.Start(api.Options{DataDir: dataDir, AssetDir: assets, DockerDir: dockerDir, OpenExternal: openExternal}, port)
 }
 
 func Serve() error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	service, err := StartService(ctx, false)
+	service, err := startService(false, nil)
 	if err != nil {
 		return err
 	}
-	defer service.Close()
-	fmt.Println(service.URL)
-	<-ctx.Done()
-	return nil
+	return launch.ServeUntilSignal(service)
 }
 
 func Run() error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	service, err := StartService(ctx, true)
+	dataDir, err := DataDir()
 	if err != nil {
 		return err
 	}
+	var service *launch.Service
+	var window *application.WebviewWindow
 	app := application.New(application.Options{
 		Name: "Aperture", Description: "A local browser workspace for people and agents",
-		Mac:        application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
-		OnShutdown: func() { _ = service.Close() },
+		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		SingleInstance: &application.SingleInstanceOptions{UniqueID: instanceID(dataDir), OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+			if window != nil {
+				window.Restore()
+				window.Focus()
+			}
+		}, ExitCode: 0},
+		OnShutdown: func() {
+			if service != nil {
+				_ = service.Close()
+			}
+		},
 	})
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	service, err = startService(true, openExternal(app.Browser.OpenURL))
+	if err != nil {
+		return showStartupError(app, err)
+	}
+	if err = installNavigationBoundary(service.URL); err != nil {
+		return showStartupError(app, errors.Join(err, service.Close()))
+	}
+	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Aperture", Width: 1440, Height: 940, MinWidth: 860, MinHeight: 620,
-		BackgroundColour: application.NewRGB(247, 248, 247), URL: service.URL,
+		BackgroundColour: application.NewRGB(247, 248, 247), URL: service.Server.LaunchURL(service.URL),
 		// The shell hosts the local trusted UI only; browsing sessions use separate Chromium processes.
-		// Prevent source links from navigating this privileged window to a target page.
-		JS: `document.addEventListener('click',event=>{const link=event.target.closest?.('a[href]');if(!link)return;const target=new URL(link.href,location.href);if(target.origin!==location.origin)event.preventDefault()},true);`,
+		// Open source links with the OS browser while keeping this WebView local.
+		JS: `document.addEventListener('click',event=>{const link=event.target instanceof Element?event.target.closest('a[href]'):null;if(!link)return;let target;try{target=new URL(link.href,location.href)}catch{return}if(target.origin===location.origin)return;event.preventDefault();if(target.protocol!=='http:'&&target.protocol!=='https:')return;void fetch('/api/open-external',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:target.href})}).then(response=>{if(!response.ok)throw new Error('open failed')}).catch(()=>window.dispatchEvent(new CustomEvent('aperture:notice',{detail:'The link could not be opened in your browser.'})))},true);`,
 	})
 	if err := app.Run(); err != nil {
-		_ = service.Close()
-		return err
+		return errors.Join(err, service.Close())
 	}
-	return nil
+	return service.Close()
+}
+
+// openExternal reports a failed handoff to the OS browser. Wails' macOS
+// opener starts `open` without waiting for its exit status.
+func openExternal(fallback func(string) error) func(string) error {
+	if runtime.GOOS != "darwin" {
+		return fallback
+	}
+	return func(target string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, "open", target).Run()
+	}
+}
+
+func instanceID(dataDir string) string {
+	canonical := filepath.Clean(dataDir)
+	ancestor := canonical
+	suffix := []string{}
+	for {
+		if resolved, err := filepath.EvalSymlinks(ancestor); err == nil {
+			canonical = resolved
+			for i := len(suffix) - 1; i >= 0; i-- {
+				canonical = filepath.Join(canonical, suffix[i])
+			}
+			break
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			break
+		}
+		suffix = append(suffix, filepath.Base(ancestor))
+		ancestor = parent
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return "app.aperture.browser." + hex.EncodeToString(sum[:16])
+}
+
+func showStartupError(app *application.App, startErr error) error {
+	message := startErr.Error()
+	page := `<!doctype html><html><head><meta charset="utf-8"><title>Aperture could not start</title><style>body{font:15px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;background:#f7f8f7;color:#263c36;padding:36px}h1{font-size:23px;margin:0 0 14px}p{max-width:580px;white-space:pre-wrap}</style></head><body><h1>Aperture could not start</h1><p>` + html.EscapeString(message) + `</p></body></html>`
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{Title: "Aperture could not start", Width: 680, Height: 280, MinWidth: 480, MinHeight: 220, BackgroundColour: application.NewRGB(247, 248, 247), HTML: page})
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		dialog := app.Dialog.Error().SetTitle("Aperture could not start").SetMessage(message).AttachToWindow(window)
+		dialog.AddButton("Close").OnClick(func() { app.Quit() })
+		dialog.Show()
+	})
+	if err := app.Run(); err != nil {
+		return errors.Join(startErr, err)
+	}
+	return startErr
 }

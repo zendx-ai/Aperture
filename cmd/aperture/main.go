@@ -1,19 +1,13 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"strconv"
-	"syscall"
 
-	"aperture/internal/agent"
 	"aperture/internal/api"
-	"aperture/internal/browser"
-	"aperture/internal/workspace"
+	"aperture/internal/launch"
 )
 
 func main() {
@@ -24,43 +18,17 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) > 0 {
-		switch args[0] {
-		case "mcp":
-			return agent.RunMCP(context.Background())
-		case "cli":
-			if code := agent.RunCLI(context.Background(), args[1:], os.Stdout, os.Stderr); code != 0 {
-				return fmt.Errorf("CLI failed")
-			}
-			return nil
-		case "setup-browser":
-			dataDir, err := dataDir()
-			if err != nil {
-				return err
-			}
-			path, err := browser.SetupBrowser(context.Background(), dataDir)
-			if err != nil {
-				return err
-			}
-			fmt.Println("Installed Chrome for Testing:", path)
-			return nil
-		case "setup-fingerprint":
-			dockerDir := os.Getenv("APERTURE_DOCKER_DIR")
-			if dockerDir == "" {
-				dockerDir = "docker"
-			}
-			if err := browser.SetupFingerprint(context.Background(), dockerDir); err != nil {
-				return err
-			}
-			fmt.Println("Fingerprint Chromium worker is ready.")
-			return nil
-		case "serve":
-			return serve(args[1:])
-		default:
-			return fmt.Errorf("unknown command %q; use serve, cli, mcp, setup-browser or setup-fingerprint", args[0])
-		}
+	commands := launch.Shared("aperture", dataDir, dockerDir)
+	commands["serve"] = serve
+	return launch.Main(args, commands, func() error { return serve(nil) })
+}
+
+func dockerDir() (string, error) {
+	value := os.Getenv("APERTURE_DOCKER_DIR")
+	if value == "" {
+		value = "docker"
 	}
-	return serve(nil)
+	return value, nil
 }
 
 func dataDir() (string, error) {
@@ -72,18 +40,13 @@ func dataDir() (string, error) {
 }
 
 func serve(args []string) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	defaults, err := dataDir()
 	if err != nil {
 		return err
 	}
-	port := 4318
-	if value := os.Getenv("APERTURE_PORT"); value != "" {
-		port, err = strconv.Atoi(value)
-		if err != nil {
-			return fmt.Errorf("invalid APERTURE_PORT: %q", value)
-		}
+	port, err := launch.Port()
+	if err != nil {
+		return err
 	}
 	assetDir := os.Getenv("APERTURE_ASSET_DIR")
 	if assetDir == "" {
@@ -107,24 +70,18 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	runtime := browser.New(root)
-	ws, err := workspace.New(root, runtime)
-	if err != nil {
-		_ = runtime.Close()
-		return err
-	}
-	defer ws.Close()
-	exe, _ := os.Executable()
-	server, err := api.New(ws, api.Options{DataDir: root, AssetDir: assetDir, MCPCommand: exe, MCPArgs: []string{"mcp"}})
+	workerDir, err := dockerDir()
 	if err != nil {
 		return err
 	}
-	defer server.Close()
-	endpoint, err := server.Listen(ctx, fmt.Sprintf("127.0.0.1:%d", port))
+	if _, statErr := os.Stat(filepath.Join(workerDir, "Dockerfile")); statErr == nil {
+		workerDir, _ = filepath.Abs(workerDir)
+	} else {
+		workerDir = ""
+	}
+	service, err := launch.Start(api.Options{DataDir: root, AssetDir: assetDir, DockerDir: workerDir}, port)
 	if err != nil {
 		return err
 	}
-	fmt.Println(endpoint)
-	<-ctx.Done()
-	return nil
+	return launch.ServeUntilSignal(service)
 }

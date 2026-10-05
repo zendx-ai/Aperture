@@ -18,7 +18,8 @@ import (
 	"github.com/go-rod/rod"
 )
 
-const fingerprintImage = "aperture/fingerprint:150.0.7871.186"
+const fingerprintVersion = "150.0.7871.186"
+const fingerprintImage = "aperture/fingerprint:" + fingerprintVersion
 const fingerprintDigest = "48eff860053efd9ad498d51370f0a1f59f983df39c02a72ad2a8682cdead4055"
 
 type availability struct {
@@ -52,7 +53,15 @@ func docker(ctx context.Context, timeout time.Duration, args ...string) (string,
 	return strings.TrimSpace(string(out)), e
 }
 func fingerprintAvailability(ctx context.Context) availability {
-	out, e := docker(ctx, 6*time.Second, "image", "inspect", fingerprintImage, "--format", `{{index .Config.Labels "io.aperture.engine.sha256"}}:{{index .Config.Labels "io.aperture.input.origin"}}`)
+	var out string
+	var e error
+	for attempt := 0; attempt < 2; attempt++ {
+		out, e = docker(ctx, 6*time.Second, "image", "inspect", fingerprintImage, "--format", `{{index .Config.Labels "io.aperture.engine.sha256"}}:{{index .Config.Labels "io.aperture.input.origin"}}`)
+		if e == nil || ctx.Err() != nil || strings.Contains(strings.ToLower(out), "no such image") {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 	if e != nil {
 		return availability{reason: "Start Docker Desktop, then run aperture setup-fingerprint."}
 	}
@@ -61,9 +70,24 @@ func fingerprintAvailability(ctx context.Context) availability {
 	}
 	return availability{available: true}
 }
-func containerName(id string) string { return "aperture-session-" + hashString(id)[:24] }
+func containerName(id string) string { return "aperture-session-" + sha256Hex([]byte(id))[:24] }
 
-func launchWorker(ctx context.Context, in domain.RuntimeLaunch) (*rod.Browser, error) {
+func workerDockerArgs(in domain.RuntimeLaunch) []string {
+	name := containerName(in.SessionID)
+	uploads := sessionUploadDirectory(in.UploadDir, in.SessionID)
+	args := []string{"run", "--detach", "--rm", "--init", "--user", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()), "--name", name, "--label", "io.aperture.session=" + in.SessionID, "--label", "io.aperture.managed=true", "--platform", "linux/amd64", "--memory", "1536m", "--cpus", "2", "--shm-size", "512m", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,size=512m,mode=1777", "--publish", "127.0.0.1::9222", "--mount", "type=bind,source=" + in.DataDir + ",target=/profile", "--mount", "type=bind,source=" + uploads + ",target=/uploads,readonly", "--env", "APERTURE_SEED=" + strconv.Itoa(in.Profile.Seed), "--env", "APERTURE_LOCALE=" + in.Profile.Locale, "--env", "APERTURE_TIMEZONE=" + in.Profile.Timezone, "--env", "APERTURE_WIDTH=" + strconv.Itoa(in.Profile.Viewport.Width), "--env", "APERTURE_HEIGHT=" + strconv.Itoa(in.Profile.Viewport.Height)}
+	if in.Proxy != nil {
+		args = append(args, "--env", "APERTURE_PROXY="+strings.TrimSuffix(workerURL(in.Proxy.Server), "/"))
+	}
+	if runtime.GOOS == "linux" {
+		args = append(args, "--add-host", "host.docker.internal:host-gateway")
+	}
+	return append(args, fingerprintImage)
+}
+
+// launchWorker calls spawning immediately before `docker run`; earlier
+// rejections (no Docker, missing image, bad paths) create nothing to clean up.
+func launchWorker(ctx context.Context, in domain.RuntimeLaunch, spawning func()) (*rod.Browser, error) {
 	if a := fingerprintAvailability(ctx); !a.available {
 		return nil, failure("ENGINE_UNAVAILABLE", a.reason)
 	}
@@ -73,14 +97,11 @@ func launchWorker(ctx context.Context, in domain.RuntimeLaunch) (*rod.Browser, e
 		}
 	}
 	name := containerName(in.SessionID)
-	args := []string{"run", "--detach", "--rm", "--init", "--user", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()), "--name", name, "--label", "io.aperture.session=" + in.SessionID, "--label", "io.aperture.managed=true", "--platform", "linux/amd64", "--memory", "1536m", "--cpus", "2", "--shm-size", "512m", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,size=512m,mode=1777", "--publish", "127.0.0.1::9222", "--mount", "type=bind,source=" + in.DataDir + ",target=/profile", "--mount", "type=bind,source=" + in.UploadDir + ",target=/uploads,readonly", "--env", "APERTURE_SEED=" + strconv.Itoa(in.Profile.Seed), "--env", "APERTURE_LOCALE=" + in.Profile.Locale, "--env", "APERTURE_TIMEZONE=" + in.Profile.Timezone, "--env", "APERTURE_WIDTH=" + strconv.Itoa(in.Profile.Viewport.Width), "--env", "APERTURE_HEIGHT=" + strconv.Itoa(in.Profile.Viewport.Height)}
-	if in.Proxy != nil {
-		args = append(args, "--env", "APERTURE_PROXY="+strings.TrimSuffix(workerURL(in.Proxy.Server), "/"))
+	if e := os.MkdirAll(sessionUploadDirectory(in.UploadDir, in.SessionID), 0700); e != nil {
+		return nil, failure("ENGINE_LAUNCH_FAILED", "The session upload staging directory could not be prepared.")
 	}
-	if runtime.GOOS == "linux" {
-		args = append(args, "--add-host", "host.docker.internal:host-gateway")
-	}
-	args = append(args, fingerprintImage)
+	args := workerDockerArgs(in)
+	spawning()
 	if _, e := docker(ctx, 30*time.Second, args...); e != nil {
 		return nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker could not start. Check Docker resources and image setup.")
 	}
@@ -107,10 +128,10 @@ func launchWorker(ctx context.Context, in domain.RuntimeLaunch) (*rod.Browser, e
 			_ = json.NewDecoder(res.Body).Decode(&v)
 			_ = res.Body.Close()
 			if res.StatusCode == 200 && v.WebSocketDebuggerURL != "" {
-				u, e := urlParse(v.WebSocketDebuggerURL)
+				u, e := url.Parse(v.WebSocketDebuggerURL)
 				if e == nil {
 					u.Host = "127.0.0.1:" + port
-					b = rod.New().ControlURL(u.String())
+					b = rod.New().NoDefaultDevice().ControlURL(u.String())
 					if e = b.Connect(); e == nil {
 						return b, nil
 					}
@@ -188,4 +209,3 @@ func workerMemory(ctx context.Context, id string) *float64 {
 	v := n * mult
 	return &v
 }
-func urlParse(raw string) (*url.URL, error) { return url.Parse(raw) }

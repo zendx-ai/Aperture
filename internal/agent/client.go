@@ -3,7 +3,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,9 +14,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"aperture/internal/domain"
+
+	"github.com/google/uuid"
 )
 
 type Client struct {
@@ -25,33 +27,27 @@ type Client struct {
 	Owner         string
 	DataDir       string
 	PersistLeases bool
+	mu            sync.Mutex
 	leases        map[string]domain.Lease
 	http          *http.Client
 }
 
 var ownerName = regexp.MustCompile(`^[\w .:@-]{1,100}$`)
 
-func NewClient(owner string, persistLeases bool) (*Client, error) {
+func NewClient(dataDir, owner string, persistLeases bool) (*Client, error) {
 	endpoint := os.Getenv("APERTURE_URL")
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:4318"
 	}
 	u, err := url.Parse(endpoint)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1") || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("Aperture currently connects only to your local workspace")
-	}
-	if owner == "" {
-		owner = os.Getenv("APERTURE_CLIENT")
 	}
 	if owner == "" {
 		owner = "cli"
 	}
 	if !ownerName.MatchString(owner) {
 		return nil, errors.New("use a simple client name of up to 100 characters")
-	}
-	dataDir := os.Getenv("APERTURE_DATA_DIR")
-	if dataDir == "" {
-		dataDir = ".data"
 	}
 	dataDir, err = filepath.Abs(dataDir)
 	if err != nil {
@@ -83,16 +79,22 @@ func NewClient(owner string, persistLeases bool) (*Client, error) {
 	return client, nil
 }
 
+func clientOwner(fallback string) string {
+	if owner := os.Getenv("APERTURE_CLIENT"); owner != "" {
+		return owner
+	}
+	return fallback
+}
+
 func (c *Client) leaseFile() string {
 	return filepath.Join(c.DataDir, "clients", hex.EncodeToString([]byte(c.Owner))+".json")
 }
 
-func (c *Client) saveLeases() error {
+// saveLeasesLocked must be called with c.mu held. It atomically replaces the
+// private file so concurrent MCP calls cannot leave a partial or stale snapshot.
+func (c *Client) saveLeasesLocked() error {
 	if !c.PersistLeases {
 		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(c.leaseFile()), 0700); err != nil {
-		return err
 	}
 	pairs := make([][2]any, 0, len(c.leases))
 	for id, lease := range c.leases {
@@ -102,7 +104,7 @@ func (c *Client) saveLeases() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(c.leaseFile(), data, 0600)
+	return domain.WritePrivateFile(c.leaseFile(), data)
 }
 
 func (c *Client) request(ctx context.Context, path string, method string, body any, out any) error {
@@ -152,7 +154,7 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 		}
 		return fmt.Errorf("%s: %s", problem.Error.Code, problem.Error.Message)
 	}
-	return json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(out)
+	return json.NewDecoder(response.Body).Decode(out)
 }
 
 func (c *Client) State(ctx context.Context) (domain.WorkspaceState, error) {
@@ -165,20 +167,15 @@ func (c *Client) Send(ctx context.Context, command domain.Command) (domain.Comma
 	if command.Type == "session.acquire" {
 		command.Owner = c.Owner
 	}
-	if command.Lease == nil {
-		switch command.Type {
-		case "session.act", "session.extract", "proposal.create", "session.stop", "session.release", "session.attention":
-			if lease, ok := c.leases[command.SessionID]; ok {
-				command.Lease = &lease
-			}
+	if command.Lease == nil && domain.CommandAccepts(command.Type, "lease") {
+		c.mu.Lock()
+		if lease, ok := c.leases[command.SessionID]; ok {
+			command.Lease = &lease
 		}
+		c.mu.Unlock()
 	}
-	if (command.Type == "session.act" || command.Type == "proposal.create") && command.RequestID == "" {
-		id, err := newRequestID()
-		if err != nil {
-			return domain.CommandResult{}, err
-		}
-		command.RequestID = id
+	if command.RequestID == "" && domain.CommandAccepts(command.Type, "requestId") {
+		command.RequestID = uuid.NewString()
 	}
 	var result domain.CommandResult
 	err := c.request(ctx, "/api/command", http.MethodPost, command, &result)
@@ -189,40 +186,34 @@ func (c *Client) Send(ctx context.Context, command domain.Command) (domain.Comma
 		return result, err
 	}
 	if result.Data.Lease != nil {
+		c.mu.Lock()
 		c.leases[result.Data.Lease.SessionID] = *result.Data.Lease
-		if err := c.saveLeases(); err != nil {
+		err := c.saveLeasesLocked()
+		c.mu.Unlock()
+		if err != nil {
 			return result, err
 		}
 	}
 	if command.Type == "session.release" || command.Type == "session.stop" {
+		c.mu.Lock()
 		delete(c.leases, command.SessionID)
-		if err := c.saveLeases(); err != nil {
+		err := c.saveLeasesLocked()
+		c.mu.Unlock()
+		if err != nil {
 			return result, err
 		}
 	}
 	return result, nil
 }
 
-func newRequestID() (string, error) {
-	var value [16]byte
-	if _, err := rand.Read(value[:]); err != nil {
-		return "", err
-	}
-	value[6] = (value[6] & 0x0f) | 0x40
-	value[8] = (value[8] & 0x3f) | 0x80
-	h := hex.EncodeToString(value[:])
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
-}
-
 func CompactState(state domain.WorkspaceState) any {
 	collections := make([]map[string]any, 0, len(state.Collections))
 	for _, collection := range state.Collections {
-		var item map[string]any
-		data, _ := json.Marshal(collection)
-		_ = json.Unmarshal(data, &item)
-		delete(item, "records")
-		item["recordCount"] = len(collection.Records)
-		collections = append(collections, item)
+		collections = append(collections, map[string]any{
+			"id": collection.ID, "name": collection.Name, "profileId": collection.ProfileID, "query": collection.Query,
+			"completeness": collection.Completeness, "terminationReason": collection.TerminationReason, "expectedCount": collection.ExpectedCount,
+			"createdAt": collection.CreatedAt, "updatedAt": collection.UpdatedAt, "recordCount": len(collection.Records),
+		})
 	}
 	proposals := make([]domain.Proposal, 0, 20)
 	unresolved := make([]domain.Proposal, 0)
@@ -235,7 +226,7 @@ func CompactState(state domain.WorkspaceState) any {
 		}
 	}
 	if len(completed) > 20 {
-		completed = completed[len(completed)-20:]
+		completed = completed[:20]
 	}
 	proposals = append(proposals, unresolved...)
 	proposals = append(proposals, completed...)
@@ -255,10 +246,10 @@ func CompactState(state domain.WorkspaceState) any {
 		}
 	}
 	if len(uncertain) > 15 {
-		uncertain = uncertain[len(uncertain)-15:]
+		uncertain = uncertain[:15]
 	}
 	if len(other) > 15 {
-		other = other[len(other)-15:]
+		other = other[:15]
 	}
 	operations = append(operations, uncertain...)
 	operations = append(operations, other...)
@@ -266,7 +257,7 @@ func CompactState(state domain.WorkspaceState) any {
 	if uncertainTotal > len(uncertain) {
 		uncertainSummary["note"] = "Additional uncertain operations are available in Activity or GET /api/state."
 	}
-	return map[string]any{"version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints}
+	return map[string]any{"version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints}
 }
 
 func PublicResult(result domain.CommandResult) any {
