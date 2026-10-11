@@ -4,6 +4,7 @@ import (
 	"aperture/internal/domain"
 	"aperture/internal/store"
 	"aperture/internal/workspace"
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -55,12 +56,19 @@ func TestRunExportFormatBytesRemainStable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if format == "csv" && !bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}) {
+				t.Fatal("Run CSV is missing the UTF-8 byte order mark")
+			}
+			if format == "csv" {
+				data = data[3:]
+			}
 			digest := fmt.Sprintf("%x", sha256.Sum256(data))
-			want := map[string]string{"json": "ae37d3fff8cd722e626cde6f21ff00497b418bc4f1c8d11ccf75e8f0d0e81418", "csv": "3c532c1f31798d5e6b18c86e3a4de709a914970ff900124ed49e6981441ed398", "markdown": "7aca1e838ee9e43b22c2151f3a2e99b90b5db65f05c4eb35d2b63e2e95bfd9fc"}[format]
+			want := map[string]string{"json": "ae37d3fff8cd722e626cde6f21ff00497b418bc4f1c8d11ccf75e8f0d0e81418", "csv": "3c532c1f31798d5e6b18c86e3a4de709a914970ff900124ed49e6981441ed398", "markdown": "cdc860b5a1cbaf60ad9c22ddcd644212ec0dc88966fec6d312d6f1722641097d"}[format]
 			if digest != want {
 				t.Fatalf("%s bytes SHA256 = %s, want %s", format, digest, want)
 			}
-			if digest != artifact.SHA256 || int64(len(data)) != artifact.Bytes {
+			artifactData, _ := os.ReadFile(path)
+			if fmt.Sprintf("%x", sha256.Sum256(artifactData)) != artifact.SHA256 || int64(len(artifactData)) != artifact.Bytes {
 				t.Fatalf("artifact integrity metadata: %+v", artifact)
 			}
 			info, err := os.Stat(path)

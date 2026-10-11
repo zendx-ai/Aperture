@@ -46,18 +46,19 @@ func (r *Runtime) Screenshot(ctx context.Context, id string) ([]byte, error) {
 }
 
 type recorder struct {
-	active    atomic.Bool
-	writing   atomic.Bool
-	stopOnce  sync.Once
-	forceOnce sync.Once
-	stopCh    chan struct{}
-	done      chan struct{}
-	result    *domain.RuntimeArtifact
-	err       error
-	path      string
-	getPage   func() (*rod.Page, error)
-	pipe      io.WriteCloser
-	process   *os.Process
+	active        atomic.Bool
+	writing       atomic.Bool
+	stopOnce      sync.Once
+	forceOnce     sync.Once
+	stopCh        chan struct{}
+	done          chan struct{}
+	result        *domain.RuntimeArtifact
+	err           error
+	path          string
+	getPage       func() (*rod.Page, error)
+	pipe          io.WriteCloser
+	process       *os.Process
+	skippedFrames int
 }
 
 func startRecording(directory string, getPage func() (*rod.Page, error)) (*recorder, error) {
@@ -94,14 +95,22 @@ func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, name string
 	capture := func() error {
 		page, e := rec.getPage()
 		if e != nil {
-			return e
+			if frames == 0 {
+				return e
+			}
+			rec.skippedFrames++
+			return nil
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		quality := 65
 		frame, e := page.Context(ctx).Screenshot(false, &proto.PageCaptureScreenshot{Format: proto.PageCaptureScreenshotFormatJpeg, Quality: &quality})
 		if e != nil {
-			return e
+			if frames == 0 {
+				return e
+			}
+			rec.skippedFrames++
+			return nil
 		}
 		select {
 		case <-rec.stopCh:
@@ -130,7 +139,7 @@ func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, name string
 				if e == errRecordingStopped {
 					goto finish
 				}
-				rec.err = failure("RECORDING_ERROR", "Recording stopped because the page could not be captured.")
+				rec.err = failure("RECORDING_ERROR", "The video encoder could not accept a recording frame.")
 				goto finish
 			}
 			if st, e := os.Stat(rec.path); e == nil && st.Size() >= 100*1024*1024 {
@@ -166,7 +175,7 @@ finish:
 		_ = os.Remove(rec.path)
 		return
 	}
-	rec.result = &domain.RuntimeArtifact{Path: rec.path, Name: name, MIMEType: "video/webm", Bytes: st.Size()}
+	rec.result = &domain.RuntimeArtifact{Path: rec.path, Name: name, MIMEType: "video/webm", Bytes: st.Size(), SkippedFrames: rec.skippedFrames}
 }
 func (rec *recorder) stop() (*domain.RuntimeArtifact, error) {
 	rec.stopOnce.Do(func() { close(rec.stopCh) })
@@ -209,6 +218,20 @@ func (r *Runtime) Record(ctx context.Context, id string, enabled bool) (*domain.
 			}
 		}
 		rec, e = startRecording(s.input.ArtifactDir, func() (*rod.Page, error) {
+			s.mu.Lock()
+			previous := s.active
+			s.mu.Unlock()
+			checking, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := s.syncPages(checking); err != nil {
+				return nil, err
+			}
+			s.mu.Lock()
+			closed := previous != "" && s.pages[previous] == nil
+			s.mu.Unlock()
+			if closed {
+				return nil, failure("PAGE_CLOSED", "The recorded tab closed; capture will continue on the active page.")
+			}
 			p, err := s.current("")
 			if err != nil {
 				return nil, err

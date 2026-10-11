@@ -31,6 +31,7 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 	var d domain.CommandData
 	var task domain.Task
 	var repeat string
+	archivedSource := false
 	if c.Type == "run.repeat" {
 		old, e := w.getRun(c.RunID)
 		if e != nil {
@@ -41,6 +42,11 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 		}
 		task = domain.Task{ID: old.TaskID, Name: old.Name, Revision: old.TaskRevision, Config: old.Config}
 		repeat = old.ID
+		current, e := w.task(old.TaskID)
+		if e != nil {
+			return d, e
+		}
+		archivedSource = current.Archived
 	} else {
 		var e error
 		task, e = w.task(c.TaskID)
@@ -86,7 +92,7 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 	if e != nil {
 		return d, e
 	}
-	r := domain.Run{ProfileDigest: profileDigest, ID: newID(), TaskID: task.ID, TaskRevision: task.Revision, Name: task.Name, Config: task.Config, ConfigDigest: hash(canonicalJSON(task.Config)), PrincipalID: p.ID, CredentialID: p.CredentialID, Status: "queued", Epoch: 1, CreatedAt: now(), SessionHistory: []string{}, Identity: domain.RunIdentity{ProfileID: profile.ID, Engine: profile.Engine, Location: "local", Locale: profile.Locale, Timezone: profile.Timezone, Viewport: profile.Viewport, Seed: profile.Seed}, Progress: domain.RunProgress{Stage: "queued"}, Clocks: domain.RunClocks{AuthorizationExpiresAt: time.Now().Add(time.Duration(task.Config.Limits.AuthorizationSeconds) * time.Second).UTC().Format(time.RFC3339Nano)}, Result: domain.RunResult{Completeness: "unknown", ArtifactIDs: []string{}, Issues: []string{}}, RepeatOfRunID: repeat}
+	r := domain.Run{ArchivedSource: archivedSource, ProfileDigest: profileDigest, ID: newID(), TaskID: task.ID, TaskRevision: task.Revision, Name: task.Name, Config: task.Config, ConfigDigest: hash(canonicalJSON(task.Config)), PrincipalID: p.ID, CredentialID: p.CredentialID, Status: "queued", Epoch: 1, CreatedAt: now(), SessionHistory: []string{}, Identity: domain.RunIdentity{ProfileID: profile.ID, Engine: profile.Engine, Location: "local", Locale: profile.Locale, Timezone: profile.Timezone, Viewport: profile.Viewport, Seed: profile.Seed}, Progress: domain.RunProgress{Stage: "queued"}, Clocks: domain.RunClocks{AuthorizationExpiresAt: time.Now().Add(time.Duration(task.Config.Limits.AuthorizationSeconds) * time.Second).UTC().Format(time.RFC3339Nano)}, Result: domain.RunResult{Completeness: "unknown", ArtifactIDs: []string{}, Issues: []string{}}, RepeatOfRunID: repeat}
 	e = w.store.Transaction(func(tx *store.Tx) error {
 		if e := tx.Set("run", r.ID, r, nil); e != nil {
 			return e

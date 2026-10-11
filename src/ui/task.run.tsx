@@ -33,12 +33,14 @@ export function statusLabel(status: string) {
 
 export function TaskRun({
   runId,
+  active = true,
   state,
   onOpenSession,
   onRepeat,
   baselineRunId,
   onAccepted,
 }: {
+  active?: boolean;
   runId: string;
   state: WorkspaceState;
   onOpenSession: (sessionId: string, profileId: string) => void;
@@ -55,6 +57,7 @@ export function TaskRun({
   const {
     run: runCommand,
     busy,
+    stillWorking,
     error,
   } = useCommand((command) => "runId" in command && command.runId === runId);
   const [note, setNote] = useState("");
@@ -90,7 +93,8 @@ export function TaskRun({
       }
     },
     2500,
-    [runId, tab, recordCursor, eventCursor, compareCursor, refreshKey],
+    [runId, tab, recordCursor, eventCursor, compareCursor, refreshKey, active],
+    { enabled: active, pauseWhenHidden: true, resetOnVisible: true },
   );
 
   async function mutate(command: CommandDraft) {
@@ -191,7 +195,7 @@ export function TaskRun({
                 onClick={() => void mutate({ type: "run.pause", runId })}
               >
                 <Pause size={14} />
-                Pause
+                {stillWorking ? "Still working" : "Pause"}
               </button>
             )}
             {!terminal && (
@@ -201,7 +205,7 @@ export function TaskRun({
                 onClick={() => void mutate({ type: "run.cancel", runId })}
               >
                 <Square size={14} />
-                Cancel run
+                {stillWorking ? "Still working" : "Cancel run"}
               </button>
             )}
             {terminal && (
@@ -217,7 +221,7 @@ export function TaskRun({
                 }}
               >
                 <Play size={14} />
-                Repeat original configuration
+                {stillWorking ? "Still working" : "Repeat original configuration"}
               </button>
             )}
           </div>
@@ -252,7 +256,7 @@ export function TaskRun({
                   if (result) setNote("");
                 }}
               >
-                Resume run
+                {stillWorking ? "Still working" : "Resume run"}
               </button>
             </div>
           )}
@@ -455,7 +459,7 @@ export function TaskRun({
                   }}
                 >
                   <Download size={14} />
-                  Export {format.toUpperCase()}
+                  {stillWorking ? "Still working" : `Export ${format.toUpperCase()}`}
                 </button>
               ))}
             </div>

@@ -8,11 +8,23 @@ First complete [installation and launch](../README.md#run-locally). The examples
 
 Choose **Practice workspace** in the sidebar. Aperture creates a persistent practice Profile and starts a native Chromium Session at `/lab`.
 
-Check the selected profile, engine label and **You have control** status before acting. The desktop window is the trusted interface; the live preview shows a separate browser process. A saved profile retains website state after its session stops. **Quick session** discards its browser state after successful cleanup.
+Check the selected profile, engine label and **You have control** status before acting. The desktop window is the trusted interface; the live preview shows a separate browser process. A saved profile retains website state after its session stops. Saved profiles are always persistent and have no mode selector. **Quick session** discards its browser data when you choose **Stop** and cleanup succeeds. While it runs, choose **Save as profile**, enter a name and choose **Save profile** to retain that identity and its browser data after Stop.
+
+Commands disable controls for the affected identity while they run. You can edit another inactive profile and close the profile editor during a save; closing does not cancel the request. After 30 seconds, the pending control shows **Still working** and continues waiting for the command. Reads and polls may time out. If a command response is lost, its outcome is unknown. For commands with a request ID, retry the same action to check it; for other commands, check Activity before retrying. A definite success or error ends that intent, so another attempt dispatches with a new request ID.
+
+If a session fails, its saved failure reason appears on the profile and in the browser desk. Deleting the selected profile or stopping an unsaved Quick session selects the next retained profile, or shows the normal empty workspace.
 
 ![A saved practice profile running in native Chromium, with human control and identity details](assets/practice-session.jpg)
 
 If the engine is unavailable, follow [browser setup troubleshooting](TROUBLESHOOTING.md). Keep the native engine selected for this first walkthrough; the fingerprint worker has separate setup and validation requirements.
+
+The Browser desk offers **Show window** for a native window or background session. It activates the window and rechecks its content size. A headless session offers **Reopen in a window** instead. Review the confirmation: open pages and unsaved form input may be lost. Reopen keeps the same profile, including an unsaved Quick session, and gives you control of a new session. Finish a controlling Run and resolve cleanup before reopening.
+
+Agents default to headless. Native background is an explicit option that leaves Aperture-created windows behind your work; page-created popups may bring Chrome forward. The Linux worker's window lives inside Xvfb and is available through the workspace preview, without a native Show action.
+
+The Identity inspector lists display, context coverage and any identity gaps, plus requested and observed viewport, screen size and DPR. An unverified viewport includes its reason. A service-worker gap appears only when a service worker's configuration or verification fails. Workspace polling refreshes context gaps and measured geometry. Aperture preserves maximized, fullscreen and manually resized windows and reports their geometry as unverified with reason `user_window_state`. The [command reference](reference/commands.md#display-identity-and-geometry) explains these limits.
+
+Activity and Collections refresh their loaded pages when their summaries change, using at most 500 rows per request. Settled outcomes and changed records update across every loaded page. Unchanged collection summaries do not trigger repeated record reads. Recording artifacts show the number of skipped frames when captures failed.
 
 ## 2. Transfer control deliberately
 
@@ -28,7 +40,7 @@ Open the **Collect** inspector tab. Keep the CSS selector as `article`. Set **Co
 
 Expect **5 saved records** and a **Partial** boundary. This means the collector captured visible matching content; it did not traverse pagination or prove complete website coverage. The query and source remain beside each saved record.
 
-Open **Collections**, select the collection and choose **Export → JSON**. The export downloads and also appears in **Artifacts**. CSV and Markdown are available from the same menu. Stopping the browser does not delete the collection or its saved exports.
+Open **Collections**, select the collection and choose **Export → JSON**. The export downloads and also appears in **Artifacts**. CSV and Markdown are available from the same menu. Stopping the browser does not delete the collection or its saved exports. Collections loads 100 records at a time. Choose **Load more** to continue; the count states how many of the saved records are shown. Newly captured records update the count and become available through Load more. Search matches collection names and their initial query; each loaded record still shows its first-capture query.
 
 ![Five saved practice records with their source, query and partial-coverage explanation](assets/practice-collection.jpg)
 
@@ -64,6 +76,8 @@ Choose **Prepare operation**. Expect **Pending**. Preparation records the intend
 
 Open **Activity**, inspect **Action & verification**, then choose **Approve** on this proposal. Keep the page and draft unchanged between preparation and approval. The local fixture saves the note and simulates a lost response. Expect **Uncertain**: the browser is still on `/lab`, while the saved verification condition requires the receipts page.
 
+Activity keeps live operation updates visible while you choose **Load more** to read older history. The recorded-operation count includes rows beyond the workspace summary.
+
 Approval binds the reviewed page and draft. Rejection dispatches nothing. A low-level click on Publish can bypass the proposal flow, so use the declared operation for this exercise.
 
 ## 6. Verify without publishing again
@@ -90,6 +104,6 @@ Start the restored profile and open `/lab`. Observe its page text: the remembere
 
 ## Continue with an agent
 
-Use **Connections → MCP configuration** for the running workspace's executable and private data path. Follow the [API guide](API.md) and [command reference](reference/commands.md) for HTTP, CLI and MCP examples. Keep tokens, browser files and recordings private.
+Use **Connections → MCP configuration** for the running workspace's executable and private data path. The copied configuration uses the default admin connection. Use **Connections → Agent access** to create a named token with Read or Run scope when an agent needs less access; configure that credential as described in the API guide. Follow the [API guide](API.md) and [command reference](reference/commands.md) for HTTP, CLI and MCP examples. Keep tokens, browser files and recordings private.
 
 Use [Troubleshooting](TROUBLESHOOTING.md) when a step fails, and the [support matrix](SUPPORT.md) before extending this local exercise to another engine, operating system or external platform.

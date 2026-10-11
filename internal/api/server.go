@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -474,30 +475,34 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeWorkspaceError(w http.ResponseWriter, err error) {
-	code := "OPERATION_FAILED"
-	status := 400
+	code := "internal_error"
+	status := 500
+	message := "An internal error occurred. Inspect the server log."
 	var withCode interface{ CodeValue() string }
 	if errors.As(err, &withCode) {
 		code = withCode.CodeValue()
+		status = 400
+		message = redact(err.Error())
+	} else {
+		log.Printf("workspace error: %s", redact(err.Error()))
 	}
 	var withStatus interface{ StatusValue() int }
-	if errors.As(err, &withStatus) {
+	if errors.As(err, &withCode) && errors.As(err, &withStatus) {
 		status = withStatus.StatusValue()
 	}
 	if status < 400 || status > 599 {
-		status = 400
+		status = 500
 	}
-	writeError(w, status, code, redact(err.Error()), "")
+	inner := map[string]string{"code": code, "message": message}
+	var withOperation interface{ OperationIDValue() string }
+	if errors.As(err, &withOperation) && withOperation.OperationIDValue() != "" {
+		inner["operationId"] = withOperation.OperationIDValue()
+	}
+	writeJSON(w, status, map[string]any{"error": inner})
 }
 
-var credentialURL = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)
-
 func redact(message string) string {
-	message = credentialURL.ReplaceAllString(message, "${1}[redacted]@")
-	if len(message) > 1600 {
-		message = message[:1600]
-	}
-	return message
+	return domain.TruncateText(domain.RedactText(message), 1600)
 }
 func writeError(w http.ResponseWriter, status int, code, message, details string) {
 	inner := map[string]string{"code": code, "message": message}

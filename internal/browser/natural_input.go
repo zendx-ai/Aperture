@@ -116,6 +116,7 @@ func (p *pageState) move(ctx context.Context, revision int, target point, width 
 		if e := p.inputCheck(ctx, revision); e != nil {
 			return e
 		}
+		markDispatch(ctx)
 		if e := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseMoved, X: pos.x, Y: pos.y, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx)); e != nil {
 			return e
 		}
@@ -129,6 +130,7 @@ func (p *pageState) move(ctx context.Context, revision int, target point, width 
 
 func (p *pageState) movePointerInstant(ctx context.Context, x, y float64) error {
 	zero := 0
+	markDispatch(ctx)
 	if err := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseMoved, X: x, Y: y, Button: proto.InputMouseButtonNone, Buttons: &zero}).Call(p.page.Context(ctx)); err != nil {
 		return err
 	}
@@ -158,6 +160,7 @@ func (in *inputSession) clickElement(ctx context.Context, el *rod.Element) error
 	if err := hitTestActionPoint(ctx, target, point.X, point.Y); err != nil {
 		return fmt.Errorf("recheck click target: %w", err)
 	}
+	markDispatch(ctx)
 	if err := in.click(ctx, point.X, point.Y, proto.InputMouseButtonLeft, 0); err != nil {
 		return fmt.Errorf("press click target: %w", err)
 	}
@@ -237,6 +240,7 @@ func naturalClick(ctx context.Context, in *inputSession, el *rod.Element) error 
 			return e
 		}
 	}
+	markDispatch(ctx)
 	return in.click(ctx, x, y, proto.InputMouseButtonLeft, time.Duration(variable(42, 108))*time.Millisecond)
 }
 
@@ -253,6 +257,7 @@ func naturalPointer(ctx context.Context, in *inputSession, a domain.BrowserActio
 	if a.Button == "right" {
 		button = proto.InputMouseButtonRight
 	}
+	markDispatch(ctx)
 	return in.click(ctx, *a.X, *a.Y, button, time.Duration(variable(42, 108))*time.Millisecond)
 }
 
@@ -289,6 +294,7 @@ func naturalScroll(ctx context.Context, in *inputSession, a domain.BrowserAction
 			dy = y - sentY
 		}
 		cursor := p.pointer()
+		markDispatch(ctx)
 		if e = (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseWheel, X: cursor.x, Y: cursor.y, DeltaX: dx, DeltaY: dy, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx)); e != nil {
 			return e
 		}
@@ -435,6 +441,7 @@ func naturalType(ctx context.Context, in *inputSession, el *rod.Element, text st
 				}
 				shiftHeld = false
 			}
+			markDispatch(ctx)
 			if e = page.InsertText(cluster); e != nil {
 				return e
 			}

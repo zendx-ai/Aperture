@@ -37,7 +37,7 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 
 go build -o "$test_dir/aperture" ./cmd/aperture
-"$test_dir/aperture" serve --data-dir "$test_dir/data" --port 4320 &
+APERTURE_TEST_DISPLAY="${APERTURE_TEST_DISPLAY-headless}" "$test_dir/aperture" serve --data-dir "$test_dir/data" --port 4320 &
 controller_pid=$!
 wait_for_controller
 exit "$controller_status"

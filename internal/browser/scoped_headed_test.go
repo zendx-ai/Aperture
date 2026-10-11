@@ -26,7 +26,10 @@ func TestHeadedScopedNativeLaunch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	id := uuid.NewString()
-	r, info, err := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1280, Height: 800}, StartURL: "about:blank"}, func(in *domain.RuntimeLaunch) { in.AllowedOrigins = []string{server.URL}; in.Headless = false })
+	r, info, err := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1280, Height: 800}, StartURL: "about:blank"}, func(in *domain.RuntimeLaunch) {
+		in.AllowedOrigins = []string{server.URL}
+		in.Display = domain.DisplayWindow
+	})
 	if err != nil {
 		t.Fatalf("headed scoped launch: %T: %v", err, err)
 	}

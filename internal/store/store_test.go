@@ -3,7 +3,9 @@ package store_test
 import (
 	"aperture/internal/domain"
 	"aperture/internal/store"
+	"bytes"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,7 +17,7 @@ func TestOpenRejectsNewerSchemaBeforeMutating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`CREATE TABLE future_state(value TEXT); INSERT INTO future_state VALUES('retained'); PRAGMA user_version=3;`); err != nil {
+	if _, err = db.Exec(`CREATE TABLE future_state(value TEXT); INSERT INTO future_state VALUES('retained'); PRAGMA user_version=5;`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -23,7 +25,7 @@ func TestOpenRejectsNewerSchemaBeforeMutating(t *testing.T) {
 	if opened != nil {
 		opened.Close()
 	}
-	if err == nil || !strings.Contains(err.Error(), "workspace schema 3 is newer than supported version 2") {
+	if err == nil || !strings.Contains(err.Error(), "workspace schema 5 is newer than supported version 4") {
 		t.Errorf("newer workspace opened: %v", err)
 	}
 	db, err = sql.Open("sqlite", path)
@@ -42,7 +44,7 @@ func TestOpenRejectsNewerSchemaBeforeMutating(t *testing.T) {
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 3 {
+	if version != 5 {
 		t.Errorf("newer version changed to %d", version)
 	}
 	var journal string
@@ -112,5 +114,147 @@ func TestActiveRunsRetainsTerminalCleanupAndCountsQueuedRuns(t *testing.T) {
 	}
 	if queued != 1 {
 		t.Fatalf("queued count = %d, want 1", queued)
+	}
+}
+
+func TestV3MigrationPreservesSavedProfilesAndBackup(t *testing.T) {
+	path := legacyWorkspace(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`PRAGMA journal_mode=WAL; DELETE FROM documents;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"quick", "inspect", "persistent"} {
+		_, err = db.Exec(`INSERT INTO documents VALUES('profile',?,json_object('id',?,'mode',?,'notes','保留','tags',json('["tag"]'),'proxy',json('{"server":"http://proxy.test:80"}')),'sealed')`, mode, mode, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Keep the writer open: the online backup must include committed WAL data.
+	opened, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profiles []map[string]any
+	if err = opened.List("profile", &profiles); err != nil {
+		t.Fatal(err)
+	}
+	if len(profiles) != 3 {
+		t.Fatalf("lost profiles: %+v", profiles)
+	}
+	for _, p := range profiles {
+		if _, ok := p["mode"]; ok {
+			t.Fatalf("legacy mode retained: %+v", p)
+		}
+		if p["notes"] != "保留" || len(p["tags"].([]any)) != 1 || p["proxy"].(map[string]any)["server"] != "http://proxy.test:80" {
+			t.Fatalf("profile changed: %+v", p)
+		}
+	}
+	session := domain.Session{ID: "migrated-session", ProfileID: "quick", Status: "stopped"}
+	if err = opened.SaveSession(session.ID, session.ProfileID, session.Status, session, new("")); err != nil {
+		t.Fatal(err)
+	}
+	var read domain.Session
+	if ok, _, err := opened.Session(session.ID, &read); err != nil || !ok || read.ProfileID != "quick" {
+		t.Fatalf("migrated session store unavailable: %+v %v", read, err)
+	}
+	operation := domain.Operation{ID: "migrated-operation", Status: "succeeded", CreatedAt: "2026-10-10T00:00:00.000Z"}
+	if err = opened.Set("operation", operation.ID, operation, nil); err != nil {
+		t.Fatal(err)
+	}
+	var readOperation domain.Operation
+	if ok, err := opened.Get("operation", operation.ID, &readOperation); err != nil || !ok || readOperation.Status != "succeeded" {
+		t.Fatalf("migrated operation store unavailable: %+v %v", readOperation, err)
+	}
+
+	for _, suffix := range []string{"", "-wal", "-shm", ".lock", ".pre-v3"} {
+		info, e := os.Stat(path + suffix)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if info.Mode().Perm() != 0600 {
+			t.Errorf("%s mode = %o", suffix, info.Mode().Perm())
+		}
+	}
+	backup, err := sql.Open("sqlite", path+".pre-v3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check string
+	if err = backup.QueryRow("PRAGMA quick_check").Scan(&check); err != nil || check != "ok" {
+		t.Fatalf("backup check %s: %v", check, err)
+	}
+	var count, version int
+	backup.QueryRow("SELECT count(*) FROM documents WHERE json_extract(data,'$.mode') IS NOT NULL").Scan(&count)
+	backup.QueryRow("PRAGMA user_version").Scan(&version)
+	backup.Close()
+	if count != 3 || version != 2 {
+		t.Fatalf("backup lost legacy state: %d v%d", count, version)
+	}
+	before, err := os.ReadFile(path + ".pre-v3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened.Close()
+	db.Close()
+	opened, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened.Close()
+	after, _ := os.ReadFile(path + ".pre-v3")
+	if !bytes.Equal(before, after) {
+		t.Fatal("retry overwrote backup")
+	}
+	db, _ = sql.Open("sqlite", path)
+	defer db.Close()
+	db.QueryRow("PRAGMA user_version").Scan(&version)
+	if version != 4 {
+		t.Fatalf("version %d", version)
+	}
+}
+func TestMigrationFailureRollsBackAndPreservesEarlierBackup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "workspace.sqlite")
+	db, _ := sql.Open("sqlite", path)
+	_, err := db.Exec(`CREATE TABLE documents(kind TEXT,id TEXT,data TEXT,secret TEXT,PRIMARY KEY(kind,id)); INSERT INTO documents VALUES('profile','legacy','{"mode":"quick"}',NULL); CREATE TRIGGER migration_failure BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT,'simulated migration failure'); END; PRAGMA user_version=2;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	opened, err := store.Open(path)
+	if opened != nil {
+		opened.Close()
+	}
+	if err == nil {
+		t.Fatal("migration failure ignored")
+	}
+	before, e := os.ReadFile(path + ".pre-v3")
+	if e != nil {
+		t.Fatal(e)
+	}
+	db, _ = sql.Open("sqlite", path)
+	var version int
+	db.QueryRow("PRAGMA user_version").Scan(&version)
+	if version != 2 {
+		t.Fatalf("failed migration advanced version %d", version)
+	}
+	var mode string
+	db.QueryRow("SELECT json_extract(data,'$.mode') FROM documents").Scan(&mode)
+	if mode != "quick" {
+		t.Fatal("failed migration changed profile")
+	}
+	db.Exec("DROP TRIGGER migration_failure")
+	db.Close()
+	opened, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened.Close()
+	after, _ := os.ReadFile(path + ".pre-v3")
+	if !bytes.Equal(before, after) {
+		t.Fatal("migration retry overwrote backup")
 	}
 }

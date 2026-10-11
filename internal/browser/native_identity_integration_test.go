@@ -66,7 +66,7 @@ document.getElementById('identity').textContent = JSON.stringify({
 			Viewport:    domain.Viewport{Width: 900, Height: 700},
 			Interaction: "instant", StartURL: server.URL,
 		},
-		DataDir: filepath.Join(root, "profile"), Headless: true,
+		DataDir: filepath.Join(root, "profile"), Display: domain.DisplayHeadless,
 		ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"),
 	})
 	if err != nil {

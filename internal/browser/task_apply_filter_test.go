@@ -17,7 +17,7 @@ import (
 type headlessTaskRuntime struct{ *Runtime }
 
 func (r *headlessTaskRuntime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.RuntimeSessionInfo, error) {
-	in.Headless = true
+	in.Display = domain.DisplayHeadless
 	return r.Runtime.Launch(ctx, in)
 }
 

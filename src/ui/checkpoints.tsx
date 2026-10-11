@@ -1,3 +1,4 @@
+import { PendingLabel } from "./pending-label";
 import { useState, type FormEvent } from "react";
 import { Plus, RotateCw, ShieldCheck } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
@@ -23,7 +24,7 @@ export function CheckpointsPage({
   state: WorkspaceState;
   onSelectProfile: (id: string) => void;
 }) {
-  const { execute, busy } = useClient();
+  const { execute, pendingTarget } = useClient();
   const [checkpointProfileId, setCheckpointProfileId] = useState("");
   const [restoreId, setRestoreId] = useState<string | null>(null);
   const [restoreName, setRestoreName] = useState("");
@@ -59,7 +60,7 @@ export function CheckpointsPage({
           >
             <option value="">Choose a saved profile</option>
             {state.profiles
-              .filter((profile) => profile.mode !== "quick")
+              .filter((profile) => !profile.disposable)
               .map((profile) => (
                 <option
                   key={profile.id}
@@ -74,7 +75,11 @@ export function CheckpointsPage({
         </label>
         <button
           className="button primary"
-          disabled={busy || !checkpointProfileId || checkpointProfileReserved(checkpointProfileId)}
+          disabled={
+            pendingTarget({ profileId: checkpointProfileId }) ||
+            !checkpointProfileId ||
+            checkpointProfileReserved(checkpointProfileId)
+          }
           title={
             checkpointProfileReserved(checkpointProfileId)
               ? "Stop this session before saving a checkpoint"
@@ -82,7 +87,9 @@ export function CheckpointsPage({
           }
         >
           <Plus size={15} />
-          Save checkpoint
+          <PendingLabel type="checkpoint.create" target={{ profileId: checkpointProfileId }}>
+            Save checkpoint
+          </PendingLabel>
         </button>
       </form>
       {!state.checkpoints.length ? (
@@ -108,7 +115,7 @@ export function CheckpointsPage({
                   </div>
                   <button
                     className="button secondary small"
-                    disabled={busy}
+                    disabled={pendingTarget({ checkpointId: checkpoint.id })}
                     onClick={() => {
                       setRestoreId(restoreId === checkpoint.id ? null : checkpoint.id);
                       setRestoreName(defaultRestoreName(checkpoint.profileName));
@@ -177,8 +184,16 @@ export function CheckpointsPage({
                       >
                         Cancel
                       </button>
-                      <button className="button primary" disabled={busy}>
-                        Restore checkpoint
+                      <button
+                        className="button primary"
+                        disabled={pendingTarget({ checkpointId: checkpoint.id })}
+                      >
+                        <PendingLabel
+                          type="checkpoint.restore"
+                          target={{ checkpointId: checkpoint.id }}
+                        >
+                          Restore checkpoint
+                        </PendingLabel>
                       </button>
                     </div>
                   </form>

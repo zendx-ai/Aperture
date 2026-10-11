@@ -3,6 +3,7 @@ package browser
 import (
 	"aperture/internal/domain"
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/launcher"
@@ -18,33 +19,39 @@ import (
 )
 
 type running struct {
-	input        domain.RuntimeLaunch
-	browser      *rod.Browser
-	launcher     *launcher.Launcher
-	version      string
-	pages        map[string]*pageState
-	active       string
-	metrics      domain.SessionMetrics
-	lastMemory   time.Time
-	recorder     *recorder
-	recorded     []domain.RuntimeArtifact
-	ownerSaved   bool
-	identity     *nativeIdentity
-	stopping     bool
-	attaching    map[proto.TargetTargetID]*attachFlight
-	runOrigins   map[string]bool
-	enginePolicy nativeProfilePolicy
-	mu           sync.Mutex
-}
-
-type attachResult struct {
-	page *rod.Page
-	err  error
-}
-
-type attachFlight struct {
-	done   chan struct{}
-	result attachResult
+	windowMu          sync.Mutex
+	launched          bool
+	humanWindow       bool
+	input             domain.RuntimeLaunch
+	browser           *rod.Browser
+	launcher          *launcher.Launcher
+	version           string
+	pages             map[string]*pageState
+	active            string
+	metrics           domain.SessionMetrics
+	lastMemory        time.Time
+	recorder          *recorder
+	recorded          []domain.RuntimeArtifact
+	ownerSaved        bool
+	identity          *nativeIdentity
+	browserContextID  proto.BrowserBrowserContextID
+	stopping          bool
+	targets           map[proto.TargetTargetID]*coordinatedTarget
+	targetSessions    map[proto.TargetSessionID]*coordinatedTarget
+	classifications   map[proto.TargetTargetID]bool
+	identityReady     chan struct{}
+	bootstrapReady    chan struct{}
+	bootstrapTarget   proto.TargetTargetID
+	coordinatorCancel context.CancelFunc
+	sendCDP           func(session, method string, params any) func(context.Context) ([]byte, error)
+	coverage          domain.IdentityCoverage
+	display           domain.DisplayConfiguration
+	geometries        map[proto.TargetTargetID]domain.SessionGeometry
+	authAttempts      map[authRequest]bool
+	terminateOnce     sync.Once
+	runOrigins        map[string]bool
+	enginePolicy      nativeProfilePolicy
+	mu                sync.Mutex
 }
 
 func (s *running) current(id string) (*pageState, error) {
@@ -60,22 +67,21 @@ func (s *running) current(id string) (*pageState, error) {
 	return p, nil
 }
 
-func (s *running) addPage(ctx context.Context, p *rod.Page) (*pageState, error) {
+func (s *running) addPage(p *rod.Page) *pageState {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, v := range s.pages {
 		if v.page.TargetID == p.TargetID {
-			return v, nil
+			s.mu.Unlock()
+			return v
 		}
 	}
 	state := &pageState{id: uuid.NewString(), page: p, revision: 1, refs: map[string]*rod.Element{}}
-	if err := configurePage(ctx, p, s.input, s.identity); err != nil {
-		return nil, err
-	}
+
 	s.pages[state.id] = state
 	if s.active == "" {
 		s.active = state.id
 	}
+	s.mu.Unlock()
 	waitPage := p.EachEvent(func(e *proto.PageFrameNavigated) {
 		if e.Frame.ParentID == "" {
 			state.navigated()
@@ -86,23 +92,7 @@ func (s *running) addPage(ctx context.Context, p *rod.Page) (*pageState, error) 
 		s.mu.Unlock()
 	})
 	go waitPage()
-	if proxy := s.input.Proxy; proxy != nil && (proxy.Username != "" || proxy.Password != "") {
-		attempts := map[proto.FetchRequestID]bool{}
-		waitAuth := p.EachEvent(func(e *proto.FetchRequestPaused) { _ = (proto.FetchContinueRequest{RequestID: e.RequestID}).Call(p) }, func(e *proto.FetchAuthRequired) {
-			response := proto.FetchAuthChallengeResponseResponseDefault
-			if e.AuthChallenge != nil && e.AuthChallenge.Source == proto.FetchAuthChallengeSourceProxy {
-				if attempts[e.RequestID] {
-					response = proto.FetchAuthChallengeResponseResponseCancelAuth
-				} else {
-					response = proto.FetchAuthChallengeResponseResponseProvideCredentials
-					attempts[e.RequestID] = true
-				}
-			}
-			_ = (proto.FetchContinueWithAuth{RequestID: e.RequestID, AuthChallengeResponse: &proto.FetchAuthChallengeResponse{Response: response, Username: proxy.Username, Password: proxy.Password}}).Call(p)
-		})
-		go waitAuth()
-	}
-	return state, nil
+	return state
 }
 
 func (s *running) syncPages(ctx context.Context) error {
@@ -117,11 +107,12 @@ func (s *running) syncPages(ctx context.Context) error {
 	}
 	seen := map[proto.TargetTargetID]bool{}
 	for _, target := range targets {
-		if target.URL == "" {
-			return failure("BROWSER_INSPECTION_FAILED", "The browser is navigating; inspect again after its document commits.")
-		}
-		if err := s.allowsURL(target.URL); err != nil {
-			return err
+		// An empty URL is a navigation that has not committed. Track the page;
+		// scoped Runs wait for its commit in verifyScope.
+		if target.URL != "" {
+			if err := s.allowsURL(target.URL); err != nil {
+				return err
+			}
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -131,9 +122,7 @@ func (s *running) syncPages(ctx context.Context) error {
 		if e != nil {
 			return fmt.Errorf("page attach: %w", e)
 		}
-		if _, err := s.addPage(ctx, p); err != nil {
-			return fmt.Errorf("page setup: %w", err)
-		}
+		s.addPage(p)
 	}
 	s.mu.Lock()
 	for id, p := range s.pages {
@@ -146,34 +135,21 @@ func (s *running) syncPages(ctx context.Context) error {
 }
 
 func (s *running) pageFromTarget(ctx context.Context, id proto.TargetTargetID) (*rod.Page, error) {
+	target, err := s.waitTarget(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !target.included {
+		return nil, failure("PAGE_CLOSED", "This target is outside the profile's browsing context.")
+	}
 	s.mu.Lock()
-	for _, state := range s.pages {
-		if state.page.TargetID == id {
-			page := state.page
-			s.mu.Unlock()
-			return page, nil
+	defer s.mu.Unlock()
+	for _, p := range s.pages {
+		if p.page.TargetID == id {
+			return p.page, nil
 		}
 	}
-	flight := s.attaching[id]
-	if flight == nil {
-		flight = &attachFlight{done: make(chan struct{})}
-		s.attaching[id] = flight
-		go func() {
-			page, err := s.browser.PageFromTarget(id)
-			flight.result = attachResult{page, err}
-			close(flight.done)
-			s.mu.Lock()
-			delete(s.attaching, id)
-			s.mu.Unlock()
-		}()
-	}
-	s.mu.Unlock()
-	select {
-	case <-flight.done:
-		return flight.result.page, flight.result.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return nil, failure("PAGE_CLOSED", "The selected page is no longer open.")
 }
 
 func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInfo, error) {
@@ -185,6 +161,13 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 		return domain.RuntimeSessionInfo{}, inspectionError(ctx, e)
 	}
 	s.mu.Lock()
+	s.launched = true
+	activePage := s.pages[s.active]
+	s.mu.Unlock()
+	if activePage != nil {
+		s.correctGeometry(ctx, activePage.page)
+	}
+	s.mu.Lock()
 	list := make([]*pageState, 0, len(s.pages))
 	for _, p := range s.pages {
 		list = append(list, p)
@@ -192,6 +175,14 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 	active := s.active
 	metrics := s.metrics
 	recording := s.recorder != nil && s.recorder.active.Load()
+	coverage := s.coverage
+	coverage.Gaps = append([]domain.IdentityGap{}, s.coverage.Gaps...)
+	var geometry *domain.SessionGeometry
+	if p := s.pages[active]; p != nil {
+		if g, ok := s.geometries[p.page.TargetID]; ok {
+			geometry = &g
+		}
+	}
 	sample := time.Since(s.lastMemory) > 5*time.Second
 	if sample {
 		s.lastMemory = time.Now()
@@ -230,7 +221,7 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 	if e = checkContext(ctx); e != nil {
 		return domain.RuntimeSessionInfo{}, e
 	}
-	return domain.RuntimeSessionInfo{Version: s.version, EngineFamily: s.enginePolicy.Family, Qualification: s.enginePolicy.qualification(), KeychainMode: s.enginePolicy.KeychainMode, Pages: pages, ActivePageID: pageID, Metrics: metrics, Recording: recording}, nil
+	return domain.RuntimeSessionInfo{Identity: coverage, Geometry: geometry, Version: s.version, EngineFamily: s.enginePolicy.Family, Qualification: s.enginePolicy.qualification(), KeychainMode: s.enginePolicy.KeychainMode, Pages: pages, ActivePageID: pageID, Metrics: metrics, Recording: recording}, nil
 }
 
 func nativeMemory(ctx context.Context, b *rod.Browser) *float64 {
@@ -284,7 +275,7 @@ func (s *running) macShortcuts() bool {
 }
 
 func (s *running) openPage(ctx context.Context) (*pageState, error) {
-	created, err := (proto.TargetCreateTarget{URL: "about:blank"}).Call(s.browser.Context(ctx))
+	created, err := (s.newTarget()).Call(s.browser.Context(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -292,11 +283,14 @@ func (s *running) openPage(ctx context.Context) (*pageState, error) {
 	if err != nil {
 		return nil, err
 	}
-	state, err := s.addPage(ctx, page)
-	if err != nil {
-		_ = page.Close()
+	state := s.addPage(page)
+	s.mu.Lock()
+	launching := !s.launched
+	s.mu.Unlock()
+	if launching || s.input.Display == domain.DisplayBackground {
+		s.measureGeometry(ctx, page, true)
 	}
-	return state, err
+	return state, nil
 }
 
 func (s *running) pageTargets(ctx context.Context) ([]*proto.TargetTargetInfo, error) {
@@ -306,7 +300,7 @@ func (s *running) pageTargets(ctx context.Context) ([]*proto.TargetTargetInfo, e
 	}
 	targets := make([]*proto.TargetTargetInfo, 0, len(list.TargetInfos))
 	for _, target := range list.TargetInfos {
-		if target.Type == proto.TargetTargetInfoTypePage && (s.identity == nil || target.TargetID != s.identity.probeTargetID) {
+		if target.Type == proto.TargetTargetInfoTypePage && s.includedTarget(target, "") && (s.identity == nil || target.TargetID != s.identity.probeTargetID) {
 			targets = append(targets, target)
 		}
 	}
@@ -315,6 +309,7 @@ func (s *running) pageTargets(ctx context.Context) ([]*proto.TargetTargetInfo, e
 
 func (s *running) dropPageLocked(id string) {
 	if p := s.pages[id]; p != nil {
+		delete(s.geometries, p.page.TargetID)
 		p.clearRefs()
 	}
 	delete(s.pages, id)
@@ -327,4 +322,34 @@ func (s *running) dropPageLocked(id string) {
 			break
 		}
 	}
+}
+
+// Rod's vendored protocol predates focus. Keep the field on the wire so a
+// background window cannot activate when Target.createTarget supports it.
+type targetCreateRequest struct {
+	proto.TargetCreateTarget
+	Focus *bool `json:"focus,omitempty"`
+}
+
+func (request targetCreateRequest) Call(client proto.Client) (*proto.TargetCreateTargetResult, error) {
+	ctx := context.Background()
+	if contextual, ok := client.(proto.Contextable); ok {
+		ctx = contextual.GetContext()
+	}
+	raw, err := client.Call(ctx, "", "Target.createTarget", request)
+	if err != nil {
+		return nil, err
+	}
+	var result proto.TargetCreateTargetResult
+	err = json.Unmarshal(raw, &result)
+	return &result, err
+}
+
+func (s *running) newTarget() targetCreateRequest {
+	background := s.input.Display == domain.DisplayBackground
+	request := targetCreateRequest{TargetCreateTarget: proto.TargetCreateTarget{URL: "about:blank", NewWindow: background, Background: background}}
+	if background {
+		request.Focus = new(false)
+	}
+	return request
 }

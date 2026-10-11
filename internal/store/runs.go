@@ -108,7 +108,7 @@ func (s *Store) RunEvents(runID string, after int64, limit int) ([]domain.RunEve
 
 // List metadata without decoding every saved configuration on frequent reads.
 func (s *Store) TaskSummaries() ([]domain.TaskSummary, error) {
-	rows, e := s.db.Query(`SELECT json_object('id',id,'name',json_extract(data,'$.name'),'description',json_extract(data,'$.description'),'profileId',json_extract(data,'$.config.profileId'),'revision',json_extract(data,'$.revision'),'archived',json(CASE WHEN json_extract(data,'$.archived')=1 THEN 'true' ELSE 'false' END),'acceptedRunId',json_extract(data,'$.acceptedRunId'),'createdAt',json_extract(data,'$.createdAt'),'updatedAt',json_extract(data,'$.updatedAt')) FROM documents WHERE kind='task' ORDER BY rowid DESC`)
+	rows, e := s.db.Query(`SELECT json_object('id',id,'name',json_extract(data,'$.name'),'description',json_extract(data,'$.description'),'profileId',json_extract(data,'$.config.profileId'),'revision',json_extract(data,'$.revision'),'archived',json(CASE WHEN json_extract(data,'$.archived')=1 THEN 'true' ELSE 'false' END),'acceptedRunId',json_extract(data,'$.acceptedRunId'),'createdAt',json_extract(data,'$.createdAt'),'updatedAt',json_extract(data,'$.updatedAt')) FROM documents WHERE kind='task' ORDER BY json_extract(data,'$.createdAt') DESC,id DESC`)
 	if e != nil {
 		return nil, e
 	}
@@ -117,7 +117,7 @@ func (s *Store) TaskSummaries() ([]domain.TaskSummary, error) {
 	return out, e
 }
 func (s *Store) RunSummaries() ([]domain.RunSummary, error) {
-	rows, e := s.db.Query(`SELECT json_object('id',id,'taskId',json_extract(data,'$.taskId'),'name',json_extract(data,'$.name'),'status',json_extract(data,'$.status'),'epoch',json_extract(data,'$.epoch'),'sessionId',json_extract(data,'$.sessionId'),'progress',json_extract(data,'$.progress'),'result',json_extract(data,'$.result'),'createdAt',json_extract(data,'$.createdAt'),'attention',json_extract(data,'$.attention')) FROM documents WHERE kind='run' ORDER BY rowid DESC`)
+	rows, e := s.db.Query(`SELECT json_object('id',id,'taskId',json_extract(data,'$.taskId'),'name',json_extract(data,'$.name'),'status',json_extract(data,'$.status'),'epoch',json_extract(data,'$.epoch'),'sessionId',json_extract(data,'$.sessionId'),'progress',json_extract(data,'$.progress'),'result',json_extract(data,'$.result'),'createdAt',json_extract(data,'$.createdAt'),'attention',json_extract(data,'$.attention')) FROM documents WHERE kind='run' ORDER BY json_extract(data,'$.createdAt') DESC,id DESC`)
 	if e != nil {
 		return nil, e
 	}

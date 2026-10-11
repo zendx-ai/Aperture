@@ -180,7 +180,6 @@ test("an uncertain operation can be verified through a replacement session in bo
     input: {
       name: "Restart verification",
       engine: "chromium",
-      mode: "persistent",
       interaction: "natural",
       startUrl: "http://127.0.0.1:4320/lab",
     },

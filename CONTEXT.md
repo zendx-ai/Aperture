@@ -14,9 +14,22 @@ _Avoid_: Account (a website account is separate).
 **Session**: One running browser instance using a profile or disposable identity.
 _Avoid_: Profile when referring to a running process.
 
+**Quick session**: A session whose profile is disposable and is deleted when the session stops, unless the person saves it as a profile first.
+_Avoid_: Quick profile; saved profiles are always persistent.
+
+**Proxy**: A reusable upstream network configuration, with its credentials and revision, that profiles reference.
+
+**Route**: The exit address and country observed for one request through a proxy at a stated time. It does not describe later traffic through a rotating proxy.
+
+**Template**: Saved profile settings for creating new profiles, without a name, seed, proxy or website state.
+
+**Trash**: Deleted items that can still be restored. Purging removes an item permanently and is refused while other retained items depend on it.
+
 **Controller**: The person or agent currently entitled to issue mediated input to a session.
 
 **Lease**: A revocable grant of session control, identified by an owner and generation. Old grants cannot resume input after a takeover.
+
+**External control**: Exclusive control of a session by a program attached outside Aperture's mediated commands. Mediated guarantees do not cover what it does while attached.
 
 **Observation**: A dated view of one page, including its address, document identity, text and actionable elements.
 

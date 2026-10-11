@@ -378,7 +378,7 @@ func TestNaturalSequentialPracticeFieldsHeaded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	id := uuid.NewString()
-	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1280, Height: 800}, Interaction: "natural", StartURL: server.URL}, func(in *domain.RuntimeLaunch) { in.Headless = false })
+	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1280, Height: 800}, Interaction: "natural", StartURL: server.URL}, func(in *domain.RuntimeLaunch) { in.Display = domain.DisplayWindow })
 	if e != nil {
 		t.Fatal(e)
 	}

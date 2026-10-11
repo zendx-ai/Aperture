@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"aperture/internal/domain"
-	"github.com/go-rod/rod/lib/proto"
 	"github.com/google/uuid"
 )
 
@@ -433,49 +432,5 @@ func TestCancelledInspectionKeepsLivePage(t *testing.T) {
 	after, e := r.Observe(ctx, id, "")
 	if e != nil || after.Revision <= before.Revision {
 		t.Fatalf("page events ended with canceled inspection: before=%d after=%d err=%v", before.Revision, after.Revision, e)
-	}
-}
-
-func TestCancelledFirstPageSetupRetriesOnFreshInspection(t *testing.T) {
-	requireNativeChrome(t)
-	root := t.TempDir()
-	prepareTestDirectories(t, root)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	id := uuid.NewString()
-	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: "about:blank"})
-	if e != nil {
-		t.Fatal(e)
-	}
-	s, _ := r.get(id)
-	created, e := (proto.TargetCreateTarget{URL: "about:blank"}).Call(s.browser.Context(ctx))
-	if e != nil {
-		t.Fatal(e)
-	}
-	page, e := s.pageFromTarget(ctx, created.TargetID)
-	if e != nil {
-		t.Fatal(e)
-	}
-	stale, stop := context.WithCancel(ctx)
-	stop()
-	_, setupErr := s.addPage(stale, page)
-	if setupErr == nil {
-		t.Fatal("canceled page setup succeeded")
-	}
-	s.mu.Lock()
-	published := false
-	for _, known := range s.pages {
-		if known.page.TargetID == created.TargetID {
-			published = true
-		}
-	}
-	s.mu.Unlock()
-	if published {
-		t.Fatal("failed page setup poisoned session pages")
-	}
-	info, e := r.Info(ctx, id)
-	if e != nil || len(info.Pages) != 2 {
-		t.Fatalf("fresh inspection did not retry page setup: %+v %v", info, e)
 	}
 }

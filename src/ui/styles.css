@@ -1149,6 +1149,30 @@ time {
   background: #fff4de;
   color: #795524;
 }
+.session-attention,
+.quick-save {
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.session-attention > span,
+.quick-save > span {
+  flex: 1 1 220px;
+  overflow-wrap: anywhere;
+}
+.session-attention .field,
+.quick-save .field {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+}
+.quick-save form {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
 .browser-tabs {
   display: flex;
   align-items: center;

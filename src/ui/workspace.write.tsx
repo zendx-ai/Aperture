@@ -1,3 +1,4 @@
+import { PendingLabel } from "./pending-label";
 import { useClient } from "./client";
 import { ProposalCard } from "./proposal";
 import { useState, type FormEvent } from "react";
@@ -16,7 +17,8 @@ export function WritePanel({
   onPreview: () => void;
 }) {
   const { profile, session, live, human } = selection;
-  const { execute, notify, busy } = useClient();
+  const { execute, notify, pendingTarget } = useClient();
+  const busy = pendingTarget({ sessionId: session?.id });
   const [proposalTitle, setProposalTitle] = useState("");
   const [proposalSelector, setProposalSelector] = useState("");
   const [verifySelector, setVerifySelector] = useState("");
@@ -137,7 +139,9 @@ export function WritePanel({
         </div>
         <button className="button primary full-width" disabled={busy || !human}>
           <ShieldCheck size={14} />
-          Prepare operation
+          <PendingLabel type="proposal.create" target={{ sessionId: session?.id }}>
+            Prepare operation
+          </PendingLabel>
         </button>
         {!human && <p className="field-help">Take control to prepare a browser operation.</p>}
       </form>

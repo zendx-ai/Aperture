@@ -255,6 +255,9 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 	dispatched = true
 	err = w.runtime.Act(inputCtx, proposal.SessionID, payload.Action, policy)
 	if err != nil {
+		if preDispatchError(err, inputCtx.Err() != nil) {
+			dispatched = false
+		}
 		return failure(err)
 	}
 	result, err = w.verifyResult(inputCtx, proposal.SessionID, payload.Verification)
@@ -277,10 +280,7 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 	} else {
 		current.Status = "uncertain"
 	}
-	evidence := result.Evidence
-	if len(evidence) > 4000 {
-		evidence = evidence[:4000]
-	}
+	evidence := domain.TruncateText(result.Evidence, 4000)
 	current.Evidence = &evidence
 	current.Error = nil
 	current.UpdatedAt = now()
@@ -357,10 +357,7 @@ func (w *Workspace) verifyProposal(ctx context.Context, id string) (*domain.Prop
 		proposal.Status = "confirmed"
 		proposal.Error = nil
 	}
-	evidence := result.Evidence
-	if len(evidence) > 4000 {
-		evidence = evidence[:4000]
-	}
+	evidence := domain.TruncateText(result.Evidence, 4000)
 	proposal.Evidence = &evidence
 	proposal.UpdatedAt = now()
 	if result.Confirmed {

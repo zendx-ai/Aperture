@@ -10,7 +10,7 @@ export function api(request: APIRequestContext, endpoint = () => "", testInfo?: 
     commandResponse,
     async command(value: Command) {
       const response = await commandResponse(value);
-      if (!response.ok() && testInfo && "sessionId" in value) {
+      if (!response.ok() && testInfo && "sessionId" in value && value.sessionId) {
         try {
           const observation = await commandResponse(
             { type: "session.observe", sessionId: value.sessionId },

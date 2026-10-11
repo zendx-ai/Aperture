@@ -86,7 +86,7 @@ func TestConcurrentCollectionAppendsPreserveBothCaptures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(state.Collections[0].Records); got != 3 {
+	if got := state.Collections[0].RecordCount; got != 3 {
 		t.Fatalf("concurrent append lost a capture: got %d records", got)
 	}
 }
@@ -282,7 +282,7 @@ func TestDispatchDoesNotClaimSuccessWhenReceiptStorageFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	_, err = db.Exec(`CREATE TRIGGER fail_receipt BEFORE UPDATE ON documents WHEN NEW.kind='operation' AND json_extract(NEW.data,'$.status')='succeeded' BEGIN SELECT RAISE(FAIL,'fixture storage failure'); END`)
+	_, err = db.Exec(`CREATE TRIGGER fail_receipt BEFORE UPDATE ON operations WHEN NEW.status='succeeded' BEGIN SELECT RAISE(FAIL,'fixture storage failure'); END`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestLegacyCheckpointFileOrderIsNotCorruption(t *testing.T) {
 	if _, err = db.Exec("UPDATE documents SET data=? WHERE kind='checkpoint' AND id=?", string(record), checkpoint.ID); err != nil {
 		t.Fatal(err)
 	}
-	restored := run(t, w, domain.Command{Type: "checkpoint.restore", CheckpointID: checkpoint.ID}, human).Data.Profile
+	restored := run(t, w, domain.Command{Type: "checkpoint.restore", CheckpointID: checkpoint.ID, Name: "Restored profile"}, human).Data.Profile
 	if _, err = os.Stat(filepath.Join(dir, "profiles", restored.ID, "A", "file")); err != nil {
 		t.Fatal(err)
 	}

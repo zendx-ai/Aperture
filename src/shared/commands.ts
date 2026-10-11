@@ -1,6 +1,6 @@
 // React's compile-time view of the Go command contract. Validation and policy
 // live in internal/workspace; keep the wire shapes aligned through E2E tests.
-import type { EngineKind, InputMode, InputRule } from "./types.js";
+import type { DisplayMode, EngineKind, InputMode, InputRule } from "./types.js";
 import type { TaskCommand } from "./task.types";
 
 type Target = { ref?: string; selector?: string; revision?: number };
@@ -23,7 +23,6 @@ export interface ProfileInput {
   tags?: string[];
   color?: string;
   engine?: EngineKind;
-  mode?: "quick" | "persistent" | "inspect";
   locale?: string;
   timezone?: string;
   viewport?: { width: number; height: number };
@@ -69,17 +68,21 @@ export type Command =
       };
       requestId: string;
     }
+  | { type: "profile.keep"; profileId: string; name: string; requestId: string }
   | { type: "profile.create"; input: ProfileInput }
   | { type: "profile.update"; profileId: string; input: Partial<ProfileInput> }
   | { type: "profile.duplicate" | "profile.delete"; profileId: string }
-  | { type: "session.start"; profileId: string; headless?: boolean; inputMode?: InputMode }
+  | { type: "session.start"; profileId: string; display?: DisplayMode; inputMode?: InputMode }
   | {
       type: "session.quick";
       url?: string;
       engine?: EngineKind;
+      display?: DisplayMode;
       inputMode?: InputMode;
     }
   | { type: "session.takeover" | "session.resume" | "session.screenshot"; sessionId: string }
+  | { type: "session.show"; sessionId: string }
+  | { type: "session.reopen"; sessionId: string; display: "window" | "background" }
   | { type: "session.stop" | "session.release"; sessionId: string }
   | { type: "session.pacing"; sessionId: string; inputMode: InputMode }
   | { type: "session.attention"; sessionId: string; reason: string }
@@ -103,8 +106,22 @@ export type Command =
   | { type: "proposal.approve" | "proposal.reject" | "proposal.verify"; proposalId: string }
   | { type: "collection.export"; collectionId: string; format: "json" | "csv" | "markdown" }
   | { type: "collection.delete"; collectionId: string }
+  | {
+      type: "collection.records";
+      collectionId: string;
+      input?: { cursor?: string; limit?: number };
+    }
+  | {
+      type: "operation.list";
+      input?: {
+        cursor?: string;
+        limit?: number;
+        status?: "running" | "succeeded" | "failed" | "uncertain" | "waiting";
+        sessionId?: string;
+      };
+    }
   | { type: "checkpoint.create"; profileId: string }
-  | { type: "checkpoint.restore"; checkpointId: string; name?: string }
+  | { type: "checkpoint.restore"; checkpointId: string; name: string }
   | {
       type: "settings.update";
       input: {

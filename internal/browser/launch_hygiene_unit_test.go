@@ -1,0 +1,90 @@
+package browser
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"aperture/internal/domain"
+)
+
+func TestNativeLauncherOmitsWebRTCFlag(t *testing.T) {
+	for _, family := range []string{"chromium", "native-fingerprint"} {
+		for _, proxied := range []bool{false, true} {
+			name := family + "/direct"
+			in := domain.RuntimeLaunch{Display: domain.DisplayWindow, DataDir: t.TempDir(), Profile: domain.Profile{Engine: domain.EngineKind(family)}}
+			if proxied {
+				name = family + "/proxy"
+				in.Proxy = &domain.ProxyConfig{Server: "http://127.0.0.1:8888"}
+			}
+			t.Run(name, func(t *testing.T) {
+				args := nativeLauncher(context.Background(), nativeProfilePolicy{Family: family, Executable: "/unused/browser"}, in, defaultDisplay()).FormatArgs()
+				for _, arg := range args {
+					if strings.HasPrefix(arg, "--force-webrtc-ip-handling-policy") {
+						t.Fatalf("ineffective WebRTC flag remains: %q", arg)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestQualificationDisplayForcesHeadlessNativeAndPreservesWorker(t *testing.T) {
+	t.Setenv("APERTURE_TEST_DISPLAY", "headless")
+	for _, engine := range []domain.EngineKind{"chromium", "native-fingerprint", "fingerprint"} {
+		for _, display := range []domain.DisplayMode{"", domain.DisplayWindow, domain.DisplayBackground, domain.DisplayHeadless} {
+			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
+				root := t.TempDir()
+				r := New(root)
+				defer r.runtimeCancel()
+				in, err := r.admitLaunch(domain.RuntimeLaunch{SessionID: "fixture", Profile: domain.Profile{Engine: engine}, Display: display, DataDir: root, ArtifactDir: root, UploadDir: root})
+				if engine == "fingerprint" && (display == domain.DisplayBackground || display == domain.DisplayHeadless) {
+					if err == nil || in.Display != display {
+						t.Fatalf("qualification changed an unsupported worker display: %s, %v", in.Display, err)
+					}
+					return
+				}
+				want := domain.DisplayHeadless
+				if engine == "fingerprint" {
+					want = domain.DisplayWindow
+				}
+				if err != nil || in.Display != want {
+					t.Fatalf("qualification display=%s, want %s: %v", in.Display, want, err)
+				}
+			})
+		}
+	}
+}
+
+func TestNativeLauncherUsesProvidedHostScreen(t *testing.T) {
+	host := domain.DisplayConfiguration{Physical: domain.Viewport{Width: 2560, Height: 1600}, ScaleFactor: 2, WorkArea: domain.Viewport{Width: 1280, Height: 760}, Top: 20, Source: "host"}
+	for _, engine := range []domain.EngineKind{"chromium", "native-fingerprint"} {
+		for _, display := range []domain.DisplayMode{domain.DisplayWindow, domain.DisplayBackground, domain.DisplayHeadless} {
+			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
+				in := domain.RuntimeLaunch{Display: display, DataDir: t.TempDir(), Profile: domain.Profile{Engine: engine, Viewport: domain.Viewport{Width: 1280, Height: 720}}}
+				args := nativeLauncher(context.Background(), nativeProfilePolicy{Family: string(engine), Executable: "/unused/browser"}, in, host).FormatArgs()
+				headless, screen, viewport := false, "", false
+				for _, arg := range args {
+					if strings.HasPrefix(arg, "--headless") {
+						headless = true
+					}
+					if strings.HasPrefix(arg, "--screen-info=") {
+						screen = arg
+					}
+					viewport = viewport || arg == "--window-size=1280,720"
+				}
+				if headless != (display == domain.DisplayHeadless) || !viewport {
+					t.Fatalf("launcher changed admitted display or viewport: %v", args)
+				}
+				want := ""
+				if display == domain.DisplayHeadless {
+					// Chromium divides the size and insets by the DPR: a 1280x800 screen with a 1280x760 work area.
+					want = "--screen-info={0,0 2560x1600 devicePixelRatio=2 workAreaLeft=0 workAreaTop=40 workAreaRight=0 workAreaBottom=40}"
+				}
+				if screen != want {
+					t.Fatalf("screen switch=%q, want %q", screen, want)
+				}
+			})
+		}
+	}
+}

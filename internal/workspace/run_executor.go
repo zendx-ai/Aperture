@@ -135,7 +135,7 @@ func (rn *runner) attachSession() *runStop {
 	}
 	if rn.session == nil {
 		var data domain.CommandData
-		data, e = rn.w.startScoped(rn.ctx, rn.r.Config.ProfileID, rn.controller, false, rn.r.Config.InputMode, rn.r.Config.AllowedOrigins, rn.r.ProfileDigest)
+		data, e = rn.w.startScoped(rn.ctx, rn.r.Config.ProfileID, rn.controller, domain.DisplayWindow, rn.r.Config.InputMode, rn.r.Config.AllowedOrigins, rn.r.ProfileDigest)
 		rn.session, rn.lease = data.Session, data.Lease
 		if e != nil && rn.session != nil {
 			rn.w.runMu.Lock()

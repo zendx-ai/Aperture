@@ -83,7 +83,7 @@ window.requestAnimationFrame=()=>0;
 		Profile: domain.Profile{Engine: domain.EngineKind(engine), Seed: 1000, Locale: "en-US", Timezone: "UTC",
 			Viewport: domain.Viewport{Width: 800, Height: 600}, Interaction: "instant", StartURL: server.URL},
 		DataDir: filepath.Join(root, "profile"), ArtifactDir: filepath.Join(root, "artifacts"),
-		UploadDir: filepath.Join(root, "uploads"), Headless: true,
+		UploadDir: filepath.Join(root, "uploads"), Display: domain.DisplayHeadless,
 	}); err != nil {
 		t.Fatal(err)
 	}

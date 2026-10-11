@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Collection, WorkspaceState } from "../../src/shared/types";
+import type { CollectionSummary, CollectionRecord, WorkspaceState } from "../../src/shared/types";
 import { api } from "./api";
 
 function gate() {
@@ -104,33 +104,50 @@ test("every inspector tab controls a mounted panel", async ({ page }) => {
 test("polling keeps the implicitly selected collection and its expanded records", async ({
   page,
 }) => {
-  const first: Collection = {
+  const first: CollectionSummary = {
     id: "pinned-collection",
     name: "Initially selected collection",
     profileId: "collection-profile",
     query: "",
-    records: Array.from({ length: 51 }, (_, index) => ({
-      id: `record-${index}`,
-      text: `Record ${index}`,
-      sourceUrl: "https://example.com/records",
-      capturedAt: "2026-10-05T00:00:00Z",
-      href: null,
-      parentId: null,
-      query: "",
-    })),
+    recordCount: 151,
     completeness: "complete",
     terminationReason: "captured scope",
     expectedCount: 51,
     createdAt: "2026-10-05T00:00:00Z",
     updatedAt: "2026-10-05T01:00:00Z",
   };
-  const second: Collection = {
+  const second: CollectionSummary = {
     ...first,
     id: "updated-collection",
     name: "Another collection",
-    records: [],
+    recordCount: 0,
     updatedAt: "2026-10-05T00:00:00Z",
   };
+  const records: CollectionRecord[] = Array.from({ length: 151 }, (_, index) => ({
+    id: `record-${index}`,
+    text: `Record ${index}`,
+    sourceUrl: "https://example.com/records",
+    capturedAt: "2026-10-05T00:00:00Z",
+    href: null,
+    parentId: null,
+    query: "",
+  }));
+  await page.route("**/api/command", async (route) => {
+    const command = route.request().postDataJSON();
+    if (command.type !== "collection.records") return route.continue();
+    const start = command.input?.cursor === "remaining" ? 100 : 0;
+    await route.fulfill({
+      json: {
+        data: {
+          collectionRecords: {
+            items: records.slice(start, start + 100),
+            nextCursor: start === 0 ? "remaining" : "",
+            total: 151,
+          },
+        },
+      },
+    });
+  });
   await page.route("**/api/state", async (route) => {
     const response = await route.fetch();
     const state: WorkspaceState = await response.json();
@@ -141,15 +158,15 @@ test("polling keeps the implicitly selected collection and its expanded records"
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Collections", exact: true }).click();
   await expect(page.getByRole("heading", { name: first.name, exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Show next 1 records", exact: true }).click();
-  await expect(page.locator(".records-table tbody tr")).toHaveCount(51);
+  await page.getByRole("button", { name: "Load more", exact: true }).click();
+  await expect(page.locator(".records-table tbody tr")).toHaveCount(151);
   second.updatedAt = "2026-10-05T02:00:00Z";
   const refresh = page.waitForResponse((response) => response.url().endsWith("/api/state"));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await refresh;
   await expect(page.locator(".collection-select").first()).toContainText(second.name);
   await expect(page.getByRole("heading", { name: first.name, exact: true })).toBeVisible();
-  await expect(page.locator(".records-table tbody tr")).toHaveCount(51);
+  await expect(page.locator(".records-table tbody tr")).toHaveCount(151);
   await page.getByRole("button", { name: /^Another collection/ }).click();
   await expect(page.getByRole("heading", { name: second.name, exact: true })).toBeVisible();
 });

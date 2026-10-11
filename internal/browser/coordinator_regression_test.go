@@ -1,0 +1,666 @@
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"aperture/internal/domain"
+	"github.com/coder/websocket"
+	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/cdp"
+	"github.com/go-rod/rod/lib/proto"
+)
+
+// This is a CDP boundary fixture. It never starts a browser or substitutes an
+// internal module. Real-browser qualification remains in the integration suite.
+type coordinatorPeer struct {
+	calls []string
+	call  func(context.Context, string, string, any) ([]byte, error)
+}
+
+func (p *coordinatorPeer) Event() <-chan *cdp.Event { return nil }
+
+// send records a request when it is written; its reply is produced when awaited.
+func (p *coordinatorPeer) send(session, method string, params any) func(context.Context) ([]byte, error) {
+	p.calls = append(p.calls, method)
+	return func(ctx context.Context) ([]byte, error) {
+		if p.call != nil {
+			return p.call(ctx, session, method, params)
+		}
+		return []byte(`{}`), nil
+	}
+}
+func (p *coordinatorPeer) Call(ctx context.Context, session, method string, params any) ([]byte, error) {
+	p.calls = append(p.calls, method)
+	if p.call != nil {
+		return p.call(ctx, session, method, params)
+	}
+	return []byte(`{}`), nil
+}
+
+func coordinatorFixture(t *testing.T, peer *coordinatorPeer, kind, url string) (*running, *coordinatedTarget) {
+	t.Helper()
+	b := rod.New().NoDefaultDevice().Monitor("").ControlURL("").Client(peer)
+	if err := b.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	s := &running{browser: b, input: domain.RuntimeLaunch{Profile: domain.Profile{Engine: "chromium", Timezone: "UTC", Locale: "en-US"}}, identity: &nativeIdentity{ua: "Chrome/154"}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, pages: map[string]*pageState{}, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, bootstrapReady: make(chan struct{}), identityReady: make(chan struct{}), authAttempts: map[authRequest]bool{}}
+	s.sendCDP = peer.send
+	close(s.bootstrapReady)
+	close(s.identityReady)
+	target := &coordinatedTarget{info: &proto.TargetTargetInfo{TargetID: "child", Type: proto.TargetTargetInfoType(kind), URL: url}, session: "child-session", waiting: true, done: make(chan struct{})}
+	s.targets[target.info.TargetID] = target
+	s.targetSessions[target.session] = target
+	peer.calls = nil
+	return s, target
+}
+
+func TestCoordinatorDisappearingTargetDoesNotCloseSessionOrOwner(t *testing.T) {
+	for _, kind := range []string{"worker", "iframe"} {
+		t.Run(kind, func(t *testing.T) {
+			peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+				if method == "Target.setAutoAttach" || method == "Runtime.runIfWaitingForDebugger" {
+					return nil, &cdp.Error{Code: -32000, Message: "Session with given id not found"}
+				}
+				return []byte(`{"success":true}`), nil
+			}}
+			s, child := coordinatorFixture(t, peer, kind, "https://example.test/child")
+			owner := &coordinatedTarget{info: &proto.TargetTargetInfo{TargetID: "top", Type: "page"}, session: "top-session", included: true}
+			s.targets["top"], s.targetSessions["top-session"] = owner, owner
+			child.parent = owner.session
+			s.configureTarget(context.Background(), child)
+			for _, call := range peer.calls {
+				if call == "Browser.close" || call == "Target.closeTarget" {
+					t.Fatalf("vanished %s closed its live owner/session: %v", kind, peer.calls)
+				}
+			}
+		})
+	}
+}
+
+// Chrome attaches a service worker through the browser session and again
+// through each controlled page. Every session that holds the worker paused
+// must release it, even after a later session replaced its target entry, and a
+// failed configuration records a service-worker gap.
+func TestCoordinatorResumesEveryWaitingSessionOfSharedTarget(t *testing.T) {
+	resumed := map[string]bool{}
+	peer := &coordinatorPeer{call: func(_ context.Context, session, method string, _ any) ([]byte, error) {
+		switch method {
+		case "Runtime.runIfWaitingForDebugger":
+			resumed[session] = true
+		case "Emulation.setTimezoneOverride", "Network.setUserAgentOverride":
+			return nil, context.DeadlineExceeded
+		case "Runtime.evaluate":
+			return []byte(`{"result":{"type":"string","value":"{\"timezone\":\"UTC\",\"locale\":\"en-US\",\"expectedLocale\":\"en-US\"}"}}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, first := coordinatorFixture(t, peer, "service_worker", "https://example.test/sw.js")
+	later := &coordinatedTarget{info: first.info, parent: "page-session", session: "running-session", done: make(chan struct{})}
+	s.targets[first.info.TargetID], s.targetSessions[later.session] = later, later
+	s.configureTarget(context.Background(), first)
+	s.configureTarget(context.Background(), later)
+	if !resumed[string(first.session)] || resumed[string(later.session)] || strings.Contains(strings.Join(peer.calls, ","), "Browser.close") {
+		t.Fatalf("paused session left waiting or running session resumed: resumed=%v calls=%v", resumed, peer.calls)
+	}
+	if len(s.coverage.Gaps) != 1 || s.coverage.Gaps[0].Context != "service_worker" || s.coverage.Gaps[0].Reason != "configuration_failed" {
+		t.Fatalf("failed service-worker configuration did not record its gap: %+v", s.coverage.Gaps)
+	}
+}
+
+// A paused service worker answers nothing until it runs. Its overrides must be
+// written before the resume, and the resume must not wait for their replies.
+func TestCoordinatorPausedWorkerResumesBeforeConfigurationReplies(t *testing.T) {
+	resumed := make(chan struct{})
+	peer := &coordinatorPeer{call: func(ctx context.Context, _, method string, _ any) ([]byte, error) {
+		switch method {
+		case "Runtime.runIfWaitingForDebugger":
+			close(resumed)
+		case "Emulation.setTimezoneOverride", "Emulation.setLocaleOverride", "Network.setUserAgentOverride":
+			select {
+			case <-resumed:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		case "Runtime.evaluate":
+			return []byte(`{"result":{"type":"string","value":"{\"timezone\":\"UTC\",\"locale\":\"en-US\",\"expectedLocale\":\"en-US\"}"}}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "service_worker", "https://example.test/sw.js")
+	started := time.Now()
+	s.configureTarget(context.Background(), target)
+	calls := strings.Join(peer.calls, ",")
+	if elapsed := time.Since(started); elapsed > time.Second || len(s.coverage.Gaps) != 0 || strings.Index(calls, "Network.setUserAgentOverride") > strings.Index(calls, "Runtime.runIfWaitingForDebugger") {
+		t.Fatalf("resume waited on configuration replies: elapsed=%s gaps=%+v calls=%v", elapsed, s.coverage.Gaps, peer.calls)
+	}
+}
+
+func TestCoordinatorCancelledProxyRequestDoesNotCloseSession(t *testing.T) {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		if strings.HasPrefix(method, "Fetch.") {
+			return nil, &cdp.Error{Code: -32000, Message: "Invalid InterceptionId"}
+		}
+		return []byte(`{}`), nil
+	}}
+	s, _ := coordinatorFixture(t, peer, "worker", "https://example.test")
+	s.continueProxyRequest(context.Background(), "gone-session", "cancelled")
+	for _, call := range peer.calls {
+		if call == "Browser.close" {
+			t.Fatalf("cancelled request terminated the browser: %v", peer.calls)
+		}
+	}
+}
+
+func TestCoordinatorNewTabIsConfigured(t *testing.T) {
+	s, _ := coordinatorFixture(t, &coordinatorPeer{}, "page", "chrome://newtab/")
+	for _, url := range []string{"chrome://newtab/", "chrome://version", "file:///tmp/example.html", "about:blank", ""} {
+		if !s.includedTarget(&proto.TargetTargetInfo{TargetID: "new", Type: "page", URL: url}, "") {
+			t.Fatalf("profile page %q was silently excluded", url)
+		}
+	}
+	if s.includedTarget(&proto.TargetTargetInfo{Type: "browser"}, "") || s.includedTarget(&proto.TargetTargetInfo{Type: "page", URL: "chrome-extension://id/page.html"}, "") {
+		t.Fatal("browser UI or extension target was included")
+	}
+}
+
+func TestCoordinatorExcludedTargetResumesBeforeBootstrap(t *testing.T) {
+	peer := &coordinatorPeer{}
+	s, target := coordinatorFixture(t, peer, "page", "chrome-extension://id/page.html")
+	s.bootstrapReady = make(chan struct{})
+	s.identityReady = make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	s.configureTarget(ctx, target)
+	if !strings.Contains(strings.Join(peer.calls, ","), "Runtime.runIfWaitingForDebugger") {
+		t.Fatalf("excluded page was closed instead of resumed: %v", peer.calls)
+	}
+}
+
+func TestCoordinatorWorkerIframeDoesNotReceiveDeviceMetrics(t *testing.T) {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		if method == "Runtime.evaluate" {
+			return []byte(`{"result":{"type":"string","value":"{\"timezone\":\"UTC\",\"locale\":\"en-US\",\"expectedLocale\":\"en-US\"}"}}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "iframe", "https://example.test/frame")
+	s.input.Profile.Engine = "fingerprint"
+	s.input.Profile.Viewport = domain.Viewport{Width: 1280, Height: 720}
+	_ = s.configureIdentity(targetSession{s, target.session, context.Background()}, "iframe")
+	for _, call := range peer.calls {
+		if call == "Emulation.setDeviceMetricsOverride" {
+			t.Fatalf("iframe received top-level device metrics: %v", peer.calls)
+		}
+	}
+}
+
+func TestCoordinatorIdentityVerificationFollowsResume(t *testing.T) {
+	resumed := false
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		if method == "Runtime.runIfWaitingForDebugger" {
+			resumed = true
+		}
+		if method == "Runtime.evaluate" {
+			if !resumed {
+				return nil, errors.New("execution context unavailable while paused")
+			}
+			return []byte(`{"result":{"type":"string","value":"{\"timezone\":\"UTC\",\"locale\":\"en-US\",\"expectedLocale\":\"en-US\"}"}}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "worker", "https://example.test/worker.js")
+	s.configureTarget(context.Background(), target)
+	if target.err != nil || len(s.coverage.Gaps) != 0 {
+		t.Fatalf("paused identity verification failed: %v, %+v, %v", target.err, s.coverage.Gaps, peer.calls)
+	}
+}
+
+func TestCoordinatorKeepsNewestTwentyDistinctGaps(t *testing.T) {
+	s, _ := coordinatorFixture(t, &coordinatorPeer{}, "worker", "https://example.test")
+	for i := 0; i < 25; i++ {
+		s.identityGap("worker", "timezone", fmt.Sprint(i))
+	}
+	s.identityGap("worker", "timezone", "5")
+	gaps := s.coverage.Gaps
+	if len(gaps) != 20 || gaps[0].Reason != "6" || gaps[19].Reason != "5" || s.coverage.Coverage != "partial" {
+		t.Fatalf("gaps not deduplicated and bounded to the newest 20: %+v", gaps)
+	}
+}
+
+type fakeSocket struct {
+	sent     [][]byte
+	incoming chan []byte
+}
+
+func (f *fakeSocket) Send(data []byte) error { f.sent = append(f.sent, data); return nil }
+func (f *fakeSocket) Read() ([]byte, error) {
+	data, ok := <-f.incoming
+	if !ok {
+		return nil, io.EOF
+	}
+	return data, nil
+}
+
+func TestOrderedSocketRoutesItsRepliesAndPassesOthers(t *testing.T) {
+	ws := &fakeSocket{incoming: make(chan []byte, 3)}
+	socket := &orderedSocket{WebSocketable: ws}
+	wait := socket.send("worker-session", "Emulation.setTimezoneOverride", proto.EmulationSetTimezoneOverride{TimezoneID: "UTC"})
+	var request cdp.Request
+	if len(ws.sent) != 1 || json.Unmarshal(ws.sent[0], &request) != nil || request.SessionID != "worker-session" || request.ID <= orderedIDBase {
+		t.Fatalf("request not written before its reply was awaited: %q", ws.sent)
+	}
+	ws.incoming <- []byte(`{"id":7,"result":{}}`)
+	ws.incoming <- []byte(fmt.Sprintf(`{"id":%d,"error":{"code":-32000,"message":"paused"}}`, request.ID))
+	ws.incoming <- []byte(`{"method":"Target.attachedToTarget","params":{}}`)
+	rodReply, _ := socket.Read()
+	event, _ := socket.Read()
+	_, err := wait(context.Background())
+	var cdpErr *cdp.Error
+	if !strings.Contains(string(rodReply), `"id":7`) || !strings.Contains(string(event), "attachedToTarget") || !errors.As(err, &cdpErr) || cdpErr.Message != "paused" {
+		t.Fatalf("replies misrouted: rod=%s event=%s err=%v", rodReply, event, err)
+	}
+}
+
+func TestCoordinatorLongLivedProxyKeepsAuthenticatingNewRequests(t *testing.T) {
+	responses := []string{}
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, params any) ([]byte, error) {
+		if method == "Fetch.continueWithAuth" {
+			p := params.(proto.FetchContinueWithAuth)
+			responses = append(responses, string(p.AuthChallengeResponse.Response))
+		}
+		return []byte(`{}`), nil
+	}}
+	s, _ := coordinatorFixture(t, peer, "worker", "https://example.test")
+	s.input.Proxy = &domain.ProxyConfig{Username: "fixture", Password: "fixture"}
+	for i := 0; i < 4096; i++ {
+		s.authAttempts[authRequest{"session", proto.FetchRequestID(fmt.Sprint(i))}] = true
+	}
+	e := &proto.FetchAuthRequired{RequestID: "fresh", AuthChallenge: &proto.FetchAuthChallenge{Source: "Proxy"}}
+	s.answerProxyChallenge(context.Background(), "session", e)
+	s.answerProxyChallenge(context.Background(), "session", e)
+	if len(responses) != 2 || responses[0] != "ProvideCredentials" || responses[1] != "CancelAuth" {
+		t.Fatalf("auth exhaustion or retry loop: %v", responses)
+	}
+}
+
+func TestCoordinatorTransportPreservesNavigationAndLoadDeadlines(t *testing.T) {
+	for _, method := range []string{"Page.navigate", "Runtime.callFunctionOn"} {
+		t.Run(method, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			want, _ := ctx.Deadline()
+			peer := &coordinatorPeer{call: func(call context.Context, _, _ string, _ any) ([]byte, error) {
+				got, ok := call.Deadline()
+				if !ok || !got.Equal(want) {
+					t.Errorf("caller deadline shortened: got %s, want %s", got, want)
+				}
+				return []byte(`{}`), nil
+			}}
+			transport := &coordinatorTransport{CDPClient: peer}
+			_, _ = transport.Call(ctx, "page-session", method, json.RawMessage(`{}`))
+		})
+	}
+}
+
+func TestCoordinatorGeometryPreservesUserWindowState(t *testing.T) {
+	for _, state := range []string{"maximized", "fullscreen"} {
+		t.Run(state, func(t *testing.T) {
+			peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+				switch method {
+				case "Target.attachToTarget":
+					return []byte(`{"sessionId":"child-session"}`), nil
+				case "Page.getFrameTree":
+					return []byte(`{"frameTree":{"frame":{"id":"frame","url":"https://example.test"}}}`), nil
+				case "Runtime.evaluate":
+					return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
+				case "Runtime.callFunctionOn":
+					return []byte(`{"result":{"type":"object","value":{"innerWidth":1400,"innerHeight":900,"outerWidth":1400,"outerHeight":920,"screenWidth":1920,"screenHeight":1080,"devicePixelRatio":1,"availWidth":1920,"availHeight":1050}}}`), nil
+				case "Browser.getWindowForTarget", "Browser.getWindowBounds":
+					return []byte(`{"windowId":1,"bounds":{"width":1400,"height":920,"windowState":"` + state + `"}}`), nil
+				}
+				return []byte(`{}`), nil
+			}}
+			s, target := coordinatorFixture(t, peer, "page", "https://example.test")
+			s.input.Display = domain.DisplayWindow
+			s.input.Profile.Viewport = domain.Viewport{Width: 1280, Height: 720}
+			page, err := s.browser.PageFromTarget(target.info.TargetID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := s.correctGeometry(context.Background(), page)
+			if g.Verified || g.Reason != "user_window_state" || g.Observed.InnerWidth != 1400 {
+				t.Fatalf("user window geometry was not observed: %+v", g)
+			}
+			for _, call := range peer.calls {
+				if call == "Browser.setWindowBounds" {
+					t.Fatalf("human window state was changed: %v", peer.calls)
+				}
+			}
+		})
+	}
+}
+
+func TestCoordinatorBackgroundTargetDoesNotRequestFocus(t *testing.T) {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, params any) ([]byte, error) {
+		if method == "Target.createTarget" {
+			raw, _ := json.Marshal(params)
+			var fields map[string]any
+			_ = json.Unmarshal(raw, &fields)
+			if focus, ok := fields["focus"].(bool); !ok || focus || fields["newWindow"] != true || fields["background"] != true {
+				t.Errorf("background target can request focus: %s", raw)
+			}
+			return []byte(`{"targetId":"background"}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, _ := coordinatorFixture(t, peer, "page", "about:blank")
+	s.input.Display = domain.DisplayBackground
+	_, _ = s.newTarget().Call(s.browser)
+}
+
+func TestCoordinatorIframeVerificationMismatchDoesNotCloseTopPage(t *testing.T) {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		if method == "Runtime.evaluate" {
+			return []byte(`{"result":{"type":"string","value":"{\"timezone\":\"Pacific/Honolulu\",\"locale\":\"en-US\",\"expectedLocale\":\"en-US\"}"}}`), nil
+		}
+		return []byte(`{"success":true}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "iframe", "https://example.test/frame")
+	owner := &coordinatedTarget{info: &proto.TargetTargetInfo{TargetID: "top", Type: "page"}, session: "top-session", included: true}
+	s.targets["top"], s.targetSessions["top-session"] = owner, owner
+	target.parent = owner.session
+	s.configureTarget(context.Background(), target)
+	if target.err != nil || len(s.coverage.Gaps) == 0 {
+		t.Fatalf("iframe mismatch must record a gap after release: %v, %+v", target.err, s.coverage.Gaps)
+	}
+	for _, call := range peer.calls {
+		if call == "Target.closeTarget" || call == "Browser.close" {
+			t.Fatalf("iframe verification closed its top page: %v", peer.calls)
+		}
+	}
+}
+
+func TestCoordinatorConnectionFailureClosesTransport(t *testing.T) {
+	closed := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connection, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer connection.CloseNow()
+		ctx := r.Context()
+		_, raw, err := connection.Read(ctx)
+		if err != nil {
+			return
+		}
+		var request struct {
+			ID int `json:"id"`
+		}
+		if json.Unmarshal(raw, &request) != nil {
+			return
+		}
+		response, _ := json.Marshal(map[string]any{"id": request.ID, "error": map[string]any{"code": -32000, "message": "discovery rejected"}})
+		if connection.Write(ctx, websocket.MessageText, response) != nil {
+			return
+		}
+		_, _, err = connection.Read(ctx)
+		if err != nil {
+			close(closed)
+		}
+	}))
+	defer server.Close()
+	_, _, err := connectCoordinatedBrowser("ws" + strings.TrimPrefix(server.URL, "http"))
+	if err == nil {
+		t.Fatal("fixture did not reject the browser connection")
+	}
+	select {
+	case <-closed:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("failed browser connection leaked its websocket")
+	}
+}
+
+func TestCoordinatorSetupCallHasDeadlineOnlyWhilePaused(t *testing.T) {
+	paused := true
+	peer := &coordinatorPeer{call: func(ctx context.Context, _, method string, _ any) ([]byte, error) {
+		if method == "Page.enable" {
+			deadline, ok := ctx.Deadline()
+			if paused && (!ok || time.Until(deadline) > 2*time.Second) {
+				t.Error("paused target setup has no bounded call deadline")
+			}
+			if !paused && ok {
+				t.Error("released target call acquired an unsolicited setup deadline")
+			}
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "about:blank")
+	target.included = true
+	transport := &coordinatorTransport{CDPClient: peer, owner: s}
+	_, _ = transport.Call(context.Background(), string(target.session), "Page.enable", proto.PageEnable{})
+	if err := s.releaseTarget(context.Background(), target); err != nil {
+		t.Fatal(err)
+	}
+	paused = false
+	_, _ = transport.Call(context.Background(), string(target.session), "Page.enable", proto.PageEnable{})
+}
+
+func TestCoordinatorDisappearingOverrideDoesNotReportGap(t *testing.T) {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		if method == "Emulation.setTimezoneOverride" {
+			return nil, cdp.ErrSessionNotFound
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "worker", "https://example.test/worker.js")
+	s.configureTarget(context.Background(), target)
+	if len(s.coverage.Gaps) != 0 {
+		t.Fatalf("vanished worker left a spurious identity gap: %+v", s.coverage.Gaps)
+	}
+}
+
+func TestCoordinatorProxySetupFailureIsNotIdentityGap(t *testing.T) {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		if method == "Fetch.enable" {
+			return nil, errors.New("proxy setup rejected")
+		}
+		return []byte(`{"success":true}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "iframe", "https://example.test/frame")
+	s.input.Proxy = &domain.ProxyConfig{Username: "fixture", Password: "fixture"}
+	owner := &coordinatedTarget{info: &proto.TargetTargetInfo{TargetID: "top", Type: "page"}, session: "top-session", included: true}
+	s.targets["top"], s.targetSessions["top-session"] = owner, owner
+	target.parent = owner.session
+	s.configureTarget(context.Background(), target)
+	var coded *Error
+	if len(s.coverage.Gaps) != 0 || !errors.As(target.err, &coded) || coded.Code != "PROXY_ERROR" {
+		t.Fatalf("proxy setup failure became identity evidence: %v, %+v", target.err, s.coverage.Gaps)
+	}
+	closed := false
+	for _, call := range peer.calls {
+		closed = closed || call == "Target.closeTarget"
+	}
+	if !closed {
+		t.Fatal("proxy setup failure did not close the owning page")
+	}
+}
+
+func TestCoordinatorBootstrapSetupBoundsRetainedPage(t *testing.T) {
+	var s *running
+	peer := &coordinatorPeer{call: func(ctx context.Context, _, method string, _ any) ([]byte, error) {
+		switch method {
+		case "Target.createTarget":
+			target := &coordinatedTarget{info: &proto.TargetTargetInfo{TargetID: "bootstrap", Type: "page"}, session: "bootstrap-session", bootstrap: true, resumed: true, done: make(chan struct{})}
+			close(target.done)
+			s.targets["bootstrap"], s.targetSessions[target.session] = target, target
+			return []byte(`{"targetId":"bootstrap"}`), nil
+		case "Target.attachToTarget":
+			return []byte(`{"sessionId":"bootstrap-session"}`), nil
+		case "Page.enable":
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) > 8*time.Second {
+				t.Error("bootstrap Page.enable outlives its setup deadline")
+			}
+		case "Runtime.evaluate":
+			return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
+		case "Runtime.callFunctionOn":
+			return []byte(`{"result":{"type":"object","value":{"ua":"Chrome/154","metadata":null}}}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, _ = coordinatorFixture(t, peer, "worker", "https://example.test")
+	s.bootstrapReady = make(chan struct{})
+	identity, err := s.probeNativeIdentity(context.Background())
+	if err != nil || identity.ua != "Chrome/154" {
+		t.Fatalf("identity probe failed: %+v, %v", identity, err)
+	}
+	page, err := s.browser.PageFromTarget(identity.probeTargetID)
+	if err != nil || page.GetContext().Err() != nil {
+		t.Fatalf("retained bootstrap page inherited a cancelled setup context: %v", err)
+	}
+}
+
+func TestCoordinatorNewBackgroundWindowGetsContentGeometry(t *testing.T) {
+	resizes := 0
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		switch method {
+		case "Target.createTarget":
+			return []byte(`{"targetId":"child"}`), nil
+		case "Target.attachToTarget":
+			return []byte(`{"sessionId":"child-session"}`), nil
+		case "Target.getTargets":
+			return []byte(`{"targetInfos":[{"targetId":"child","type":"page","url":"about:blank"}]}`), nil
+		case "Target.getTargetInfo":
+			return []byte(`{"targetInfo":{"targetId":"child","type":"page","url":"about:blank"}}`), nil
+		case "Runtime.evaluate":
+			return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
+		case "Runtime.callFunctionOn":
+			width, height := 1400, 900
+			if resizes > 0 {
+				width, height = 1280, 720
+			}
+			return []byte(fmt.Sprintf(`{"result":{"type":"object","value":{"innerWidth":%d,"innerHeight":%d,"outerWidth":1420,"outerHeight":940,"screenWidth":1920,"screenHeight":1080,"devicePixelRatio":1,"availWidth":1920,"availHeight":1050}}}`, width, height)), nil
+		case "Browser.getWindowForTarget", "Browser.getWindowBounds":
+			return []byte(`{"windowId":1,"bounds":{"width":1420,"height":940,"windowState":"normal"}}`), nil
+		case "Browser.setWindowBounds":
+			resizes++
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "about:blank")
+	s.input.Display, s.launched = domain.DisplayBackground, true
+	s.input.Profile.Viewport = domain.Viewport{Width: 1280, Height: 720}
+	target.included = true
+	close(target.done)
+	page, err := s.browser.PageFromTarget(target.info.TargetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.pages["page"] = &pageState{id: "page", page: page}
+	r := New(t.TempDir())
+	defer r.runtimeCancel()
+	r.sessions["fixture"] = s
+	if err := r.Act(context.Background(), "fixture", domain.BrowserAction{Type: "newPage"}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := r.Info(context.Background(), "fixture")
+	if err != nil || resizes != 1 || info.Geometry == nil || !info.Geometry.Verified || info.Geometry.Observed.InnerWidth != 1280 {
+		t.Fatalf("application-created window kept the wrong content size: resizes=%d geometry=%+v error=%v", resizes, info.Geometry, err)
+	}
+}
+
+func TestCoordinatorTakeoverReportsObservedUnverifiedGeometry(t *testing.T) {
+	for _, engine := range []domain.EngineKind{"chromium", "fingerprint"} {
+		t.Run(string(engine), func(t *testing.T) {
+			peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+				switch method {
+				case "Target.attachToTarget":
+					return []byte(`{"sessionId":"child-session"}`), nil
+				case "Runtime.evaluate":
+					return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
+				case "Runtime.callFunctionOn":
+					return []byte(`{"result":{"type":"object","value":{"innerWidth":1280,"innerHeight":720}}}`), nil
+				case "Browser.getWindowForTarget", "Browser.getWindowBounds":
+					return []byte(`{"windowId":1,"bounds":{"width":1280,"height":720,"windowState":"normal"}}`), nil
+				}
+				return []byte(`{}`), nil
+			}}
+			s, target := coordinatorFixture(t, peer, "page", "about:blank")
+			s.input.Profile.Engine, s.input.Display = engine, domain.DisplayWindow
+			s.input.Profile.Viewport = domain.Viewport{Width: 1280, Height: 720}
+			page, err := s.browser.PageFromTarget(target.info.TargetID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := New(t.TempDir())
+			defer r.runtimeCancel()
+			r.sessions["fixture"] = s
+			r.WindowTakenOver("fixture")
+			g := s.correctGeometry(context.Background(), page)
+			if g.Verified || g.Reason != "user_window_state" || g.Observed.InnerWidth != 1280 {
+				t.Fatalf("takeover retained exact-viewport claims: %+v", g)
+			}
+		})
+	}
+}
+
+func TestCoordinatorTimezoneVerificationComparesCanonicalAliases(t *testing.T) {
+	for _, zones := range [][2]string{{"GMT", "UTC"}, {"America/Argentina/Buenos_Aires", "America/Buenos_Aires"}, {"America/Nuuk", "America/Godthab"}, {"Atlantic/Faroe", "Atlantic/Faeroe"}} {
+		t.Run(zones[0], func(t *testing.T) {
+			peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+				if method == "Runtime.evaluate" {
+					value, _ := json.Marshal(map[string]string{"timezone": zones[1], "locale": "en-US", "expectedLocale": "en-US"})
+					result, _ := json.Marshal(map[string]any{"result": map[string]any{"type": "string", "value": string(value)}})
+					return result, nil
+				}
+				return []byte(`{}`), nil
+			}}
+			s, target := coordinatorFixture(t, peer, "worker", "https://example.test/worker.js")
+			s.input.Profile.Timezone = zones[0]
+			s.configureTarget(context.Background(), target)
+			if target.err != nil || len(s.coverage.Gaps) != 0 {
+				t.Fatalf("equivalent zones failed verification: profile=%s browser=%s err=%v gaps=%+v", zones[0], zones[1], target.err, s.coverage.Gaps)
+			}
+		})
+	}
+}
+
+func TestCoordinatorTakeoverDuringMeasurementCannotPublishVerified(t *testing.T) {
+	var r *Runtime
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		switch method {
+		case "Target.attachToTarget":
+			return []byte(`{"sessionId":"child-session"}`), nil
+		case "Runtime.evaluate":
+			return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
+		case "Runtime.callFunctionOn":
+			r.WindowTakenOver("fixture")
+			return []byte(`{"result":{"type":"object","value":{"innerWidth":1280,"innerHeight":720}}}`), nil
+		case "Browser.getWindowForTarget", "Browser.getWindowBounds":
+			return []byte(`{"windowId":1,"bounds":{"width":1280,"height":720,"windowState":"normal"}}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "about:blank")
+	s.input.Display, s.input.Profile.Viewport = domain.DisplayWindow, domain.Viewport{Width: 1280, Height: 720}
+	page, err := s.browser.PageFromTarget(target.info.TargetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = New(t.TempDir())
+	defer r.runtimeCancel()
+	r.sessions["fixture"] = s
+	g := s.correctGeometry(context.Background(), page)
+	if g.Verified || g.Reason != "user_window_state" {
+		t.Fatalf("in-flight observation published exact geometry after takeover: %+v", g)
+	}
+}

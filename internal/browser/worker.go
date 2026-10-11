@@ -87,37 +87,38 @@ func workerDockerArgs(in domain.RuntimeLaunch) []string {
 
 // launchWorker calls spawning immediately before `docker run`; earlier
 // rejections (no Docker, missing image, bad paths) create nothing to clean up.
-func launchWorker(ctx context.Context, in domain.RuntimeLaunch, spawning func()) (*rod.Browser, error) {
+func launchWorker(ctx context.Context, in domain.RuntimeLaunch, spawning func()) (*rod.Browser, *coordinatorTransport, error) {
 	if a := fingerprintAvailability(ctx); !a.available {
-		return nil, failure("ENGINE_UNAVAILABLE", a.reason)
+		return nil, nil, failure("ENGINE_UNAVAILABLE", a.reason)
 	}
 	for _, path := range []string{in.DataDir, in.UploadDir} {
 		if strings.Contains(path, ",") {
-			return nil, failure("ENGINE_LAUNCH_FAILED", "Docker profile and upload paths cannot contain commas.")
+			return nil, nil, failure("ENGINE_LAUNCH_FAILED", "Docker profile and upload paths cannot contain commas.")
 		}
 	}
 	name := containerName(in.SessionID)
 	if e := os.MkdirAll(sessionUploadDirectory(in.UploadDir, in.SessionID), 0700); e != nil {
-		return nil, failure("ENGINE_LAUNCH_FAILED", "The session upload staging directory could not be prepared.")
+		return nil, nil, failure("ENGINE_LAUNCH_FAILED", "The session upload staging directory could not be prepared.")
 	}
 	args := workerDockerArgs(in)
 	spawning()
 	if _, e := docker(ctx, 30*time.Second, args...); e != nil {
-		return nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker could not start. Check Docker resources and image setup.")
+		return nil, nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker could not start. Check Docker resources and image setup.")
 	}
 	port, e := docker(ctx, 15*time.Second, "inspect", name, "--format", `{{(index (index .NetworkSettings.Ports "9222/tcp") 0).HostPort}}`)
 	if e != nil {
 		_ = cleanupWorker(context.Background(), in.SessionID)
-		return nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker has no CDP port.")
+		return nil, nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker has no CDP port.")
 	}
 	endpoint := "http://127.0.0.1:" + port
 	client := &http.Client{Timeout: 700 * time.Millisecond}
 	var b *rod.Browser
+	var transport *coordinatorTransport
 	for attempt := 0; attempt < 120; attempt++ {
 		select {
 		case <-ctx.Done():
 			_ = cleanupWorker(context.Background(), in.SessionID)
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		default:
 		}
 		res, err := client.Get(endpoint + "/json/version")
@@ -131,9 +132,9 @@ func launchWorker(ctx context.Context, in domain.RuntimeLaunch, spawning func())
 				u, e := url.Parse(v.WebSocketDebuggerURL)
 				if e == nil {
 					u.Host = "127.0.0.1:" + port
-					b = rod.New().NoDefaultDevice().ControlURL(u.String())
-					if e = b.Connect(); e == nil {
-						return b, nil
+					b, transport, e = connectCoordinatedBrowser(u.String())
+					if e == nil {
+						return b, transport, nil
 					}
 				}
 			}
@@ -147,7 +148,7 @@ func launchWorker(ctx context.Context, in domain.RuntimeLaunch, spawning func())
 		time.Sleep(250 * time.Millisecond)
 	}
 	_ = cleanupWorker(context.Background(), in.SessionID)
-	return nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker did not become ready. Check Docker resources and rebuild with aperture setup-fingerprint.")
+	return nil, nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker did not become ready. Check Docker resources and rebuild with aperture setup-fingerprint.")
 }
 func workerInspect(ctx context.Context, name string) (id, session string, running bool, exists bool, err error) {
 	out, e := docker(ctx, 4*time.Second, "inspect", name, "--format", `{"id":{{json .Id}},"session":{{json (index .Config.Labels "io.aperture.session")}},"running":{{json .State.Running}}}`)

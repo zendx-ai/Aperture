@@ -25,7 +25,7 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/state":
-			_ = json.NewEncoder(w).Encode(domain.WorkspaceState{Version: "0.1.0", Profiles: []domain.Profile{}, Collections: []domain.Collection{}, Operations: []domain.Operation{}})
+			_ = json.NewEncoder(w).Encode(domain.WorkspaceState{Version: "0.1.0", Profiles: []domain.Profile{}, Collections: []domain.CollectionSummary{}, Operations: []domain.Operation{}})
 		case "/api/command":
 			if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
 				t.Errorf("decode: %v", err)
@@ -60,7 +60,7 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 18 {
+	if len(listed.Tools) != 20 {
 		t.Fatalf("got %d MCP tools", len(listed.Tools))
 	}
 	for _, tool := range listed.Tools {
@@ -174,5 +174,40 @@ func TestMCPToolsHaveCommandReferenceRows(t *testing.T) {
 		if !rows[tool.Name] {
 			t.Errorf("MCP tool %s has no command reference row", tool.Name)
 		}
+	}
+}
+
+func TestMCPErrorRetainsOperationID(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(409)
+		w.Write([]byte(`{"error":{"code":"page_closed","message":"Observe another page.","operationId":"operation-123"}}`))
+	}))
+	defer api.Close()
+	t.Setenv("APERTURE_URL", api.URL)
+	t.Setenv("APERTURE_TOKEN", "test-token")
+	client, err := NewClient(t.TempDir(), "mcp-test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := NewMCPServer(client)
+	peer := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := peer.Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	result, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aperture_act", Arguments: map[string]any{"sessionId": "session-1", "action": map[string]any{"type": "click", "selector": "#target"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "operation-123") {
+		t.Fatalf("MCP lost operation ID: %+v", result)
 	}
 }

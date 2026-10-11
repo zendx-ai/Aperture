@@ -1,3 +1,4 @@
+import { PendingLabel } from "./pending-label";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Globe2, LockKeyhole, X } from "lucide-react";
 import type {
@@ -7,10 +8,10 @@ import type {
   Profile,
   ProfileInput,
   ProfileEngineStatus,
-  ProfileMode,
   WorkspaceSettings,
 } from "../shared/types";
 import { COMMAND_LIMITS as limits, PROFILE_NAME_MAX_LENGTH } from "../shared/limits";
+import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { resolveProfileEngine } from "./profile-engine";
 
 interface Props {
@@ -39,7 +40,6 @@ export function ProfileEditor({
   const [notes, setNotes] = useState(profile?.notes ?? "");
   const [tags, setTags] = useState(profile?.tags.join(", ") ?? "");
   const [engine, setEngine] = useState<EngineKind>(profile?.engine ?? settings.defaultEngine);
-  const [mode, setMode] = useState<ProfileMode>(profile?.mode ?? "persistent");
   const [locale, setLocale] = useState(profile?.locale ?? "en-US");
   const [timezone, setTimezone] = useState(
     profile?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -117,7 +117,6 @@ export function ProfileEditor({
         ),
       ],
       engine,
-      mode,
       locale: locale.trim(),
       timezone: timezone.trim(),
       viewport: { width, height },
@@ -149,10 +148,7 @@ export function ProfileEditor({
       ref={dialog}
       className="profile-dialog"
       aria-labelledby="profile-editor-title"
-      onCancel={(event) => {
-        if (busy) event.preventDefault();
-        else onClose();
-      }}
+      onCancel={onClose}
       onClose={onClose}
     >
       <form onSubmit={(event) => void submit(event)}>
@@ -165,7 +161,6 @@ export function ProfileEditor({
             type="button"
             className="icon-button"
             aria-label="Close profile editor"
-            disabled={busy}
             onClick={onClose}
           >
             <X size={20} />
@@ -210,14 +205,6 @@ export function ProfileEditor({
                 ))}
               </select>
             </label>
-            <label className="field">
-              Profile mode
-              <select value={mode} onChange={(event) => setMode(event.target.value as ProfileMode)}>
-                <option value="persistent">Persistent</option>
-                <option value="quick">Quick</option>
-                <option value="inspect">Inspect</option>
-              </select>
-            </label>
           </div>
           <div className={`engine-note ${selectedEngine?.available ? "" : "warning"}`}>
             <Globe2 size={16} />
@@ -225,6 +212,12 @@ export function ProfileEditor({
               {selectedEngine?.description || "Choose an installed browser engine."}
               {selectedEngine?.version && <span>Version {selectedEngine.version}</span>}
               {selectedEngine?.reason && <span>{selectedEngine.reason}</span>}
+              {selectedEngine?.capabilities.map((capability) => (
+                <span key={capability}>{capabilityLabel(capability)}</span>
+              ))}
+              {selectedEngine?.qualification && (
+                <span>{qualificationLabel(selectedEngine.qualification)}</span>
+              )}
               {creationBlocked && <span>{unavailableNotice}</span>}
             </p>
           </div>
@@ -456,17 +449,18 @@ export function ProfileEditor({
           </details>
         </div>
         <footer className="dialog-footer">
-          <span>
-            {mode === "quick"
-              ? "Website state is disposable."
-              : "Website state stays with this profile."}
-          </span>
+          <span>Website state stays with this profile.</span>
           <div className="button-row">
-            <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
+            <button type="button" className="button secondary" onClick={onClose}>
               Cancel
             </button>
             <button type="submit" className="button primary" disabled={busy || creationBlocked}>
-              {busy ? "Saving…" : profile ? "Save profile" : "Create profile"}
+              <PendingLabel
+                type={profile ? "profile.update" : "profile.create"}
+                target={profile ? { profileId: profile.id } : { newProfile: true }}
+              >
+                {busy ? "Saving…" : profile ? "Save profile" : "Create profile"}
+              </PendingLabel>
             </button>
           </div>
         </footer>

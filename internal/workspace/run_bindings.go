@@ -144,24 +144,32 @@ func (w *Workspace) bindValue(ctx context.Context, sid string, lease *domain.Lea
 	if e != nil {
 		return nil, e
 	}
-	failure := func(cause error) (*domain.BindingReceipt, error) {
-		if e := w.finishOperation(op.ID, "uncertain", "Exact input verification did not complete. Inspect before retrying."); e != nil {
+	failure := func(cause error, status string) (*domain.BindingReceipt, error) {
+		detail := "Exact input verification did not complete. Inspect before retrying."
+		if status == "failed" {
+			detail = "Input was not dispatched. Inspect the target before retrying."
+		}
+		if e := w.finishOperation(op.ID, status, detail); e != nil {
 			return receipt, fail("receipt_failed", "Input may have run, but its receipt could not be saved.", 500)
 		}
-		return receipt, cause
+		return receipt, asError(cause)
 	}
 	if e = w.runtime.Act(input, sid, action, policy); e != nil {
-		return failure(asError(e))
+		status := "uncertain"
+		if preDispatchError(e, input.Err() != nil) {
+			status = "failed"
+		}
+		return failure(e, status)
 	}
 	after, e := w.runtime.ReadBindingTarget(input, sid, domain.BindingTarget{Selector: b.Selector, PageID: before.PageID, Revision: &before.Revision})
 	if e == nil {
 		e = input.Err()
 	}
 	if e != nil {
-		return failure(asError(e))
+		return failure(e, "uncertain")
 	}
 	if e = w.checkGeneration(sid, p, generation, lease); e != nil {
-		return failure(e)
+		return failure(e, "uncertain")
 	}
 	matched := after.Value == text
 	if b.Value.Kind == "file" {
@@ -171,7 +179,7 @@ func (w *Workspace) bindValue(ctx context.Context, sid string, lease *domain.Lea
 		receipt.Coverage = "Exact destination text value matched."
 	}
 	if !matched || after.PageID != before.PageID || after.Revision != before.Revision {
-		return failure(fail("binding_mismatch", "The destination did not retain the exact input value.", 409))
+		return failure(fail("binding_mismatch", "The destination did not retain the exact input value.", 409), "uncertain")
 	}
 	if e = w.finishOperation(op.ID, "succeeded", receipt.Coverage); e != nil {
 		return receipt, fail("receipt_failed", "Input may have run, but its verified receipt could not be saved.", 500)

@@ -25,7 +25,7 @@ Path sources: [service CLI](../cmd/aperture/main.go), [desktop data directory](.
 | Fingerprint engine says “Checking…” | Docker discovery runs asynchronously and caches availability. | Refresh after discovery completes. Native sessions can start while optional worker discovery runs. |
 | Fingerprint `ENGINE_UNAVAILABLE` | Docker is unavailable, or the pinned worker image/labels are absent or outdated. | Start Docker Desktop, then run `npm run setup:fingerprint` from the repository or the setup command shown under Settings → Browser engines. A current Linux worker is required even on macOS. |
 | Fingerprint `ENGINE_LAUNCH_FAILED` | Docker cannot launch the worker, lacks resources, or the private profile/upload path contains a comma. | Read the engine reason, check Docker resources and image setup, and use a private workspace path without commas. Retry only after failed-session cleanup completes. |
-| `PROXY_ERROR` / `invalid_proxy` | Unsupported URL, unreachable server, wrong credentials, or authenticated SOCKS5. | Stop the profile, correct its proxy in the app and retry. Use HTTP/HTTPS credentials separately, or SOCKS5 without authentication. Do not interpret a failed proxy launch as permission to switch to direct traffic. |
+| `proxy_error` / `invalid_proxy` / `proxy_unsupported` | Unsupported URL, unreachable server, wrong credentials, or unsupported proxy configuration. | Stop the profile, correct its proxy in the app and retry. Use HTTP/HTTPS credentials separately, or SOCKS5 without authentication. Do not interpret a failed proxy launch as permission to switch to direct traffic. |
 | UI assets missing / blank app | The built frontend is absent or the asset path is wrong. | From the repository run `npm run build`; the desktop host needs `dist/index.html`. For an installed app, rebuild/repackage it with assets. `APERTURE_ASSET_DIR` is an explicit override, not a browser-engine path. |
 | `invalid_workspace_key` or checkpoint proxy decryption fails | The original private key is missing, damaged or replaced. | Preserve the directory and restore the matching original `workspace.key` from a stopped-workspace backup. A new key cannot decrypt old proxy configuration or proposal payloads. |
 
@@ -105,3 +105,15 @@ Source-backed regressions live in [Workspace tests](../internal/workspace/worksp
 | Source changed during candidate build | A file changed between staging and the provenance check. | Wait for edits to finish, then rebuild. The previous recognized candidate is preserved until staging succeeds. |
 | Release gate reports `BLOCKED(external)` | Signing/notarization authority or exact clean-machine evidence is missing. | Complete the specific external prerequisite in the [release guide](RELEASE.md); never treat an unsigned local smoke as production approval. |
 | Vulnerability scan returns zero but the gate fails | JSON-mode vulnerability findings are independent of its process exit status. | Read the listed advisories, update the affected dependency/toolchain, rebuild, and rerun the exact candidate audit. |
+
+## Restore a migration backup
+
+Before each schema migration to version N, Aperture saves `workspace.sqlite.pre-v<N>` beside the existing database. Schema v3 removes legacy profile modes; v4 moves operation history into its own table. Each backup is a WAL-consistent SQLite online backup, verified with `PRAGMA quick_check`, with mode `0600`. Every migration attempt publishes a new backup with the next free numbered suffix, preserving earlier backups. Opening a newer schema with an older application is unsupported.
+
+1. Stop the app and service. Confirm browser cleanup before changing workspace files.
+2. Preserve the entire private data directory, including `workspace.key`, profile files and the current database with its WAL and SHM files.
+3. Move `workspace.sqlite`, `workspace.sqlite-wal` and `workspace.sqlite-shm` out of the active data directory together. Never pair an older database with newer sidecars.
+4. Choose the newest backup for the target migration version. Attempts use `workspace.sqlite.pre-v3`, then the next free `.pre-v3.1`, `.pre-v3.2`, and later suffixes; v4 uses `.pre-v4` the same way. Copy that backup to `workspace.sqlite`, preserving mode `0600`. Keep every original backup. Temporary `.tmp-*` files are unpublished and are never restore backups.
+5. Start the application version that supports the backup's schema, with the same workspace key and referenced private files.
+
+A `pre-v4` backup contains schema v3 and needs an application version that supports v3. Restoring it loses operations and other database changes recorded after that backup. A database rollback cannot undo browser-state changes made after the backup. Preserve both versions when diagnosing a failed migration; do not delete profiles or regenerate the workspace key.

@@ -1,0 +1,552 @@
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"aperture/internal/domain"
+	"github.com/go-rod/rod/lib/proto"
+)
+
+type targetSession struct {
+	browser *running
+	id      proto.TargetSessionID
+	ctx     context.Context
+}
+
+func (c targetSession) Call(ctx context.Context, session, method string, params any) ([]byte, error) {
+	calling, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return c.browser.browser.Call(calling, session, method, params)
+}
+func (c targetSession) GetSessionID() proto.TargetSessionID { return c.id }
+func (c targetSession) GetContext() context.Context         { return c.ctx }
+
+// send writes req now and returns the wait for its reply.
+func (c targetSession) send(req proto.Request) func(context.Context) error {
+	wait := c.browser.sendCDP(string(c.id), req.ProtoReq(), req)
+	return func(ctx context.Context) error { _, err := wait(ctx); return err }
+}
+
+type coordinatedTarget struct {
+	info      *proto.TargetTargetInfo
+	parent    proto.TargetSessionID
+	session   proto.TargetSessionID
+	included  bool
+	waiting   bool
+	resumed   bool
+	bootstrap bool
+	done      chan struct{}
+	err       error
+}
+
+type identityError struct {
+	error
+	field, reason string
+}
+
+func (e *identityError) Unwrap() error { return e.error }
+
+func (s *running) reportIdentityError(kind proto.TargetTargetInfoType, err error, reason string) {
+	var coded interface{ CodeValue() string }
+	if errors.As(err, &coded) && coded.CodeValue() == "PROXY_ERROR" {
+		return
+	}
+	field := "identity"
+	var detail *identityError
+	if errors.As(err, &detail) {
+		field, reason = detail.field, detail.reason
+	}
+	s.identityGap(string(kind), field, reason)
+}
+
+func identityFilter() proto.TargetTargetFilter {
+	return proto.TargetTargetFilter{{Type: "page"}, {Type: "iframe"}, {Type: "worker"}, {Type: "shared_worker"}, {Type: "service_worker"}, {Exclude: true}}
+}
+
+func (s *running) identityGap(contextName, field, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.coverage.Coverage = "partial"
+	gaps := s.coverage.Gaps[:0]
+	for _, gap := range s.coverage.Gaps {
+		if gap.Context != contextName || gap.Field != field || gap.Reason != reason {
+			gaps = append(gaps, gap)
+		}
+	}
+	s.coverage.Gaps = append(gaps, domain.IdentityGap{Context: contextName, Field: field, Reason: reason, At: now()})
+	if len(s.coverage.Gaps) > 20 {
+		s.coverage.Gaps = s.coverage.Gaps[len(s.coverage.Gaps)-20:]
+	}
+}
+
+func excludedTarget(t *proto.TargetTargetInfo) bool {
+	switch t.Type {
+	case "page", "iframe", "worker", "shared_worker", "service_worker":
+		return strings.HasPrefix(t.URL, "chrome-extension://")
+	default:
+		return true
+	}
+}
+
+func (s *running) includedTarget(t *proto.TargetTargetInfo, parent proto.TargetSessionID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if excludedTarget(t) || t.BrowserContextID != "" && t.BrowserContextID != s.browserContextID {
+		return false
+	}
+	// All profile pages are configured, including new tabs before navigation.
+	if t.Type == "page" {
+		return true
+	}
+	if included, known := s.classifications[t.TargetID]; known {
+		return included
+	}
+	if ancestor := s.targetSessions[parent]; ancestor != nil {
+		return ancestor.included
+	}
+	if t.OpenerID != "" {
+		return s.classifications[t.OpenerID]
+	}
+	return t.URL != "" || t.BrowserContextID != ""
+}
+
+func (s *running) installCoordinator(ctx context.Context) error {
+	listening, cancel := s.browser.WithCancel()
+	s.coordinatorCancel = cancel
+	events := listening.Event()
+	go func() {
+		for message := range events {
+			switch message.Method {
+			case "Target.attachedToTarget":
+				var e proto.TargetAttachedToTarget
+				if !message.Load(&e) || e.TargetInfo == nil {
+					continue
+				}
+				t := &coordinatedTarget{info: e.TargetInfo, parent: message.SessionID, session: e.SessionID, waiting: e.WaitingForDebugger, done: make(chan struct{})}
+				s.mu.Lock()
+				s.targets[e.TargetInfo.TargetID] = t
+				s.targetSessions[e.SessionID] = t
+				s.mu.Unlock()
+				go s.configureTarget(listening.GetContext(), t)
+			case "Fetch.requestPaused":
+				var e proto.FetchRequestPaused
+				if message.Load(&e) {
+					go s.continueProxyRequest(listening.GetContext(), message.SessionID, e.RequestID)
+				}
+			case "Fetch.authRequired":
+				var e proto.FetchAuthRequired
+				if message.Load(&e) {
+					go s.answerProxyChallenge(listening.GetContext(), message.SessionID, &e)
+				}
+			case "Target.detachedFromTarget":
+				var e proto.TargetDetachedFromTarget
+				if !message.Load(&e) {
+					continue
+				}
+				s.mu.Lock()
+				t := s.targetSessions[e.SessionID]
+				delete(s.targetSessions, e.SessionID)
+				if t != nil && s.targets[t.info.TargetID] == t {
+					delete(s.targets, t.info.TargetID)
+				}
+				for k := range s.authAttempts {
+					if k.session == e.SessionID {
+						delete(s.authAttempts, k)
+					}
+				}
+				s.mu.Unlock()
+			case "Target.targetDestroyed":
+				var e proto.TargetTargetDestroyed
+				if !message.Load(&e) {
+					continue
+				}
+				s.mu.Lock()
+				delete(s.classifications, e.TargetID)
+				delete(s.targets, e.TargetID)
+				s.mu.Unlock()
+			}
+		}
+	}()
+	if err := (proto.TargetSetAutoAttach{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: true, Filter: identityFilter()}).Call(s.browser.Context(ctx)); err != nil {
+		cancel()
+		return err
+	}
+	if err := (proto.TargetSetDiscoverTargets{Discover: true, Filter: identityFilter()}).Call(s.browser.Context(ctx)); err != nil {
+		cancel()
+		return err
+	}
+	return nil
+}
+
+func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) {
+	defer close(t.done)
+	if excludedTarget(t.info) {
+		if err := s.releaseTarget(parent, t); err != nil {
+			t.err = err
+			s.terminateForIdentityFailure()
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	select {
+	case <-s.bootstrapReady:
+	case <-ctx.Done():
+		t.err = ctx.Err()
+	}
+	s.mu.Lock()
+	t.bootstrap = t.info.TargetID == s.bootstrapTarget
+	s.mu.Unlock()
+	if t.bootstrap {
+		if err := s.releaseTarget(parent, t); err != nil {
+			t.err = err
+			s.terminateForIdentityFailure()
+		}
+		return
+	}
+	if t.err == nil {
+		select {
+		case <-s.identityReady:
+		case <-ctx.Done():
+			t.err = ctx.Err()
+		}
+	}
+	var collect func(context.Context) error
+	if t.err == nil {
+		included := s.includedTarget(t.info, t.parent)
+		s.mu.Lock()
+		t.included = included
+		s.classifications[t.info.TargetID] = included
+		s.mu.Unlock()
+		if !included {
+			if t.info.URL == "" && t.info.Type != "page" && t.info.Type != "iframe" {
+				s.identityGap(string(t.info.Type), "identity", "unclassified_context")
+			}
+			if err := s.releaseTarget(parent, t); err != nil {
+				t.err = err
+				s.terminateForIdentityFailure()
+			}
+			return
+		}
+		c := targetSession{s, t.session, ctx}
+		t.err = (proto.TargetSetAutoAttach{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: true, Filter: identityFilter()}).Call(c)
+		if t.err == nil && workerTarget(t.info.Type) {
+			collect = s.sendWorkerIdentity(c)
+		} else if t.err == nil {
+			t.err = s.configureIdentity(c, t.info.Type)
+		}
+		if t.err == nil && t.info.Type == "page" {
+			page, err := s.browser.PageFromTarget(t.info.TargetID)
+			if err == nil {
+				s.addPage(page)
+			}
+			t.err = err
+		}
+	}
+	if t.err != nil {
+		if s.targetDisappeared(parent, t, t.err) {
+			return
+		}
+		s.reportIdentityError(t.info.Type, t.err, "configuration_failed")
+		if t.info.Type == "page" || t.info.Type == "iframe" {
+			if err := s.closeOwningPage(parent, t); err != nil {
+				s.terminateForIdentityFailure()
+			}
+		} else {
+			if err := s.releaseTarget(parent, t); err != nil {
+				s.terminateForIdentityFailure()
+			}
+		}
+		return
+	}
+	// Termination closes the connection, which also ends any queued reply.
+	if err := s.releaseTarget(parent, t); err != nil {
+		t.err = err
+		s.terminateForIdentityFailure()
+		return
+	}
+	if collect != nil {
+		collecting, stop := context.WithTimeout(parent, 2*time.Second)
+		err := collect(collecting)
+		stop()
+		if err != nil {
+			if s.targetDisappeared(parent, t, err) {
+				return
+			}
+			s.reportIdentityError(t.info.Type, err, "configuration_failed")
+		}
+	}
+	check, stop := context.WithTimeout(parent, 2*time.Second)
+	defer stop()
+	if err := s.verifyIdentity(targetSession{s, t.session, check}, t.info.Type); err != nil {
+		if s.targetDisappeared(parent, t, err) {
+			return
+		}
+		s.reportIdentityError(t.info.Type, err, "verification_failed")
+		s.mu.Lock()
+		launching := !s.launched
+		s.mu.Unlock()
+		if t.info.Type == "page" && launching {
+			t.err = err
+		}
+	}
+}
+
+func workerTarget(kind proto.TargetTargetInfoType) bool { return kind != "page" && kind != "iframe" }
+
+// configureIdentity configures a paused page or iframe before it is resumed.
+func (s *running) configureIdentity(c targetSession, kind proto.TargetTargetInfoType) error {
+	if err := (proto.EmulationSetTimezoneOverride{TimezoneID: s.input.Profile.Timezone}).Call(c); err != nil {
+		return &identityError{err, "timezone", "override_failed"}
+	}
+	if s.input.Profile.Locale != "" {
+		_ = (proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale}).Call(c)
+	}
+	return configurePage(c, s.input, s.identity, kind)
+}
+
+// sendWorkerIdentity writes a worker's overrides ahead of its resume and
+// returns the wait for their replies. A paused service worker answers only
+// after every session holding it has resumed it; Chrome applies the queued
+// overrides before the worker's first script.
+func (s *running) sendWorkerIdentity(c targetSession) func(context.Context) error {
+	timezone := c.send(proto.EmulationSetTimezoneOverride{TimezoneID: s.input.Profile.Timezone})
+	locale := func(context.Context) error { return nil }
+	if s.input.Profile.Locale != "" {
+		locale = c.send(proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale})
+	}
+	agent := c.send(proto.NetworkSetUserAgentOverride{UserAgent: s.identity.ua, AcceptLanguage: s.input.Profile.Locale, UserAgentMetadata: s.identity.metadata})
+	return func(ctx context.Context) error {
+		zoneErr := timezone(ctx)
+		_ = locale(ctx) // A duplicate locale override is accepted after verification.
+		if err := agent(ctx); err != nil {
+			return err
+		}
+		if zoneErr != nil {
+			return &identityError{zoneErr, "timezone", "override_failed"}
+		}
+		return nil
+	}
+}
+
+func (s *running) verifyIdentity(c targetSession, kind proto.TargetTargetInfoType) error {
+	// A duplicate locale override is accepted only after effective verification.
+	check, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+	defer cancel()
+	c.ctx = check
+	r, err := (proto.RuntimeEvaluate{Expression: `JSON.stringify({timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:Intl.DateTimeFormat().resolvedOptions().locale,expectedLocale:new Intl.DateTimeFormat(` + localeArgument(s.input.Profile.Locale) + `).resolvedOptions().locale})`, ReturnByValue: true}).Call(c)
+	var effective struct{ Timezone, Locale, ExpectedLocale string }
+	if err == nil && r.ExceptionDetails == nil {
+		err = json.Unmarshal([]byte(r.Result.Value.Str()), &effective)
+	} else if err == nil {
+		err = errors.New("identity verification failed")
+	}
+	if err != nil {
+		return err
+	}
+	zone, err := domain.CanonicalTimezone(effective.Timezone)
+	expectedZone, expectedErr := domain.CanonicalTimezone(s.input.Profile.Timezone)
+	if err != nil || expectedErr != nil || zone != expectedZone {
+		return &identityError{errors.New("timezone was not accepted"), "timezone", "verification_failed"}
+	}
+	if !strings.EqualFold(effective.Locale, effective.ExpectedLocale) {
+		return &identityError{errors.New("locale was not accepted"), "locale", "verification_failed"}
+	}
+	return nil
+}
+
+func stringJSON(s string) string { data, _ := json.Marshal(s); return string(data) }
+
+func (s *running) releaseTarget(parent context.Context, t *coordinatedTarget) error {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	// A session attached to an already running target holds no pause. Chrome
+	// forwards its resume to the target, which cannot answer while another
+	// session still holds that target paused, as a service worker shared by the
+	// browser and each controlled page is.
+	if t.waiting {
+		if err := (proto.RuntimeRunIfWaitingForDebugger{}).Call(targetSession{s, t.session, ctx}); err != nil {
+			if s.targetDisappeared(parent, t, err) {
+				return nil
+			}
+			return err
+		}
+	}
+	s.mu.Lock()
+	t.resumed = true
+	s.mu.Unlock()
+	if !t.included && !t.bootstrap {
+		err := (proto.TargetDetachFromTarget{SessionID: t.session}).Call(targetSession{s, t.parent, ctx})
+		if err != nil && s.targetDisappeared(parent, t, err) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *running) closeOwningPage(parent context.Context, t *coordinatedTarget) error {
+	if s.targetDisappeared(parent, t, nil) {
+		return nil
+	}
+	owner := t
+	s.mu.Lock()
+	for owner.info.Type != "page" {
+		next := s.targetSessions[owner.parent]
+		if next == nil {
+			next = s.targets[owner.info.OpenerID]
+		}
+		if next == nil {
+			break
+		}
+		owner = next
+	}
+	s.mu.Unlock()
+	if owner.info.Type != "page" {
+		return errors.New("owning page unavailable")
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	closed, err := (proto.TargetCloseTarget{TargetID: owner.info.TargetID}).Call(s.browser.Context(ctx))
+	if err != nil || !closed.Success {
+		if s.targetDisappeared(parent, owner, err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return errors.New("page closure failed")
+	}
+	return nil
+}
+
+func targetGoneError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	for _, gone := range []string{"session with given id not found", "no session with given id", "session closed", "session detached", "target closed", "no target with given id", "target not found"} {
+		if strings.Contains(message, gone) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *running) targetDisappeared(parent context.Context, t *coordinatedTarget, err error) bool {
+	// One target can be attached through several sessions; each session is
+	// released on its own, so only this session's detachment means it is gone.
+	s.mu.Lock()
+	gone := s.targetSessions[t.session] != t
+	s.mu.Unlock()
+	gone = gone || targetGoneError(err)
+	if !gone {
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
+		_, checkErr := (proto.TargetGetTargetInfo{TargetID: t.info.TargetID}).Call(s.browser.Context(ctx))
+		gone = targetGoneError(checkErr)
+	}
+	if gone {
+		s.mu.Lock()
+		if s.targets[t.info.TargetID] == t {
+			delete(s.targets, t.info.TargetID)
+		}
+		delete(s.targetSessions, t.session)
+		s.mu.Unlock()
+	}
+	return gone
+}
+
+func (s *running) terminateForIdentityFailure() {
+	s.terminateOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = s.browser.Context(ctx).Close()
+		if s.launcher != nil {
+			s.launcher.Kill()
+		} else if s.worker() {
+			cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			_ = cleanupWorker(cleanup, s.input.SessionID)
+		}
+	})
+}
+
+type authRequest struct {
+	session proto.TargetSessionID
+	request proto.FetchRequestID
+}
+
+func (s *running) proxyCall(parent context.Context, session proto.TargetSessionID, request proto.Request) error {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	_, err := s.browser.Call(ctx, string(session), request.ProtoReq(), request)
+	return err
+}
+func (s *running) failProxyRequest(parent context.Context, session proto.TargetSessionID, id proto.FetchRequestID) {
+	// Cancelled requests and detached targets no longer hold an interception.
+	_ = s.proxyCall(parent, session, proto.FetchFailRequest{RequestID: id, ErrorReason: proto.NetworkErrorReasonBlockedByClient})
+}
+func (s *running) continueProxyRequest(parent context.Context, session proto.TargetSessionID, id proto.FetchRequestID) {
+	if err := s.proxyCall(parent, session, proto.FetchContinueRequest{RequestID: id}); err != nil {
+		s.failProxyRequest(parent, session, id)
+	}
+}
+func (s *running) answerProxyChallenge(parent context.Context, session proto.TargetSessionID, e *proto.FetchAuthRequired) {
+	response := &proto.FetchAuthChallengeResponse{Response: proto.FetchAuthChallengeResponseResponseDefault}
+	if e.AuthChallenge == nil {
+		response.Response = proto.FetchAuthChallengeResponseResponseCancelAuth
+	} else if e.AuthChallenge.Source == proto.FetchAuthChallengeSourceProxy {
+		response.Response = proto.FetchAuthChallengeResponseResponseCancelAuth
+		key := authRequest{session, e.RequestID}
+		s.mu.Lock()
+		attempted := s.authAttempts[key]
+		if len(s.authAttempts) >= 4096 {
+			clear(s.authAttempts)
+		}
+		s.authAttempts[key] = true
+		s.mu.Unlock()
+		if !attempted && s.input.Proxy != nil {
+			response.Response = proto.FetchAuthChallengeResponseResponseProvideCredentials
+			response.Username = s.input.Proxy.Username
+			response.Password = s.input.Proxy.Password
+		}
+	}
+	if err := s.proxyCall(parent, session, proto.FetchContinueWithAuth{RequestID: e.RequestID, AuthChallengeResponse: response}); err != nil {
+		s.failProxyRequest(parent, session, e.RequestID)
+	}
+}
+
+func localeArgument(locale string) string {
+	if locale == "" {
+		return "undefined"
+	}
+	return stringJSON(locale)
+}
+
+func (s *running) waitTarget(ctx context.Context, id proto.TargetTargetID) (*coordinatedTarget, error) {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		s.mu.Lock()
+		target := s.targets[id]
+		s.mu.Unlock()
+		if target != nil {
+			select {
+			case <-target.done:
+				return target, target.err
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}

@@ -28,9 +28,13 @@ type CommandSpec struct {
 }
 
 var commandSpecs = map[string]CommandSpec{
+	"collection.records":   {Fields: "collectionId input", Required: "collectionId", Scope: ScopeRead},
+	"operation.list":       {Fields: "input", Scope: ScopeRead},
 	"session.bind":         {Fields: "sessionId lease input requestId", Required: "sessionId input requestId", Scope: ScopeRun},
-	"session.start":        {Fields: "profileId headless inputMode", Required: "profileId", Scope: ScopeRun},
-	"session.quick":        {Fields: "url engine inputMode", Required: "", Scope: ScopeRun},
+	"session.start":        {Fields: "profileId display headless inputMode", Required: "profileId", Scope: ScopeRun},
+	"session.quick":        {Fields: "url engine display headless inputMode", Required: "", Scope: ScopeRun},
+	"session.show":         {Fields: "sessionId", Required: "sessionId", Scope: ScopeAdmin},
+	"session.reopen":       {Fields: "sessionId display", Required: "sessionId display", Scope: ScopeAdmin},
 	"session.stop":         {Fields: "sessionId lease", Required: "sessionId", Scope: ScopeRun},
 	"session.acquire":      {Fields: "sessionId owner inputMode", Required: "sessionId owner", Scope: ScopeRun},
 	"session.pacing":       {Fields: "sessionId inputMode lease", Required: "sessionId inputMode", Scope: ScopeRun},
@@ -44,6 +48,7 @@ var commandSpecs = map[string]CommandSpec{
 	"session.screenshot":   {Fields: "sessionId", Required: "sessionId", Scope: ScopeRun},
 	"session.record":       {Fields: "sessionId enabled", Required: "sessionId enabled", Scope: ScopeRun},
 	"profile.enginePolicy": {Fields: "profileId input requestId", Required: "profileId input requestId", Scope: ScopeAdmin},
+	"profile.keep":         {Fields: "profileId name requestId", Required: "profileId name requestId", Scope: ScopeAdmin},
 	"profile.create":       {Fields: "input", Required: "input", Scope: ScopeAdmin},
 	"profile.update":       {Fields: "profileId input", Required: "profileId input", Scope: ScopeAdmin},
 	"profile.duplicate":    {Fields: "profileId", Required: "profileId", Scope: ScopeAdmin},
@@ -150,9 +155,36 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 	if _, present := fields["inputMode"]; present && value.InputMode == "" {
 		return fmt.Errorf("inputMode cannot be empty")
 	}
+	if _, present := fields["display"]; present && !value.Display.Valid() {
+		return fmt.Errorf("display must be window, background, or headless")
+	}
+	if value.Headless != nil && value.Display != "" {
+		legacy := DisplayWindow
+		if *value.Headless {
+			legacy = DisplayHeadless
+		}
+		if legacy != value.Display {
+			return fmt.Errorf("display conflicts with headless")
+		}
+	}
+	if value.Type == "session.reopen" && value.Display == DisplayHeadless {
+		return fmt.Errorf("display must be window or background when reopening")
+	}
 	*c = Command(value)
+	_, c.NameProvided = fields["name"]
 	return nil
 }
+func (c Command) MarshalJSON() ([]byte, error) {
+	type wire Command
+	if !c.NameProvided {
+		return json.Marshal(wire(c))
+	}
+	return json.Marshal(struct {
+		wire
+		Name string `json:"name"`
+	}{wire(c), c.Name})
+}
+
 func ValidateCommand(command Command) error {
 	encoded, err := json.Marshal(command)
 	if err != nil {

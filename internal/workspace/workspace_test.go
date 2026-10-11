@@ -210,14 +210,22 @@ func TestProposalDedupResearchExportAndCheckpoint(t *testing.T) {
 	}
 	href := "https://example.test/article"
 	browser.records = []domain.ResearchRecord{{Text: "中文研究 🧭", Href: &href, SourceURL: browser.url}, {Text: "=HYPERLINK(\"https://evil.test\")", SourceURL: browser.url}}
-	collection := run(t, w, domain.Command{Type: "session.extract", SessionID: sid, Input: raw(map[string]any{"name": "Research", "expectedCount": 2})}, human).Data.Collection
-	if len(collection.Records) != 2 || collection.Completeness != "partial" {
+	captured := run(t, w, domain.Command{Type: "session.extract", SessionID: sid, Input: raw(map[string]any{"name": "Research", "expectedCount": 2})}, human).Data
+	collection := captured.Collection
+	if captured.Added == nil || *captured.Added != 2 || captured.Duplicates == nil || *captured.Duplicates != 0 {
+		t.Fatalf("capture counts: %+v", captured)
+	}
+	if collection.RecordCount != 2 || collection.Completeness != "partial" {
 		t.Fatalf("collection: %+v", collection)
 	}
 	browser.records = append(browser.records, browser.records[0])
-	updated := run(t, w, domain.Command{Type: "session.extract", SessionID: sid, Input: raw(map[string]any{"collectionId": collection.ID})}, human).Data.Collection
-	if len(updated.Records) != 2 {
-		t.Fatalf("dedup failed: %d", len(updated.Records))
+	appended := run(t, w, domain.Command{Type: "session.extract", SessionID: sid, Input: raw(map[string]any{"collectionId": collection.ID})}, human).Data
+	updated := appended.Collection
+	if appended.Added == nil || *appended.Added != 0 || appended.Duplicates == nil || *appended.Duplicates != 3 {
+		t.Fatalf("append counts: %+v", appended)
+	}
+	if updated.RecordCount != 2 {
+		t.Fatalf("dedup failed: %d", updated.RecordCount)
 	}
 	artifact := run(t, w, domain.Command{Type: "collection.export", CollectionID: collection.ID, Format: "csv"}, human).Data.Artifact
 	path, _, mime, e := w.ArtifactFile(artifact.ID)
@@ -231,7 +239,7 @@ func TestProposalDedupResearchExportAndCheckpoint(t *testing.T) {
 	run(t, w, domain.Command{Type: "session.stop", SessionID: sid}, human)
 	os.WriteFile(filepath.Join(dir, "profiles", profile.ID, "website-state"), []byte("saved"), 0600)
 	checkpoint := run(t, w, domain.Command{Type: "checkpoint.create", ProfileID: profile.ID}, human).Data.Checkpoint
-	restored := run(t, w, domain.Command{Type: "checkpoint.restore", CheckpointID: checkpoint.ID}, human).Data.Profile
+	restored := run(t, w, domain.Command{Type: "checkpoint.restore", CheckpointID: checkpoint.ID, Name: "Restored profile"}, human).Data.Profile
 	if restored.ID == profile.ID || restored.Name == profile.Name {
 		t.Fatal("restore did not clone identity")
 	}
@@ -240,7 +248,7 @@ func TestProposalDedupResearchExportAndCheckpoint(t *testing.T) {
 		t.Fatal("restore lost state")
 	}
 	os.WriteFile(filepath.Join(dir, "checkpoints", checkpoint.ID, "profile", "website-state"), []byte("corrupt"), 0600)
-	_, e = w.Execute(context.Background(), domain.Command{Type: "checkpoint.restore", CheckpointID: checkpoint.ID}, human)
+	_, e = w.Execute(context.Background(), domain.Command{Type: "checkpoint.restore", CheckpointID: checkpoint.ID, Name: "Restored profile"}, human)
 	if code(e) != "checkpoint_corrupt" {
 		t.Fatalf("expected corruption rejection, got %v", e)
 	}
@@ -362,7 +370,7 @@ func TestReadsLegacySQLiteAndProxyKeyLayout(t *testing.T) {
 		t.Fatal(e)
 	}
 	profileID := "11111111-1111-4111-8111-111111111111"
-	profile := domain.Profile{ID: profileID, Name: "Legacy profile", Notes: "", Tags: []string{}, Color: "#4f8a70", Engine: "chromium", Mode: "persistent", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1365, Height: 900}, Seed: 123, Interaction: "natural", Proxy: &domain.PublicProxy{Server: "http://proxy.test:8080", HasPassword: true}, StartURL: "about:blank", CreatedAt: "2026-10-01T00:00:00.000Z", UpdatedAt: "2026-10-01T00:00:00.000Z"}
+	profile := domain.Profile{ID: profileID, Name: "Legacy profile", Notes: "", Tags: []string{}, Color: "#4f8a70", Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1365, Height: 900}, Seed: 123, Interaction: "natural", Proxy: &domain.PublicProxy{Server: "http://proxy.test:8080", HasPassword: true}, StartURL: "about:blank", CreatedAt: "2026-10-01T00:00:00.000Z", UpdatedAt: "2026-10-01T00:00:00.000Z"}
 	body, _ := json.Marshal(profile)
 	plain := []byte(`{"server":"http://proxy.test:8080","password":"legacy-secret"}`)
 	block, e := aes.NewCipher(secretKey)
@@ -436,7 +444,7 @@ func TestLostBrowserAndConcurrentApproval(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if state.Sessions[0].Status != "crashed" || state.Sessions[0].Control != "attention" {
+	if state.Sessions[0].Status != "stopped" || state.Sessions[0].Control != "attention" {
 		t.Fatalf("browser loss not reflected: %+v", state.Sessions[0])
 	}
 }
@@ -468,7 +476,11 @@ func TestProposalReceiptCrashRecovery(t *testing.T) {
 	setStatus := func(kind, id, status string) {
 		t.Helper()
 		var encoded string
-		if err := db.QueryRow("SELECT data FROM documents WHERE kind=? AND id=?", kind, id).Scan(&encoded); err != nil {
+		query, args := "SELECT data FROM documents WHERE kind=? AND id=?", []any{kind, id}
+		if kind == "operation" {
+			query, args = "SELECT data FROM operations WHERE id=?", []any{id}
+		}
+		if err := db.QueryRow(query, args...).Scan(&encoded); err != nil {
 			t.Fatal(err)
 		}
 		var value map[string]any
@@ -480,7 +492,11 @@ func TestProposalReceiptCrashRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec("UPDATE documents SET data=? WHERE kind=? AND id=?", string(updated), kind, id); err != nil {
+		query, args = "UPDATE documents SET data=? WHERE kind=? AND id=?", []any{string(updated), kind, id}
+		if kind == "operation" {
+			query, args = "UPDATE operations SET data=?,status=? WHERE id=?", []any{string(updated), status, id}
+		}
+		if _, err := db.Exec(query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -618,7 +634,7 @@ func TestMaximumUnicodeProfileNameCopyAndRestore(t *testing.T) {
 		t.Fatal("failed Unicode duplicate")
 	}
 	checkpoint := run(t, w, domain.Command{Type: "checkpoint.create", ProfileID: profile.ID}, human).Data.Checkpoint
-	restored := run(t, w, domain.Command{Type: "checkpoint.restore", CheckpointID: checkpoint.ID}, human).Data.Profile
+	restored := run(t, w, domain.Command{Type: "checkpoint.restore", CheckpointID: checkpoint.ID, Name: "Restored profile"}, human).Data.Profile
 	if restored == nil || restored.Name == "" {
 		t.Fatal("failed Unicode restore")
 	}
@@ -637,7 +653,7 @@ func TestCollectionPublicURLsPreserveProvenanceWithoutCredentials(t *testing.T) 
 	p := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Research"})}, human).Data.Profile
 	s := run(t, w, domain.Command{Type: "session.start", ProfileID: p.ID}, human).Data.Session
 	collection := run(t, w, domain.Command{Type: "session.extract", SessionID: s.ID, Input: raw(map[string]any{})}, human).Data.Collection
-	r := collection.Records[0]
+	r := run(t, w, domain.Command{Type: "collection.records", CollectionID: collection.ID}, human).Data.CollectionRecords.Items[0]
 	if r.SourceURL != "https://example.test/Path%2fCase?q=%2F#Here" || r.Href == nil || *r.Href != "//example.test/article?x=1" {
 		t.Fatalf("URL redaction changed provenance: %+v", r)
 	}

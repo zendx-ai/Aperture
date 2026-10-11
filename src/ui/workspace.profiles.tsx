@@ -24,7 +24,7 @@ export function ProfilePane({
   onCreate: () => void;
   onStart: (profile: Profile) => Promise<void>;
 }) {
-  const { busy, pendingFor } = useClient();
+  const { pendingTarget, pendingFor, stillWorkingTarget } = useClient();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const filteredProfiles = state.profiles.filter((item) => {
@@ -83,6 +83,9 @@ export function ProfilePane({
           const runningSession = state.sessions.find(
             (current) => current.profileId === item.id && occupied(current),
           );
+          const settledSession = state.sessions
+            .filter((current) => current.profileId === item.id)
+            .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
           return (
             <div
               key={item.id}
@@ -107,9 +110,12 @@ export function ProfilePane({
                         {controlLabel(runningSession)}
                       </>
                     ) : (
-                      `${state.engines.find((engine) => engine.id === item.engine)?.name ?? item.engine} · ${item.mode}`
+                      `${state.engines.find((engine) => engine.id === item.engine)?.name ?? item.engine} · ${item.disposable ? "Quick session" : "Saved profile"}`
                     )}
                   </span>
+                  {settledSession?.failureReason && !runningSession && (
+                    <small className="empty-error">{settledSession.failureReason}</small>
+                  )}
                   {item.tags.length > 0 && (
                     <span className="profile-tags">
                       {item.tags.slice(0, 2).join(" · ")}
@@ -121,22 +127,26 @@ export function ProfilePane({
               <button
                 className="icon-button profile-launch"
                 aria-label={
-                  starting(item.id)
-                    ? "Starting browser…"
-                    : runningSession
-                      ? `View ${item.name}`
-                      : `Start ${item.name}`
+                  stillWorkingTarget({ profileId: item.id }, "session.start")
+                    ? `Still working on ${item.name}`
+                    : starting(item.id)
+                      ? "Starting browser…"
+                      : runningSession
+                        ? `View ${item.name}`
+                        : `Start ${item.name}`
                 }
                 title={
-                  starting(item.id)
-                    ? "Starting browser…"
-                    : runningSession
-                      ? "View session"
-                      : "Start session"
+                  stillWorkingTarget({ profileId: item.id }, "session.start")
+                    ? `Still working on ${item.name}`
+                    : starting(item.id)
+                      ? "Starting browser…"
+                      : runningSession
+                        ? "View session"
+                        : "Start session"
                 }
                 disabled={
                   !runningSession &&
-                  (busy ||
+                  (pendingTarget({ profileId: item.id }) ||
                     !resolveProfileEngine(state.engines, item, state.profileEngines)?.available)
                 }
                 onClick={() =>

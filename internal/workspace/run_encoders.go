@@ -21,6 +21,9 @@ func newRecordEncoder(format string, out io.Writer, r, public domain.Run) (recor
 	case "json":
 		return &jsonRecords{out: out, encoder: json.NewEncoder(out), run: public, first: true}, "application/json", nil
 	case "csv":
+		if err := writeExport(out, "\xef\xbb\xbf"); err != nil {
+			return nil, "", err
+		}
 		writer := csv.NewWriter(out)
 		writer.UseCRLF = true
 		fields := []string{}

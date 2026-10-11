@@ -108,7 +108,12 @@ export function ArtifactsPage({
                       )}
                       <span>
                         <strong>{artifact.name}</strong>
-                        <small>{artifactLabel(artifact)}</small>
+                        <small>
+                          {artifactLabel(artifact)}
+                          {artifact.kind === "recording" &&
+                            !!artifact.skippedFrames &&
+                            ` · ${artifact.skippedFrames} frames skipped`}
+                        </small>
                       </span>
                     </div>
                   </td>

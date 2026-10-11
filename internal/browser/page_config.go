@@ -15,25 +15,33 @@ type nativeIdentity struct {
 	probeTargetID proto.TargetTargetID
 }
 
-func probeNativeIdentity(parent context.Context, browser *rod.Browser) (*nativeIdentity, error) {
+func (s *running) probeNativeIdentity(parent context.Context) (*nativeIdentity, error) {
+	browser := s.browser
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
-	created, err := (proto.TargetCreateTarget{URL: "about:blank", Background: true}).Call(browser.Context(ctx))
+	request := s.newTarget()
+	request.URL, request.Background, request.Focus = "chrome://version", true, new(false)
+	created, err := request.Call(browser.Context(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("probe target: %w", err)
 	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 2*time.Second)
-		defer stop()
-		_, _ = (proto.TargetCloseTarget{TargetID: created.TargetID}).Call(browser.Context(cleanup))
-	}()
-	page, err := browser.Context(ctx).PageFromTarget(created.TargetID)
+	s.mu.Lock()
+	s.bootstrapTarget = created.TargetID
+	s.mu.Unlock()
+	close(s.bootstrapReady)
+	target, err := s.waitTarget(ctx, created.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	// Enable with the probe deadline before Rod retains a session-lifetime Page.
+	if err = (proto.PageEnable{}).Call(targetSession{s, target.session, ctx}); err != nil {
+		return nil, err
+	}
+	page, err := browser.PageFromTarget(created.TargetID)
 	if err != nil {
 		return nil, fmt.Errorf("probe attach: %w", err)
 	}
-	if err = page.Context(ctx).Navigate("chrome://version"); err != nil {
-		return nil, fmt.Errorf("probe navigate: %w", err)
-	}
+
 	value, err := page.Context(ctx).Evaluate(rod.Eval(`async () => {const data=navigator.userAgentData;if(!data)return {ua:navigator.userAgent,metadata:null};const high=await data.getHighEntropyValues(['architecture','bitness','model','platformVersion','fullVersionList','wow64','uaFullVersion']);return {ua:navigator.userAgent,metadata:{...data.toJSON(),...high,fullVersion:high.uaFullVersion||''}}}`).ByPromise())
 	if err != nil {
 		return nil, fmt.Errorf("probe evaluate: %w", err)
@@ -47,34 +55,21 @@ func probeNativeIdentity(parent context.Context, browser *rod.Browser) (*nativeI
 	}
 	return &nativeIdentity{identity.UA, identity.Metadata, created.TargetID}, nil
 }
-func configurePage(ctx context.Context, page *rod.Page, in domain.RuntimeLaunch, identity *nativeIdentity) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	page = page.Context(ctx)
-	view := in.Profile.Viewport
-	if view.Width > 0 && view.Height > 0 {
-		if e := page.SetViewport(&proto.EmulationSetDeviceMetricsOverride{Width: view.Width, Height: view.Height, DeviceScaleFactor: 1, Mobile: false}); e != nil {
-			return e
-		}
-	}
-	if in.Profile.Locale != "" {
-		if identity != nil {
-			if e := (proto.EmulationSetUserAgentOverride{UserAgent: identity.ua, AcceptLanguage: in.Profile.Locale, UserAgentMetadata: identity.metadata}).Call(page); e != nil {
-				return e
+func configurePage(client proto.Client, in domain.RuntimeLaunch, identity *nativeIdentity, kind proto.TargetTargetInfoType) error {
+	if in.Profile.Engine == "fingerprint" && kind == "page" {
+		view := in.Profile.Viewport
+		if view.Width > 0 && view.Height > 0 {
+			if err := (proto.EmulationSetDeviceMetricsOverride{Width: view.Width, Height: view.Height, DeviceScaleFactor: 1}).Call(client); err != nil {
+				return err
 			}
 		}
-		if e := (proto.EmulationSetLocaleOverride{Locale: in.Profile.Locale}).Call(page); e != nil {
-			return e
-		}
 	}
-	if in.Profile.Timezone != "" {
-		if e := (proto.EmulationSetTimezoneOverride{TimezoneID: in.Profile.Timezone}).Call(page); e != nil {
-			return e
-		}
+	if err := (proto.EmulationSetUserAgentOverride{UserAgent: identity.ua, AcceptLanguage: in.Profile.Locale, UserAgentMetadata: identity.metadata}).Call(client); err != nil {
+		return err
 	}
 	if in.Proxy != nil && (in.Proxy.Username != "" || in.Proxy.Password != "") {
-		if e := (proto.FetchEnable{HandleAuthRequests: true}).Call(page); e != nil {
-			return e
+		if err := (proto.FetchEnable{HandleAuthRequests: true}).Call(client); err != nil {
+			return failure("PROXY_ERROR", "Proxy authentication could not be installed before traffic.")
 		}
 	}
 	return nil

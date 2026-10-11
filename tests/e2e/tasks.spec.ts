@@ -219,11 +219,16 @@ test("late task mutations stay with their original selection and run-list retry 
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(second.name) }).click();
   await expect(page.getByRole("heading", { name: second.name, exact: true })).toBeVisible();
-  // The late archive still holds the shared busy flag; it clears only once its callback has run.
-  const archive = page.getByRole("button", { name: "Archive", exact: true });
-  await expect(archive).toBeDisabled();
+  // The late archive is pending only for the first task; the second task's Archive stays usable.
+  await expect(page.getByRole("button", { name: "Archive", exact: true })).toBeEnabled();
   releaseArchive();
-  await expect(archive).toBeEnabled();
+  // The list marks the first task archived only after the late callback has run.
+  await expect(
+    page
+      .locator(".task-list-item")
+      .filter({ hasText: first.name })
+      .getByText("Archived", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole("heading", { name: second.name, exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: first.name, exact: true })).not.toBeVisible();
   await page.unroute("**/api/command");

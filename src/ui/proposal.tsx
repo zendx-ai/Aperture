@@ -1,3 +1,4 @@
+import { PendingLabel } from "./pending-label";
 import { ArrowUpRight, Check, Search, ShieldCheck } from "lucide-react";
 import type { Proposal, Session } from "../shared/types";
 import type { Execute } from "./client";
@@ -96,14 +97,18 @@ export function ProposalCard({ proposal, execute, busy, ...view }: ProposalCardP
               onClick={() => void execute({ type: "proposal.approve", proposalId: proposal.id })}
             >
               <Check size={13} />
-              Approve
+              <PendingLabel type="proposal.approve" target={{ proposalId: proposal.id }}>
+                Approve
+              </PendingLabel>
             </button>
             <button
               className="button small secondary"
               disabled={busy}
               onClick={() => void execute({ type: "proposal.reject", proposalId: proposal.id })}
             >
-              Reject
+              <PendingLabel type="proposal.reject" target={{ proposalId: proposal.id }}>
+                Reject
+              </PendingLabel>
             </button>
           </>
         )}
@@ -114,7 +119,9 @@ export function ProposalCard({ proposal, execute, busy, ...view }: ProposalCardP
             onClick={() => void execute({ type: "proposal.verify", proposalId: proposal.id })}
           >
             <Search size={13} />
-            Verify outcome
+            <PendingLabel type="proposal.verify" target={{ proposalId: proposal.id }}>
+              Verify outcome
+            </PendingLabel>
           </button>
         )}
         {view.view === "review" && (

@@ -7,44 +7,17 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { Command, CommandResult, WorkspaceState } from "../shared/types";
+import type { CommandResult, WorkspaceState } from "../shared/types";
 import { errorMessage, usePoll } from "./common";
 import { ApiError, requestJson } from "./request";
+import { createCommandSender, type CommandDraft } from "./command-request";
+export type { CommandDraft } from "./command-request";
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-export type CommandDraft = DistributiveOmit<Command, "requestId">;
 export type ExecuteOptions = { success?: string; onError?: (message: string) => void };
 export type Execute = (
   command: CommandDraft,
   options?: ExecuteOptions,
 ) => Promise<CommandResult | null>;
-
-function prepareCommand(
-  draft: CommandDraft,
-  requests: Map<string, string>,
-): { command: Command; requestKey?: string } {
-  switch (draft.type) {
-    case "profile.enginePolicy":
-    case "task.save":
-    case "task.archive":
-    case "run.start":
-    case "run.repeat":
-    case "run.pause":
-    case "run.cancel":
-    case "run.resume":
-    case "run.accept":
-    case "run.export":
-    case "session.bind":
-    case "proposal.create": {
-      const requestKey = JSON.stringify(draft);
-      const requestId = requests.get(requestKey) ?? crypto.randomUUID();
-      requests.set(requestKey, requestId);
-      return { command: { ...draft, requestId }, requestKey };
-    }
-    default:
-      return { command: { ...draft } };
-  }
-}
 
 type QueryCommand = Extract<
   CommandDraft,
@@ -58,16 +31,22 @@ type QueryCommand = Extract<
       | "run.records"
       | "run.events"
       | "run.compare"
+      | "collection.records"
+      | "operation.list"
       | "session.observe";
   }
 >;
 export async function query(command: QueryCommand, signal?: AbortSignal) {
   const read = () =>
-    requestJson<CommandResult>("/api/command", {
-      method: "POST",
-      body: JSON.stringify(command),
-      signal,
-    });
+    requestJson<CommandResult>(
+      "/api/command",
+      {
+        method: "POST",
+        body: JSON.stringify(command),
+        signal,
+      },
+      { kind: "read" },
+    );
   try {
     return await read();
   } catch (error) {
@@ -124,9 +103,10 @@ const controlTransitions = new Set([
 ]);
 
 function commandList() {
-  let current: readonly Command[] = [];
+  let current: readonly CommandDraft[] = [];
+  const slow = new Set<CommandDraft>();
   const listeners = new Set<() => void>();
-  const publish = (next: readonly Command[]) => {
+  const publish = (next: readonly CommandDraft[]) => {
     current = next;
     listeners.forEach((listener) => listener());
   };
@@ -141,8 +121,55 @@ function commandList() {
         listeners.delete(listener);
       };
     },
-    add: (command: Command) => publish([...current, command]),
-    remove: (command: Command) => publish(current.filter((item) => item !== command)),
+    add: (command: CommandDraft) => publish([...current, command]),
+    remove: (command: CommandDraft) => {
+      slow.delete(command);
+      publish(current.filter((item) => item !== command));
+    },
+    markSlow: (command: CommandDraft) => {
+      if (current.includes(command)) {
+        slow.add(command);
+        publish([...current]);
+      }
+    },
+    isSlow: (command: CommandDraft) => slow.has(command),
+  };
+}
+
+export type PendingTarget = {
+  profileId?: string;
+  sessionId?: string;
+  taskId?: string;
+  runId?: string;
+  collectionId?: string;
+  proposalId?: string;
+  checkpointId?: string;
+  settings?: boolean;
+  newProfile?: boolean;
+};
+
+function targets(command: CommandDraft, state: WorkspaceState | null): PendingTarget {
+  const run =
+    "runId" in command ? state?.runs.find((item) => item.id === command.runId) : undefined;
+  const proposal =
+    "proposalId" in command
+      ? state?.proposals.find((item) => item.id === command.proposalId)
+      : undefined;
+  const sessionId =
+    "sessionId" in command ? command.sessionId : (run?.sessionId ?? proposal?.sessionId);
+  return {
+    profileId:
+      "profileId" in command
+        ? command.profileId
+        : state?.sessions.find((item) => item.id === sessionId)?.profileId,
+    sessionId,
+    taskId: "taskId" in command ? command.taskId : run?.taskId,
+    runId: "runId" in command ? command.runId : undefined,
+    collectionId: "collectionId" in command ? command.collectionId : undefined,
+    proposalId: "proposalId" in command ? command.proposalId : undefined,
+    checkpointId: "checkpointId" in command ? command.checkpointId : undefined,
+    settings: command.type === "settings.update" || undefined,
+    newProfile: command.type === "profile.create" || undefined,
   };
 }
 
@@ -156,7 +183,9 @@ export function useWorkspaceClient(notify: Notify) {
   // Counts applied polls and settled mutations, which may supersede a command response.
   const snapshots = useRef(0);
   const refreshInFlight = useRef<Promise<void> | null>(null);
-  const taskRequests = useRef(new Map<string, string>());
+  const [sendCommand] = useState(() =>
+    createCommandSender("/api/command", { onStillWorking: commands.markSlow }),
+  );
   const refresh = useCallback(() => {
     if (refreshInFlight.current) return refreshInFlight.current;
     let ticket = revision.current;
@@ -193,25 +222,17 @@ export function useWorkspaceClient(notify: Notify) {
 
   const execute = useCallback<Execute>(
     async (draft, { success, onError } = {}) => {
-      const { command, requestKey } = prepareCommand(draft, taskRequests.current);
+      const command = draft;
       const snapshotsBefore = snapshots.current;
       commands.add(command);
       try {
-        const result = await requestJson<CommandResult>(
-          "/api/command",
-          {
-            method: "POST",
-            body: JSON.stringify(command),
-          },
-          {},
-        );
+        const result = await sendCommand<CommandResult>(draft);
         // A poll or mutation applied meanwhile may hold a newer snapshot.
         // Selection callbacks need a fresh read that includes this mutation.
         revision.current += 1;
         if (commands.current.length === 1 && snapshots.current === snapshotsBefore)
           setState(result.state);
         else await refresh();
-        if (requestKey) taskRequests.current.delete(requestKey);
         setConnectionError(null);
         if (success) notify(success);
         return result;
@@ -226,10 +247,24 @@ export function useWorkspaceClient(notify: Notify) {
         if (commands.current.length === 0) void refresh();
       }
     },
-    [commands, notify, refresh],
+    [commands, notify, refresh, sendCommand],
   );
 
-  const pendingFor = (match: (command: Command) => boolean) => inFlight.some(match);
+  const pendingFor = (match: (command: CommandDraft) => boolean) => inFlight.some(match);
+  const stillWorkingFor = (match: (command: CommandDraft) => boolean) =>
+    inFlight.some((command) => commands.isSlow(command) && match(command));
+  const matchesTarget = (command: CommandDraft, target: PendingTarget) => {
+    const current = targets(command, state);
+    return Object.entries(target).some(
+      ([key, value]) => value !== undefined && value === Reflect.get(current, key),
+    );
+  };
+  const pendingTarget = (target: PendingTarget) =>
+    pendingFor((command) => matchesTarget(command, target));
+  const stillWorkingTarget = (target: PendingTarget, type?: CommandDraft["type"]) =>
+    stillWorkingFor(
+      (command) => (!type || command.type === type) && matchesTarget(command, target),
+    );
   return {
     state,
     connectionError,
@@ -238,7 +273,9 @@ export function useWorkspaceClient(notify: Notify) {
     notify,
     inFlight,
     pendingFor,
-    busy: inFlight.length > 0,
+    pendingTarget,
+    stillWorkingFor,
+    stillWorkingTarget,
   };
 }
 
@@ -248,7 +285,7 @@ export function useClient() {
   if (!client) throw new Error("Workspace client is unavailable.");
   return client;
 }
-export function controlPendingFor(command: Command, sessionId: string) {
+export function controlPendingFor(command: CommandDraft, sessionId: string) {
   return (
     controlTransitions.has(command.type) &&
     "sessionId" in command &&
@@ -256,12 +293,12 @@ export function controlPendingFor(command: Command, sessionId: string) {
   );
 }
 
-export function useCommand(match: (command: Command) => boolean) {
-  const { execute, pendingFor } = useClient();
+export function useCommand(match: (command: CommandDraft) => boolean) {
+  const { execute, pendingFor, stillWorkingFor } = useClient();
   const [error, setError] = useState("");
   const run: Execute = (command, options = {}) => {
     setError("");
     return execute(command, { onError: setError, ...options });
   };
-  return { run, busy: pendingFor(match), error, setError };
+  return { run, busy: pendingFor(match), stillWorking: stillWorkingFor(match), error, setError };
 }

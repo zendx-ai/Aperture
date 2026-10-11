@@ -15,8 +15,8 @@ const Usage = `Aperture CLI
 
   state
   create <name>
-  start <profile-id>
-  quick [url]
+  start <profile-id> [--display window|background|headless]
+  quick [url] [--display window|background|headless]
   acquire <session-id>
   release <session-id>
   observe <session-id>
@@ -74,9 +74,17 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		input, _ := json.Marshal(map[string]any{"name": name})
 		command = domain.Command{Type: "profile.create", Input: input}
 	case "start":
-		command, err = startCommand(startInput{ProfileID: arg(1), savedProfile: true})
+		var input startInput
+		input, err = cliStartInput(args[1:], true)
+		if err == nil {
+			command, err = startCommand(input)
+		}
 	case "quick":
-		command, err = startCommand(startInput{URL: arg(1)})
+		var input startInput
+		input, err = cliStartInput(args[1:], false)
+		if err == nil {
+			command, err = startCommand(input)
+		}
 	case "acquire":
 		command, err = controlCommand(client.Owner)(controlInput{Operation: "acquire", SessionID: arg(1)})
 	case "release":
@@ -147,6 +155,61 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	}
 	printJSON(out, PublicResult(result))
 	return nil
+}
+
+func cliStartInput(args []string, saved bool) (startInput, error) {
+	input := startInput{savedProfile: saved}
+	position := ""
+	seenDisplay, seenHeadless := false, false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--display" || strings.HasPrefix(arg, "--display="):
+			if seenDisplay {
+				return input, fmt.Errorf("display may be specified only once")
+			}
+			seenDisplay = true
+			value := strings.TrimPrefix(arg, "--display=")
+			if arg == "--display" {
+				i++
+				if i == len(args) {
+					return input, fmt.Errorf("--display requires window, background, or headless")
+				}
+				value = args[i]
+			}
+			input.Display = domain.DisplayMode(value)
+			if !input.Display.Valid() {
+				return input, fmt.Errorf("display must be window, background, or headless")
+			}
+		case arg == "--headless" || strings.HasPrefix(arg, "--headless="):
+			if seenHeadless {
+				return input, fmt.Errorf("headless may be specified only once")
+			}
+			seenHeadless = true
+			value := true
+			if arg != "--headless" {
+				var err error
+				value, err = strconv.ParseBool(strings.TrimPrefix(arg, "--headless="))
+				if err != nil {
+					return input, fmt.Errorf("headless must be true or false")
+				}
+			}
+			input.Headless = &value
+		case strings.HasPrefix(arg, "--"):
+			return input, fmt.Errorf("unknown start option %s", arg)
+		default:
+			if position != "" {
+				return input, fmt.Errorf("supply one profile ID or Quick-session URL")
+			}
+			position = arg
+		}
+	}
+	if saved {
+		input.ProfileID = position
+	} else {
+		input.URL = position
+	}
+	return input, nil
 }
 
 func printJSON(w io.Writer, value any) {

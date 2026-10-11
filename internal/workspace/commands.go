@@ -26,7 +26,7 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 		return out, err
 	}
 	out.State, err = w.state(ctx)
-	if data.Session != nil {
+	if data.Session != nil && c.Type != "session.act" {
 		for _, session := range out.State.Sessions {
 			if session.ID == data.Session.ID {
 				data.Session = new(session)
@@ -57,31 +57,37 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		if err = strict(c.Input, &input); err == nil {
 			data.Profile, err = w.updateProfile(c.ProfileID, input, c.Input, p)
 		}
+	case "profile.keep":
+		data.Profile, err = w.keepProfile(c, p)
 	case "profile.duplicate":
 		data.Profile, err = w.duplicateProfile(c.ProfileID, p)
 	case "profile.delete":
-		err = w.deleteProfile(c.ProfileID)
+		err = w.deleteProfile(c.ProfileID, false)
 	case "session.start":
-		data, err = w.startScoped(ctx, c.ProfileID, p, c.Headless != nil && *c.Headless, c.InputMode, nil, "")
+		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, nil, "")
 	case "session.quick":
-		name, mode, start := "Quick session", "quick", "about:blank"
+		name, start := "Quick session", "about:blank"
 		if c.URL != "" {
 			start = c.URL
 		}
-		input := domain.ProfileInput{Name: &name, Mode: &mode, StartURL: &start}
+		input := domain.ProfileInput{Name: &name, StartURL: &start}
 		if c.Engine != "" {
 			input.Engine = &c.Engine
 		}
 		var profile *domain.Profile
-		profile, err = w.createProfile(input, p)
+		profile, err = w.createProfileWithLifetime(input, p, true)
 		if err == nil {
-			data, err = w.startScoped(ctx, profile.ID, p, false, c.InputMode, nil, "")
+			data, err = w.startScoped(ctx, profile.ID, p, commandDisplay(c, p), c.InputMode, nil, "")
 			if err != nil {
-				_ = w.deleteProfile(profile.ID)
+				_ = w.deleteProfile(profile.ID, true)
 			}
 		}
 	case "session.stop":
 		data.Session, err = w.stopAuthorized(ctx, c.SessionID, &p, c.Lease, nil)
+	case "session.reopen":
+		data, err = w.reopen(ctx, c, p)
+	case "session.show":
+		data.Session, err = w.show(ctx, c.SessionID, p)
 	case "session.acquire":
 		data.Lease, err = w.acquire(c.SessionID, c.Owner, p, c.InputMode)
 		if err == nil {
@@ -110,6 +116,9 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		if err == nil {
 			var o domain.Observation
 			o, err = w.runtime.Observe(ctx, c.SessionID, c.PageID)
+			if err != nil {
+				err = asError(err)
+			}
 			if err == nil {
 				data.Observation = &o
 				w.touch(c.SessionID)
@@ -120,7 +129,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "session.extract":
 		var input domain.ExtractInput
 		if err = strict(c.Input, &input); err == nil {
-			data.Collection, err = w.extract(ctx, c.SessionID, input, p, c.Lease)
+			data, err = w.extract(ctx, c.SessionID, input, p, c.Lease)
 		}
 	case "session.screenshot":
 		var s domain.Session
@@ -128,6 +137,9 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		if err == nil {
 			var bytes []byte
 			bytes, err = w.runtime.Screenshot(ctx, s.ID)
+			if err != nil {
+				err = asError(err)
+			}
 			if err == nil {
 				data.Artifact, err = w.saveArtifact("screenshot.png", "screenshot", new(s.ProfileID), "image/png", bytes)
 			}
@@ -148,6 +160,10 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		}
 	case "proposal.verify":
 		data.Proposal, err = w.verifyProposal(ctx, c.ProposalID)
+	case "collection.records":
+		data, err = w.readCollectionRecords(c)
+	case "operation.list":
+		data, err = w.listOperations(c)
 	case "collection.export":
 		data.Artifact, err = w.exportCollection(c.CollectionID, c.Format)
 	case "collection.delete":
@@ -160,7 +176,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "checkpoint.create":
 		data.Checkpoint, err = w.checkpoint(ctx, c.ProfileID)
 	case "checkpoint.restore":
-		data.Profile, err = w.restore(c.CheckpointID, c.Name)
+		data.Profile, err = w.restore(c.CheckpointID, c.Name, c.NameProvided || c.Name != "")
 	case "settings.update":
 		err = human(p)
 		if err == nil {

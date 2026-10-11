@@ -1,3 +1,4 @@
+import { PendingLabel } from "./pending-label";
 import { sessionTime as time } from "./session-status";
 import type { UploadResult } from "../shared/connection.types";
 import { useClient } from "./client";
@@ -19,7 +20,8 @@ export function InspectPanel({
   actCount: number;
 }) {
   const { session, live, human, page } = selection;
-  const { execute, notify, busy } = useClient();
+  const { execute, notify, pendingTarget } = useClient();
+  const busy = pendingTarget({ sessionId: session?.id });
   const [observation, setObservation] = useState<Observation | null>(null);
   const [observationStale, setObservationStale] = useState(false);
   const [target, setTarget] = useState<ElementReference | null>(null);
@@ -240,7 +242,9 @@ export function InspectPanel({
           className="button primary full-width"
           disabled={!human || busy || uploading || (!!target && observationStale)}
         >
-          {uploading ? "Uploading…" : "Run action"}
+          <PendingLabel type="session.act" target={{ sessionId: session?.id }}>
+            {uploading ? "Uploading…" : "Run action"}
+          </PendingLabel>
           <ArrowRight size={14} />
         </button>
       </form>

@@ -103,7 +103,8 @@ test("browser clicks keep the page in place and command errors remain actionable
     expect(before).not.toBeNull();
     await preview.click({ position: { x: 12, y: 12 } });
     await commandReady;
-    await expect(page.getByRole("button", { name: "Quick session", exact: true })).toBeDisabled();
+    // Pending state belongs to the clicked session; an unrelated Quick session stays usable.
+    await expect(page.getByRole("button", { name: "Quick session", exact: true })).toBeEnabled();
     expect(await preview.boundingBox()).toEqual(before);
     expect(await page.locator("#main-content").boundingBox()).toEqual(workspaceBefore);
     await expect(page.getByText("Working…", { exact: true })).toHaveCount(0);
@@ -220,9 +221,10 @@ test("overlapping Stop responses preserve each session's feedback", async ({
         async () => (await state()).sessions.find((item) => item.id === first.sessionId)?.status,
       )
       .toBe("stopped");
+    // The second Stop is pending only for its own session; the stopped first profile can start.
     await expect(
       page.getByRole("button", { name: `Start ${first.name}`, exact: true }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await expect(
       viewer.getByRole("button", { name: "Stopping browser…", exact: true }),
     ).toBeDisabled();

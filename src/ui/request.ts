@@ -1,9 +1,13 @@
 export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly code?: string,
-  ) {
+  readonly code?: string;
+  readonly definiteResponse: boolean;
+  readonly operationId?: string;
+
+  constructor(message: string, code?: string, definiteResponse = false, operationId?: string) {
     super(message);
+    this.code = code;
+    this.definiteResponse = definiteResponse;
+    this.operationId = operationId;
     this.name = "ApiError";
   }
 }
@@ -11,25 +15,58 @@ export class ApiError extends Error {
 export async function requestJson<T>(
   path: string,
   init: RequestInit = {},
-  errors: { fallback?: string } = {},
+  errors: {
+    fallback?: string;
+    timeoutMs?: number;
+    timeoutMessage?: string;
+    kind?: "command" | "read";
+  } = {},
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
-  const response = await fetch(path, {
-    credentials: "include",
-    cache: "no-store",
-    ...init,
-    headers,
-  });
-  const data = await response.json().catch(() => {
-    throw new ApiError(`The service returned an unreadable response (${response.status}).`);
-  });
-  if (!response.ok) {
-    const fallback = errors.fallback ?? `The request failed (${response.status}).`;
-    throw new ApiError(data.error?.message || fallback, data.error?.code);
+  const timeout = new AbortController();
+  const command =
+    errors.kind === "command" ||
+    (errors.kind !== "read" && new URL(path, "http://localhost").pathname === "/api/command");
+  const timer = command ? undefined : setTimeout(() => timeout.abort(), errors.timeoutMs ?? 30_000);
+  try {
+    const response = await fetch(path, {
+      credentials: "include",
+      cache: "no-store",
+      ...init,
+      headers,
+      signal: command
+        ? undefined
+        : init.signal
+          ? AbortSignal.any([init.signal, timeout.signal])
+          : timeout.signal,
+    });
+    const data = await response.json().catch(() => {
+      throw new ApiError(`The service returned an unreadable response (${response.status}).`);
+    });
+    if (!response.ok) {
+      const fallback = errors.fallback ?? `The request failed (${response.status}).`;
+      throw new ApiError(
+        data.error?.code === "request_in_progress"
+          ? "Still working. Retry the same action to check its outcome."
+          : data.error?.message || fallback,
+        data.error?.code,
+        data.error?.code !== "request_in_progress",
+        data.error?.operationId,
+      );
+    }
+    return data as T;
+  } catch (error) {
+    if (timeout.signal.aborted && !init.signal?.aborted)
+      throw new ApiError(
+        errors.timeoutMessage ??
+          "The request timed out. Its outcome is unknown. Check Activity before retrying.",
+      );
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  return data as T;
 }
 
 export function postJson<T>(path: string, body: unknown): Promise<T> {

@@ -242,6 +242,7 @@ type Run struct {
 	Attention      *RunAttention `json:"attention,omitempty"`
 	Cursor         *RunCursor    `json:"cursor,omitempty"`
 	Result         RunResult     `json:"result"`
+	ArchivedSource bool          `json:"archivedSource,omitempty"`
 	RepeatOfRunID  string        `json:"repeatOfRunId,omitempty"`
 	CleanupPending bool          `json:"cleanupPending"`
 	LastError      string        `json:"lastError,omitempty"`

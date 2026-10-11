@@ -7,7 +7,7 @@ export function EnginePolicy({ state }: { state: WorkspaceState }) {
   const profiles = state.profiles.filter(
     (profile) =>
       profile.engine === "chromium" &&
-      profile.mode !== "quick" &&
+      !profile.disposable &&
       !state.sessions.some((session) => session.profileId === profile.id && occupied(session)),
   );
   const [profileId, setProfileId] = useState("");
@@ -17,8 +17,11 @@ export function EnginePolicy({ state }: { state: WorkspaceState }) {
   const {
     run: runCommand,
     busy,
+    stillWorking,
     error,
-  } = useCommand((command) => command.type === "profile.enginePolicy");
+  } = useCommand(
+    (command) => command.type === "profile.enginePolicy" && command.profileId === profileId,
+  );
 
   return (
     <section className="settings-section">
@@ -113,7 +116,7 @@ export function EnginePolicy({ state }: { state: WorkspaceState }) {
           className="button secondary"
           disabled={busy || !acknowledged || !profiles.some((profile) => profile.id === profileId)}
         >
-          {busy ? "Checkpointing…" : "Checkpoint and apply policy"}
+          {stillWorking ? "Still working" : busy ? "Checkpointing…" : "Checkpoint and apply policy"}
         </button>
       </form>
     </section>

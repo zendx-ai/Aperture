@@ -141,8 +141,9 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var problem struct {
 			Error struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
+				Code        string `json:"code"`
+				Message     string `json:"message"`
+				OperationID string `json:"operationId"`
 			} `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&problem)
@@ -151,6 +152,9 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 		}
 		if problem.Error.Message == "" {
 			problem.Error.Message = "request failed"
+		}
+		if problem.Error.OperationID != "" {
+			return fmt.Errorf("%s: %s Operation ID: %s.", problem.Error.Code, problem.Error.Message, problem.Error.OperationID)
 		}
 		return fmt.Errorf("%s: %s", problem.Error.Code, problem.Error.Message)
 	}
@@ -181,7 +185,7 @@ func (c *Client) Send(ctx context.Context, command domain.Command) (domain.Comma
 	err := c.request(ctx, "/api/command", http.MethodPost, command, &result)
 	if err != nil {
 		if command.RequestID != "" {
-			return result, fmt.Errorf("%w. Request ID: %s. Reuse this ID only with the identical command", err, command.RequestID)
+			return result, fmt.Errorf("%w Request ID: %s. This ID returns the first outcome for the identical command; inspect it before preparing a new action.", err, command.RequestID)
 		}
 		return result, err
 	}
@@ -212,7 +216,7 @@ func CompactState(state domain.WorkspaceState) any {
 		collections = append(collections, map[string]any{
 			"id": collection.ID, "name": collection.Name, "profileId": collection.ProfileID, "query": collection.Query,
 			"completeness": collection.Completeness, "terminationReason": collection.TerminationReason, "expectedCount": collection.ExpectedCount,
-			"createdAt": collection.CreatedAt, "updatedAt": collection.UpdatedAt, "recordCount": len(collection.Records),
+			"createdAt": collection.CreatedAt, "updatedAt": collection.UpdatedAt, "recordCount": collection.RecordCount,
 		})
 	}
 	proposals := make([]domain.Proposal, 0, 20)
@@ -255,9 +259,9 @@ func CompactState(state domain.WorkspaceState) any {
 	operations = append(operations, other...)
 	uncertainSummary := map[string]any{"total": uncertainTotal, "shown": len(uncertain)}
 	if uncertainTotal > len(uncertain) {
-		uncertainSummary["note"] = "Additional uncertain operations are available in Activity or GET /api/state."
+		uncertainSummary["note"] = "Additional uncertain operations are available through operation.list."
 	}
-	return map[string]any{"version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints}
+	return map[string]any{"version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "operationCount": state.OperationCount, "operationsOmitted": state.OperationCount - len(operations), "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints, "taskCount": state.TaskCount, "runCount": state.RunCount, "tasksOmitted": state.TasksOmitted, "runsOmitted": state.RunsOmitted, "unresolvedRunCount": state.UnresolvedRunCount}
 }
 
 func PublicResult(result domain.CommandResult) any {

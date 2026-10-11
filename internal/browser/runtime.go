@@ -26,7 +26,40 @@ func (e *Error) MessageValue() string { return e.Message }
 
 func failure(code, message string) error { return &Error{code, message} }
 
+type dispatchContextKey struct{}
+type dispatchState struct{ attempted bool }
+type dispatchError struct {
+	error
+	dispatched bool
+}
+
+func (e *dispatchError) Unwrap() error         { return e.error }
+func (e *dispatchError) DispatchedValue() bool { return e.dispatched }
+
+func (e *dispatchError) CodeValue() string {
+	var coded interface{ CodeValue() string }
+	if errors.As(e.error, &coded) {
+		return coded.CodeValue()
+	}
+	return "BROWSER_ACTION_FAILED"
+}
+
+func (e *dispatchError) MessageValue() string {
+	var coded interface{ MessageValue() string }
+	if errors.As(e.error, &coded) {
+		return coded.MessageValue()
+	}
+	return e.error.Error()
+}
+
+func markDispatch(ctx context.Context) {
+	if state, ok := ctx.Value(dispatchContextKey{}).(*dispatchState); ok {
+		state.attempted = true
+	}
+}
+
 type Runtime struct {
+	hostDisplay       func(context.Context) domain.DisplayConfiguration
 	mu                sync.Mutex
 	sessions          map[string]*running
 	stopped           map[string]bool

@@ -94,8 +94,10 @@ export function ConnectionsPage() {
               <div className="settings-description">
                 <h3>MCP connection</h3>
                 <p>
-                  Add this server entry to your agent's MCP configuration. The server connects to
-                  your local workspace.
+                  This copied configuration uses the default admin connection to your local
+                  workspace. For less access,{" "}
+                  <a href="#agent-access-title">create a scoped token</a> below. The copied snippet
+                  continues to use the default admin connection.
                 </p>
               </div>
               <div className="settings-controls">

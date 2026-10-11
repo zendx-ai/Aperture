@@ -12,10 +12,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,14 +31,16 @@ import (
 )
 
 type Error struct {
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	StatusCode int    `json:"-"`
+	Code        string `json:"code"`
+	Message     string `json:"message"`
+	StatusCode  int    `json:"-"`
+	OperationID string `json:"operationId,omitempty"`
 }
 
-func (e *Error) Error() string     { return e.Message }
-func (e *Error) CodeValue() string { return e.Code }
-func (e *Error) StatusValue() int  { return e.StatusCode }
+func (e *Error) OperationIDValue() string { return e.OperationID }
+func (e *Error) Error() string            { return e.Message }
+func (e *Error) CodeValue() string        { return e.Code }
+func (e *Error) StatusValue() int         { return e.StatusCode }
 func fail(code, message string, status int) *Error {
 	return &Error{Code: code, Message: message, StatusCode: status}
 }
@@ -52,6 +57,38 @@ var safeRuntimeMessages = map[string]string{
 	"engine_version_unavailable":    "The browser version could not be verified. Check the selected browser installation before retrying.",
 	"worker_ownership_error":        "Worker ownership could not be verified. Inspect cleanup and stop the owned worker before reopening the profile.",
 	"browser_timeout":               "The browser operation exceeded its deadline. Inspect the current page and engine status before retrying.",
+}
+
+type runtimeErrorPolicy struct {
+	status         int
+	beforeDispatch bool
+}
+
+var runtimeErrorPolicies = map[string]runtimeErrorPolicy{
+	"session_closed": {409, true}, "page_closed": {409, true}, "stale_observation": {409, false},
+	"target_not_found": {409, true}, "target_ambiguous": {409, true}, "invalid_action": {400, true},
+	"action_cancelled": {409, true}, "validation_error": {400, true}, "lease_required": {403, true},
+	"stale_lease": {409, true}, "control_busy": {409, true},
+	"display_unsupported": {409, true},
+	"invalid_file":        {400, true}, "invalid_url": {400, true},
+}
+
+func preDispatchError(err error, cancelled bool) bool {
+	var dispatched interface{ DispatchedValue() bool }
+	if errors.As(err, &dispatched) {
+		return !dispatched.DispatchedValue()
+	}
+	var coded interface{ CodeValue() string }
+	code := ""
+	if errors.As(err, &coded) {
+		code = strings.ToLower(coded.CodeValue())
+	}
+	// A stale document can interrupt partially applied input; cancellation can
+	// happen during target lookup or after input. The runtime must distinguish them.
+	if code == "stale_observation" || code == "action_cancelled" && cancelled {
+		return false
+	}
+	return runtimeErrorPolicies[code].beforeDispatch
 }
 
 var runtimeErrorCode = regexp.MustCompile(`^[a-z_]{1,80}$`)
@@ -74,18 +111,22 @@ func asError(err error) *Error {
 	if errors.As(err, &coded) {
 		code := strings.ToLower(coded.CodeValue())
 		if runtimeErrorCode.MatchString(code) {
-			status := 502
-			if code == "session_closed" || code == "page_closed" || code == "stale_observation" || code == "target_not_found" || code == "target_ambiguous" || code == "action_cancelled" {
-				status = 409
+			status := 400
+			if policy, ok := runtimeErrorPolicies[code]; ok {
+				status = policy.status
 			}
 			message := coded.MessageValue()
 			if safe, ok := safeRuntimeMessages[code]; ok {
-				message = safe
+				var repair interface{ PreferenceRepairValue() bool }
+				if code != "engine_launch_failed" || !errors.As(err, &repair) || !repair.PreferenceRepairValue() {
+					message = safe
+				}
 			}
 			return fail(code, message, status)
 		}
 	}
-	return fail("browser_operation_failed", "Browser operation failed. Inspect the current page and configuration.", 502)
+	log.Printf("workspace error: %s", domain.RedactText(err.Error()))
+	return fail("internal_error", "An internal error occurred. Inspect the server log.", 500)
 }
 
 func newID() string        { return uuid.NewString() }
@@ -188,6 +229,7 @@ type Workspace struct {
 	closeErr            error
 	sessionLocks        map[string]*sync.Mutex
 	inputs              map[string]context.CancelFunc
+	actAttempts         map[string]bool
 	profileLocks        map[string]bool
 	stopping            map[string]chan struct{}
 	activity            map[string]time.Time
@@ -243,7 +285,7 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 		}
 		return nil, err
 	}
-	w := &Workspace{dataDir: abs, runtime: runtime, store: st, key: key, sessionLocks: map[string]*sync.Mutex{}, inputs: map[string]context.CancelFunc{}, profileLocks: map[string]bool{}, stopping: map[string]chan struct{}{}, activity: map[string]time.Time{}}
+	w := &Workspace{dataDir: abs, runtime: runtime, store: st, key: key, sessionLocks: map[string]*sync.Mutex{}, inputs: map[string]context.CancelFunc{}, actAttempts: map[string]bool{}, profileLocks: map[string]bool{}, stopping: map[string]chan struct{}{}, activity: map[string]time.Time{}}
 	if err = w.verifyWorkspaceKey(); err != nil {
 		st.Close()
 		return nil, err
@@ -372,7 +414,18 @@ func (w *Workspace) session(id string) (domain.Session, error) {
 	}
 	return v, nil
 }
+func settleCleanSession(s *domain.Session) {
+	if s.Status != "crashed" {
+		return
+	}
+	if !s.CleanupPending && s.StoppedAt != nil {
+		s.Status = "stopped"
+		s.AttentionReason = nil
+	}
+}
 func (w *Workspace) saveSession(s domain.Session, leaseHash *string) error {
+	settleCleanSession(&s)
+	s.FailureReason = publicDiagnostic(s.FailureReason)
 	if s.InputMode == "" || s.Owner == nil || !active(s) {
 		s.InputMode = "rules"
 	}
@@ -498,6 +551,9 @@ func validURL(v string) error {
 	}
 	return nil
 }
+
+var proxyURLScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
 func normalizeProxy(p *domain.ProxyConfig) (*domain.ProxyConfig, error) {
 	if p == nil || p.Server == "" {
 		return nil, nil
@@ -505,16 +561,54 @@ func normalizeProxy(p *domain.ProxyConfig) (*domain.ProxyConfig, error) {
 	if textLength(p.Server) > 2000 || textLength(p.Username) > 500 || textLength(p.Password) > 2000 {
 		return nil, fail("invalid_proxy", "Proxy settings exceed the supported limits.", 400)
 	}
-	u, err := url.Parse(p.Server)
+	server := strings.TrimSpace(p.Server)
+	if !proxyURLScheme.MatchString(server) {
+		var userForm, hostForm string
+		if at := strings.LastIndex(server, "@"); at >= 0 && validProxyHostPort(server[at+1:]) {
+			if user, password, ok := strings.Cut(server[:at], ":"); ok {
+				userForm = url.UserPassword(user, password).String() + "@" + server[at+1:]
+			}
+		}
+		parts := strings.SplitN(server, ":", 4)
+		if len(parts) == 4 && validProxyHostPort(parts[0]+":"+parts[1]) {
+			hostForm = url.UserPassword(parts[2], parts[3]).String() + "@" + parts[0] + ":" + parts[1]
+		}
+		switch {
+		case userForm != "" && hostForm != "":
+			return nil, fail("validation_error", "Proxy line is ambiguous. Use the URL form scheme://user:pass@host:port.", 400)
+		case userForm != "":
+			server = userForm
+		case hostForm != "":
+			server = hostForm
+		case !validProxyHostPort(server):
+			return nil, fail("validation_error", "Use a proxy URL or a proxy line with a valid host and port.", 400)
+		}
+		server = "http://" + server
+	}
+
+	u, err := url.Parse(server)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5") || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fail("invalid_proxy", "Use an HTTP, HTTPS, or SOCKS5 proxy host and port.", 400)
 	}
 	v := *p
-	if v.Username == "" && u.User != nil {
-		v.Username = u.User.Username()
+	if u.User != nil {
+		username := u.User.Username()
+		password, _ := u.User.Password()
+		if username != "" && v.Username != "" || password != "" && v.Password != "" {
+			return nil, fail("validation_error", "Proxy credentials conflict with the server field. Provide them once.", 400)
+		}
+		if username != "" {
+			v.Username = username
+		}
+		if password != "" {
+			v.Password = password
+		}
 	}
-	if v.Password == "" && u.User != nil {
-		v.Password, _ = u.User.Password()
+	if u.Scheme == "socks5" && (v.Username != "" || v.Password != "") {
+		return nil, fail("proxy_unsupported", "Authenticated SOCKS5 requires the credential relay. Use an unauthenticated proxy or HTTP proxy.", 400)
+	}
+	if textLength(v.Username) > 500 || textLength(v.Password) > 2000 {
+		return nil, fail("invalid_proxy", "Proxy settings exceed the supported limits.", 400)
 	}
 	v.Server = u.Scheme + "://" + u.Host
 	return &v, nil
@@ -570,7 +664,11 @@ func (w *Workspace) Preview(ctx context.Context, sessionID string) ([]byte, erro
 	if _, err := w.running(sessionID); err != nil {
 		return nil, err
 	}
-	return w.runtime.Screenshot(ctx, sessionID)
+	image, err := w.runtime.Screenshot(ctx, sessionID)
+	if err != nil {
+		return nil, asError(err)
+	}
+	return image, nil
 }
 func (w *Workspace) ArtifactFile(id string) (path, name, mime string, err error) {
 	_, done, e := w.beginCall(context.Background())
@@ -597,4 +695,18 @@ func (w *Workspace) ArtifactFile(id string) (path, name, mime string, err error)
 }
 func equalHash(a, b string) bool {
 	return len(a) == len(b) && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+func validProxyHostPort(value string) bool {
+	host, port, err := net.SplitHostPort(value)
+	if err != nil || host == "" || strings.ContainsAny(host, "@/?# \t\r\n") {
+		return false
+	}
+	for _, r := range port {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n <= 65535
 }

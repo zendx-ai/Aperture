@@ -1,3 +1,4 @@
+import { PendingLabel } from "./pending-label";
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -8,10 +9,22 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import type { Collection, WorkspaceState } from "../shared/types";
-import { useClient } from "./client";
+import type { CollectionSummary, WorkspaceState } from "../shared/types";
+import { usePagedCommand } from "./use-paged-command";
+import { query, useClient } from "./client";
 import { download, pageLabel } from "./common";
 import { color, date, Empty, profileName, safeUrl } from "./library.common";
+
+const recordSegments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+function recordPreview(text: string) {
+  let preview = "";
+  let count = 0;
+  for (const { segment } of recordSegments.segment(text)) {
+    if (count++ === 240) break;
+    preview += segment;
+  }
+  return preview;
+}
 
 export function CollectionsPage({
   state,
@@ -23,19 +36,20 @@ export function CollectionsPage({
   const [search, setSearch] = useState("");
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null);
   const collections = state.collections
-    .filter((item) =>
-      `${item.name} ${item.query} ${item.records.map((record) => record.query ?? "").join(" ")}`
-        .toLowerCase()
-        .includes(search.toLowerCase()),
-    )
+    .filter((item) => `${item.name} ${item.query}`.toLowerCase().includes(search.toLowerCase()))
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const implicitCollection = state.collections.reduce<Collection | undefined>(
+  const implicitCollection = state.collections.reduce<CollectionSummary | undefined>(
     (latest, item) => (!latest || item.updatedAt > latest.updatedAt ? item : latest),
     undefined,
   );
   useEffect(() => {
-    if (!selectedCollectionId && implicitCollection) setSelectedCollectionId(implicitCollection.id);
-  }, [implicitCollection, selectedCollectionId]);
+    if (
+      (!selectedCollectionId ||
+        !state.collections.some((item) => item.id === selectedCollectionId)) &&
+      implicitCollection
+    )
+      setSelectedCollectionId(implicitCollection.id);
+  }, [implicitCollection, selectedCollectionId, state.collections]);
   const selectedCollection = selectedCollectionId
     ? state.collections.find((item) => item.id === selectedCollectionId)
     : implicitCollection;
@@ -67,7 +81,7 @@ export function CollectionsPage({
               <span>
                 <strong>{item.name}</strong>
                 <small>
-                  {item.records.length} records · {date(item.updatedAt)}
+                  {item.recordCount} records · {date(item.updatedAt)}
                 </small>
                 <span className={`badge ${color(item.completeness)}`}>{item.completeness}</span>
               </span>
@@ -109,14 +123,37 @@ function CollectionDetail({
   profileName,
   onDeleted,
 }: {
-  collection: Collection;
+  collection: CollectionSummary;
   profileName: string;
   onDeleted: () => void;
 }) {
-  const { execute, busy } = useClient();
-  const [recordLimit, setRecordLimit] = useState(50);
+  const { execute, pendingTarget } = useClient();
+  const busy = pendingTarget({ collectionId: collection.id });
+  const {
+    items: records,
+    nextCursor,
+    loading,
+    loadError,
+    loadMore,
+    retry,
+  } = usePagedCommand(
+    async (input, signal) => {
+      const result = await query(
+        { type: "collection.records", collectionId: collection.id, input },
+        signal,
+      );
+      if (!result.data.collectionRecords)
+        throw new Error("The service returned no collection records.");
+      return result.data.collectionRecords;
+    },
+    JSON.stringify(collection),
+    "Records could not be loaded. Retry loading.",
+  );
   const [deleteCollection, setDeleteCollection] = useState(false);
-  async function exportCollection(collection: Collection, format: "json" | "csv" | "markdown") {
+  async function exportCollection(
+    collection: CollectionSummary,
+    format: "json" | "csv" | "markdown",
+  ) {
     const result = await execute({
       type: "collection.export",
       collectionId: collection.id,
@@ -155,7 +192,9 @@ function CollectionDetail({
                   disabled={busy}
                   onClick={() => void exportCollection(collection, format)}
                 >
-                  {format === "markdown" ? "Markdown" : format.toUpperCase()}
+                  <PendingLabel type="collection.export" target={{ collectionId: collection.id }}>
+                    {format === "markdown" ? "Markdown" : format.toUpperCase()}
+                  </PendingLabel>
                   <Download size={13} />
                 </button>
               ))}
@@ -203,7 +242,7 @@ function CollectionDetail({
         <span className={`badge ${color(collection.completeness)}`}>{collection.completeness}</span>
         <p>{collection.terminationReason}</p>
         <span>
-          {collection.records.length} records
+          {collection.recordCount} records
           {collection.expectedCount !== null ? ` · ${collection.expectedCount} expected` : ""}
         </span>
       </div>
@@ -213,7 +252,15 @@ function CollectionDetail({
           <span>Initial query: {collection.query}</span>
         </div>
       )}
-      {collection.records.length ? (
+      {loadError && (
+        <p className="inline-error" role="alert">
+          {loadError}{" "}
+          <button className="text-button" onClick={retry}>
+            Retry loading
+          </button>
+        </p>
+      )}
+      {collection.recordCount ? (
         <>
           <div className="records-table-wrap">
             <table className="records-table">
@@ -225,7 +272,7 @@ function CollectionDetail({
                 </tr>
               </thead>
               <tbody>
-                {collection.records.slice(0, recordLimit).map((record, index) => (
+                {records.map((record, index) => (
                   <tr key={record.id}>
                     <td>
                       <div className="record-content">
@@ -234,7 +281,7 @@ function CollectionDetail({
                           {record.text.length > 280 ? (
                             <details className="record-expanded">
                               <summary>
-                                {record.text.slice(0, 240)}… <span>Read more</span>
+                                {recordPreview(record.text)}… <span>Read more</span>
                               </summary>
                               <p>{record.text}</p>
                             </details>
@@ -286,19 +333,6 @@ function CollectionDetail({
               </tbody>
             </table>
           </div>
-          {collection.records.length > recordLimit && (
-            <div className="load-more">
-              <button
-                className="button secondary"
-                onClick={() => setRecordLimit((limit) => limit + 50)}
-              >
-                Show next {Math.min(50, collection.records.length - recordLimit)} records
-              </button>
-              <span>
-                {recordLimit} of {collection.records.length} shown
-              </span>
-            </div>
-          )}
         </>
       ) : (
         <div className="compact-empty">
@@ -306,6 +340,20 @@ function CollectionDetail({
           <span>
             Its query and capture boundary are still retained. Adjust the selector in the browser to
             collect again.
+          </span>
+        </div>
+      )}
+      {(nextCursor || loading || records.length > 0) && (
+        <div className="load-more">
+          {nextCursor && (
+            <button className="button secondary" disabled={loading} onClick={loadMore}>
+              Load more
+            </button>
+          )}
+          <span role="status">
+            {loading && !records.length
+              ? "Loading records…"
+              : `${records.length} of ${collection.recordCount} shown`}
           </span>
         </div>
       )}

@@ -54,6 +54,10 @@ func (w *Workspace) state(ctx context.Context) (domain.WorkspaceState, error) {
 			s.ActivePageID = info.ActivePageID
 			s.Metrics = info.Metrics
 			s.Recording = info.Recording
+			if info.Identity.Coverage != "" {
+				s.Identity = info.Identity
+			}
+			s.Geometry = info.Geometry
 		}
 	}
 	var state domain.WorkspaceState
@@ -63,7 +67,8 @@ func (w *Workspace) state(ctx context.Context) (domain.WorkspaceState, error) {
 	state.Sessions = limitSettled(sessions, 100, func(s domain.Session) bool {
 		return reserved(s) || s.Status == "crashed"
 	})
-	if err = w.store.List("collection", &state.Collections); err != nil {
+	state.Collections, err = w.store.CollectionSummaries()
+	if err != nil {
 		return state, err
 	}
 	if err = w.store.List("proposal", &state.Proposals); err != nil {
@@ -72,12 +77,11 @@ func (w *Workspace) state(ctx context.Context) (domain.WorkspaceState, error) {
 	state.Proposals = limitSettled(state.Proposals, 200, func(p domain.Proposal) bool {
 		return p.Status == "pending" || p.Status == "executing" || p.Status == "uncertain"
 	})
-	if err = w.store.List("operation", &state.Operations); err != nil {
+	state.Operations, state.OperationCount, err = w.store.StateOperations()
+	if err != nil {
 		return state, err
 	}
-	state.Operations = limitSettled(state.Operations, 300, func(o domain.Operation) bool {
-		return o.Status == "running" || o.Status == "waiting" || o.Status == "uncertain"
-	})
+	state.OperationsOmitted = state.OperationCount - len(state.Operations)
 	if err = w.store.List("artifact", &state.Artifacts); err != nil {
 		return state, err
 	}
@@ -174,6 +178,7 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 	}
 	w.retainCleanupGrant(s)
 	s.Status = "crashed"
+	s.FailureReason = new("The browser closed outside the workspace. Inspect saved state before continuing.")
 	s.CleanupPending = true
 	s.StoppedAt = nil
 	s.Recording = false
@@ -199,8 +204,8 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 			}
 		}
 	}
-	var ops []domain.Operation
-	if err := w.store.List("operation", &ops); err != nil {
+	ops, err := w.store.UnsettledOperations()
+	if err != nil {
 		return err
 	}
 	for _, op := range ops {
@@ -216,7 +221,7 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 	}
 	_, err = w.runtime.Stop(ctx, id)
 	if err == nil {
-		if p, e := w.profile(s.ProfileID); e == nil && p.Mode == "quick" {
+		if p, e := w.profile(s.ProfileID); e == nil && p.Disposable {
 			if err := os.RemoveAll(filepath.Join(w.dataDir, "profiles", p.ID)); err != nil {
 				return err
 			}

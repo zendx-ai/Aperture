@@ -79,6 +79,13 @@ func (p *pageState) target(ctx context.Context, a domain.BrowserAction) (*rod.El
 	return el, owned, nil
 }
 func (r *Runtime) Act(ctx context.Context, id string, a domain.BrowserAction, policies ...domain.InputPolicy) (err error) {
+	dispatch := &dispatchState{}
+	ctx = context.WithValue(ctx, dispatchContextKey{}, dispatch)
+	defer func() {
+		if err != nil {
+			err = &dispatchError{error: err, dispatched: dispatch.attempted}
+		}
+	}()
 	s, e := r.get(id)
 	if e != nil {
 		return e
@@ -105,6 +112,7 @@ func (r *Runtime) Act(ctx context.Context, id string, a domain.BrowserAction, po
 		}
 	}()
 	if a.Type == "newPage" {
+		markDispatch(ctx)
 		state, err := s.openPage(ctx)
 		if err != nil {
 			return wrapAction(err, s.input.Proxy)
@@ -123,6 +131,7 @@ func (r *Runtime) Act(ctx context.Context, id string, a domain.BrowserAction, po
 			return err
 		}
 		if a.Type == "closePage" {
+			markDispatch(ctx)
 			if err = state.page.Context(ctx).Close(); err != nil {
 				return wrapAction(err, s.input.Proxy)
 			}
@@ -133,10 +142,13 @@ func (r *Runtime) Act(ctx context.Context, id string, a domain.BrowserAction, po
 			s.mu.Lock()
 			s.active = state.id
 			s.mu.Unlock()
-			_, err = state.page.Context(ctx).Activate()
-			if err != nil {
-				return wrapAction(err, s.input.Proxy)
+			if s.input.Display != domain.DisplayBackground {
+				_, err = state.page.Context(ctx).Activate()
+				if err != nil {
+					return wrapAction(err, s.input.Proxy)
+				}
 			}
+			s.correctGeometry(ctx, state.page)
 		}
 		return nil
 	}
@@ -149,16 +161,19 @@ func (r *Runtime) Act(ctx context.Context, id string, a domain.BrowserAction, po
 	case "navigate":
 		return r.navigate(ctx, s, p, a.URL)
 	case "back":
+		markDispatch(ctx)
 		e = page.NavigateBack()
 		if e == nil {
 			e = waitDocument(ctx, page)
 		}
 	case "forward":
+		markDispatch(ctx)
 		e = page.NavigateForward()
 		if e == nil {
 			e = waitDocument(ctx, page)
 		}
 	case "reload":
+		markDispatch(ctx)
 		e = page.Reload()
 		if e == nil {
 			e = waitDocument(ctx, page)
@@ -219,6 +234,7 @@ func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw st
 	}
 	u = s.browserURL(u)
 	page := p.page.Context(ctx)
+	markDispatch(ctx)
 	if e = page.Navigate(u); e == nil {
 		e = waitDocument(ctx, page)
 	}
@@ -274,6 +290,7 @@ func fillElement(ctx context.Context, p *pageState, el *rod.Element, text string
 		return pressKey(ctx, p, "Backspace", false)
 	}
 	// CDP insertion produces native input events without a page-script event.
+	markDispatch(ctx)
 	return page.InsertText(text)
 }
 
@@ -374,6 +391,7 @@ func typeElement(ctx context.Context, p *pageState, el *rod.Element, text string
 		if e != nil || !focused {
 			return failure("STALE_OBSERVATION", "Input focus changed while typing.")
 		}
+		markDispatch(ctx)
 		if e = el.Page().Context(ctx).InsertText(string(character)); e != nil {
 			return e
 		}
@@ -429,6 +447,7 @@ func dispatchKey(ctx context.Context, p *rod.Page, key input.Key, down bool, mod
 	if down {
 		kind = proto.InputDispatchKeyEventTypeKeyDown
 	}
+	markDispatch(ctx)
 	return key.Encode(kind, modifier).Call(p.Context(ctx))
 }
 func keyName(value string) (input.Key, bool) {
@@ -532,6 +551,7 @@ func uploadElement(ctx context.Context, s *running, el *rod.Element, id string) 
 			return e
 		}
 	}
+	markDispatch(ctx)
 	if e = el.Context(ctx).SetFiles([]string{remote}); e != nil {
 		return e
 	}
@@ -562,6 +582,7 @@ func instantAction(ctx context.Context, s *running, p *pageState, el *rod.Elemen
 			return nil
 		}
 		cursor := p.pointer()
+		markDispatch(ctx)
 		return (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseWheel, X: cursor.x, Y: cursor.y, DeltaX: x, DeltaY: *a.Y, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx))
 	case "pointer":
 		if a.X == nil || a.Y == nil {
@@ -574,6 +595,7 @@ func instantAction(ctx context.Context, s *running, p *pageState, el *rod.Elemen
 		if a.Button == "right" {
 			button = proto.InputMouseButtonRight
 		}
+		markDispatch(ctx)
 		return in.click(ctx, *a.X, *a.Y, button, 0)
 	}
 	return failure("BROWSER_ACTION_FAILED", "Unsupported browser action.")
@@ -592,6 +614,7 @@ func fillControl(ctx context.Context, el *rod.Element, text string) (bool, error
 			return true, err
 		}
 		selector := "option[value=" + strconv.Quote(text) + "]"
+		markDispatch(ctx)
 		result, err := el.Context(ctx).Evaluate(rod.Eval(`function(selector) {
 			const option=Array.from(this.options).find(el=>el.matches(selector));
 			if(option)option.selected=true;
@@ -613,6 +636,7 @@ func fillControl(ctx context.Context, el *rod.Element, text string) (bool, error
 	if err := focusActionElement(ctx, el); err != nil {
 		return true, err
 	}
+	markDispatch(ctx)
 	result, err := el.Context(ctx).Evaluate(rod.Eval(`function(value) { if(this.disabled||this.readOnly||this.getAttribute('aria-disabled')==='true')return false; this.value=value; if(this.value!==value)return false; this.dispatchEvent(new Event('input',{bubbles:true})); this.dispatchEvent(new Event('change',{bubbles:true})); return true }`, text))
 	if err != nil {
 		return true, err

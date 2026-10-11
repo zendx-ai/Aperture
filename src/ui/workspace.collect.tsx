@@ -1,8 +1,9 @@
+import { PendingLabel } from "./pending-label";
 import { COMMAND_LIMITS } from "../shared/limits";
 import { useClient } from "./client";
 import { useEffect, useState, type FormEvent } from "react";
 import { Layers3 } from "lucide-react";
-import type { Collection, WorkspaceState } from "../shared/types";
+import type { CollectionSummary, WorkspaceState } from "../shared/types";
 import type { Selection } from "./workspace.types";
 import { InspectorEmpty } from "./workspace.inspector.empty";
 
@@ -14,14 +15,15 @@ export function CollectPanel({
   selection: Selection;
 }) {
   const { session, live, page } = selection;
-  const { execute, notify, busy } = useClient();
+  const { execute, notify, pendingTarget } = useClient();
+  const busy = pendingTarget({ sessionId: session?.id });
   const [collectSelector, setCollectSelector] = useState("article");
   const [collectName, setCollectName] = useState("");
   const [collectQuery, setCollectQuery] = useState("");
   const [collectLimit, setCollectLimit] = useState(50);
   const [appendId, setAppendId] = useState("");
   const [expectedCount, setExpectedCount] = useState("");
-  const [lastCollection, setLastCollection] = useState<Collection | null>(null);
+  const [lastCollection, setLastCollection] = useState<CollectionSummary | null>(null);
   async function collect(event: FormEvent) {
     event.preventDefault();
     if (!session) return;
@@ -39,9 +41,7 @@ export function CollectPanel({
     });
     if (result?.data.collection) {
       setLastCollection(result.data.collection);
-      notify(
-        `${result.data.collection.records.length} records in “${result.data.collection.name}”.`,
-      );
+      notify(`${result.data.collection.recordCount} records in “${result.data.collection.name}”.`);
     }
   }
   useEffect(() => {
@@ -69,7 +69,7 @@ export function CollectPanel({
             <option value="">New collection</option>
             {state.collections.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.name} · {item.records.length} records
+                {item.name} · {item.recordCount} records
               </option>
             ))}
           </select>
@@ -120,7 +120,9 @@ export function CollectPanel({
         </div>
         <button className="button primary full-width" disabled={busy}>
           <Layers3 size={14} />
-          {appendId ? "Append records" : "Collect records"}
+          <PendingLabel type="session.extract" target={{ sessionId: session?.id }}>
+            {appendId ? "Append records" : "Collect records"}
+          </PendingLabel>
         </button>
       </form>
       {lastCollection && (
@@ -129,7 +131,7 @@ export function CollectPanel({
             <h3>{lastCollection.name}</h3>
             <span className="badge warning">{lastCollection.completeness}</span>
           </div>
-          <strong>{lastCollection.records.length} saved records</strong>
+          <strong>{lastCollection.recordCount} saved records</strong>
           <p className="muted">{lastCollection.terminationReason}</p>
           <p className="field-help">
             Open Collections to inspect records and export JSON, CSV or Markdown.

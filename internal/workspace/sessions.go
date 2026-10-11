@@ -74,7 +74,26 @@ func (w *Workspace) stopCrashedSessions(ctx context.Context, sessions []domain.S
 	}
 	return nil
 }
-func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.Principal, headless bool, inputMode domain.InputMode, origins []string, expectedProfileDigest string) (domain.CommandData, error) {
+func commandDisplay(c domain.Command, p domain.Principal) domain.DisplayMode {
+	if c.Display != "" {
+		return c.Display
+	}
+	if c.Headless != nil {
+		if *c.Headless {
+			return domain.DisplayHeadless
+		}
+		return domain.DisplayWindow
+	}
+	if p.Kind == "agent" {
+		return domain.DisplayHeadless
+	}
+	return domain.DisplayWindow
+}
+
+func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.Principal, display domain.DisplayMode, inputMode domain.InputMode, origins []string, expectedProfileDigest string) (domain.CommandData, error) {
+	return w.startReserved(ctx, profileID, p, display, inputMode, origins, expectedProfileDigest, false)
+}
+func (w *Workspace) startReserved(ctx context.Context, profileID string, p domain.Principal, display domain.DisplayMode, inputMode domain.InputMode, origins []string, expectedProfileDigest string, reopening bool) (domain.CommandData, error) {
 	var data domain.CommandData
 	w.lifecycleMu.Lock()
 	profile, err := w.profile(profileID)
@@ -93,7 +112,19 @@ func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.
 			return data, fail("profile_changed", "Profile identity or connection changed after this Run was queued. Repeat with the reviewed profile.", 409)
 		}
 	}
-	if err = w.inactive(profileID); err != nil {
+	if !reopening {
+		err = w.inactive(profileID)
+	} else {
+		var existing []domain.Session
+		existing, err = w.sessions()
+		for _, s := range existing {
+			if s.ProfileID == profileID && reserved(s) {
+				err = fail("profile_busy", "Stop this profile before opening another session.", 409)
+				break
+			}
+		}
+	}
+	if err != nil {
 		w.lifecycleMu.Unlock()
 		return data, err
 	}
@@ -114,6 +145,8 @@ func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.
 	leaseToken := base64.RawURLEncoding.EncodeToString(token)
 	session := domain.Session{CredentialID: p.CredentialID, ID: newID(), ProfileID: profileID, Engine: profile.Engine, Status: "starting", Control: p.Kind, Owner: new(p.ID), Generation: 1, Pages: []domain.PageInfo{}, StartedAt: now(), Metrics: defaultMetrics()}
 	session.InputMode = inputMode
+	session.Display = display
+	session.Identity = domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}
 	lease := &domain.Lease{SessionID: session.ID, Owner: p.ID, Generation: 1, Token: leaseToken}
 	h := ""
 	if p.Kind == "agent" {
@@ -132,6 +165,15 @@ func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.
 	m := w.lock(session.ID)
 	m.Lock()
 	defer m.Unlock()
+	if !profile.Engine.SupportsDisplay(display) {
+		cause := fail("display_unsupported", "Choose a display mode supported by this engine.", 400)
+		op := w.operation("", session, p, "session.start", "Display mode is unsupported", "failed")
+		op.CompletedAt = new(now())
+		if err = w.store.Set("operation", op.ID, op, nil); err != nil {
+			return data, w.launchFailure(ctx, session.ID, false, err)
+		}
+		return data, w.launchFailure(ctx, session.ID, false, cause)
+	}
 	for _, previous := range sessions {
 		if previous.ProfileID == profileID && previous.Status == "crashed" && !confirmedClean(previous) {
 			if _, e := w.runtime.Stop(ctx, previous.ID); e != nil {
@@ -148,11 +190,26 @@ func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.
 	if e != nil {
 		return data, w.launchFailure(ctx, session.ID, false, e)
 	}
+	launchProfile := profile
 	if len(origins) > 0 {
-		profile.StartURL = "about:blank"
+		launchProfile.StartURL = "about:blank"
 	}
-	info, e := w.runtime.Launch(ctx, domain.RuntimeLaunch{AllowedOrigins: origins, SessionID: session.ID, Profile: profile, Proxy: proxy, DataDir: filepath.Join(w.dataDir, "profiles", profileID), Headless: headless, ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads")})
+	info, e := w.runtime.Launch(ctx, domain.RuntimeLaunch{AllowedOrigins: origins, SessionID: session.ID, Profile: launchProfile, Proxy: proxy, DataDir: filepath.Join(w.dataDir, "profiles", profileID), Display: display, ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads")})
 	if e != nil {
+		if info.Identity.Coverage != "" || info.Version != "" {
+			if _, err = w.updateSession(session.ID, nil, func(s *domain.Session) {
+				s.EngineVersion = info.Version
+				s.EngineFamily = info.EngineFamily
+				s.Qualification = info.Qualification
+				s.KeychainMode = info.KeychainMode
+				if info.Identity.Coverage != "" {
+					s.Identity = info.Identity
+				}
+				s.Geometry = info.Geometry
+			}); err != nil {
+				return data, w.launchFailure(ctx, session.ID, true, err)
+			}
+		}
 		return data, w.launchFailure(ctx, session.ID, true, e)
 	}
 	updated, err := w.updateSession(session.ID, nil, func(s *domain.Session) {
@@ -165,13 +222,25 @@ func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.
 		s.ActivePageID = info.ActivePageID
 		s.Metrics = info.Metrics
 		s.Recording = info.Recording
+		if info.Identity.Coverage != "" {
+			s.Identity = info.Identity
+		}
+		s.Geometry = info.Geometry
 	})
 	if err != nil {
 		return data, w.launchFailure(ctx, session.ID, true, err)
 	}
 	session = *updated
-	profile.LastUsedAt = new(now())
-	w.store.Set("profile", profile.ID, profile, nil)
+	w.lifecycleMu.Lock()
+	stored, saveErr := w.profile(profile.ID)
+	if saveErr == nil {
+		stored.LastUsedAt = new(now())
+		saveErr = w.store.Set("profile", stored.ID, stored, nil)
+	}
+	w.lifecycleMu.Unlock()
+	if saveErr != nil {
+		return data, w.launchFailure(ctx, session.ID, true, saveErr)
+	}
 	w.touch(session.ID)
 	data.Session = &session
 	if p.Kind == "agent" && session.Generation == lease.Generation && session.Owner != nil && *session.Owner == p.ID {
@@ -183,6 +252,7 @@ func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.
 // launchFailure records a failed start. Before Runtime.Launch is called no
 // browser exists, so the session is clean without asking the runtime for proof.
 func (w *Workspace) launchFailure(ctx context.Context, id string, launched bool, cause error) error {
+	failure := asError(cause)
 	w.controlMu.Lock()
 	s, err := w.session(id)
 	if err != nil {
@@ -201,9 +271,10 @@ func (w *Workspace) launchFailure(ctx context.Context, id string, launched bool,
 		s.Owner = nil
 		s.Generation++
 		s.CleanupPending = cleanupErr != nil
+		s.FailureReason = new(domain.RedactText(failure.Message))
 		if cleanupErr == nil {
 			s.StoppedAt = new(now())
-			s.AttentionReason = new("Browser launch failed. Check engine and proxy configuration.")
+			s.AttentionReason = nil
 		} else {
 			s.AttentionReason = new("Launch failed and cleanup is incomplete. Retry Stop before reopening this profile.")
 		}
@@ -216,17 +287,24 @@ func (w *Workspace) launchFailure(ctx context.Context, id string, launched bool,
 			return err
 		}
 	}
-	return asError(cause)
+	return failure
 }
 func (w *Workspace) stop(ctx context.Context, id string) (*domain.Session, error) {
 	return w.stopAuthorized(ctx, id, nil, nil, nil)
 }
 func (w *Workspace) stopAuthorized(ctx context.Context, id string, p *domain.Principal, lease *domain.Lease, idleCutoff *time.Time) (*domain.Session, error) {
+	return w.stopWithLifetime(ctx, id, p, lease, idleCutoff, false)
+}
+func (w *Workspace) stopWithLifetime(ctx context.Context, id string, p *domain.Principal, lease *domain.Lease, idleCutoff *time.Time, preserveProfile bool) (*domain.Session, error) {
 	w.controlMu.Lock()
 	s, err := w.session(id)
 	if err != nil {
 		w.controlMu.Unlock()
 		return nil, err
+	}
+	if preserveProfile && (s.Status != "running" || s.CleanupPending || s.Display != domain.DisplayHeadless || s.Owner != nil && strings.HasPrefix(*s.Owner, "run:")) {
+		w.controlMu.Unlock()
+		return nil, fail("reopen_unavailable", "Reopen requires an idle headless session with no Run controller or cleanup.", 409)
 	}
 	if idleCutoff != nil {
 		w.mu.Lock()
@@ -248,8 +326,12 @@ func (w *Workspace) stopAuthorized(ctx context.Context, id string, p *domain.Pri
 		}
 	}
 	if !reserved(s) {
+		err = w.saveSession(s, nil)
 		w.controlMu.Unlock()
-		return &s, nil
+		if err != nil {
+			return nil, err
+		}
+		return w.sessionPointer(id)
 	}
 	w.mu.Lock()
 	if done := w.stopping[id]; done != nil {
@@ -291,7 +373,7 @@ func (w *Workspace) stopAuthorized(ctx context.Context, id string, p *domain.Pri
 			}
 		}
 	}
-	if profile, e := w.profile(s.ProfileID); e == nil && profile.Mode == "quick" {
+	if profile, e := w.profile(s.ProfileID); !preserveProfile && e == nil && profile.Disposable {
 		if err = os.RemoveAll(filepath.Join(w.dataDir, "profiles", profile.ID)); err != nil {
 			w.cleanupFailed(id)
 			return nil, fail("browser_stop_failed", "Cleanup did not complete. Retry Stop before reopening this profile.", 502)
@@ -315,6 +397,63 @@ func (w *Workspace) stopAuthorized(ctx context.Context, id string, p *domain.Pri
 		return nil, err
 	}
 	return stopped, nil
+}
+
+func (w *Workspace) reopen(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandData, error) {
+	if err := human(p); err != nil {
+		return domain.CommandData{}, err
+	}
+	w.runMu.Lock()
+	s, err := w.session(c.SessionID)
+	if err != nil {
+		w.runMu.Unlock()
+		return domain.CommandData{}, err
+	}
+	runs, err := w.store.ActiveRuns()
+	if err != nil {
+		w.runMu.Unlock()
+		return domain.CommandData{}, err
+	}
+	for _, run := range runs {
+		if run.SessionID == s.ID && !run.Status.Terminal() {
+			w.runMu.Unlock()
+			return domain.CommandData{}, fail("run_controls_session", "Pause and finish this Run before reopening its browser.", 409)
+		}
+	}
+	w.lifecycleMu.Lock()
+	w.mu.Lock()
+	busy := w.profileLocks[s.ProfileID]
+	w.mu.Unlock()
+	if busy {
+		w.lifecycleMu.Unlock()
+		w.runMu.Unlock()
+		return domain.CommandData{}, fail("profile_busy", "This profile is being changed. Retry when it finishes.", 409)
+	}
+	if !s.Engine.SupportsDisplay(c.Display) {
+		w.lifecycleMu.Unlock()
+		w.runMu.Unlock()
+		return domain.CommandData{}, fail("display_unsupported", "Choose a display mode supported by this engine.", 400)
+	}
+	release := w.reserveProfile(s.ProfileID)
+	w.lifecycleMu.Unlock()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	// Lock order is the session queue, then runMu; Stop must not hold runMu.
+	w.runMu.Unlock()
+	_, err = w.stopWithLifetime(ctx, s.ID, &p, nil, nil, true)
+	if err != nil {
+		return domain.CommandData{}, err
+	}
+	data, err := w.startReserved(ctx, s.ProfileID, p, c.Display, s.InputMode, nil, "", true)
+	if err != nil {
+		release()
+		release = nil
+		_ = w.deleteProfile(s.ProfileID, true)
+	}
+	return data, err
 }
 func (w *Workspace) cleanupFailed(id string) {
 	_, _ = w.updateSession(id, new(""), func(s *domain.Session) {
@@ -379,95 +518,167 @@ func validateAction(a *domain.BrowserAction) error {
 	}
 	return nil
 }
-func (w *Workspace) actCommand(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandData, error) {
-	var data domain.CommandData
-	if err := validateAction(c.Action); err != nil {
+
+type actOutcome struct {
+	Data       domain.CommandData `json:"data"`
+	Error      *Error             `json:"error,omitempty"`
+	StatusCode int                `json:"statusCode,omitempty"`
+}
+
+func (w *Workspace) replayAct(record requestRecord) (domain.CommandData, error) {
+	data := domain.CommandData{OperationID: record.OperationID}
+	var outcome actOutcome
+	if ok, err := w.store.Get("act-outcome", record.OperationID, &outcome); err != nil {
+		return data, err
+	} else if ok {
+		if outcome.Error != nil {
+			outcome.Error.StatusCode = outcome.StatusCode
+			return outcome.Data, outcome.Error
+		}
+		return outcome.Data, nil
+	}
+	op, err := get[domain.Operation](w.store, "operation", record.OperationID, "Operation receipt is unavailable.")
+	if err != nil {
 		return data, err
 	}
+	w.mu.Lock()
+	attempting := w.actAttempts[op.ID]
+	w.mu.Unlock()
+	if op.Status == "running" && attempting {
+		problem := fail("request_in_progress", "This request is still running. Use this ID to read its first outcome.", 409)
+		problem.OperationID = record.OperationID
+		return data, problem
+	}
+	problem := fail("operation_uncertain", "The original outcome is unavailable. Inspect the operation before preparing another action.", 409)
+	problem.OperationID = record.OperationID
+	return data, problem
+}
+func (w *Workspace) settleAct(op domain.Operation, data domain.CommandData, status string, cause error, replayable bool) (domain.CommandData, error) {
+	outcome := actOutcome{Data: w.publicData(data)}
+	op.Status = status
+	op.CompletedAt = new(now())
+	if cause != nil {
+		safe := *asError(cause)
+		safe.OperationID = op.ID
+		outcome.Error = &safe
+		outcome.StatusCode = outcome.Error.StatusCode
+		op.Detail = new(outcome.Error.Message)
+	} else {
+		op.Detail = new("Input dispatch completed; this is not a website transaction confirmation.")
+	}
+	if err := w.store.Transaction(func(tx *store.Tx) error {
+		if e := tx.Set("operation", op.ID, op, nil); e != nil {
+			return e
+		}
+		if replayable {
+			return tx.Set("act-outcome", op.ID, outcome, nil)
+		}
+		return nil
+	}); err != nil {
+		problem := fail("receipt_failed", "The action receipt could not be saved. Inspect before preparing another action.", 500)
+		problem.OperationID = op.ID
+		return data, problem
+	}
+	if outcome.Error != nil {
+		return outcome.Data, outcome.Error
+	}
+	return outcome.Data, nil
+}
+func (w *Workspace) actCommand(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandData, error) {
+	var data domain.CommandData
 	canonical := canonicalJSON(map[string]any{"type": c.Type, "sessionId": c.SessionID, "action": c.Action})
 	h := hash(canonical)
+	key := c.RequestID
 	if c.RequestID != "" {
-		old, err := w.previousRequest(c.RequestID, h)
+		old, err := w.previousRequest(key, h)
 		if err != nil {
 			return data, err
 		}
 		if old != nil {
-			data.Session, err = w.sessionPointer(c.SessionID)
-			return data, err
+			return w.replayAct(*old)
 		}
 	}
-	generation, err := w.grant(c.SessionID, p, c.Lease)
+	session, err := w.session(c.SessionID)
 	if err != nil {
 		return data, err
 	}
-	session, _ := w.session(c.SessionID)
 	op := w.operation("", session, p, "session.act", "Browser "+c.Action.Type, "running")
+	data.OperationID = op.ID
+	w.mu.Lock()
+	w.actAttempts[op.ID] = true
+	w.mu.Unlock()
+	defer func() { w.mu.Lock(); delete(w.actAttempts, op.ID); w.mu.Unlock() }()
 	err = w.store.Transaction(func(tx *store.Tx) error {
-		if err := tx.Set("operation", op.ID, op, nil); err != nil {
-			return err
+		if e := tx.Set("operation", op.ID, op, nil); e != nil {
+			return e
 		}
 		if c.RequestID != "" {
-			return tx.SaveRequest(c.RequestID, h, requestRecord{SessionID: c.SessionID, OperationID: op.ID})
+			return tx.SaveRequest(key, h, requestRecord{SessionID: c.SessionID, OperationID: op.ID})
 		}
 		return nil
 	})
 	if err != nil {
 		if c.RequestID != "" {
-			if old, e := w.previousRequest(c.RequestID, h); e == nil && old != nil {
-				data.Session, e = w.sessionPointer(c.SessionID)
-				return data, e
+			if old, e := w.previousRequest(key, h); e == nil && old != nil {
+				return w.replayAct(*old)
 			}
 		}
 		return data, err
+	}
+	rejected := func(err error) (domain.CommandData, error) {
+		return w.settleAct(op, data, "failed", err, c.RequestID != "")
+	}
+	if err = validateAction(c.Action); err != nil {
+		return rejected(err)
+	}
+	generation, err := w.grant(c.SessionID, p, c.Lease)
+	if err != nil {
+		return rejected(err)
 	}
 	m := w.lock(c.SessionID)
 	m.Lock()
 	defer m.Unlock()
 	if err = w.checkGeneration(c.SessionID, p, generation, c.Lease); err != nil {
-		if saveErr := w.finishOperation(op.ID, "failed", err.Error()); saveErr != nil {
-			return data, saveErr
-		}
-		return data, err
+		return rejected(err)
 	}
 	policy, err := w.inputPolicy(c.SessionID)
 	if err != nil {
-		if saveErr := w.finishOperation(op.ID, "failed", err.Error()); saveErr != nil {
-			return data, saveErr
-		}
-		return data, err
+		return rejected(err)
 	}
 	inputCtx, cancel, err := w.beginInput(ctx, c.SessionID, p, generation, c.Lease)
 	if err != nil {
-		if saveErr := w.finishOperation(op.ID, "failed", err.Error()); saveErr != nil {
-			return data, saveErr
-		}
-		return data, err
+		return rejected(err)
+	}
+	if err = inputCtx.Err(); err != nil {
+		cancel()
+		return rejected(err)
 	}
 	err = w.runtime.Act(inputCtx, c.SessionID, *c.Action, policy)
+	cancelled := inputCtx.Err() != nil
 	if err == nil {
 		err = inputCtx.Err()
 	}
-	interrupted := inputCtx.Err() != nil && ctx.Err() == nil
+	interrupted := cancelled && ctx.Err() == nil
 	cancel()
-	if interrupted {
-		err = fail("action_interrupted", "Control changed while input was in flight. Inspect the page before retrying.", 409)
-	}
-	if err == nil {
-		err = w.checkGeneration(c.SessionID, p, generation, c.Lease)
+	if interrupted && !preDispatchError(err, cancelled) {
+		err = fail("action_interrupted", "Control changed while input was in flight. Inspect the page before preparing another action.", 409)
 	}
 	if err != nil {
-		safe := asError(err)
-		if saveErr := w.finishOperation(op.ID, "uncertain", safe.Message); saveErr != nil {
-			return data, fail("receipt_failed", "Input may have run, but its receipt could not be saved. Inspect before retrying.", 500)
+		status := "uncertain"
+		if preDispatchError(err, cancelled) {
+			status = "failed"
 		}
-		return data, safe
+		return w.settleAct(op, data, status, err, c.RequestID != "")
 	}
-	if err := w.finishOperation(op.ID, "succeeded", "Input dispatch completed; this is not a website transaction confirmation."); err != nil {
-		return data, fail("receipt_failed", "Input may have run, but its receipt could not be saved. Inspect before retrying.", 500)
+	if err = w.checkGeneration(c.SessionID, p, generation, c.Lease); err != nil {
+		return w.settleAct(op, data, "uncertain", err, c.RequestID != "")
 	}
 	w.touch(c.SessionID)
 	data.Session, err = w.sessionPointer(c.SessionID)
-	return data, err
+	if err != nil {
+		return w.settleAct(op, data, "uncertain", err, c.RequestID != "")
+	}
+	return w.settleAct(op, data, "succeeded", nil, c.RequestID != "")
 }
 
 type requestRecord struct {

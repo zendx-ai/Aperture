@@ -109,13 +109,23 @@ test("paused progress exports and an unresolved write stays terminal after servi
     await startService();
     const initialState = await readState();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const qualificationLabels: Record<string, string> = {
+      maintained: "Maintained",
+      "testing-only": "Testing only",
+      legacy: "Legacy",
+      unqualified: "Unqualified",
+      experimental: "Experimental",
+      "experimental-no-sandbox": "Experimental, no sandbox",
+    };
     for (const engine of initialState.engines) {
       if (!engine.qualification) continue;
       const row = page
         .locator(".engine-row")
         .filter({ has: page.getByRole("heading", { name: engine.name, exact: true }) });
       await expect(
-        row.getByText(`Qualification: ${engine.qualification}`, { exact: true }),
+        row.getByText(`Qualification: ${qualificationLabels[engine.qualification]}`, {
+          exact: true,
+        }),
       ).toBeVisible();
     }
     await page.setViewportSize({ width: 390, height: 844 });
@@ -134,7 +144,6 @@ test("paused progress exports and an unresolved write stays terminal after servi
         input: {
           name: "Recovery fixture",
           engine: "chromium",
-          mode: "persistent",
           interaction: "instant",
           startUrl: `${source}/page/1`,
         },

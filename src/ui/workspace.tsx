@@ -39,13 +39,19 @@ export function Workspace({
   practiceStarting,
   onManageRules,
 }: Props) {
-  const { execute, busy } = useClient();
+  const { execute, pendingTarget } = useClient();
+  const busy = pendingTarget({
+    profileId: selectedProfileId ?? undefined,
+    sessionId: selectedSessionId ?? undefined,
+  });
   const profile = state.profiles.find((item) => item.id === selectedProfileId);
   const matchingSessions = state.sessions
     .filter((item) => item.profileId === selectedProfileId)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const session =
-    state.sessions.find((item) => item.id === selectedSessionId) ??
+    state.sessions.find(
+      (item) => item.id === selectedSessionId && item.profileId === selectedProfileId,
+    ) ??
     matchingSessions.find(occupied) ??
     matchingSessions[0];
   const live = session?.status === "running" && !session.cleanupPending;
@@ -103,6 +109,7 @@ export function Workspace({
         act={act}
         previewRevision={previewRevision}
         onAction={onAction}
+        onSelectSession={onSelectSession}
       />
       <WorkspaceInspector
         details={

@@ -1,3 +1,4 @@
+import { PendingLabel } from "./pending-label";
 import { useId, useRef, useState, useEffect, type FormEvent } from "react";
 import { Plus, Pencil, Trash2 } from "lucide-react";
 import type { InputRule, InteractionMode } from "../shared/types";
@@ -129,7 +130,9 @@ export function WebsiteRuleEditor({ initial, fixedHostname, busy, onSave, onCanc
       )}
       <div className="button-row">
         <button className="button small primary" disabled={busy}>
-          {busy ? "Saving…" : "Save website rule"}
+          <PendingLabel type="settings.update" target={{ settings: true }}>
+            {busy ? "Saving…" : "Save website rule"}
+          </PendingLabel>
         </button>
         <button type="button" className="button small secondary" onClick={onCancel} disabled={busy}>
           Cancel

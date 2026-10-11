@@ -4,6 +4,7 @@ import (
 	"aperture/internal/domain"
 	"aperture/internal/store"
 	"context"
+	"os"
 	"path/filepath"
 )
 
@@ -31,7 +32,7 @@ func (w *Workspace) configureEnginePolicy(ctx context.Context, c domain.Command,
 	if e != nil {
 		return d, e
 	}
-	if profile.Engine != "chromium" || profile.Mode == "quick" {
+	if profile.Engine != "chromium" || profile.Disposable {
 		return d, fail("engine_policy_unsupported", "Engine policy is supported for saved native Chromium profiles.", 409)
 	}
 	checkpoint, e := w.checkpoint(ctx, c.ProfileID)
@@ -55,4 +56,22 @@ func (w *Workspace) configureEnginePolicy(ctx context.Context, c domain.Command,
 	})
 	d.Profile = &profile
 	return d, e
+}
+
+func (w *Workspace) validateEngineChange(p domain.Profile) error {
+	dir := filepath.Join(w.dataDir, "profiles", p.ID)
+	policy, valid, err := domain.ReadStoredProfileEngine(dir)
+	if err == nil {
+		if !valid || domain.ValidateProfileEngine(p.Engine, policy) != nil {
+			return fail("engine_policy_invalid", safeRuntimeMessages["engine_policy_invalid"], 409)
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	if p.Engine != "fingerprint" && domain.ProfileHasBrowserState(dir) {
+		return fail("legacy_engine_review_required", safeRuntimeMessages["legacy_engine_review_required"], 409)
+	}
+	return nil
 }

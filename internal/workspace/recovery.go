@@ -25,20 +25,26 @@ func (w *Workspace) recover(ctx context.Context) error {
 		if !reserved(s) && s.Status != "crashed" {
 			continue
 		}
-		w.retainCleanupGrant(s)
-		var err error
-		if !confirmedClean(s) {
-			_, err = w.runtime.Stop(ctx, s.ID)
+		if confirmedClean(s) {
+			if err := w.saveSession(s, new("")); err != nil {
+				return err
+			}
+			continue
 		}
+		w.retainCleanupGrant(s)
+		_, err := w.runtime.Stop(ctx, s.ID)
 		cleaned := err == nil
 		if cleaned {
-			if p, e := w.profile(s.ProfileID); e == nil && p.Mode == "quick" {
+			if p, e := w.profile(s.ProfileID); e == nil && p.Disposable {
 				if err := os.RemoveAll(filepath.Join(w.dataDir, "profiles", p.ID)); err != nil {
 					cleaned = false
 				} else if err := w.store.Remove("profile", p.ID); err != nil {
 					return err
 				}
 			}
+		}
+		if s.FailureReason == nil {
+			s.FailureReason = new("Workspace restarted before the browser session finished.")
 		}
 		s.Status = "crashed"
 		s.Control = "attention"
@@ -47,8 +53,10 @@ func (w *Workspace) recover(ctx context.Context) error {
 		s.Recording = false
 		s.CleanupPending = !cleaned
 		if cleaned {
-			s.StoppedAt = new(now())
-			s.AttentionReason = new("Workspace restarted. Inspect saved state before continuing.")
+			if s.StoppedAt == nil {
+				s.StoppedAt = new(now())
+			}
+			s.AttentionReason = nil
 		} else {
 			s.AttentionReason = new("Cleanup is incomplete after restart. Retry Stop before reopening this profile.")
 		}
@@ -56,6 +64,28 @@ func (w *Workspace) recover(ctx context.Context) error {
 			return err
 		}
 	}
+	sessions, err = w.sessions()
+	if err != nil {
+		return err
+	}
+	reservedProfiles := map[string]bool{}
+	for _, session := range sessions {
+		if reserved(session) {
+			reservedProfiles[session.ProfileID] = true
+		}
+	}
+	var profiles []domain.Profile
+	if err = w.store.List("profile", &profiles); err != nil {
+		return err
+	}
+	for _, profile := range profiles {
+		if profile.Disposable && !reservedProfiles[profile.ID] {
+			if err = w.deleteProfile(profile.ID, true); err != nil {
+				return err
+			}
+		}
+	}
+
 	var props []domain.Proposal
 	if err := w.store.List("proposal", &props); err != nil {
 		return err
@@ -97,8 +127,8 @@ func (w *Workspace) recover(ctx context.Context) error {
 			}
 		}
 	}
-	var ops []domain.Operation
-	if err := w.store.List("operation", &ops); err != nil {
+	ops, err := w.store.UnsettledOperations()
+	if err != nil {
 		return err
 	}
 	for _, o := range ops {

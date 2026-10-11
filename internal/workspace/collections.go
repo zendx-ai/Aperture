@@ -37,10 +37,7 @@ func normalizeCollection(c domain.Collection) domain.Collection {
 			r.Href = &v
 		}
 	}
-	if collectionQuery(c.Records, c.Query) == nil && c.ExpectedCount != nil {
-		c.ExpectedCount = nil
-		c.TerminationReason += " Expected count is unavailable for mixed or unrecorded capture queries."
-	}
+	c.ExpectedCount, c.TerminationReason = domain.NormalizeCollectionExpectedCount(c.ExpectedCount, c.TerminationReason, collectionQuery(c.Records, c.Query) != nil)
 	if c.Records == nil {
 		c.Records = []domain.CollectionRecord{}
 	}
@@ -50,29 +47,30 @@ func recordKey(r domain.ResearchRecord) string {
 	return hash(canonicalJSON(map[string]any{"text": r.Text, "href": r.Href, "sourceUrl": r.SourceURL, "parentId": r.ParentID}))
 }
 
-func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.ExtractInput, p domain.Principal, lease *domain.Lease) (*domain.Collection, error) {
+func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.ExtractInput, p domain.Principal, lease *domain.Lease) (domain.CommandData, error) {
+	var d domain.CommandData
 	generation, grantErr := w.grant(sessionID, p, lease)
 	if grantErr != nil {
-		return nil, grantErr
+		return d, grantErr
 	}
 	m := w.lock(sessionID)
 	m.Lock()
 	defer m.Unlock()
 	inputCtx, cancel, grantErr := w.beginInput(ctx, sessionID, p, generation, lease)
 	if grantErr != nil {
-		return nil, grantErr
+		return d, grantErr
 	}
 	defer cancel()
 	session, err := w.running(sessionID)
 	if err != nil {
-		return nil, err
+		return d, err
 	}
 	limit := 200
 	if input.Limit != nil {
 		limit = *input.Limit
 	}
 	if limit < 1 || limit > 500 || !validSelector(input.Selector) || textLength(input.Name) > 200 || textLength(input.Query) > 4000 || input.ExpectedCount != nil && (*input.ExpectedCount < 0 || *input.ExpectedCount > 10000000) {
-		return nil, fail("invalid_extraction", "Collection settings are invalid.", 400)
+		return d, fail("invalid_extraction", "Collection settings are invalid.", 400)
 	}
 	input.Limit = &limit
 	records, err := w.runtime.Extract(inputCtx, sessionID, input)
@@ -80,10 +78,10 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 		err = inputCtx.Err()
 	}
 	if err != nil {
-		return nil, asError(err)
+		return d, asError(err)
 	}
 	if err = w.checkGeneration(sessionID, p, generation, lease); err != nil {
-		return nil, err
+		return d, err
 	}
 	w.collectionMu.Lock()
 	defer w.collectionMu.Unlock()
@@ -91,10 +89,10 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 	if input.CollectionID != "" {
 		p, e := w.collection(input.CollectionID)
 		if e != nil {
-			return nil, e
+			return d, e
 		}
 		if p.ProfileID != session.ProfileID {
-			return nil, fail("collection_profile_mismatch", "Append records using the collection’s profile.", 409)
+			return d, fail("collection_profile_mismatch", "Append records using the collection’s profile.", 409)
 		}
 		previous = &p
 	}
@@ -120,6 +118,7 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 	for _, r := range c.Records {
 		seen[recordKey(r.ResearchRecord)] = true
 	}
+	added, duplicates := 0, 0
 	for i, r := range records {
 		if i >= limit {
 			break
@@ -137,9 +136,11 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 		}
 		key := recordKey(r)
 		if seen[key] {
+			duplicates++
 			continue
 		}
 		seen[key] = true
+		added++
 		r.ID = key
 		c.Records = append(c.Records, domain.CollectionRecord{ResearchRecord: r, Query: &query})
 	}
@@ -165,14 +166,16 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 	defer w.controlMu.Unlock()
 	if actual, e := w.grantLocked(sessionID, p, lease); e != nil || actual != generation {
 		if e != nil {
-			return nil, e
+			return d, e
 		}
-		return nil, fail("stale_lease", "Control changed before capture committed.", 409)
+		return d, fail("stale_lease", "Control changed before capture committed.", 409)
 	}
 	if err = w.store.Set("collection", c.ID, c, nil); err != nil {
-		return nil, err
+		return d, err
 	}
-	return &c, nil
+	summary := summarizeCollection(c)
+	d.Collection, d.Added, d.Duplicates = &summary, &added, &duplicates
+	return d, nil
 }
 func (w *Workspace) saveArtifact(name, kind string, profileID *string, mime string, data []byte) (*domain.Artifact, error) {
 	id := newID()
@@ -213,7 +216,7 @@ func (w *Workspace) runtimeArtifact(source domain.RuntimeArtifact, profileID str
 		return nil, fail("invalid_artifact", "The browser artifact is not a file.", 500)
 	}
 	os.Chmod(path, 0600)
-	a := domain.Artifact{ID: newID(), Name: filepath.Base(source.Name), Kind: "recording", ProfileID: &profileID, MIMEType: source.MIMEType, Bytes: info.Size(), CreatedAt: now()}
+	a := domain.Artifact{ID: newID(), Name: filepath.Base(source.Name), Kind: "recording", SkippedFrames: source.SkippedFrames, ProfileID: &profileID, MIMEType: source.MIMEType, Bytes: info.Size(), CreatedAt: now()}
 	if e = w.store.Transaction(func(tx *store.Tx) error {
 		if err := tx.Set("artifact", a.ID, a, nil); err != nil {
 			return err
@@ -237,11 +240,14 @@ func csvCell(v string) string {
 func csvEscape(v string) string { return `"` + strings.ReplaceAll(csvCell(v), `"`, `""`) + `"` }
 func markdownEscape(v string) string {
 	v = strings.ReplaceAll(v, "<", "&lt;")
-	for _, mark := range []string{"\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", ".", "!", "|", ">"} {
+	for _, mark := range []string{"\\", "`", "|"} {
 		v = strings.ReplaceAll(v, mark, "\\"+mark)
 	}
-	return v
+	return markdownLineStart.ReplaceAllString(v, `${1}\${2}`)
 }
+
+var markdownLineStart = regexp.MustCompile(`(?m)^([ \t]*)([#>\-])`)
+
 func (w *Workspace) exportCollection(collectionID, format string) (*domain.Artifact, error) {
 	c, err := w.collection(collectionID)
 	if err != nil {
@@ -314,4 +320,9 @@ func (w *Workspace) exportCollection(collectionID, format string) (*domain.Artif
 		name = string([]rune(name)[:80])
 	}
 	return w.saveArtifact(name+"."+ext, format, &c.ProfileID, mime, []byte(content))
+}
+
+func summarizeCollection(c domain.Collection) domain.CollectionSummary {
+	c = normalizeCollection(c)
+	return domain.CollectionSummary{ID: c.ID, Name: c.Name, ProfileID: c.ProfileID, Query: c.Query, RecordCount: len(c.Records), Completeness: c.Completeness, TerminationReason: c.TerminationReason, ExpectedCount: c.ExpectedCount, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
 }

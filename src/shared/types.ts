@@ -1,3 +1,29 @@
+export type DisplayMode = "window" | "background" | "headless";
+export interface DisplayConfiguration {
+  physical: { width: number; height: number };
+  scaleFactor: number;
+  workArea: { width: number; height: number };
+  left: number;
+  top: number;
+  source: "host" | "default" | "xvfb";
+}
+export interface SessionGeometry {
+  requested: { width: number; height: number };
+  observed: {
+    innerWidth: number;
+    innerHeight: number;
+    outerWidth: number;
+    outerHeight: number;
+    screenWidth: number;
+    screenHeight: number;
+    devicePixelRatio: number;
+    availWidth: number;
+    availHeight: number;
+  };
+  verified: boolean;
+  reason?: string;
+  virtualDisplay: DisplayConfiguration | null;
+}
 export interface EngineIdentity {
   engineFamily?: string;
   qualification?: string;
@@ -15,7 +41,6 @@ export type {
 } from "./commands.js";
 
 export type EngineKind = "chromium" | "fingerprint" | "native-fingerprint";
-export type ProfileMode = "quick" | "persistent" | "inspect";
 export type InteractionMode = "instant" | "natural";
 export type InputMode = "rules" | InteractionMode;
 export interface InputRule {
@@ -38,7 +63,7 @@ export interface Profile {
   tags: string[];
   color: string;
   engine: EngineKind;
-  mode: ProfileMode;
+  disposable?: boolean;
   locale: string;
   timezone: string;
   viewport: { width: number; height: number };
@@ -66,6 +91,12 @@ export interface SessionMetrics {
   actions: number;
 }
 export interface Session extends EngineIdentity {
+  display: DisplayMode;
+  identity: {
+    coverage: "complete" | "partial";
+    gaps: { context: string; field: string; reason: string; at: string }[];
+  };
+  geometry?: SessionGeometry;
   id: string;
   profileId: string;
   engine: EngineKind;
@@ -80,6 +111,7 @@ export interface Session extends EngineIdentity {
   stoppedAt: string | null;
   /** The browser or its private quick-session data still needs acknowledged cleanup. */
   cleanupPending?: boolean;
+  failureReason?: string | null;
   attentionReason: string | null;
   metrics: SessionMetrics;
   recording: boolean;
@@ -118,18 +150,27 @@ export interface CollectionRecord extends ResearchRecord {
   /** Query at first capture; null means the legacy record's query was not recorded. */
   query: string | null;
 }
-export interface Collection {
+export interface CollectionSummary {
   id: string;
   name: string;
   profileId: string;
   /** Initial collection query; each record retains its own first-capture query. */
   query: string;
-  records: CollectionRecord[];
+  recordCount: number;
   completeness: "partial" | "complete" | "unknown";
   terminationReason: string;
   expectedCount: number | null;
   createdAt: string;
   updatedAt: string;
+}
+export interface CollectionRecordPage {
+  items: CollectionRecord[];
+  nextCursor: string;
+  total: number;
+}
+export interface OperationPage {
+  items: Operation[];
+  nextCursor: string;
 }
 export interface Proposal {
   id: string;
@@ -158,6 +199,7 @@ export interface Operation {
   completedAt: string | null;
 }
 export interface Artifact {
+  skippedFrames?: number;
   sha256?: string;
   id: string;
   name: string;
@@ -179,6 +221,7 @@ export interface Checkpoint {
   exclusions: string[];
 }
 export interface EngineStatus extends EngineIdentity {
+  displayModes: DisplayMode[];
   id: EngineKind;
   name: string;
   available: boolean;
@@ -206,9 +249,11 @@ export interface WorkspaceState {
   unresolvedRunCount: number;
   profiles: Profile[];
   sessions: Session[];
-  collections: Collection[];
+  collections: CollectionSummary[];
   proposals: Proposal[];
   operations: Operation[];
+  operationCount: number;
+  operationsOmitted: number;
   artifacts: Artifact[];
   checkpoints: Checkpoint[];
   engines: EngineStatus[];
@@ -221,7 +266,12 @@ export interface CommandData extends TaskCommandData {
   profile?: Profile;
   session?: Session;
   observation?: Observation;
-  collection?: Collection;
+  collection?: CollectionSummary;
+  collectionRecords?: CollectionRecordPage;
+  operations?: OperationPage;
+  added?: number;
+  duplicates?: number;
+  operationId?: string;
   proposal?: Proposal;
   artifact?: Artifact;
   checkpoint?: Checkpoint;

@@ -84,7 +84,7 @@ func (w *Workspace) validateTaskConfig(c *domain.TaskConfig) error {
 	if e != nil {
 		return e
 	}
-	if p.Mode == "quick" {
+	if p.Disposable {
 		return fail("persistent_profile_required", "Tasks require a saved persistent profile.", 400)
 	}
 	if c.Source.ExpectedPathPrefix != "" && (!strings.HasPrefix(c.Source.ExpectedPathPrefix, "/") || len(c.Source.ExpectedPathPrefix) > 4000) {

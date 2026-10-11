@@ -155,9 +155,7 @@ test("an installed native Canvas engine creates, controls and restarts a profile
     .getByRole("combobox", { name: "Browser engine", exact: true })
     .selectOption("native-fingerprint");
   await expect(editor.locator(".engine-note")).toContainText(receipt.version);
-  await editor
-    .getByRole("combobox", { name: "Profile mode", exact: true })
-    .selectOption("persistent");
+  await expect(editor.getByRole("combobox", { name: "Profile mode", exact: true })).toHaveCount(0);
   await editor.getByLabel("Start page", { exact: true }).fill(practiceURL);
   await editor
     .getByRole("combobox", { name: /^(?:Default )?input pacing$/i })
@@ -171,7 +169,6 @@ test("an installed native Canvas engine creates, controls and restarts a profile
     engine: "native-fingerprint",
     seed,
     startUrl: practiceURL,
-    mode: "persistent",
   });
 
   const viewer = page.getByRole("region", { name: "Browser viewer", exact: true });
@@ -298,7 +295,6 @@ test("an uninstalled native Canvas profile retains its seed, engine labels and s
     input: {
       name: linuxName,
       engine: "fingerprint",
-      mode: "persistent",
       seed: 13579,
     },
   });
@@ -307,7 +303,6 @@ test("an uninstalled native Canvas profile retains its seed, engine labels and s
     input: {
       name: nativeName,
       engine: "native-fingerprint",
-      mode: "persistent",
       seed: 424242,
     },
   });
@@ -408,8 +403,9 @@ test("an uninstalled native Canvas profile retains its seed, engine labels and s
       }),
     });
     await expect(engine.getByText("Unavailable", { exact: true })).toBeVisible();
-    await expect(engine).toContainText("canvas-text-variation");
-    await expect(engine).toContainText("native-webgl");
+    await expect(engine.getByText("Canvas text variation", { exact: true })).toBeVisible();
+    await expect(engine.getByText("Native WebGL", { exact: true })).toBeVisible();
+    await expect(engine.getByText("Qualification: Experimental", { exact: true })).toBeVisible();
     const connectionResponse = await page.request.get("/api/connection");
     expect(connectionResponse.ok()).toBeTruthy();
     const connection = (await connectionResponse.json()) as {

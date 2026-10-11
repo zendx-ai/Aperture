@@ -122,6 +122,7 @@ func TestCompactStateKeepsNewestBoundedHistory(t *testing.T) {
 	}
 	state.Proposals = append([]domain.Proposal{{ID: "pending", Status: "pending"}}, state.Proposals...)
 	state.Operations = append([]domain.Operation{{ID: "running", Status: "running"}}, state.Operations...)
+	state.OperationCount = len(state.Operations)
 	compact := CompactState(state).(map[string]any)
 	proposals := compact["proposals"].([]domain.Proposal)
 	if len(proposals) != 21 || proposals[0].ID != "pending" || proposals[1].ID != "p-00" || proposals[20].ID != "p-19" {
@@ -137,12 +138,34 @@ func TestCompactStateKeepsNewestBoundedHistory(t *testing.T) {
 	}
 }
 
+func TestCompactStateOmitsTaskAndRunListsButKeepsCounts(t *testing.T) {
+	state := domain.WorkspaceState{TaskCount: 7, RunCount: 12, TasksOmitted: 3, RunsOmitted: 4, UnresolvedRunCount: 2, Tasks: []domain.TaskSummary{{ID: "task"}}, Runs: []domain.RunSummary{{ID: "run"}}}
+	data, err := json.Marshal(CompactState(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view map[string]json.RawMessage
+	if err := json.Unmarshal(data, &view); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"tasks", "runs"} {
+		if _, ok := view[key]; ok {
+			t.Errorf("compact state includes %s list", key)
+		}
+	}
+	for key, want := range map[string]string{"taskCount": "7", "runCount": "12", "tasksOmitted": "3", "runsOmitted": "4", "unresolvedRunCount": "2"} {
+		if string(view[key]) != want {
+			t.Errorf("%s=%s, want %s", key, view[key], want)
+		}
+	}
+}
+
 func TestSuccessfulResponseLargerThanFormerLimit(t *testing.T) {
 	const count = 5000
 	text := strings.Repeat("x", 7000)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"data":{},"state":{"collections":[{"id":"large","records":[`)
+		_, _ = io.WriteString(w, `{"data":{"collectionRecords":{"items":[`)
 		record, _ := json.Marshal(domain.CollectionRecord{ResearchRecord: domain.ResearchRecord{Text: text}})
 		for i := 0; i < count; i++ {
 			if i > 0 {
@@ -150,7 +173,7 @@ func TestSuccessfulResponseLargerThanFormerLimit(t *testing.T) {
 			}
 			_, _ = w.Write(record)
 		}
-		_, _ = io.WriteString(w, `]}]}}`)
+		_, _ = io.WriteString(w, `],"nextCursor":"","total":5000}},"state":{"collections":[{"id":"large","recordCount":5000}]}}`)
 	}))
 	defer server.Close()
 	t.Setenv("APERTURE_URL", server.URL)
@@ -163,7 +186,7 @@ func TestSuccessfulResponseLargerThanFormerLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid response was truncated: %v", err)
 	}
-	if len(result.State.Collections[0].Records) != count {
+	if len(result.Data.CollectionRecords.Items) != count {
 		t.Fatal("response records lost")
 	}
 	compact := CompactState(result.State).(map[string]any)
@@ -184,5 +207,21 @@ func TestLocalEndpointAcceptsTrailingSlash(t *testing.T) {
 	}
 	if client.Endpoint != "http://127.0.0.1:4318" {
 		t.Fatal("endpoint was not normalized")
+	}
+}
+
+func TestCLIErrorRetainsOperationID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(409)
+		io.WriteString(w, `{"error":{"code":"page_closed","message":"Observe another page.","operationId":"operation-123"}}`)
+	}))
+	defer server.Close()
+	t.Setenv("APERTURE_URL", server.URL)
+	t.Setenv("APERTURE_TOKEN", "test-token")
+	var output strings.Builder
+	err := RunCLI(t.Context(), t.TempDir(), []string{"act", "session-1", `{"type":"click","selector":"#target"}`}, &output)
+	if err == nil || !strings.Contains(err.Error(), "operation-123") || !strings.Contains(err.Error(), "page_closed") {
+		t.Fatalf("CLI lost operation ID: %v", err)
 	}
 }

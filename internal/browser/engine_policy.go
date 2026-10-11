@@ -3,7 +3,6 @@ package browser
 import (
 	"aperture/internal/domain"
 	"context"
-	"encoding/json"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,24 +15,9 @@ import (
 	"time"
 )
 
-type nativeProfilePolicy struct {
-	Schema       int    `json:"schema"`
-	Executable   string `json:"executable"`
-	Family       string `json:"family"`
-	KeychainMode string `json:"keychainMode"`
-	LastVersion  string `json:"lastVersion,omitempty"`
-}
+type nativeProfilePolicy domain.StoredProfileEngine
 
 func enginePolicyPath(dir string) string { return filepath.Join(dir, ".aperture-engine.json") }
-func readPolicy(dir string) (nativeProfilePolicy, bool, error) {
-	var policy nativeProfilePolicy
-	data, err := os.ReadFile(enginePolicyPath(dir))
-	if err != nil {
-		return policy, false, err
-	}
-	valid := json.Unmarshal(data, &policy) == nil
-	return policy, valid, nil
-}
 
 func lastVersion(dir, fallback string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "Last Version"))
@@ -101,25 +85,13 @@ func (p nativeProfilePolicy) qualification() string {
 	}
 	return "unqualified"
 }
-func existingBrowserState(dir string) bool {
-	for _, name := range []string{"Local State", "Last Version", "Default", "SingletonLock"} {
-		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
-			return true
-		}
-	}
-	return false
-}
 
 func (r *Runtime) selectNativePolicy(ctx context.Context, dir string) (nativeProfilePolicy, error) {
-	p, valid, err := readPolicy(dir)
+	saved, valid, err := domain.ReadStoredProfileEngine(dir)
+	p := nativeProfilePolicy(saved)
 	if err == nil {
-		if !valid || p.Schema != 1 || p.Executable == "" || (p.KeychainMode != "system" && p.KeychainMode != "legacy-mock") {
+		if !valid || domain.ValidateProfileEngine("chromium", domain.StoredProfileEngine(p)) != nil {
 			return p, failure("ENGINE_POLICY_INVALID", "Saved browser policy is invalid; preserve the profile and restore its metadata.")
-		}
-		// A Canvas profile keeps its pinned, verified build; ordinary Chrome
-		// launch must not run that executable without those checks.
-		if p.Family == "native-fingerprint" {
-			return p, failure("ENGINE_POLICY_INVALID", "Restore or explicitly migrate this profile before changing its engine family.")
 		}
 		if len(executablePaths([]string{p.Executable})) != 1 {
 			return p, failure("ENGINE_UNAVAILABLE", "The profile's selected browser is unavailable. Restore it or explicitly choose a recovery policy.")
@@ -135,7 +107,7 @@ func (r *Runtime) selectNativePolicy(ctx context.Context, dir string) (nativePro
 	if !os.IsNotExist(err) {
 		return p, err
 	}
-	if existingBrowserState(dir) {
+	if domain.ProfileHasBrowserState(dir) {
 		return p, failure("LEGACY_ENGINE_REVIEW_REQUIRED", "This existing profile predates recorded browser/keychain policy. Create a checkpoint and explicitly choose its engine recovery policy before opening it.")
 	}
 	paths := r.nativeCandidates("new")
@@ -169,7 +141,7 @@ func (r *Runtime) ConfigureProfileEngine(ctx context.Context, dir string, policy
 	if len(paths) == 0 {
 		return failure("ENGINE_UNAVAILABLE", "The selected browser family is not installed; preserve the checkpoint and install it first.")
 	}
-	previous, valid, e := readPolicy(abs)
+	previous, valid, e := domain.ReadStoredProfileEngine(abs)
 	if e == nil {
 		if !valid {
 			return failure("ENGINE_POLICY_INVALID", "Existing engine policy cannot be read.")
@@ -226,8 +198,8 @@ func (r *Runtime) resolvePolicy(ctx context.Context, in domain.RuntimeLaunch) (n
 }
 func workerPolicy(dir string) (nativeProfilePolicy, error) {
 	policy := nativeProfilePolicy{Schema: 1, Family: "fingerprint-worker", KeychainMode: "container"}
-	if prior, valid, readErr := readPolicy(dir); readErr == nil {
-		if !valid || prior.Family != "fingerprint-worker" {
+	if prior, valid, readErr := domain.ReadStoredProfileEngine(dir); readErr == nil {
+		if !valid || domain.ValidateProfileEngine("fingerprint", domain.StoredProfileEngine(prior)) != nil {
 			return policy, failure("ENGINE_POLICY_INVALID", "A native browser profile cannot be opened in the Linux worker. Preserve it and create a separate worker profile.")
 		}
 	} else if !os.IsNotExist(readErr) {
@@ -240,14 +212,14 @@ func workerPolicy(dir string) (nativeProfilePolicy, error) {
 }
 func (r *Runtime) canvasPolicy(ctx context.Context, dir string) (nativeProfilePolicy, error) {
 	var policy nativeProfilePolicy
-	prior, valid, readErr := readPolicy(dir)
+	prior, valid, readErr := domain.ReadStoredProfileEngine(dir)
 	if readErr == nil {
-		if !valid || prior.Schema != 1 || prior.Family != "native-fingerprint" || prior.KeychainMode != "system" {
+		if !valid || domain.ValidateProfileEngine("native-fingerprint", domain.StoredProfileEngine(prior)) != nil {
 			return policy, failure("ENGINE_POLICY_INVALID", "Restore or explicitly migrate this profile before changing its engine family.")
 		}
 	} else if !os.IsNotExist(readErr) {
 		return policy, readErr
-	} else if existingBrowserState(dir) {
+	} else if domain.ProfileHasBrowserState(dir) {
 		// Without a recorded policy (written only after a successful
 		// Canvas launch) the credentials' keychain is unknown; the system
 		// keychain here could silently re-key them.

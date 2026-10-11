@@ -1,4 +1,5 @@
 import { ClientContext, useWorkspaceClient } from "./client";
+import type { CommandDraft } from "./client";
 import type { Notify, View } from "./client";
 import { occupied } from "./common";
 import {
@@ -117,11 +118,13 @@ function NavButton({
   view,
   onSelect,
   pendingProposals,
+  attentionCount,
 }: {
   id: View;
   view: View;
   onSelect: (id: View) => void;
   pendingProposals: number;
+  attentionCount: number;
 }) {
   const { label, icon: Icon } = navigation[id];
   return (
@@ -133,6 +136,11 @@ function NavButton({
     >
       <Icon size={18} />
       <span>{label}</span>
+      {id === "browser" && attentionCount > 0 && (
+        <span className="nav-count" aria-label={`${attentionCount} need attention`}>
+          {attentionCount}
+        </span>
+      )}
       {id === "operations" && pendingProposals > 0 && (
         <span className="nav-count">{pendingProposals}</span>
       )}
@@ -151,6 +159,7 @@ function App() {
   >([]);
   const toastId = useRef(0);
   const toastTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const editorGeneration = useRef(0);
   const deleteDialog = useRef<HTMLDialogElement>(null);
 
   const notify = useCallback<Notify>((message, kind = "success") => {
@@ -172,9 +181,10 @@ function App() {
   }, [notify]);
 
   const client = useWorkspaceClient(notify);
-  const { state, connectionError, refresh, execute, pendingFor, busy } = client;
+  const { state, connectionError, refresh, execute, pendingFor, pendingTarget, stillWorkingFor } =
+    client;
   const quickStarting = pendingFor((command) => command.type === "session.quick");
-  const practiceStarting = pendingFor((command) => {
+  const practiceMatch = (command: CommandDraft) => {
     if (command.type === "profile.create") return !!command.input.tags?.includes("practice");
     const profileId =
       "profileId" in command
@@ -188,22 +198,37 @@ function App() {
         (profile) => profile.id === profileId && profile.tags.includes("practice"),
       )
     );
-  });
+  };
+  const practiceStarting = pendingFor(practiceMatch);
+  const practiceStillWorking = stillWorkingFor(practiceMatch);
+  const quickStillWorking = stillWorkingFor((command) => command.type === "session.quick");
   useEffect(() => () => toastTimers.current.forEach(clearTimeout), []);
 
   useEffect(() => {
     if (!state) return;
-    if (!selectedProfileId && !selectedSessionId && state.profiles.length)
-      setSelectedProfileId(state.profiles[0].id);
-    if (
-      selectedProfileId &&
-      !state.profiles.some((profile) => profile.id === selectedProfileId) &&
-      !state.sessions.some((session) => session.profileId === selectedProfileId)
-    ) {
+    const retainedProfile = state.profiles.some((profile) => profile.id === selectedProfileId);
+    const retainedSession = state.sessions.some(
+      (session) => session.profileId === selectedProfileId && occupied(session),
+    );
+    if (!retainedProfile && !retainedSession) {
       setSelectedProfileId(state.profiles[0]?.id ?? null);
+      setSelectedSessionId(null);
+    } else if (
+      selectedSessionId &&
+      !state.sessions.some((session) => session.id === selectedSessionId)
+    ) {
       setSelectedSessionId(null);
     }
   }, [state, selectedProfileId, selectedSessionId]);
+
+  function openEditor(profile: Profile | "new") {
+    editorGeneration.current += 1;
+    setProfileEditor(profile);
+  }
+  function closeEditor() {
+    editorGeneration.current += 1;
+    setProfileEditor(null);
+  }
 
   useEffect(() => {
     if (deleteProfile && !deleteDialog.current?.open) deleteDialog.current?.showModal();
@@ -234,7 +259,6 @@ function App() {
       input: {
         name: `Practice ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
         engine: "chromium",
-        mode: "persistent",
         startUrl: `${window.location.origin}/lab`,
         tags: ["practice"],
       },
@@ -255,6 +279,20 @@ function App() {
   const activeSessions = state?.sessions.filter(occupied) ?? [];
   const pendingProposals =
     state?.proposals.filter((proposal) => proposal.status === "pending").length ?? 0;
+  const waitingRuns = state?.runs.filter((run) => run.status === "waiting-human") ?? [];
+  const waitingSessionIds = new Set(waitingRuns.map((run) => run.sessionId));
+  const attentionCount =
+    waitingRuns.length +
+    (state?.sessions.filter(
+      (session) =>
+        session.control === "attention" && occupied(session) && !waitingSessionIds.has(session.id),
+    ).length ?? 0);
+  const selectedRetained =
+    state?.profiles.some((profile) => profile.id === selectedProfileId) ||
+    state?.sessions.some((session) => session.profileId === selectedProfileId && occupied(session));
+  const effectiveProfileId = selectedRetained
+    ? selectedProfileId
+    : (state?.profiles[0]?.id ?? null);
   const viewTitle = navigation[view].label;
 
   return (
@@ -290,6 +328,7 @@ function App() {
                   view={view}
                   onSelect={setView}
                   pendingProposals={pendingProposals}
+                  attentionCount={attentionCount}
                 />
               ))}
           </nav>
@@ -303,6 +342,7 @@ function App() {
                   view={view}
                   onSelect={setView}
                   pendingProposals={pendingProposals}
+                  attentionCount={attentionCount}
                 />
               ))}
             <button
@@ -311,13 +351,18 @@ function App() {
               aria-label={practiceStarting ? "Starting practice browser…" : undefined}
               onClick={() => void practice()}
               disabled={
-                busy ||
                 practiceStarting ||
                 !state?.engines.some((engine) => engine.id === "chromium" && engine.available)
               }
             >
               <CircleHelp size={18} />
-              <span>{practiceStarting ? "Starting practice…" : "Practice workspace"}</span>
+              <span>
+                {practiceStillWorking
+                  ? "Still working"
+                  : practiceStarting
+                    ? "Starting practice…"
+                    : "Practice workspace"}
+              </span>
               <ArrowUpRight size={14} />
             </button>
             <div className="rail-status">
@@ -353,15 +398,21 @@ function App() {
               <button
                 className="button secondary"
                 onClick={() => void quickSession()}
-                disabled={!state || busy}
+                disabled={!state || quickStarting}
                 aria-label={quickStarting ? "Starting browser…" : undefined}
               >
                 <Zap size={15} />
-                <span>{quickStarting ? "Starting…" : "Quick session"}</span>
+                <span>
+                  {quickStillWorking
+                    ? "Still working"
+                    : quickStarting
+                      ? "Starting…"
+                      : "Quick session"}
+                </span>
               </button>
               <button
                 className="button primary"
-                onClick={() => setProfileEditor("new")}
+                onClick={() => openEditor("new")}
                 disabled={!state}
               >
                 <Plus size={16} />
@@ -419,21 +470,27 @@ function App() {
                 </div>
               )
             ) : (
-              navigation[view].render({
-                state,
-                selectedProfileId,
-                selectedSessionId,
-                onSelectProfile: selectProfile,
-                onSelectSession: selectSession,
-                onEdit: setProfileEditor,
-                onDelete: setDeleteProfile,
-                onCreate: () => setProfileEditor("new"),
-                onStart: startProfile,
-                onPractice: practice,
-                practiceStarting,
-                onManageRules: () => setView("settings"),
-                onBrowse: () => setView("browser"),
-              })
+              <>
+                <div hidden={view !== "tasks"}>
+                  <Tasks state={state} onOpenSession={selectSession} active={view === "tasks"} />
+                </div>
+                {view !== "tasks" &&
+                  navigation[view].render({
+                    state,
+                    selectedProfileId: effectiveProfileId,
+                    selectedSessionId: selectedRetained ? selectedSessionId : null,
+                    onSelectProfile: selectProfile,
+                    onSelectSession: selectSession,
+                    onEdit: openEditor,
+                    onDelete: setDeleteProfile,
+                    onCreate: () => openEditor("new"),
+                    onStart: startProfile,
+                    onPractice: practice,
+                    practiceStarting,
+                    onManageRules: () => setView("settings"),
+                    onBrowse: () => setView("browser"),
+                  })}
+              </>
             )}
           </main>
         </div>
@@ -443,9 +500,13 @@ function App() {
             engines={state.engines}
             profileEngines={state.profileEngines}
             settings={state.settings}
-            busy={busy}
-            onClose={() => setProfileEditor(null)}
+            key={editorGeneration.current}
+            busy={pendingTarget(
+              profileEditor === "new" ? { newProfile: true } : { profileId: profileEditor.id },
+            )}
+            onClose={closeEditor}
             onSave={async (input) => {
+              const generation = editorGeneration.current;
               const result = await execute(
                 profileEditor === "new"
                   ? {
@@ -455,8 +516,8 @@ function App() {
                   : { type: "profile.update", profileId: profileEditor.id, input },
                 { success: profileEditor === "new" ? "Profile created." : "Profile saved." },
               );
-              if (result) {
-                setProfileEditor(null);
+              if (result && generation === editorGeneration.current) {
+                closeEditor();
                 if (result.data.profile) selectProfile(result.data.profile.id);
               }
             }}
@@ -477,7 +538,7 @@ function App() {
             </button>
             <button
               className="button danger"
-              disabled={busy}
+              disabled={pendingTarget({ profileId: deleteProfile?.id })}
               onClick={async () => {
                 if (
                   deleteProfile &&

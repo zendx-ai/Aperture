@@ -57,7 +57,7 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 	status := make([]domain.EngineStatus, 0, len(engineSpecs))
 	for _, kind := range []domain.EngineKind{"chromium", "fingerprint", "native-fingerprint"} {
 		spec := engineSpecs[kind]
-		card := domain.EngineStatus{ID: kind, Name: spec.name, Description: spec.description, EngineFamily: spec.family, Qualification: spec.qualification, KeychainMode: spec.keychain, Capabilities: append(append([]string{}, spec.capabilities...), capture...)}
+		card := domain.EngineStatus{DisplayModes: kind.DisplayModes(), ID: kind, Name: spec.name, Description: spec.description, EngineFamily: spec.family, Qualification: spec.qualification, KeychainMode: spec.keychain, Capabilities: append(append([]string{}, spec.capabilities...), capture...)}
 		switch kind {
 		case "chromium":
 			paths := r.nativeCandidates("new")

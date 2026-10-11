@@ -21,7 +21,10 @@ test("appended research keeps each query in real browser captures, exports, and 
       sessionId: session!.id,
       input: { name, selector: "[data-record]", limit: 2, query: firstQuery, expectedCount: 2 },
     });
-    expect(collection!.records).toHaveLength(2);
+    expect(collection!.recordCount).toBe(2);
+    const originalRows = (
+      await command({ type: "collection.records", collectionId: collection!.id })
+    ).collectionRecords!.items;
     for (let index = 0; index < 2; index++) {
       const appended = await command({
         type: "session.extract",
@@ -33,8 +36,10 @@ test("appended research keeps each query in real browser captures, exports, and 
           expectedCount: 5,
         },
       });
-      expect(appended.collection!.records).toHaveLength(5);
-      expect(appended.collection!.records.slice(0, 2)).toEqual(collection!.records);
+      expect(appended.collection!.recordCount).toBe(5);
+      const rows = (await command({ type: "collection.records", collectionId: collection!.id }))
+        .collectionRecords!.items;
+      expect(rows.slice(0, 2)).toEqual(originalRows);
       expect(appended.collection!.expectedCount).toBeNull();
     }
     for (const format of ["json", "csv", "markdown"] as const) {
@@ -60,7 +65,7 @@ test("appended research keeps each query in real browser captures, exports, and 
     await page.reload();
     await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
     await page.getByRole("button", { name: "Collections", exact: true }).click();
-    await page.getByLabel("Search collections", { exact: true }).fill(appendedQuery);
+    await page.getByLabel("Search collections", { exact: true }).fill(name);
     await page.locator(".collection-select").filter({ hasText: name }).click();
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect(page.locator(".records-table tbody tr")).toHaveCount(5);

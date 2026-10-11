@@ -3,10 +3,13 @@ package browser
 import (
 	"aperture/internal/domain"
 	"context"
+	"encoding/json"
+	"errors"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/launcher/flags"
 	"github.com/go-rod/rod/lib/proto"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,7 +31,7 @@ func validateProxy(p *domain.ProxyConfig) error {
 		return failure("PROXY_ERROR", "Use a supported proxy URL; supply credentials separately.")
 	}
 	if u.Scheme == "socks5" && (p.Username != "" || p.Password != "") {
-		return failure("PROXY_ERROR", "Authenticated SOCKS5 is unsupported.")
+		return failure("PROXY_UNSUPPORTED", "Authenticated SOCKS5 requires the credential relay. Use an unauthenticated proxy or HTTP proxy.")
 	}
 	return nil
 }
@@ -74,6 +77,11 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	if err != nil {
 		return domain.RuntimeSessionInfo{}, err
 	}
+	// Engine selection must inspect the user's prior state before launch
+	// preparation creates Default/Preferences in a fresh profile.
+	if err = prepareWebRTCPreferences(in.DataDir, in.Proxy != nil); err != nil {
+		return domain.RuntimeSessionInfo{}, err
+	}
 	intent, err := r.beginLaunch(in.SessionID, string(in.Profile.Engine), in.DataDir, policy.Executable, in.UploadDir)
 	if err != nil {
 		return domain.RuntimeSessionInfo{}, err
@@ -91,7 +99,15 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 		return domain.RuntimeSessionInfo{}, err
 	}
 	if err = s.prepare(ctx); err != nil {
-		return domain.RuntimeSessionInfo{}, err
+		s.mu.Lock()
+		coverage := s.coverage
+		coverage.Gaps = append([]domain.IdentityGap{}, coverage.Gaps...)
+		failedInfo := domain.RuntimeSessionInfo{Version: s.version, EngineFamily: s.enginePolicy.Family, Qualification: s.enginePolicy.qualification(), KeychainMode: s.enginePolicy.KeychainMode, Identity: coverage}
+		s.mu.Unlock()
+		if s.coordinatorCancel != nil {
+			s.coordinatorCancel()
+		}
+		return failedInfo, err
 	}
 	r.mu.Lock()
 	r.sessions[in.SessionID] = s
@@ -112,8 +128,28 @@ func (r *Runtime) admitLaunch(in domain.RuntimeLaunch) (domain.RuntimeLaunch, er
 	// Nothing is spawned for any engine until launch intent is journaled, so a
 	// rejection before that point must not leave cleanup requiring ownership proof.
 	r.markNoResources(in.SessionID, true)
+	if in.Display == "" {
+		in.Display = domain.DisplayWindow
+	}
+	// Qualification runs set this so no browser window appears on the
+	// operator's desktop (decision 37); the worker's Xvfb window stays inside its container.
+	if os.Getenv("APERTURE_TEST_DISPLAY") == "headless" && in.Profile.Engine.SupportsDisplay(domain.DisplayHeadless) {
+		in.Display = domain.DisplayHeadless
+	}
+	if in.Profile.Timezone != "" {
+		var err error
+		in.Profile.Timezone, err = domain.CanonicalTimezone(in.Profile.Timezone)
+		if err != nil {
+			return in, failure("INVALID_LOCALE", err.Error())
+		}
+	} else {
+		in.Profile.Timezone = "UTC"
+	}
 	if e := validateProxy(in.Proxy); e != nil {
 		return in, e
+	}
+	if !in.Display.Valid() || !in.Profile.Engine.SupportsDisplay(in.Display) {
+		return in, failure("DISPLAY_UNSUPPORTED", "Choose a display mode supported by this engine.")
 	}
 	for _, dir := range []string{in.DataDir, in.ArtifactDir, in.UploadDir} {
 		if dir == "" {
@@ -143,6 +179,71 @@ func (r *Runtime) admitLaunch(in domain.RuntimeLaunch) (domain.RuntimeLaunch, er
 	return in, nil
 }
 
+type preferenceRepairError struct{ cause *Error }
+
+func (e *preferenceRepairError) Error() string               { return e.cause.Error() }
+func (e *preferenceRepairError) CodeValue() string           { return e.cause.CodeValue() }
+func (e *preferenceRepairError) MessageValue() string        { return e.cause.MessageValue() }
+func (e *preferenceRepairError) PreferenceRepairValue() bool { return true }
+
+func preferenceFailure(dataDir, message string, cause error, repair bool) error {
+	var pathError *os.PathError
+	if errors.As(cause, &pathError) {
+		cause = pathError.Err
+	}
+	log.Printf("browser preferences (%s/Default/Preferences): %s", filepath.Base(dataDir), domain.RedactText(cause.Error()))
+	err := &Error{Code: "ENGINE_LAUNCH_FAILED", Message: message}
+	if repair {
+		return &preferenceRepairError{err}
+	}
+	return err
+}
+
+func prepareWebRTCPreferences(dataDir string, proxied bool) error {
+	path := filepath.Join(dataDir, "Default", "Preferences")
+	prefs := map[string]json.RawMessage{}
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return preferenceFailure(dataDir, "Browser preferences could not be read. Check the profile directory permissions.", err, false)
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &prefs)
+		if err == nil && prefs == nil {
+			err = errors.New("preferences must be a JSON object")
+		}
+		if err != nil {
+			return preferenceFailure(dataDir, "Browser preferences are invalid JSON. Repair the profile's Default/Preferences file before retrying.", err, true)
+		}
+	}
+	rtc := map[string]json.RawMessage{}
+	if data := prefs["webrtc"]; data != nil {
+		err = json.Unmarshal(data, &rtc)
+		if err == nil && rtc == nil {
+			err = errors.New("WebRTC preferences must be a JSON object")
+		}
+		if err != nil {
+			return preferenceFailure(dataDir, "Browser WebRTC preferences must be a JSON object. Repair the profile's Default/Preferences file before retrying.", err, true)
+		}
+	}
+	for key, value := range map[string]string{"ip_handling_policy": `"disable_non_proxied_udp"`, "multiple_routes_enabled": "false", "nonproxied_udp_enabled": "false"} {
+		if proxied {
+			rtc[key] = json.RawMessage(value)
+		} else {
+			delete(rtc, key)
+		}
+	}
+	if proxied || prefs["webrtc"] != nil {
+		prefs["webrtc"], err = json.Marshal(rtc)
+		if err != nil {
+			return preferenceFailure(dataDir, "Browser WebRTC preferences could not be encoded.", err, false)
+		}
+	}
+	if err = privateJSON(path, prefs); err != nil {
+		return preferenceFailure(dataDir, "Browser preferences could not be saved. Check the profile directory permissions.", err, false)
+	}
+	return nil
+}
+
 func (r *Runtime) noteExit(id string, l *launcher.Launcher) {
 	if l.PID() > 1 {
 		if exists, err := processExists(l.PID()); err == nil && !exists {
@@ -155,10 +256,19 @@ func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nat
 	var b *rod.Browser
 	var l *launcher.Launcher
 	var err error
+	var transport *coordinatorTransport
+	display := defaultDisplay()
+	if in.Profile.Engine.IsNative() && in.Display == domain.DisplayHeadless {
+		if r.hostDisplay != nil {
+			display = r.hostDisplay(ctx)
+		} else {
+			display = hostMainDisplay(ctx)
+		}
+	}
 	if in.Profile.Engine == "fingerprint" {
-		b, err = launchWorker(ctx, in, func() { r.markNoResources(in.SessionID, false) })
+		b, transport, err = launchWorker(ctx, in, func() { r.markNoResources(in.SessionID, false) })
 	} else {
-		l = nativeLauncher(ctx, policy, in)
+		l = nativeLauncher(ctx, policy, in, display)
 		l.Set("aperture-launch-id", intent.Nonce)
 		var addr string
 		addr, err = l.Launch()
@@ -166,8 +276,7 @@ func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nat
 			r.markNoResources(in.SessionID, false)
 		}
 		if err == nil {
-			b = rod.New().NoDefaultDevice().ControlURL(addr)
-			err = b.Connect()
+			b, transport, err = connectCoordinatedBrowser(addr)
 		}
 		if err != nil {
 			l.Kill()
@@ -181,7 +290,11 @@ func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nat
 	if err != nil {
 		return nil, failure("ENGINE_LAUNCH_FAILED", "Chromium version could not be read.")
 	}
-	s := &running{input: in, browser: b, launcher: l, version: v.Product, pages: map[string]*pageState{}, attaching: map[proto.TargetTargetID]*attachFlight{}, metrics: domain.SessionMetrics{MemorySource: "Unavailable; not sampled"}, enginePolicy: policy}
+	s := &running{input: in, browser: b, launcher: l, version: v.Product, pages: map[string]*pageState{}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, identityReady: make(chan struct{}), bootstrapReady: make(chan struct{}), display: display, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, authAttempts: map[authRequest]bool{}, coverage: domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}, metrics: domain.SessionMetrics{MemorySource: "Unavailable; not sampled"}, enginePolicy: policy}
+	s.sendCDP = transport.socket.send
+	transport.mu.Lock()
+	transport.owner = s
+	transport.mu.Unlock()
 	if in.Profile.Engine.IsNative() {
 		if err = r.saveOwner(in.SessionID, in.DataDir, l.PID()); err != nil {
 			return nil, failure("ENGINE_LAUNCH_FAILED", "Native browser ownership could not be recorded.")
@@ -198,22 +311,46 @@ func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nat
 func (s *running) prepare(ctx context.Context) error {
 	in, b := s.input, s.browser
 	var e error
-	var retainedTarget proto.TargetTargetID
-	if len(in.AllowedOrigins) > 0 {
-		// Keep the Run page alive before closing the locale probe or prior
-		// pages. A headed browser must never lose its last page during setup.
-		created, err := (proto.TargetCreateTarget{URL: "about:blank"}).Call(b.Context(ctx))
-		if err != nil {
-			return failure("ENGINE_LAUNCH_FAILED", "The scoped browser page could not be created. "+scrub(err, in.Proxy))
-		}
-		retainedTarget = created.TargetID
+	if err := s.installCoordinator(ctx); err != nil {
+		return failure("ENGINE_LAUNCH_FAILED", "Browser identity coordination could not be installed.")
 	}
-	if in.Profile.Engine.IsNative() && in.Profile.Locale != "" {
-		identity, probeErr := probeNativeIdentity(ctx, b)
-		if probeErr != nil {
-			return failure("ENGINE_LAUNCH_FAILED", "Native browser locale setup could not preserve its identity. "+scrub(probeErr, in.Proxy))
+	identity, err := s.probeNativeIdentity(ctx)
+	if err != nil {
+		return failure("ENGINE_LAUNCH_FAILED", "The browser identity could not be read before configuration.")
+	}
+	probeInfo, err := (proto.TargetGetTargetInfo{TargetID: identity.probeTargetID}).Call(b.Context(ctx))
+	if err != nil {
+		return failure("ENGINE_LAUNCH_FAILED", "The profile browser context could not be identified.")
+	}
+	s.mu.Lock()
+	s.browserContextID = probeInfo.TargetInfo.BrowserContextID
+	s.mu.Unlock()
+	if in.Display == domain.DisplayHeadless {
+		identity.ua = strings.ReplaceAll(identity.ua, "HeadlessChrome/", "Chrome/")
+		if identity.metadata != nil {
+			for _, brands := range [][]*proto.EmulationUserAgentBrandVersion{identity.metadata.Brands, identity.metadata.FullVersionList} {
+				for _, brand := range brands {
+					brand.Brand = strings.TrimSpace(strings.ReplaceAll(brand.Brand, "Headless", ""))
+				}
+			}
 		}
-		s.identity = identity
+	}
+	s.identity = identity
+	close(s.identityReady)
+	state, err := s.openPage(ctx)
+	if err != nil {
+		var coded *Error
+		if errors.As(err, &coded) {
+			return err
+		}
+		return failure("ENGINE_LAUNCH_FAILED", "The profile identity could not be configured before navigation. "+scrub(err, in.Proxy))
+	}
+	retainedTarget := state.page.TargetID
+	closing, stop := context.WithTimeout(ctx, 2*time.Second)
+	_, err = (proto.TargetCloseTarget{TargetID: identity.probeTargetID}).Call(b.Context(closing))
+	stop()
+	if err != nil {
+		return failure("ENGINE_LAUNCH_FAILED", "The browser identity probe could not be closed.")
 	}
 	if len(in.AllowedOrigins) > 0 {
 		// Restored tabs belong to a previous browsing context. A Run always
@@ -226,6 +363,10 @@ func (s *running) prepare(ctx context.Context) error {
 		}
 	}
 	if e = s.syncPages(ctx); e != nil {
+		var coded *Error
+		if errors.As(e, &coded) {
+			return e
+		}
 		return failure("ENGINE_LAUNCH_FAILED", scrub(e, in.Proxy))
 	}
 	s.mu.Lock()
@@ -233,6 +374,10 @@ func (s *running) prepare(ctx context.Context) error {
 	s.mu.Unlock()
 	if empty {
 		if _, err := s.openPage(ctx); err != nil {
+			var coded *Error
+			if errors.As(err, &coded) {
+				return err
+			}
 			return failure("ENGINE_LAUNCH_FAILED", scrub(err, in.Proxy))
 		}
 	}
@@ -262,11 +407,26 @@ func (s *running) prepare(ctx context.Context) error {
 
 // Start from an empty switch map. Rod's automation preset disables browser
 // protections and substitutes the macOS keychain; it is not our launch policy.
-func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.RuntimeLaunch) *launcher.Launcher {
+func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.RuntimeLaunch, hostDisplay domain.DisplayConfiguration) *launcher.Launcher {
 	l := launcher.New().Context(ctx)
 	l.Flags = map[flags.Flag][]string{}
-	l.Bin(policy.Executable).UserDataDir(in.DataDir).RemoteDebuggingPort(0).Headless(in.Headless).
+	display := in.Display
+	l.Bin(policy.Executable).UserDataDir(in.DataDir).RemoteDebuggingPort(0).Headless(display == domain.DisplayHeadless).
 		Set("remote-debugging-address", "127.0.0.1").Set("no-first-run").Set("no-default-browser-check").Set("no-startup-window")
+	if in.Profile.Viewport.Width > 0 && in.Profile.Viewport.Height > 0 {
+		l.Set("window-size", strconv.Itoa(in.Profile.Viewport.Width)+","+strconv.Itoa(in.Profile.Viewport.Height))
+	}
+	if display == domain.DisplayHeadless {
+		l.Set("screen-info", screenInfo(hostDisplay))
+	}
+	env := []string{}
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "TZ=") {
+			env = append(env, v)
+		}
+	}
+	env = append(env, "TZ="+in.Profile.Timezone)
+	l.Env(env...)
 	if policy.KeychainMode == "legacy-mock" {
 		l.Set("use-mock-keychain")
 	}

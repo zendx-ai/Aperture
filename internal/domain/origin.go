@@ -64,3 +64,10 @@ func PublicURL(v string) string {
 	u.User = nil
 	return u.String()
 }
+
+var diagnosticURLs = regexp.MustCompile(`(?i)\b[a-z][a-z\d+.-]*://[^\s<>" ]+`)
+
+// RedactText removes URL credentials from public messages and logs.
+func RedactText(text string) string {
+	return diagnosticURLs.ReplaceAllStringFunc(text, PublicURL)
+}

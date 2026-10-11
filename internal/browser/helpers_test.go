@@ -35,7 +35,10 @@ func prepareTestDirectories(t *testing.T, root string) {
 	}
 }
 func sessionLaunch(root, id string, profile domain.Profile, opts ...func(*domain.RuntimeLaunch)) domain.RuntimeLaunch {
-	in := domain.RuntimeLaunch{SessionID: id, Profile: profile, DataDir: filepath.Join(root, "profile"), ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"), Headless: true}
+	in := domain.RuntimeLaunch{SessionID: id, Profile: profile, DataDir: filepath.Join(root, "profile"), ArtifactDir: filepath.Join(root, "artifacts"), UploadDir: filepath.Join(root, "uploads"), Display: domain.DisplayHeadless}
+	if profile.Engine == "fingerprint" {
+		in.Display = domain.DisplayWindow
+	}
 	for _, option := range opts {
 		option(&in)
 	}

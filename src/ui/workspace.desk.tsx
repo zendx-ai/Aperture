@@ -1,3 +1,4 @@
+import { PendingLabel } from "./pending-label";
 import { controlLabel } from "./session-status";
 import { useClient, controlPendingFor } from "./client";
 import { pageLabel } from "./common";
@@ -24,6 +25,8 @@ import {
   X,
 } from "lucide-react";
 import type { Profile, WorkspaceState } from "../shared/types";
+import { QuickSave } from "./quick-save";
+import { SessionAttention } from "./session-attention";
 import { InputPacing } from "./input-pacing";
 import type { Selection, Act } from "./workspace.types";
 
@@ -39,6 +42,7 @@ export function BrowserDesk({
   act,
   previewRevision,
   onAction,
+  onSelectSession,
 }: {
   state: WorkspaceState;
   selection: Selection;
@@ -51,9 +55,11 @@ export function BrowserDesk({
   act: Act;
   previewRevision: number;
   onAction: () => void;
+  onSelectSession: (id: string, profileId: string) => void;
 }) {
   const { profile, session, live, reserved, human, page, engine } = selection;
-  const { execute, busy, pendingFor } = useClient();
+  const { execute, pendingTarget, pendingFor } = useClient();
+  const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);
   const stopping = (sessionId: string) =>
@@ -65,6 +71,13 @@ export function BrowserDesk({
   const [previewReady, setPreviewReady] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const [manualText, setManualText] = useState("");
+  const [reopening, setReopening] = useState(false);
+  const [reopenDisplay, setReopenDisplay] = useState<"window" | "background">("window");
+  const runControlsSession = state.runs.some(
+    (run) =>
+      run.sessionId === session?.id &&
+      !["completed", "failed", "cancelled", "uncertain"].includes(run.status),
+  );
   const preview = useRef<HTMLDivElement>(null);
   const addressDraft = useRef(false);
   useEffect(() => {
@@ -121,17 +134,18 @@ export function BrowserDesk({
     const bounds = image.getBoundingClientRect();
     const x = Math.round(
       ((event.clientX - bounds.left) / bounds.width) *
-        (profile?.viewport.width ?? image.naturalWidth),
+        (session?.geometry?.observed.innerWidth || image.naturalWidth),
     );
     const y = Math.round(
       ((event.clientY - bounds.top) / bounds.height) *
-        (profile?.viewport.height ?? image.naturalHeight),
+        (session?.geometry?.observed.innerHeight || image.naturalHeight),
     );
     void act({ type: "pointer", x, y, button });
   }
   useEffect(() => {
     setPreviewReady(false);
     setPreviewError(false);
+    setReopening(false);
   }, [session?.id]);
   useEffect(() => {
     setPreviewTick((value) => value + 1);
@@ -150,13 +164,33 @@ export function BrowserDesk({
               {profile && (
                 <>
                   {" "}
-                  <span className="subtle-divider">/</span> {profile.mode}
+                  <span className="subtle-divider">/</span>{" "}
+                  {profile.disposable ? "Quick session" : "Saved profile"}
                 </>
               )}
             </span>
           </div>
         </div>
         <div className="button-row">
+          {live && session && session.engine !== "fingerprint" && (
+            <button
+              className="button small secondary"
+              disabled={busy || (session.display === "headless" && runControlsSession)}
+              title={
+                session.display === "headless" && runControlsSession
+                  ? "Finish the Run before reopening its browser"
+                  : undefined
+              }
+              onClick={() =>
+                session.display === "headless"
+                  ? setReopening(true)
+                  : void execute({ type: "session.show", sessionId: session.id })
+              }
+            >
+              <Monitor size={14} />
+              {session.display === "headless" ? "Reopen in a window" : "Show window"}
+            </button>
+          )}
           {profile && (
             <button
               className="icon-button"
@@ -174,11 +208,31 @@ export function BrowserDesk({
             <button
               className="button small secondary"
               onClick={() => void execute({ type: "session.stop", sessionId: session.id })}
-              disabled={controlPending(session.id)}
+              title={
+                profile?.disposable
+                  ? "Stopping deletes this Quick session’s browser data."
+                  : "Stop session"
+              }
+              disabled={
+                controlPending(session.id) ||
+                pendingFor(
+                  (command) =>
+                    command.type === "profile.keep" && command.profileId === session.profileId,
+                )
+              }
               aria-label={stopping(session.id) ? "Stopping browser…" : undefined}
             >
               <Square size={12} />
-              {stopping(session.id) ? "Stopping…" : session.cleanupPending ? "Retry stop" : "Stop"}
+              <PendingLabel
+                type="session.stop"
+                target={{ sessionId: session?.id, profileId: profile?.id }}
+              >
+                {stopping(session.id)
+                  ? "Stopping…"
+                  : session.cleanupPending
+                    ? "Retry stop"
+                    : "Stop"}
+              </PendingLabel>
             </button>
           ) : (
             profile && (
@@ -189,7 +243,12 @@ export function BrowserDesk({
                 aria-label={starting(profile.id) ? "Starting browser…" : undefined}
               >
                 <Play size={13} />
-                {starting(profile.id) ? "Starting…" : "Start session"}
+                <PendingLabel
+                  type="session.start"
+                  target={{ sessionId: session?.id, profileId: profile?.id }}
+                >
+                  {starting(profile.id) ? "Starting…" : "Start session"}
+                </PendingLabel>
               </button>
             )
           )}
@@ -197,6 +256,65 @@ export function BrowserDesk({
       </div>
       {live && session ? (
         <>
+          {reopening && (
+            <div className="attention-banner" role="group" aria-label="Confirm browser reopen">
+              <p>
+                Reopen this session? Open pages and unsaved form input may be lost. The same profile
+                and website data will be kept, and you will have control.
+              </p>
+              <label className="field">
+                Display after reopen
+                <select
+                  value={reopenDisplay}
+                  disabled={busy}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value === "window" || value === "background") setReopenDisplay(value);
+                  }}
+                >
+                  <option value="window">Window</option>
+                  <option value="background">Background window</option>
+                </select>
+              </label>
+              {reopenDisplay === "background" && (
+                <p className="field-help">Page-created popups may bring Chrome forward.</p>
+              )}
+              <div className="button-row">
+                <button
+                  className="button small secondary"
+                  disabled={busy}
+                  onClick={() => setReopening(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button small primary"
+                  disabled={busy || runControlsSession}
+                  onClick={async () => {
+                    const result = await execute({
+                      type: "session.reopen",
+                      sessionId: session.id,
+                      display: reopenDisplay,
+                    });
+                    if (result?.data.session) {
+                      setReopening(false);
+                      onSelectSession(result.data.session.id, result.data.session.profileId);
+                    }
+                  }}
+                >
+                  <PendingLabel type="session.reopen" target={{ sessionId: session.id }}>
+                    Reopen browser
+                  </PendingLabel>
+                </button>
+              </div>
+            </div>
+          )}
+          {session.display === "background" && (
+            <p className="field-help">
+              Background windows stay behind your work. Page-created popups may bring Chrome
+              forward.
+            </p>
+          )}
           <div className="controller-bar">
             <span
               className={`controller-state ${human ? "human" : session.control === "attention" ? "attention" : ""}`}
@@ -204,36 +322,41 @@ export function BrowserDesk({
               {human ? <Hand size={14} /> : <MousePointer2 size={14} />}
               <strong>{controlLabel(session, "desk")}</strong>
             </span>
-            <button
-              className={`button small ${human ? "quiet" : "takeover"}`}
-              onClick={() =>
-                void execute(
-                  { type: human ? "session.release" : "session.takeover", sessionId: session.id },
-                  {
-                    success: human
-                      ? "Control released to agents."
-                      : "You now control this session.",
-                  },
-                )
-              }
-              disabled={controlPending(session.id)}
-            >
-              {human ? "Release control" : "Take control"}
-              {!human && <ArrowUpRight size={13} />}
-            </button>
-          </div>
-          {session.attentionReason && (
-            <div className="attention-banner">
-              <span>{session.attentionReason}</span>
+            {(human ||
+              !state.runs.some(
+                (run) => run.sessionId === session.id && run.status === "waiting-human",
+              )) && (
               <button
-                className="text-button"
+                className={`button small ${human ? "quiet" : "takeover"}`}
+                onClick={() =>
+                  void execute(
+                    { type: human ? "session.release" : "session.takeover", sessionId: session.id },
+                    {
+                      success: human
+                        ? "Control released to agents."
+                        : "You now control this session.",
+                    },
+                  )
+                }
                 disabled={controlPending(session.id)}
-                onClick={() => void execute({ type: "session.resume", sessionId: session.id })}
               >
-                Resume
+                <PendingLabel
+                  type={human ? "session.release" : "session.takeover"}
+                  target={{ sessionId: session.id }}
+                >
+                  {human ? "Release control" : "Take control"}
+                </PendingLabel>
+                {!human && <ArrowUpRight size={13} />}
               </button>
-            </div>
+            )}
+          </div>
+          {(session.attentionReason ||
+            state.runs.some(
+              (run) => run.sessionId === session.id && run.status === "waiting-human",
+            )) && (
+            <SessionAttention key={`attention-${session.id}`} session={session} state={state} />
           )}
+          {profile?.disposable && <QuickSave key={profile.id} profile={profile} />}
           <div className="browser-tabs" aria-label="Browser tabs">
             {session.pages.map((item) => (
               <div
@@ -334,7 +457,7 @@ export function BrowserDesk({
             <div
               className="preview-frame"
               style={{
-                aspectRatio: `${profile?.viewport.width ?? 1440} / ${profile?.viewport.height ?? 900}`,
+                aspectRatio: `${session.geometry?.observed.innerWidth || profile?.viewport.width || 1440} / ${session.geometry?.observed.innerHeight || profile?.viewport.height || 900}`,
               }}
             >
               <img
@@ -394,7 +517,9 @@ export function BrowserDesk({
                   className="button small secondary"
                   disabled={busy || !manualText}
                 >
-                  Send text
+                  <PendingLabel type="session.act" target={{ sessionId: session.id }}>
+                    Send text
+                  </PendingLabel>
                 </button>
               </form>
               <div className="manual-keys">
@@ -433,7 +558,9 @@ export function BrowserDesk({
             <span>
               <span className="status-dot live" />
               Live browser <span className="subtle-divider">·</span>{" "}
-              {profile?.viewport.width ?? "—"} × {profile?.viewport.height ?? "—"}
+              {session.geometry?.observed.innerWidth ?? profile?.viewport.width ?? "—"} ×{" "}
+              {session.geometry?.observed.innerHeight ?? profile?.viewport.height ?? "—"}
+              {session.geometry && !session.geometry.verified && " · Viewport unverified"}
             </span>
             <div className="button-row">
               <button
@@ -447,7 +574,9 @@ export function BrowserDesk({
                 }
               >
                 <Camera size={14} />
-                Capture
+                <PendingLabel type="session.screenshot" target={{ sessionId: session.id }}>
+                  Capture
+                </PendingLabel>
               </button>
               <button
                 className={`button small quiet ${session.recording ? "is-recording" : ""}`}
@@ -508,7 +637,8 @@ function DeskEmpty({
   "state" | "selection" | "onStart" | "onCreate" | "onPractice" | "practiceStarting"
 >) {
   const { profile, session, reserved, engine } = selection;
-  const { execute, busy, pendingFor } = useClient();
+  const { execute, pendingTarget, pendingFor } = useClient();
+  const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);
   const stopping = (sessionId: string) =>
@@ -539,6 +669,7 @@ function DeskEmpty({
               ? `Start ${profile.name} to see its page and coordinate work with your agents.`
               : "Keep identities organized, collect useful research and stay in control of what your agents do."}
       </p>
+      {session?.failureReason && <p className="empty-error">{session.failureReason}</p>}
       <div className="button-row centered">
         {session?.cleanupPending ? (
           <button
@@ -558,7 +689,12 @@ function DeskEmpty({
             aria-label={starting(profile.id) ? "Starting browser…" : undefined}
           >
             <Play size={15} />
-            {starting(profile.id) ? "Starting…" : "Start session"}
+            <PendingLabel
+              type="session.start"
+              target={{ sessionId: session?.id, profileId: profile?.id }}
+            >
+              {starting(profile.id) ? "Starting…" : "Start session"}
+            </PendingLabel>
           </button>
         ) : (
           <button className="button primary" onClick={onCreate}>
@@ -571,7 +707,6 @@ function DeskEmpty({
           onClick={() => void onPractice()}
           aria-label={practiceStarting ? "Starting practice browser…" : undefined}
           disabled={
-            busy ||
             practiceStarting ||
             !state.engines.some((item) => item.id === "chromium" && item.available)
           }

@@ -9,6 +9,36 @@ import (
 	"aperture/internal/domain"
 )
 
+func (w *Workspace) show(ctx context.Context, id string, p domain.Principal) (*domain.Session, error) {
+	if err := human(p); err != nil {
+		return nil, err
+	}
+	m := w.lock(id)
+	m.Lock()
+	defer m.Unlock()
+	s, err := w.running(id)
+	if err != nil {
+		return nil, err
+	}
+	if s.Display == domain.DisplayHeadless {
+		return nil, fail("display_unsupported", "Reopen this headless session in a window to show it.", 409)
+	}
+	windows, ok := w.runtime.(domain.SessionWindowRuntime)
+	if !ok {
+		return nil, fail("display_unsupported", "This engine cannot show a native window.", 409)
+	}
+	info, err := windows.Show(ctx, id)
+	if err != nil {
+		return nil, asError(err)
+	}
+	return w.updateSession(id, nil, func(s *domain.Session) {
+		s.Geometry = info.Geometry
+		if info.Identity.Coverage != "" {
+			s.Identity = info.Identity
+		}
+	})
+}
+
 // Short control transitions and input registration share this mutex. Browser
 // work uses the independent session queue so takeover can cancel it promptly.
 func (w *Workspace) revokeLocked(s domain.Session, control string, owner *string, reason string) (*domain.Session, error) {
@@ -140,6 +170,11 @@ func (w *Workspace) changeControl(c domain.Command, p domain.Principal) (*domain
 			return nil, false, err
 		}
 		session, err := w.revokeLocked(s, "human", new(p.ID), "")
+		if err == nil {
+			if windows, ok := w.runtime.(interface{ WindowTakenOver(string) }); ok {
+				windows.WindowTakenOver(s.ID)
+			}
+		}
 		return session, err == nil, err
 	case "session.release":
 		if p.Kind == "agent" {
@@ -161,10 +196,7 @@ func (w *Workspace) changeControl(c domain.Command, p domain.Principal) (*domain
 				return nil, false, err
 			}
 		}
-		reason := c.Reason
-		if len(reason) > 500 {
-			reason = reason[:500]
-		}
+		reason := domain.TruncateText(c.Reason, 500)
 		session, err := w.revokeLocked(s, "attention", nil, reason)
 		return session, err == nil, err
 	}
@@ -181,7 +213,7 @@ func (w *Workspace) updateSession(id string, leaseHash *string, change func(*dom
 	if err = w.saveSession(s, leaseHash); err != nil {
 		return nil, err
 	}
-	return &s, nil
+	return w.sessionPointer(id)
 }
 
 func (w *Workspace) record(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandData, error) {
@@ -206,7 +238,7 @@ func (w *Workspace) record(ctx context.Context, c domain.Command, p domain.Princ
 	defer cancel()
 	artifact, err := w.runtime.Record(input, c.SessionID, *c.Enabled)
 	if err != nil {
-		return data, err
+		return data, asError(err)
 	}
 	s, err := w.session(c.SessionID)
 	if err != nil {

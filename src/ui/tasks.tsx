@@ -12,7 +12,9 @@ import "./tasks.css";
 export function Tasks({
   state,
   onOpenSession,
+  active = true,
 }: {
+  active?: boolean;
   state: WorkspaceState;
   onOpenSession: (sessionId: string, profileId: string) => void;
 }) {
@@ -31,19 +33,21 @@ export function Tasks({
   const [runLoadError, setRunLoadError] = useState("");
   const [query, setQuery] = useState("");
   const [taskCursor, setTaskCursor] = useState<string | undefined>();
+  const selectedId = selected?.id;
   const {
     run: runCommand,
     busy,
+    stillWorking,
     error,
     setError,
   } = useCommand(
     (command) =>
-      command.type === "task.archive" ||
-      command.type === "run.start" ||
+      ((command.type === "task.archive" || command.type === "run.start") &&
+        command.taskId === selectedId) ||
       (command.type === "profile.create" && command.input.tags?.includes("practice") === true),
   );
   const [reload, setReload] = useState(0);
-  const selectedId = selected?.id;
+
   const refresh = useCallback(() => setReload((value) => value + 1), []);
   useEffect(() => {
     const controller = new AbortController();
@@ -57,7 +61,9 @@ export function Tasks({
       });
     return () => controller.abort();
   }, [reload]);
+  // The page stays mounted to keep its selection, so each visit rereads the list.
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     const timer = setTimeout(
       () => {
@@ -79,7 +85,7 @@ export function Tasks({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [query, taskCursor, reload]);
+  }, [query, taskCursor, reload, active]);
   usePoll(
     async (signal) => {
       if (!selectedId) return;
@@ -97,8 +103,8 @@ export function Tasks({
       }
     },
     3000,
-    [selectedId, runCursor, reload],
-    { enabled: !!selectedId, pauseWhenHidden: true, resetOnVisible: true },
+    [selectedId, runCursor, reload, active],
+    { enabled: active && !!selectedId, pauseWhenHidden: true, resetOnVisible: true },
   );
 
   async function select(task: TaskSummary) {
@@ -144,7 +150,6 @@ export function Tasks({
         type: "profile.create",
         input: {
           name: "Collection practice",
-          mode: "persistent",
           engine: "chromium",
           tags: ["practice"],
           startUrl: `${location.origin}/lab/tasks`,
@@ -339,7 +344,7 @@ export function Tasks({
                   onClick={() => void start()}
                 >
                   <Play size={14} />
-                  {busy ? "Starting…" : "Run task"}
+                  {stillWorking ? "Still working" : busy ? "Starting…" : "Run task"}
                 </button>
               </div>
             </div>
@@ -424,6 +429,7 @@ export function Tasks({
               <TaskRun
                 key={runId}
                 runId={runId}
+                active={active}
                 state={state}
                 onOpenSession={onOpenSession}
                 baselineRunId={selected.acceptedRunId}

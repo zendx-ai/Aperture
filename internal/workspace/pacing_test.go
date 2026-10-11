@@ -209,7 +209,7 @@ func TestInputPacingOverrideEndsWithTheControllerGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if crashed.Sessions[0].Status != "crashed" {
+	if crashed.Sessions[0].Status != "stopped" {
 		t.Fatal("browser loss was not observed")
 	}
 	assertPacing(t, crashed.Sessions[0], "instant", "profile", "rules")

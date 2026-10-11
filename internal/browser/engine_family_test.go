@@ -104,7 +104,8 @@ func TestExplicitTestingRecoveryKeepsSeparateCandidates(t *testing.T) {
 	if err := r.ConfigureProfileEngine(context.Background(), profile, domain.ProfileEnginePolicy{Family: "testing", Keychain: "system", Acknowledged: true}); err != nil {
 		t.Fatal(err)
 	}
-	policy, valid, err := readPolicy(profile)
+	saved, valid, err := domain.ReadStoredProfileEngine(profile)
+	policy := nativeProfilePolicy(saved)
 	if err != nil || !valid || policy.Executable != path || policy.qualification() != "testing-only" {
 		t.Fatalf("explicit testing policy: %+v valid=%v err=%v", policy, valid, err)
 	}

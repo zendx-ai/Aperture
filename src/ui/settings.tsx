@@ -1,3 +1,4 @@
+import { PendingLabel } from "./pending-label";
 import { useRef, useState, type FormEvent } from "react";
 import { Copy, Globe2, LockKeyhole } from "lucide-react";
 import type {
@@ -11,13 +12,15 @@ import { useClient } from "./client";
 import { copyConnectionText, useConnectionInfo } from "./connection";
 import { WebsiteRules } from "./website-rules";
 import { Diagnostics } from "./access";
+import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { EnginePolicy } from "./engine.policy";
 
 type SettingsField = "maxSessions" | "defaultEngine" | "defaultInteraction" | "idleTimeoutMinutes";
 type DirtySettings = Partial<Record<SettingsField, number>>;
 
 export function SettingsPage({ state }: { state: WorkspaceState }) {
-  const { execute, notify, busy } = useClient();
+  const { execute, notify, pendingTarget } = useClient();
+  const busy = pendingTarget({ settings: true });
   const { connection, loading } = useConnectionInfo();
   const copy = (text: string, label: string) => copyConnectionText(text, label, notify);
   const setupCommand = (engine: EngineKind) => connection?.setup[engine] ?? "";
@@ -139,7 +142,9 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
         <div className="settings-save">
           <span>{dirty ? "You have unsaved changes." : "Your settings are up to date."}</span>
           <button className="button primary" disabled={busy || !dirty}>
-            Save changes
+            <PendingLabel type="settings.update" target={{ settings: true }}>
+              Save changes
+            </PendingLabel>
           </button>
         </div>
       </form>
@@ -161,7 +166,7 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
                   {engine.available ? "Available" : "Unavailable"}
                 </span>
                 {engine.qualification && (
-                  <span className="badge neutral">Qualification: {engine.qualification}</span>
+                  <span className="badge neutral">{qualificationLabel(engine.qualification)}</span>
                 )}
               </div>
               <p>{engine.description}</p>
@@ -175,7 +180,7 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
                 <div className="tag-list">
                   {engine.capabilities.map((capability) => (
                     <span className="badge neutral" key={capability}>
-                      {capability}
+                      {capabilityLabel(capability)}
                     </span>
                   ))}
                 </div>

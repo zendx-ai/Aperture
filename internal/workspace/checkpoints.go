@@ -239,7 +239,10 @@ func (w *Workspace) checkpoint(ctx context.Context, profileID string) (*domain.C
 	}
 	return &record, nil
 }
-func (w *Workspace) restore(id, name string) (*domain.Profile, error) {
+func (w *Workspace) restore(id, name string, nameProvided bool) (*domain.Profile, error) {
+	if nameProvided && (strings.TrimSpace(name) == "" || textLength(name) > 100) {
+		return nil, fail("validation_error", "name must be nonblank and at most 100 characters.", 400)
+	}
 	var record domain.Checkpoint
 	ok, err := w.store.Get("checkpoint", id, &record)
 	if err != nil {
@@ -270,13 +273,13 @@ func (w *Workspace) restore(id, name string) (*domain.Profile, error) {
 	if err != nil || !sameFiles(manifest.Files, actual) {
 		return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
 	}
-	if name == "" {
+	if !nameProvided {
 		name = suffixedName(manifest.Profile.Name, " restored")
 	}
 	p := manifest.Profile
 	p.ID = newID()
 	p.Name = strings.TrimSpace(name)
-	p.Mode = "persistent"
+	p.Disposable = false
 	p.AllowUnattendedWrites = false
 	p.CreatedAt = now()
 	p.UpdatedAt = p.CreatedAt

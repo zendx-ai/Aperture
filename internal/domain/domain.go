@@ -3,10 +3,135 @@ package domain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 type EngineKind string
 type InteractionMode string
+
+type DisplayMode string
+
+const (
+	DisplayWindow     DisplayMode = "window"
+	DisplayBackground DisplayMode = "background"
+	DisplayHeadless   DisplayMode = "headless"
+)
+
+func (d DisplayMode) Valid() bool {
+	return d == DisplayWindow || d == DisplayBackground || d == DisplayHeadless
+}
+func (e EngineKind) DisplayModes() []DisplayMode {
+	if e == "fingerprint" {
+		return []DisplayMode{DisplayWindow}
+	}
+	return []DisplayMode{DisplayWindow, DisplayBackground, DisplayHeadless}
+}
+func (e EngineKind) SupportsDisplay(d DisplayMode) bool {
+	for _, mode := range e.DisplayModes() {
+		if mode == d {
+			return true
+		}
+	}
+	return false
+}
+
+var timezoneAliases = map[string]string{
+	"Asia/Calcutta": "Asia/Kolkata", "US/Pacific": "America/Los_Angeles",
+	"US/Eastern": "America/New_York", "US/Central": "America/Chicago", "US/Mountain": "America/Denver",
+	"US/Arizona": "America/Phoenix", "US/Alaska": "America/Anchorage", "US/Hawaii": "Pacific/Honolulu",
+	"Asia/Katmandu": "Asia/Kathmandu", "Asia/Rangoon": "Asia/Yangon", "Asia/Saigon": "Asia/Ho_Chi_Minh",
+	"Europe/Kiev": "Europe/Kyiv", "Canada/Eastern": "America/Toronto", "Canada/Pacific": "America/Vancouver",
+	"GMT": "UTC", "Etc/GMT": "UTC", "Etc/UTC": "UTC", "Etc/Universal": "UTC", "UTC": "UTC",
+	"Etc/UCT": "UTC", "UCT": "UTC", "Universal": "UTC", "Zulu": "UTC",
+	"GMT0": "UTC", "GMT+0": "UTC", "GMT-0": "UTC", "Greenwich": "UTC",
+	"Etc/GMT0": "UTC", "Etc/GMT+0": "UTC", "Etc/GMT-0": "UTC", "Etc/Greenwich": "UTC", "Etc/Zulu": "UTC",
+	"America/Buenos_Aires": "America/Argentina/Buenos_Aires", "America/Godthab": "America/Nuuk", "Atlantic/Faeroe": "Atlantic/Faroe",
+}
+
+func CanonicalTimezone(zone string) (string, error) {
+	if zone == "" || zone == "Local" {
+		return "", fmt.Errorf("timezone must be an explicit IANA zone, such as UTC or Pacific/Honolulu")
+	}
+	if canonical, ok := timezoneAliases[zone]; ok {
+		zone = canonical
+	}
+	if _, err := time.LoadLocation(zone); err != nil {
+		return "", fmt.Errorf("timezone must be a valid IANA zone")
+	}
+	return zone, nil
+}
+
+type SessionWindowRuntime interface {
+	Show(context.Context, string) (RuntimeSessionInfo, error)
+}
+
+type IdentityGap struct {
+	Context string `json:"context"`
+	Field   string `json:"field"`
+	Reason  string `json:"reason"`
+	At      string `json:"at"`
+}
+type IdentityCoverage struct {
+	Coverage string        `json:"coverage"`
+	Gaps     []IdentityGap `json:"gaps"`
+}
+type ObservedGeometry struct {
+	InnerWidth       int     `json:"innerWidth"`
+	InnerHeight      int     `json:"innerHeight"`
+	OuterWidth       int     `json:"outerWidth"`
+	OuterHeight      int     `json:"outerHeight"`
+	ScreenWidth      int     `json:"screenWidth"`
+	ScreenHeight     int     `json:"screenHeight"`
+	DevicePixelRatio float64 `json:"devicePixelRatio"`
+	AvailWidth       int     `json:"availWidth"`
+	AvailHeight      int     `json:"availHeight"`
+}
+type DisplayConfiguration struct {
+	Physical    Viewport `json:"physical"`
+	ScaleFactor float64  `json:"scaleFactor"`
+	WorkArea    Viewport `json:"workArea"`
+	Left        int      `json:"left"`
+	Top         int      `json:"top"`
+	Source      string   `json:"source"`
+}
+type SessionGeometry struct {
+	Requested      Viewport              `json:"requested"`
+	Observed       ObservedGeometry      `json:"observed"`
+	Verified       bool                  `json:"verified"`
+	Reason         string                `json:"reason,omitempty"`
+	VirtualDisplay *DisplayConfiguration `json:"virtualDisplay"`
+}
+
+// StoredProfileEngine is the saved launch policy, shared by profile editing
+// and browser launch so both reject the same incompatible browser state.
+type StoredProfileEngine struct {
+	Schema       int    `json:"schema"`
+	Executable   string `json:"executable"`
+	Family       string `json:"family"`
+	KeychainMode string `json:"keychainMode"`
+	LastVersion  string `json:"lastVersion,omitempty"`
+}
+
+func ValidateProfileEngine(engine EngineKind, p StoredProfileEngine) error {
+	valid := p.Schema == 1
+	switch engine {
+	case "chromium":
+		valid = valid && p.Executable != "" && (p.Family == "regular" || p.Family == "testing" || p.Family == "custom") && (p.KeychainMode == "system" || p.KeychainMode == "legacy-mock")
+	case "native-fingerprint":
+		valid = valid && p.Family == "native-fingerprint" && p.KeychainMode == "system"
+	case "fingerprint":
+		valid = valid && p.Family == "fingerprint-worker" && p.KeychainMode == "container"
+	default:
+		valid = false
+	}
+	if !valid {
+		return fmt.Errorf("restore this profile's engine policy or create a separate profile for the selected engine")
+	}
+	return nil
+}
 
 type ProxyConfig struct {
 	Server   string `json:"server"`
@@ -29,7 +154,7 @@ type Profile struct {
 	Tags                  []string        `json:"tags"`
 	Color                 string          `json:"color"`
 	Engine                EngineKind      `json:"engine"`
-	Mode                  string          `json:"mode"`
+	Disposable            bool            `json:"disposable,omitempty"`
 	Locale                string          `json:"locale"`
 	Timezone              string          `json:"timezone"`
 	Viewport              Viewport        `json:"viewport"`
@@ -48,7 +173,6 @@ type ProfileInput struct {
 	Tags                  []string         `json:"tags,omitempty"`
 	Color                 *string          `json:"color,omitempty"`
 	Engine                *EngineKind      `json:"engine,omitempty"`
-	Mode                  *string          `json:"mode,omitempty"`
 	Locale                *string          `json:"locale,omitempty"`
 	Timezone              *string          `json:"timezone,omitempty"`
 	Viewport              *Viewport        `json:"viewport,omitempty"`
@@ -72,28 +196,32 @@ type SessionMetrics struct {
 	Actions        int64    `json:"actions"`
 }
 type Session struct {
-	EngineFamily    string         `json:"engineFamily,omitempty"`
-	Qualification   string         `json:"qualification,omitempty"`
-	KeychainMode    string         `json:"keychainMode,omitempty"`
-	CredentialID    string         `json:"credentialId,omitempty"`
-	ID              string         `json:"id"`
-	ProfileID       string         `json:"profileId"`
-	Engine          EngineKind     `json:"engine"`
-	EngineVersion   string         `json:"engineVersion"`
-	Status          string         `json:"status"`
-	Control         string         `json:"control"`
-	Owner           *string        `json:"owner"`
-	Generation      int            `json:"generation"`
-	ActivePageID    *string        `json:"activePageId"`
-	Pages           []PageInfo     `json:"pages"`
-	StartedAt       string         `json:"startedAt"`
-	StoppedAt       *string        `json:"stoppedAt"`
-	CleanupPending  bool           `json:"cleanupPending,omitempty"`
-	AttentionReason *string        `json:"attentionReason"`
-	Metrics         SessionMetrics `json:"metrics"`
-	Recording       bool           `json:"recording"`
-	InputMode       InputMode      `json:"inputMode"`
-	Pacing          InputPacing    `json:"pacing"`
+	Display         DisplayMode      `json:"display"`
+	Identity        IdentityCoverage `json:"identity"`
+	Geometry        *SessionGeometry `json:"geometry,omitempty"`
+	EngineFamily    string           `json:"engineFamily,omitempty"`
+	Qualification   string           `json:"qualification,omitempty"`
+	KeychainMode    string           `json:"keychainMode,omitempty"`
+	CredentialID    string           `json:"credentialId,omitempty"`
+	ID              string           `json:"id"`
+	ProfileID       string           `json:"profileId"`
+	Engine          EngineKind       `json:"engine"`
+	EngineVersion   string           `json:"engineVersion"`
+	Status          string           `json:"status"`
+	Control         string           `json:"control"`
+	Owner           *string          `json:"owner"`
+	Generation      int              `json:"generation"`
+	ActivePageID    *string          `json:"activePageId"`
+	Pages           []PageInfo       `json:"pages"`
+	StartedAt       string           `json:"startedAt"`
+	StoppedAt       *string          `json:"stoppedAt"`
+	CleanupPending  bool             `json:"cleanupPending,omitempty"`
+	FailureReason   *string          `json:"failureReason,omitempty"`
+	AttentionReason *string          `json:"attentionReason"`
+	Metrics         SessionMetrics   `json:"metrics"`
+	Recording       bool             `json:"recording"`
+	InputMode       InputMode        `json:"inputMode"`
+	Pacing          InputPacing      `json:"pacing"`
 }
 type Lease struct {
 	SessionID  string `json:"sessionId"`
@@ -147,6 +275,27 @@ type Collection struct {
 	ExpectedCount     *int               `json:"expectedCount"`
 	CreatedAt         string             `json:"createdAt"`
 	UpdatedAt         string             `json:"updatedAt"`
+}
+type CollectionSummary struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	ProfileID         string `json:"profileId"`
+	Query             string `json:"query"`
+	RecordCount       int    `json:"recordCount"`
+	Completeness      string `json:"completeness"`
+	TerminationReason string `json:"terminationReason"`
+	ExpectedCount     *int   `json:"expectedCount"`
+	CreatedAt         string `json:"createdAt"`
+	UpdatedAt         string `json:"updatedAt"`
+}
+type CollectionRecordPage struct {
+	Items      []CollectionRecord `json:"items"`
+	NextCursor string             `json:"nextCursor"`
+	Total      int                `json:"total"`
+}
+type OperationPage struct {
+	Items      []Operation `json:"items"`
+	NextCursor string      `json:"nextCursor"`
 }
 type BrowserAction struct {
 	Type     string   `json:"type"`
@@ -203,14 +352,15 @@ type Operation struct {
 	CompletedAt *string `json:"completedAt"`
 }
 type Artifact struct {
-	SHA256    string  `json:"sha256,omitempty"`
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	Kind      string  `json:"kind"`
-	ProfileID *string `json:"profileId"`
-	MIMEType  string  `json:"mimeType"`
-	Bytes     int64   `json:"bytes"`
-	CreatedAt string  `json:"createdAt"`
+	SkippedFrames int     `json:"skippedFrames,omitempty"`
+	SHA256        string  `json:"sha256,omitempty"`
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Kind          string  `json:"kind"`
+	ProfileID     *string `json:"profileId"`
+	MIMEType      string  `json:"mimeType"`
+	Bytes         int64   `json:"bytes"`
+	CreatedAt     string  `json:"createdAt"`
 }
 type Checkpoint struct {
 	ID          string     `json:"id"`
@@ -224,16 +374,17 @@ type Checkpoint struct {
 	Exclusions  []string   `json:"exclusions"`
 }
 type EngineStatus struct {
-	EngineFamily  string     `json:"engineFamily,omitempty"`
-	Qualification string     `json:"qualification,omitempty"`
-	KeychainMode  string     `json:"keychainMode,omitempty"`
-	ID            EngineKind `json:"id"`
-	Name          string     `json:"name"`
-	Available     bool       `json:"available"`
-	Version       *string    `json:"version"`
-	Description   string     `json:"description"`
-	Reason        string     `json:"reason,omitempty"`
-	Capabilities  []string   `json:"capabilities"`
+	DisplayModes  []DisplayMode `json:"displayModes"`
+	EngineFamily  string        `json:"engineFamily,omitempty"`
+	Qualification string        `json:"qualification,omitempty"`
+	KeychainMode  string        `json:"keychainMode,omitempty"`
+	ID            EngineKind    `json:"id"`
+	Name          string        `json:"name"`
+	Available     bool          `json:"available"`
+	Version       *string       `json:"version"`
+	Description   string        `json:"description"`
+	Reason        string        `json:"reason,omitempty"`
+	Capabilities  []string      `json:"capabilities"`
 }
 type WorkspaceSettings struct {
 	MaxSessions        int             `json:"maxSessions"`
@@ -243,6 +394,8 @@ type WorkspaceSettings struct {
 	InputRules         []InputRule     `json:"inputRules"`
 }
 type WorkspaceState struct {
+	OperationCount     int                           `json:"operationCount"`
+	OperationsOmitted  int                           `json:"operationsOmitted"`
 	TaskCount          int                           `json:"taskCount"`
 	RunCount           int                           `json:"runCount"`
 	TasksOmitted       int                           `json:"tasksOmitted"`
@@ -253,7 +406,7 @@ type WorkspaceState struct {
 	Runs               []RunSummary                  `json:"runs"`
 	Profiles           []Profile                     `json:"profiles"`
 	Sessions           []Session                     `json:"sessions"`
-	Collections        []Collection                  `json:"collections"`
+	Collections        []CollectionSummary           `json:"collections"`
 	Proposals          []Proposal                    `json:"proposals"`
 	Operations         []Operation                   `json:"operations"`
 	Artifacts          []Artifact                    `json:"artifacts"`
@@ -263,30 +416,36 @@ type WorkspaceState struct {
 	Version            string                        `json:"version"`
 }
 type CommandData struct {
-	Task         *Task           `json:"task,omitempty"`
-	Run          *Run            `json:"run,omitempty"`
-	Tasks        *TaskPage       `json:"tasks,omitempty"`
-	Runs         *RunPage        `json:"runs,omitempty"`
-	Records      *RecordPage     `json:"records,omitempty"`
-	Events       *EventPage      `json:"events,omitempty"`
-	Comparison   *RunComparison  `json:"comparison,omitempty"`
-	Preview      *PageCapture    `json:"preview,omitempty"`
-	Binding      *BindingReceipt `json:"binding,omitempty"`
-	TaskDefaults *TaskDefaults   `json:"taskDefaults,omitempty"`
-	Profile      *Profile        `json:"profile,omitempty"`
-	Session      *Session        `json:"session,omitempty"`
-	Lease        *Lease          `json:"lease,omitempty"`
-	Observation  *Observation    `json:"observation,omitempty"`
-	Collection   *Collection     `json:"collection,omitempty"`
-	Proposal     *Proposal       `json:"proposal,omitempty"`
-	Artifact     *Artifact       `json:"artifact,omitempty"`
-	Checkpoint   *Checkpoint     `json:"checkpoint,omitempty"`
+	CollectionRecords *CollectionRecordPage `json:"collectionRecords,omitempty"`
+	Operations        *OperationPage        `json:"operations,omitempty"`
+	Added             *int                  `json:"added,omitempty"`
+	Duplicates        *int                  `json:"duplicates,omitempty"`
+	OperationID       string                `json:"operationId,omitempty"`
+	Task              *Task                 `json:"task,omitempty"`
+	Run               *Run                  `json:"run,omitempty"`
+	Tasks             *TaskPage             `json:"tasks,omitempty"`
+	Runs              *RunPage              `json:"runs,omitempty"`
+	Records           *RecordPage           `json:"records,omitempty"`
+	Events            *EventPage            `json:"events,omitempty"`
+	Comparison        *RunComparison        `json:"comparison,omitempty"`
+	Preview           *PageCapture          `json:"preview,omitempty"`
+	Binding           *BindingReceipt       `json:"binding,omitempty"`
+	TaskDefaults      *TaskDefaults         `json:"taskDefaults,omitempty"`
+	Profile           *Profile              `json:"profile,omitempty"`
+	Session           *Session              `json:"session,omitempty"`
+	Lease             *Lease                `json:"lease,omitempty"`
+	Observation       *Observation          `json:"observation,omitempty"`
+	Collection        *CollectionSummary    `json:"collection,omitempty"`
+	Proposal          *Proposal             `json:"proposal,omitempty"`
+	Artifact          *Artifact             `json:"artifact,omitempty"`
+	Checkpoint        *Checkpoint           `json:"checkpoint,omitempty"`
 }
 type CommandResult struct {
 	Data  CommandData    `json:"data"`
 	State WorkspaceState `json:"state"`
 }
 type Command struct {
+	Display      DisplayMode     `json:"display,omitempty"`
 	TaskID       string          `json:"taskId,omitempty"`
 	RunID        string          `json:"runId,omitempty"`
 	Type         string          `json:"type"`
@@ -310,33 +469,37 @@ type Command struct {
 	Enabled      *bool           `json:"enabled,omitempty"`
 	Format       string          `json:"format,omitempty"`
 	Name         string          `json:"name,omitempty"`
+	NameProvided bool            `json:"-"`
 	InputMode    InputMode       `json:"inputMode,omitempty"`
 }
 type RuntimeLaunch struct {
+	Display        DisplayMode  `json:"display"`
 	AllowedOrigins []string     `json:"allowedOrigins,omitempty"`
 	SessionID      string       `json:"sessionId"`
 	Profile        Profile      `json:"profile"`
 	Proxy          *ProxyConfig `json:"proxy"`
 	DataDir        string       `json:"dataDir"`
-	Headless       bool         `json:"headless"`
 	ArtifactDir    string       `json:"artifactDir"`
 	UploadDir      string       `json:"uploadDir"`
 }
 type RuntimeSessionInfo struct {
-	EngineFamily  string         `json:"engineFamily,omitempty"`
-	Qualification string         `json:"qualification,omitempty"`
-	KeychainMode  string         `json:"keychainMode,omitempty"`
-	Version       string         `json:"version"`
-	Pages         []PageInfo     `json:"pages"`
-	ActivePageID  *string        `json:"activePageId"`
-	Metrics       SessionMetrics `json:"metrics"`
-	Recording     bool           `json:"recording"`
+	Identity      IdentityCoverage `json:"identity"`
+	Geometry      *SessionGeometry `json:"geometry,omitempty"`
+	EngineFamily  string           `json:"engineFamily,omitempty"`
+	Qualification string           `json:"qualification,omitempty"`
+	KeychainMode  string           `json:"keychainMode,omitempty"`
+	Version       string           `json:"version"`
+	Pages         []PageInfo       `json:"pages"`
+	ActivePageID  *string          `json:"activePageId"`
+	Metrics       SessionMetrics   `json:"metrics"`
+	Recording     bool             `json:"recording"`
 }
 type RuntimeArtifact struct {
-	Path     string `json:"path"`
-	Name     string `json:"name"`
-	MIMEType string `json:"mimeType"`
-	Bytes    int64  `json:"bytes"`
+	SkippedFrames int    `json:"skippedFrames,omitempty"`
+	Path          string `json:"path"`
+	Name          string `json:"name"`
+	MIMEType      string `json:"mimeType"`
+	Bytes         int64  `json:"bytes"`
 }
 type VerificationResult struct {
 	Confirmed bool   `json:"confirmed"`
@@ -361,4 +524,32 @@ type BrowserRuntime interface {
 	ProfileEngines(context.Context, map[string]string) (map[string]EngineAvailability, error)
 	ConfigureProfileEngine(context.Context, string, ProfileEnginePolicy) error
 	Close() error
+}
+
+// TruncateText keeps a UTF-8 byte budget without cutting a rune or retaining
+// a partial combining sequence at the cut.
+func TruncateText(text string, budget int) string {
+	if budget <= 0 {
+		return ""
+	}
+	if len(text) <= budget {
+		return text
+	}
+	end := budget
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	next, _ := utf8.DecodeRuneInString(text[end:])
+	text = text[:end]
+	if !unicode.IsMark(next) {
+		return text
+	}
+	for len(text) > 0 {
+		r, size := utf8.DecodeLastRuneInString(text)
+		if !unicode.IsMark(r) {
+			break
+		}
+		text = text[:len(text)-size]
+	}
+	return text
 }

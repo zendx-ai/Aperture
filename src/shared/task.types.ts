@@ -195,6 +195,7 @@ export interface Run extends RunSummary {
   clocks: RunClocks;
   cursor?: RunCursor;
   repeatOfRunId?: string;
+  archivedSource?: boolean;
   cleanupPending: boolean;
   lastError?: string;
 }

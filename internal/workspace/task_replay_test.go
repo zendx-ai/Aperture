@@ -89,7 +89,7 @@ func TestBindingReplayRequiresItsOperationDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(`DELETE FROM documents WHERE kind='operation' AND id=?`, receipt.OperationID); err != nil {
+	if _, err = db.Exec(`DELETE FROM operations WHERE id=?`, receipt.OperationID); err != nil {
 		t.Fatal(err)
 	}
 	_, err = w.Execute(context.Background(), command, human)

@@ -138,7 +138,7 @@ func cleanRun(r domain.Run) domain.Run {
 		v.NextURL = domain.PublicURL(v.NextURL)
 		r.Cursor = &v
 	}
-	r.LastError = redactText(r.LastError)
+	r.LastError = domain.RedactText(r.LastError)
 	return r
 }
 

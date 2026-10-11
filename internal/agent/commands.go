@@ -8,10 +8,23 @@ import (
 )
 
 func startCommand(input startInput) (domain.Command, error) {
-	if input.ProfileID != "" || input.savedProfile {
-		return domain.Command{Type: "session.start", ProfileID: input.ProfileID, Headless: input.Headless, InputMode: input.InputMode}, nil
+	if input.Display != "" && !input.Display.Valid() {
+		return domain.Command{}, fmt.Errorf("display must be window, background, or headless")
 	}
-	return domain.Command{Type: "session.quick", URL: input.URL, Engine: input.Engine, InputMode: input.InputMode}, nil
+	if input.Headless != nil {
+		legacy := domain.DisplayWindow
+		if *input.Headless {
+			legacy = domain.DisplayHeadless
+		}
+		if input.Display != "" && input.Display != legacy {
+			return domain.Command{}, fmt.Errorf("display conflicts with headless")
+		}
+		input.Display = legacy
+	}
+	if input.ProfileID != "" || input.savedProfile {
+		return domain.Command{Type: "session.start", ProfileID: input.ProfileID, Display: input.Display, InputMode: input.InputMode}, nil
+	}
+	return domain.Command{Type: "session.quick", URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode}, nil
 }
 
 func controlCommand(owner string) func(controlInput) (domain.Command, error) {

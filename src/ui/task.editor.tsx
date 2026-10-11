@@ -55,9 +55,15 @@ export function TaskEditor({
   const {
     run: runCommand,
     busy,
+    stillWorking,
     error,
     setError,
-  } = useCommand((command) => command.type === "task.save" || command.type === "task.preview");
+  } = useCommand(
+    (command) =>
+      (command.type === "task.save" &&
+        (command.input.id ? command.input.id === task?.id : !task)) ||
+      (command.type === "task.preview" && command.sessionId === previewSessionId),
+  );
   const [preview, setPreview] = useState<PageCapture | null>(null);
   const [previewSessionId, setPreviewSessionId] = useState("");
   const pagination = config.collection.next;
@@ -603,7 +609,7 @@ export function TaskEditor({
               disabled={busy}
               onClick={() => void inspect()}
             >
-              Preview open page
+              {stillWorking ? "Still working" : "Preview open page"}
             </button>
           </div>
         ) : (
@@ -635,7 +641,7 @@ export function TaskEditor({
       </fieldset>
       <div className="task-actions task-editor-footer">
         <button className="button primary" disabled={busy || !profiles.length}>
-          {busy ? "Working…" : "Save task"}
+          {stillWorking ? "Still working" : busy ? "Working…" : "Save task"}
         </button>
         <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
           Cancel

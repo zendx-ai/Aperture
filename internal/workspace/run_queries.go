@@ -130,13 +130,58 @@ func paginate[T any](items []T, limit int, cursor queryCursor) domain.Page[T] {
 	return page
 }
 
+type resourceCursor struct {
+	Kind      string `json:"kind"`
+	Scope     string `json:"scope"`
+	CreatedAt string `json:"createdAt"`
+	ID        string `json:"id"`
+}
+
+func decodeResourceCursor(raw, kind, scope string) (resourceCursor, error) {
+	v := resourceCursor{Kind: kind, Scope: scope}
+	if raw == "" {
+		return v, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil || strict(b, &v) != nil || v.Kind != kind || v.Scope != scope || v.ID == "" {
+		return v, fail("cursor_invalid", "This cursor does not belong to the requested result.", 400)
+	}
+	return v, nil
+}
+func encodeResourceCursor(v resourceCursor) string {
+	return base64.RawURLEncoding.EncodeToString(canonicalJSON(v))
+}
+func keysetPage[T any](items []T, limit int, cursor resourceCursor, key func(T) (string, string)) domain.Page[T] {
+	slices.SortFunc(items, func(a, b T) int {
+		at, aid := key(a)
+		bt, bid := key(b)
+		if cmp := strings.Compare(bt, at); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(bid, aid)
+	})
+	page := domain.Page[T]{Items: []T{}, Total: len(items)}
+	for _, item := range items {
+		at, id := key(item)
+		if cursor.ID != "" && (at > cursor.CreatedAt || at == cursor.CreatedAt && id >= cursor.ID) {
+			continue
+		}
+		if len(page.Items) == limit {
+			lastAt, lastID := key(page.Items[len(page.Items)-1])
+			page.NextCursor = encodeResourceCursor(resourceCursor{Kind: cursor.Kind, Scope: cursor.Scope, CreatedAt: lastAt, ID: lastID})
+			break
+		}
+		page.Items = append(page.Items, item)
+	}
+	return page
+}
 func (w *Workspace) listTasks(c domain.Command) (domain.CommandData, error) {
 	var d domain.CommandData
 	in, e := parseList(c.Input)
 	if e != nil {
 		return d, e
 	}
-	cursor, e := decodeCursor(in.Cursor, "tasks:"+in.Query, "list")
+	cursor, e := decodeResourceCursor(in.Cursor, "task-list", in.Query)
 	if e != nil {
 		return d, e
 	}
@@ -150,11 +195,10 @@ func (w *Workspace) listTasks(c domain.Command) (domain.CommandData, error) {
 			items = append(items, t)
 		}
 	}
-	page := paginate(items, in.Limit, cursor)
+	page := keysetPage(items, in.Limit, cursor, func(t domain.TaskSummary) (string, string) { return t.CreatedAt, t.ID })
 	d.Tasks = &page
 	return d, nil
 }
-
 func (w *Workspace) listRuns(c domain.Command) (domain.CommandData, error) {
 	var d domain.CommandData
 	in, e := parseList(c.Input)
@@ -162,7 +206,7 @@ func (w *Workspace) listRuns(c domain.Command) (domain.CommandData, error) {
 		return d, e
 	}
 	scope := hash(canonicalJSON([]string{in.TaskID, in.Status, in.Query}))
-	cursor, e := decodeCursor(in.Cursor, scope, "run-list")
+	cursor, e := decodeResourceCursor(in.Cursor, "run-list", scope)
 	if e != nil {
 		return d, e
 	}
@@ -177,8 +221,86 @@ func (w *Workspace) listRuns(c domain.Command) (domain.CommandData, error) {
 		}
 		items = append(items, r)
 	}
-	page := paginate(items, in.Limit, cursor)
+	page := keysetPage(items, in.Limit, cursor, func(r domain.RunSummary) (string, string) { return r.CreatedAt, r.ID })
 	d.Runs = &page
+	return d, nil
+}
+
+func (w *Workspace) listOperations(c domain.Command) (domain.CommandData, error) {
+	var d domain.CommandData
+	var in struct {
+		pageInput
+		Status    string `json:"status,omitempty"`
+		SessionID string `json:"sessionId,omitempty"`
+	}
+	in.Limit = 100
+	if len(c.Input) > 0 {
+		if e := strict(c.Input, &in); e != nil {
+			return d, e
+		}
+	}
+	if e := in.validate(); e != nil {
+		return d, e
+	}
+	if len(in.SessionID) > 120 {
+		return d, fail("validation_error", "Session ID must not exceed 120 bytes.", 400)
+	}
+	switch in.Status {
+	case "", "running", "waiting", "uncertain", "succeeded", "failed":
+	default:
+		return d, fail("validation_error", "Choose running, waiting, uncertain, succeeded, or failed status.", 400)
+	}
+	scope := hash(canonicalJSON([]string{in.Status, in.SessionID}))
+	cursor, e := decodeResourceCursor(in.Cursor, "operation-list", scope)
+	if e != nil {
+		return d, e
+	}
+	items, e := w.store.Operations(cursor.CreatedAt, cursor.ID, in.Status, in.SessionID, in.Limit+1)
+	if e != nil {
+		return d, e
+	}
+	page := domain.OperationPage{Items: items}
+	if len(items) > in.Limit {
+		page.Items = items[:in.Limit]
+		last := page.Items[len(page.Items)-1]
+		page.NextCursor = encodeResourceCursor(resourceCursor{Kind: "operation-list", Scope: scope, CreatedAt: last.CreatedAt, ID: last.ID})
+	}
+	for i := range page.Items {
+		page.Items[i] = publicOperation(page.Items[i])
+	}
+	d.Operations = &page
+	return d, nil
+}
+
+func (w *Workspace) readCollectionRecords(c domain.Command) (domain.CommandData, error) {
+	var d domain.CommandData
+	in, e := parsePage(c.Input)
+	if e != nil {
+		return d, e
+	}
+	cursor, e := decodeCursor(in.Cursor, c.CollectionID, "collection-records")
+	if e != nil {
+		return d, e
+	}
+	items, total, found, e := w.store.CollectionRecords(c.CollectionID, cursor.After, in.Limit)
+	if e != nil {
+		return d, e
+	}
+	if !found {
+		return d, fail("collection_not_found", "Collection not found.", 404)
+	}
+	for i := range items {
+		items[i].SourceURL = domain.PublicURL(items[i].SourceURL)
+		if items[i].Href != nil {
+			items[i].Href = new(domain.PublicURL(*items[i].Href))
+		}
+	}
+	page := domain.CollectionRecordPage{Items: items, Total: total}
+	after := cursor.After + int64(len(items))
+	if after < int64(total) && len(items) > 0 {
+		page.NextCursor = encodeCursor(queryCursor{RunID: c.CollectionID, Kind: "collection-records", After: after})
+	}
+	d.CollectionRecords = &page
 	return d, nil
 }
 

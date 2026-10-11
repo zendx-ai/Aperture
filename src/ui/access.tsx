@@ -17,12 +17,29 @@ const dateLabel = (value?: string) => (value ? new Date(value).toLocaleString() 
 export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: () => void }) {
   const [tokens, setTokens] = useState<TokenMetadata[]>([]);
   const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  function markPending(id: string, active: boolean) {
+    setPending((current) => {
+      const next = new Set(current);
+      if (active) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
   const [error, setError] = useState("");
   const [name, setName] = useState("");
   const [scope, setScope] = useState<TokenScope>("run");
-  const [fresh, setFresh] = useState<CreatedToken | null>(null);
-  const [revealed, setRevealed] = useState(false);
+  const [fresh, setFresh] = useState<ReadonlyMap<string, CreatedToken>>(new Map());
+  function saveToken(token: CreatedToken) {
+    setFresh((current) => new Map(current).set(token.metadata.id, token));
+  }
+  function dismissToken(id: string) {
+    setFresh((current) => {
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
+  }
   const [confirmation, setConfirmation] = useState<{
     token: TokenMetadata;
     action: "rotate" | "revoke";
@@ -50,41 +67,40 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
   async function create(event: FormEvent) {
     event.preventDefault();
     setError("");
-    setPending(true);
+    markPending("create", true);
     try {
       const result = await postJson<CreatedToken>("/api/connection/tokens", { name, scope });
-      setFresh(result);
-      setRevealed(false);
+      saveToken(result);
       setName("");
       await load();
       onChange();
     } catch (cause) {
       setError(errorMessage(cause, "The token could not be created."));
     } finally {
-      setPending(false);
+      markPending("create", false);
     }
   }
 
   async function change() {
     if (!confirmation) return;
     setError("");
-    setPending(true);
+    const target = confirmation;
+    markPending(target.token.id, true);
     try {
       const result = await postJson<CreatedToken | { ok: boolean }>(
-        `/api/connection/tokens/${encodeURIComponent(confirmation.token.id)}/${confirmation.action}`,
+        `/api/connection/tokens/${encodeURIComponent(target.token.id)}/${target.action}`,
         {},
       );
       if ("token" in result) {
-        setFresh(result);
-        setRevealed(false);
-      } else if (fresh?.metadata.id === confirmation.token.id) setFresh(null);
-      setConfirmation(null);
+        saveToken(result);
+      } else dismissToken(target.token.id);
+      setConfirmation((current) => (current === target ? null : current));
       await load();
       onChange();
     } catch (cause) {
       // Revocation persists before draining work. An error can therefore mean
       // the old credential is already invalid; refresh its authoritative state.
-      if (fresh?.metadata.id === confirmation.token.id) setFresh(null);
+      dismissToken(target.token.id);
       setError(errorMessage(cause, "Agent access could not be changed."));
       try {
         await load();
@@ -95,18 +111,7 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
         );
       }
     } finally {
-      setPending(false);
-    }
-  }
-
-  async function copyFresh() {
-    if (!fresh) return;
-    try {
-      await navigator.clipboard.writeText(fresh.token);
-      notify("New API token copied.");
-    } catch {
-      setRevealed(true);
-      setError("Clipboard access was denied. Select and copy the displayed token.");
+      markPending(target.token.id, false);
     }
   }
 
@@ -140,7 +145,7 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
                 <div className="access-token-actions">
                   <button
                     className="button small secondary"
-                    disabled={pending}
+                    disabled={pending.has(token.id)}
                     onClick={() => setConfirmation({ token, action: "rotate" })}
                     aria-label={`Replace token for ${token.name}`}
                   >
@@ -149,7 +154,7 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
                   {!token.revokedAt && (
                     <button
                       className="button small secondary"
-                      disabled={pending}
+                      disabled={pending.has(token.id)}
                       onClick={() => setConfirmation({ token, action: "revoke" })}
                       aria-label={`Revoke token for ${token.name}`}
                     >
@@ -177,13 +182,17 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
             <div className="access-token-actions">
               <button
                 className="button secondary"
-                disabled={pending}
+                disabled={pending.has(confirmation.token.id)}
                 onClick={() => setConfirmation(null)}
               >
                 Keep access
               </button>
-              <button className="button danger" disabled={pending} onClick={() => void change()}>
-                {pending
+              <button
+                className="button danger"
+                disabled={pending.has(confirmation.token.id)}
+                onClick={() => void change()}
+              >
+                {pending.has(confirmation.token.id)
                   ? "Updating…"
                   : confirmation.action === "rotate"
                     ? "Replace token"
@@ -212,48 +221,18 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
             </select>
           </label>
           <p className="field-help access-scope-help">{scopeDescriptions[scope]}</p>
-          <button className="button secondary" disabled={pending || !name.trim()}>
-            <KeyRound size={14} /> {pending ? "Creating…" : "Create token"}
+          <button className="button secondary" disabled={pending.has("create") || !name.trim()}>
+            <KeyRound size={14} /> {pending.has("create") ? "Creating…" : "Create token"}
           </button>
         </form>
-        {fresh && (
-          <div className="access-fresh">
-            <div className="section-heading">
-              <strong>New token for {fresh.metadata.name}</strong>
-              <button
-                className="icon-button"
-                aria-label="Dismiss new token"
-                onClick={() => setFresh(null)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-            <p className="field-help">
-              Copy this token into the connection before closing this view.
-            </p>
-            <label className="field">
-              New API token
-              <input
-                type={revealed ? "text" : "password"}
-                value={fresh.token}
-                readOnly
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
-            <div className="access-token-actions">
-              <button className="button small secondary" onClick={() => void copyFresh()}>
-                <Copy size={13} /> Copy token
-              </button>
-              <button
-                className="button small secondary"
-                onClick={() => setRevealed((value) => !value)}
-              >
-                {revealed ? "Hide token" : "Show token"}
-              </button>
-            </div>
-          </div>
-        )}
+        {[...fresh.values()].map((token) => (
+          <NewToken
+            key={token.metadata.id}
+            token={token}
+            notify={notify}
+            onDismiss={() => dismissToken(token.metadata.id)}
+          />
+        ))}
         {error && (
           <p className="inline-error" role="alert">
             {error}
@@ -261,6 +240,62 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
         )}
       </div>
     </section>
+  );
+}
+
+function NewToken({
+  token,
+  notify,
+  onDismiss,
+}: {
+  token: CreatedToken;
+  notify: Notify;
+  onDismiss: () => void;
+}) {
+  const [revealed, setRevealed] = useState(false);
+  const [error, setError] = useState("");
+  async function copyFresh() {
+    try {
+      await navigator.clipboard.writeText(token.token);
+      notify("New API token copied.");
+    } catch {
+      setRevealed(true);
+      setError("Clipboard access was denied. Select and copy the displayed token.");
+    }
+  }
+  return (
+    <div className="access-fresh">
+      <div className="section-heading">
+        <strong>New token for {token.metadata.name}</strong>
+        <button className="icon-button" aria-label="Dismiss new token" onClick={onDismiss}>
+          <X size={15} />
+        </button>
+      </div>
+      <p className="field-help">Copy this token into the connection before closing this view.</p>
+      <label className="field">
+        New API token
+        <input
+          type={revealed ? "text" : "password"}
+          value={token.token}
+          readOnly
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </label>
+      {error && (
+        <p className="inline-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="access-token-actions">
+        <button className="button small secondary" onClick={() => void copyFresh()}>
+          <Copy size={13} /> Copy token
+        </button>
+        <button className="button small secondary" onClick={() => setRevealed((value) => !value)}>
+          {revealed ? "Hide token" : "Show token"}
+        </button>
+      </div>
+    </div>
   );
 }
 

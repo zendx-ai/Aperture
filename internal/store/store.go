@@ -23,6 +23,11 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
+	_, statErr := os.Stat(path)
+	fresh := os.IsNotExist(statErr)
+	if statErr != nil && !fresh {
+		return nil, statErr
+	}
 	lock, err := sql.Open("sqlite", path+".lock")
 	if err != nil {
 		return nil, err
@@ -38,36 +43,46 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	st := &Store{db: db, lock: lock}
+	failed := true
+	defer func() {
+		if failed {
+			st.Close()
+		}
+	}()
 	var version int
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		db.Close()
-		lock.Close()
 		return nil, err
 	}
-	if version > 2 {
-		db.Close()
-		lock.Close()
-		return nil, fmt.Errorf("workspace schema %d is newer than supported version 2", version)
+	if version > schemaVersion {
+		return nil, fmt.Errorf("workspace schema %d is newer than supported version %d", version, schemaVersion)
+	}
+	for _, file := range []string{path, path + ".lock"} {
+		if err = os.Chmod(file, 0600); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;"); err != nil {
-		db.Close()
-		lock.Close()
 		return nil, err
 	}
-	schema := `
- CREATE TABLE IF NOT EXISTS documents (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, secret TEXT, PRIMARY KEY(kind,id));
- CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL, lease_hash TEXT);
- CREATE UNIQUE INDEX IF NOT EXISTS one_active_profile ON sessions(profile_id) WHERE status IN ('starting','running');
- CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, hash TEXT NOT NULL, result TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS run_records (sequence INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, record_id TEXT NOT NULL, source_key TEXT NOT NULL, digest TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(run_id,record_id)); CREATE INDEX IF NOT EXISTS run_records_page ON run_records(run_id,sequence); CREATE INDEX IF NOT EXISTS run_records_key ON run_records(run_id,source_key); CREATE TABLE IF NOT EXISTS run_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS run_events_page ON run_events(run_id,sequence); CREATE TABLE IF NOT EXISTS run_pages(run_id TEXT NOT NULL,page_sequence INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(run_id,page_sequence)); PRAGMA user_version=2;`
-	st := &Store{db: db, lock: lock}
-	if err = st.Transaction(func(tx *Tx) error { _, e := tx.tx.Exec(schema); return e }); err != nil {
-		db.Close()
-		lock.Close()
+	if fresh {
+		err = st.Transaction(func(tx *Tx) error {
+			_, e := tx.tx.Exec(schema + operationSchema + "; PRAGMA user_version=4;")
+			return e
+		})
+	} else {
+		err = st.migrate(path, version)
+	}
+	if err != nil {
 		return nil, err
 	}
-	os.Chmod(path, 0600)
-	return &Store{db: db, lock: lock}, nil
+	for _, file := range []string{path + "-wal", path + "-shm", path + ".lock-journal"} {
+		if err = os.Chmod(file, 0600); err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	failed = false
+	return st, nil
 }
 func (s *Store) Close() error {
 	err := s.db.Close()
@@ -77,7 +92,11 @@ func (s *Store) Close() error {
 }
 func (s *Store) Get(kind, id string, out any) (bool, error) {
 	var raw string
-	err := s.db.QueryRow("SELECT data FROM documents WHERE kind=? AND id=?", kind, id).Scan(&raw)
+	query, args := "SELECT data FROM documents WHERE kind=? AND id=?", []any{kind, id}
+	if kind == "operation" {
+		query, args = "SELECT data FROM operations WHERE id=?", []any{id}
+	}
+	err := s.db.QueryRow(query, args...).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -87,7 +106,11 @@ func (s *Store) Get(kind, id string, out any) (bool, error) {
 	return true, json.Unmarshal([]byte(raw), out)
 }
 func (s *Store) List(kind string, out any) error {
-	rows, err := s.db.Query("SELECT data FROM documents WHERE kind=? ORDER BY rowid DESC", kind)
+	query, args := "SELECT data FROM documents WHERE kind=? ORDER BY rowid DESC", []any{kind}
+	if kind == "operation" {
+		query, args = "SELECT data FROM operations ORDER BY created_at DESC,id DESC", nil
+	}
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return err
 	}
@@ -125,6 +148,12 @@ func set(exec func(string, ...any) (sql.Result, error), kind, id string, value a
 	if err != nil {
 		return err
 	}
+	if kind == "operation" {
+		_, err = exec(`INSERT INTO operations(id,created_at,status,session_id,data)
+		 VALUES(?,COALESCE(json_extract(?,'$.createdAt'),''),COALESCE(json_extract(?,'$.status'),''),json_extract(?,'$.sessionId'),?)
+		 ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,status=excluded.status,session_id=excluded.session_id,data=excluded.data`, id, string(data), string(data), string(data), string(data))
+		return err
+	}
 	if secret == nil {
 		_, err = exec("INSERT INTO documents(kind,id,data) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data", kind, id, string(data))
 	} else {
@@ -144,6 +173,10 @@ func (s *Store) Secret(kind, id string) (string, error) {
 	return value.String, nil
 }
 func (s *Store) Remove(kind, id string) error {
+	if kind == "operation" {
+		_, err := s.db.Exec("DELETE FROM operations WHERE id=?", id)
+		return err
+	}
 	_, err := s.db.Exec("DELETE FROM documents WHERE kind=? AND id=?", kind, id)
 	return err
 }
@@ -218,6 +251,10 @@ func (t *Tx) Set(kind, id string, value any, secret *string) error {
 	return set(t.tx.Exec, kind, id, value, secret)
 }
 func (t *Tx) Remove(kind, id string) error {
+	if kind == "operation" {
+		_, err := t.tx.Exec("DELETE FROM operations WHERE id=?", id)
+		return err
+	}
 	_, err := t.tx.Exec("DELETE FROM documents WHERE kind=? AND id=?", kind, id)
 	return err
 }
@@ -245,4 +282,9 @@ func (s *Store) EncryptedSecrets() ([]string, error) {
 		values = append(values, value)
 	}
 	return values, rows.Err()
+}
+
+func (t *Tx) RemoveSessionsForProfile(profileID string) error {
+	_, err := t.tx.Exec("DELETE FROM sessions WHERE profile_id=?", profileID)
+	return err
 }

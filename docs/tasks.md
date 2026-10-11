@@ -1,6 +1,6 @@
 # Collect repeatable results
 
-A Task saves a source, profile, field schema and collection limits. A Run executes one revision and saves records as it goes. Closing the Tasks view does not cancel the Run. Use the Run's Pause or Cancel action when you need to stop work.
+A Task saves a source, profile, field schema and collection limits. A Run executes one revision and saves records as it goes. Closing the Tasks view does not cancel the Run. Your selected Task and Run remain selected when you return during the same interface session. Use the Run's Pause or Cancel action when you need to stop work.
 
 ## Try the complete flow
 
@@ -67,7 +67,7 @@ This is a configuration fragment, not a complete Task or a supported-site claim.
 
 ## Recover a Run
 
-When a Run waits for attention, open its browser, resolve the stated obstacle and return to the Run. Add a recovery note and choose **Resume run** within its response window. Aperture releases a Run-owned browser after its 10-minute hold expires; resuming then starts a replacement browser and re-establishes the configured source before work continues. Active processing time and human waiting time are shown separately. Expired authorization requires a fresh Run.
+When a Run waits for attention, open its browser and choose **Take control** to resolve the stated obstacle. In the Browser attention banner, add a **Run recovery note** (required) and choose **Resume run** within its response window. The banner resumes the owning Run with its current epoch and attention ID. You can also resume from the Run details with a recovery note. The Browser navigation badge counts waiting Runs and sessions that need attention, counting a Run and its session once. Aperture releases a Run-owned browser after its 10-minute hold expires; resuming then starts a replacement browser and re-establishes the configured source before work continues. Active processing time and human waiting time are shown separately. Expired authorization requires a fresh Run.
 
 Pause and cancellation fence older work. Saved rows remain available. After a controller restart, inspect an interrupted Run before resuming. Link pagination can retain a next URL. Button and load-more workflows may restart from the source and deduplicate; the interface states this rather than promising restoration of arbitrary page memory.
 
@@ -110,4 +110,4 @@ npm run cli -- events RUN_ID
 npm run cli -- run-export RUN_ID json
 ```
 
-Replace IDs with values returned by the service. Adapters generate request IDs for Task/Run mutations when absent. If a response is lost, the error includes the ID: use the raw `command` interface with the identical command and that ID. The UI retains a failed mutation's ID for an identical retry while the app remains open. No client should blindly repeat an uncertain website write.
+Replace IDs with values returned by the service. Adapters generate request IDs for Task/Run mutations when absent. If a response is lost, the error includes the ID: use the raw `command` interface with the identical command and that ID. The UI retains a mutation's ID for an identical retry while its outcome is unknown, including a lost response, timeout or **Still working** reply. After a definite success or error, the next attempt uses a fresh ID. No client should blindly repeat an uncertain website write.

@@ -298,7 +298,7 @@ func TestSessionExtractionEnforcesAgentLease(t *testing.T) {
 		t.Fatalf("lease-less capture: %v", e)
 	}
 	c.Lease = started.Lease
-	if got := run(t, w, c, agent).Data.Collection; len(got.Records) != 1 {
+	if got := run(t, w, c, agent).Data.Collection; got.RecordCount != 1 {
 		t.Fatal("valid lease failed")
 	}
 	run(t, w, domain.Command{Type: "session.takeover", SessionID: started.Session.ID}, human)

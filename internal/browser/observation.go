@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,17 +42,11 @@ func (r *Runtime) Observe(ctx context.Context, id, pageID string) (domain.Observ
 	}
 	revision := p.rev()
 	page := p.page.Context(ctx)
-	items, e := page.Timeout(3 * time.Second).Elements(actionableSelector)
+	items, e := page.Timeout(3 * time.Second).ElementsByJS(rod.Eval(`() => {` + jsVisible + `return Array.from(document.querySelectorAll(` + strconv.Quote(actionableSelector) + `)).filter(visible).slice(0,150)}`))
 	if e != nil {
 		return domain.Observation{}, wrapAction(e, s.input.Proxy)
 	}
 	result := domain.Observation{SessionID: id, PageID: p.id, Revision: revision, CapturedAt: now(), Elements: []domain.ElementReference{}}
-	if len(items) > 150 {
-		for _, unused := range items[150:] {
-			_ = unused.Release()
-		}
-		items = items[:150]
-	}
 	for index, el := range items {
 		if ctx.Err() != nil {
 			for _, unused := range items[index:] {
