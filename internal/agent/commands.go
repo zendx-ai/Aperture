@@ -8,6 +8,9 @@ import (
 )
 
 func startCommand(input startInput) (domain.Command, error) {
+	if input.Dialogs != "" && input.Dialogs != domain.DialogAuto && input.Dialogs != domain.DialogAttention {
+		return domain.Command{}, fmt.Errorf("dialogs must be auto or attention")
+	}
 	if input.Display != "" && !input.Display.Valid() {
 		return domain.Command{}, fmt.Errorf("display must be window, background, or headless")
 	}
@@ -22,9 +25,9 @@ func startCommand(input startInput) (domain.Command, error) {
 		input.Display = legacy
 	}
 	if input.ProfileID != "" || input.savedProfile {
-		return domain.Command{Type: "session.start", ProfileID: input.ProfileID, Display: input.Display, InputMode: input.InputMode}, nil
+		return domain.Command{Type: "session.start", ConsoleCapture: input.ConsoleCapture, ProfileID: input.ProfileID, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
 	}
-	return domain.Command{Type: "session.quick", URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode}, nil
+	return domain.Command{Type: "session.quick", ConsoleCapture: input.ConsoleCapture, URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
 }
 
 func controlCommand(owner string) func(controlInput) (domain.Command, error) {
@@ -33,13 +36,17 @@ func controlCommand(owner string) func(controlInput) (domain.Command, error) {
 			return domain.Command{}, fmt.Errorf("inputMode is only supported when acquiring control; choose rules, instant or natural")
 		}
 		command := domain.Command{SessionID: input.SessionID}
+		if input.RequestID != "" && input.Operation != "recover" && input.Operation != "attach" {
+			return domain.Command{}, fmt.Errorf("requestId is only supported when recovering or attaching control")
+		}
 		switch input.Operation {
 		case "acquire":
 			command.Type = "session.acquire"
 			command.Owner = owner
 			command.InputMode = input.InputMode
-		case "release", "stop":
+		case "recover", "attach", "detach", "release", "stop":
 			command.Type = "session." + input.Operation
+			command.RequestID = input.RequestID
 		case "resume":
 			return domain.Command{}, fmt.Errorf("a person must resume the session in the Aperture app; session resume is not available to agents")
 		case "attention":
@@ -49,7 +56,7 @@ func controlCommand(owner string) func(controlInput) (domain.Command, error) {
 				command.Reason = "The agent needs human assistance."
 			}
 		default:
-			return domain.Command{}, fmt.Errorf("operation must be acquire, release, stop or attention")
+			return domain.Command{}, fmt.Errorf("operation must be acquire, recover, attach, detach, release, stop or attention")
 		}
 		return command, nil
 	}
@@ -122,4 +129,11 @@ func runOutputCommand(input runOutputInput) (domain.Command, error) {
 		return domain.Command{}, fmt.Errorf("view must be list, get, records, events or compare")
 	}
 	return command, nil
+}
+
+func openCommand(input openInput) (domain.Command, error) {
+	if input.ProfileID == "" || input.URL == "" {
+		return domain.Command{}, fmt.Errorf("open requires a profile ID and an HTTP or HTTPS URL")
+	}
+	return domain.Command{Type: "profile.open", ProfileID: input.ProfileID, URL: input.URL, RequestID: input.RequestID}, nil
 }

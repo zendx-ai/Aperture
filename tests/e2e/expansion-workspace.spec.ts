@@ -83,10 +83,12 @@ test("a pending session start leaves other profiles editable and closing a save 
   } finally {
     releaseSave();
     releaseStart();
+    // A real headless launch takes about 3.5 s here; allow the suite's usual 30 s.
     await expect
       .poll(
         async () =>
           (await service.state()).sessions.find((item) => item.profileId === first.id)?.status,
+        { timeout: 30_000 },
       )
       .toBe("running");
     const session = (await service.state()).sessions.find((item) => item.profileId === first.id)!;

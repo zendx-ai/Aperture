@@ -20,10 +20,23 @@ func Shared(name string, dataDir, dockerDir func() (string, error)) map[string]C
 	return map[string]Command{
 		"version":   version,
 		"--version": version,
-		"mcp": func([]string) error {
+		"doctor": func(args []string) error {
 			dir, err := dataDir()
 			if err != nil {
 				return err
+			}
+			return agent.RunDoctor(context.Background(), dir, args, os.Stdout)
+		},
+		"mcp": func(args []string) error {
+			dir, err := dataDir()
+			if err != nil {
+				return err
+			}
+			if len(args) == 1 && args[0] == "--diagnostic" {
+				return agent.RunDiagnosticMCP(context.Background(), dir)
+			}
+			if len(args) != 0 {
+				return fmt.Errorf("usage: %s mcp [--diagnostic]", name)
 			}
 			return agent.RunMCP(context.Background(), dir)
 		},

@@ -10,13 +10,34 @@ Private files include `workspace.sqlite`, `workspace.key`, `agent-token`, `profi
 
 Path sources: [service CLI](../cmd/aperture/main.go), [desktop data directory](../desktop/host.go), [agent client](../internal/agent/client.go), [Workspace storage](../internal/workspace/workspace.go).
 
+## Diagnose an agent connection
+
+If two MCP instances use the same credential and `APERTURE_CLIENT`, only one owns its grants. The other can read state, but leased tools return `client_owner_busy` and retry ownership on the next leased command. A CLI holder is allowed up to five seconds to finish; its conflict message identifies the CLI. Stop the owning instance or configure a distinct `APERTURE_CLIENT` for the independent controller. CLI calls cannot borrow a live MCP instance's grants. Do not delete `.owner` or `.lock` files to bypass ownership; the OS releases the lock when its process exits.
+
+Keep the same credential and client name when restarting the owning MCP. It automatically recovers eligible running sessions with persisted grants. Use `aperture cli recover SESSION_ID --request-id ID` to recover explicitly or replay a lost recovery reply. MCP stays running while the workspace is down or the credential is rejected; reconnect or rotate the credential in Connections, then restart that client after changing its token source. One ineligible saved session does not block the others; `recoveryNotices` explain startup failures. Attention, external attachment, cleanup and Run ownership require their human recovery path first. **Return to agent** in the Browser banner returns an interrupted agent session without granting a lease; the agent's next recover receives the optional note. Recovery after `stale_lease` never retries the failed action. Inspect its original request and operation IDs, then observe before preparing a new action. A service restart closes its browsers, so a crashed session requires a new start.
+
+Run `aperture doctor` with the environment copied from Connections. Use `--project /absolute/folder` when checking a project other than the current directory. Doctor never launches a browser, executes another client's configured command, or writes grant/client/configuration files.
+
+For example, a stopped local service produces:
+
+```text
+FAIL endpoint: local service is unreachable or unhealthy; Fix: open Aperture and match APERTURE_URL to the endpoint in Connections
+SKIP version: endpoint check failed
+SKIP credential: endpoint, version or token check failed
+SKIP mcp: credential check failed
+```
+
+Each check reports `PASS`, `FAIL` or `SKIP`. Apply the `Fix:` on every failure, then retry. Any failure exits nonzero. Missing optional configs, valid files without an `aperture` entry and files over 1 MiB skip. Malformed files and invalid entries fail; no entry across all inspected locations also fails. Static configuration checks continue after an endpoint or credential failure, with their network checks skipped. Outside credential files and different configured endpoints are checked locally only. Health and credential checks have three-second deadlines; the diagnostic handshake has ten seconds.
+
+For a token-source failure, restore or explicitly rotate the client in Agent access. `APERTURE_TOKEN` overrides `APERTURE_TOKEN_FILE`; an explicit invalid token file never falls back to the default admin credential. Private directories must be real directories with mode 0700; token and grant files must be regular files with mode 0600. Do not remove lock files to recover control. See [client setup](agents-setup.md) for formats and standard locations.
+
 ## Startup, engines and connection
 
 | Symptom or error | Cause | Action |
 | --- | --- | --- |
 | `workspace_in_use` | Another controller owns the same private database. | Use the already running app, close that controller, or launch an isolated workspace with a different `APERTURE_DATA_DIR`. The lock is held by the process; deleting the lock file is not a recovery procedure. |
 | `bind: address already in use` | Another process owns the selected local port. | Use its Connections information if it is the intended app. For a second isolated instance, set a separate data directory and `APERTURE_PORT`; connect clients with the matching `APERTURE_URL`. |
-| `AUTH_REQUIRED` or “open Aperture first” | The service is not running, the client points at the wrong directory, or its token differs. | Open the intended workspace and copy its generated connection configuration. Let CLI/MCP read that directory's `agent-token`. Keep the token out of logs and shared shell transcripts. |
+| `AUTH_REQUIRED` or “open Aperture first” | The service is not running, the client points at the wrong directory, or its token differs. | Run `aperture doctor` with the configured environment. Reconnect that client in Connections; clear stale `APERTURE_TOKEN` overrides. Keep tokens out of logs and shared shell transcripts. |
 | UI loses authentication after restart | The trusted UI cookie and launch secret belong to the old service process. | Reopen the desktop app, or open the new **Open Aperture** address the restarted service prints; reloading the old address cannot authenticate. Agent tokens and UI cookies serve different roles. |
 | `HOST_FORBIDDEN` or `ORIGIN_FORBIDDEN` | Request uses a nonlocal host or an unrelated browser origin. | Use the loopback address provided by the app and its trusted interface. An external website must not be used as the workspace control surface. |
 | CLI/MCP rejects the URL | Adapter endpoint is not a permitted loopback URL. | Use `http://127.0.0.1:<port>` (or local `localhost`/`::1`) with no credentials, path beyond `/`, query or fragment. |
@@ -44,7 +65,9 @@ If the saved pin itself is invalid, restore a verified checkpoint into a new pro
 | `control_busy` on acquire | Another controller owns the session, or it awaits attention. | Retain the original grant when you already own it. Otherwise have the person resume/take control as needed, then release; acquire a fresh grant under your client name. |
 | `invalid_owner` | `session.acquire.owner` differs from the authenticated client. | Match raw HTTP `owner` to `X-Aperture-Client`. CLI/MCP set the owner automatically. |
 | `lease_required` | An agent is sending controlled input without its grant. | Start a session as that agent or acquire a released session. Reuse its returned grant; CLI/MCP attach it automatically. |
-| `stale_lease` | Takeover, release, attention, stop or restart invalidated the grant. | Inspect current control, have the person release when appropriate, then acquire. Reusing the client name alone does not recover the old token. |
+| `frame_out_of_scope` | The locator or observation scope names an excluded frame. | Inspect an allowed frame or start a new session with the intended allowed origins. Control is preserved. |
+| `unavailable` | Credential usage could not be persisted. | Restore workspace storage and retry; HTTP 503 does not revoke the credential. |
+| `stale_lease` | Takeover, release, attention, stop or restart invalidated the grant. | Inspect current control. The same credential and client can recover an eligible running agent session; CLI and MCP attempt this without retrying the action. For attention, use the human recovery path. Other ownership requires release before acquisition. |
 | Input pacing differs from the profile setting | The current control grant overrides it, or a more specific website rule matches. | Inspect the Session's `inputMode` and `pacing.source`. Choose `rules` to restore website/profile policy, or choose Fast/Natural for the current grant. A person edits persistent website rules in Settings. |
 | Pacing override disappears after handoff | Overrides belong to the control grant and reset when control changes. | After acquiring the new grant, select `inputMode` again if the task needs it. CLI uses the `command` form; MCP uses `aperture_set_input_mode`. |
 | Pacing change waits or returns `stale_lease` | It waits for an active action and rechecks the grant before applying. | Let the action finish, or take over when needed. After takeover, inspect state and choose pacing under the new controller. |
@@ -117,3 +140,20 @@ Before each schema migration to version N, Aperture saves `workspace.sqlite.pre-
 5. Start the application version that supports the backup's schema, with the same workspace key and referenced private files.
 
 A `pre-v4` backup contains schema v3 and needs an application version that supports v3. Restoring it loses operations and other database changes recorded after that backup. A database rollback cannot undo browser-state changes made after the backup. Preserve both versions when diagnosing a failed migration; do not delete profiles or regenerate the workspace key.
+
+## Agent journey and browser work
+
+| Symptom | Recovery |
+| --- | --- |
+| Client cannot connect or doctor reports configuration trouble | Confirm the running workspace, loopback URL, selected credential source and client name. Use the connection instructions in [API](API.md); diagnostic MCP cannot run browser tools. |
+| `client_owner_busy` | Stop the other MCP instance or wait for the CLI command using that client name. Assign distinct `APERTURE_CLIENT` names to independent controllers. Do not delete lock files to steal a live grant. |
+| `credential_changed`, rejected credential or unsafe grant files | Restart/reconnect with the intended credential. Keep grant directories private (`0700`) and files regular/private (`0600`). Old credential-bound grants cannot establish new authority. |
+| Recovery refuses a grant | Inspect the live session and attention state. Recovery needs the same credential/client and a running session without cleanup or a Run controller. A human return creates a new generation; stale leases stay invalid. |
+| `externally_controlled` or external disconnect still draining | Detach or take over through Aperture, then wait for bounded inspection and read attention state. Inspect website effects before issuing fresh input; raw external actions have no mediated write guarantee. |
+| Observation reference is stale or locator is ambiguous | Observe the current document and choose one reference or a unique selector. Check frame scope and open-shadow traversal. Do not reuse a reference after navigation. |
+| Evaluation fails, times out or private replay expires | Read its operation ID and outcome before retrying. Isolated-world evaluation can mutate the page. A new request ID can repeat effects; a lost reply is not proof nothing happened. |
+| Console/network entries are missing | Read truncation/dropped-entry metadata. Diagnostic buffers are bounded and do not provide a complete network archive. |
+| Download is interrupted after stop/restart | Inspect download status and Artifacts. A completed verified artifact is usable; temporary or interrupted files are not proof of success. Revisit the source deliberately if another download is needed. |
+| Attention item persists after manual inspection | Use the permitted review, resume, verify or reconciliation action for that item and revision. A reconciliation note records a decision; it does not create automatic website confirmation. |
+
+These remedies describe current source contracts in [control](../internal/workspace/control.go), [external control](../internal/workspace/external.go), [agent grants](../internal/agent/grants.go), [evaluation](../internal/workspace/evaluate.go) and [downloads](../internal/workspace/downloads.go). They do not replace final-candidate qualification in [Support](SUPPORT.md).

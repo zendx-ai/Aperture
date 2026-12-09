@@ -2,6 +2,8 @@
 
 Research date: **2026-10-03, Asia/Singapore**. Status: research, three-round Claude discussion and independent Standards/Spec reviews complete. These are proposed additions and release requirements, not shipped capabilities or a claim of product–market fit.
 
+Historical scope notice, 2026-10-23: [ADR 0005](adr/0005-agent-first-scope.md) supersedes this document's demand-gated feature cut and same-portal cohort rule. All four [expansion waves](../.scratch/aperture-expansion/spec.md) are approved. Use [Features](FEATURES.md), [Blueprint](BLUEPRINT.md) and [Backlog](BACKLOG.md) for current capability status and direction. The research, proposed thresholds and consultation below retain their original October 3 context.
+
 ## Product recommendation
 
 Keep Aperture's browser workspace and developer interfaces. Add a **Tasks** entrance that turns a repeated piece of browser work into an inspectable result: choose the profile and recipe, set the output and limits, run, handle interruptions, review the evidence, and repeat the job with a useful comparison.

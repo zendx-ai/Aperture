@@ -43,6 +43,12 @@ func (in *inputSession) keyUp(key input.Key) error {
 	return nil
 }
 func (in *inputSession) click(ctx context.Context, x, y float64, button proto.InputMouseButton, hold time.Duration) error {
+	if err := checkLocatorDocument(ctx); err != nil {
+		return err
+	}
+	if err := in.p.inputCheck(ctx, in.revision); err != nil {
+		return err
+	}
 	// A timed-out press may have reached Chrome, so retain its release before dispatch.
 	in.held, in.heldAt = button, point{x, y}
 	buttons := 1
@@ -50,6 +56,7 @@ func (in *inputSession) click(ctx context.Context, x, y float64, button proto.In
 		buttons = 2
 	}
 	page := in.p.page.Context(ctx)
+	markDispatch(ctx)
 	if err := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMousePressed, X: x, Y: y, Button: button, Buttons: &buttons, ClickCount: 1}).Call(page); err != nil {
 		return err
 	}

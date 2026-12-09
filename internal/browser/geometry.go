@@ -158,7 +158,7 @@ func (r *Runtime) Show(ctx context.Context, id string) (domain.RuntimeSessionInf
 	if err != nil {
 		return domain.RuntimeSessionInfo{}, err
 	}
-	if window.Bounds.WindowState == proto.BrowserWindowStateMinimized {
+	if window != nil && window.Bounds != nil && window.Bounds.WindowState == proto.BrowserWindowStateMinimized {
 		err = (proto.BrowserSetWindowBounds{WindowID: window.WindowID, Bounds: &proto.BrowserBounds{WindowState: proto.BrowserWindowStateNormal}}).Call(s.browser.Context(showing))
 		if err != nil {
 			return domain.RuntimeSessionInfo{}, err
@@ -175,6 +175,55 @@ func (r *Runtime) Show(ctx context.Context, id string) (domain.RuntimeSessionInf
 }
 
 // WindowTakenOver stops viewport correction for the rest of this session.
+func (r *Runtime) ControlChanged(id, controller string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.controllers == nil {
+		r.controllers = map[string]string{}
+	}
+	if r.dialogFaults[id] && controller == "agent" {
+		return
+	}
+	if controller == "human" {
+		delete(r.dialogFaults, id)
+	}
+	r.controllers[id] = controller
+}
+
+func (r *Runtime) DialogAttentionResolved(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.dialogFaults, id)
+}
+
+func (r *Runtime) dialogStateFailed(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.controllers == nil {
+		r.controllers = map[string]string{}
+	}
+	if r.dialogFaults == nil {
+		r.dialogFaults = map[string]bool{}
+	}
+	r.dialogFaults[id] = true
+	r.controllers[id] = "attention"
+}
+
+func (s *running) controllerKind() string {
+	if s.runtime != nil {
+		s.runtime.mu.Lock()
+		controller := s.runtime.controllers[s.input.SessionID]
+		s.runtime.mu.Unlock()
+		if controller != "" {
+			return controller
+		}
+	}
+	if s.input.Controller == "" {
+		return "agent"
+	}
+	return s.input.Controller
+}
+
 func (r *Runtime) WindowTakenOver(id string) {
 	if s, err := r.get(id); err == nil {
 		// Serialize takeover with a resize already dispatched to the window.

@@ -3,6 +3,7 @@ package workspace
 import (
 	"aperture/internal/domain"
 	"slices"
+	"time"
 )
 
 // Copy nested values before redaction so private state retains its original data.
@@ -17,6 +18,7 @@ func publicProfile(p domain.Profile) domain.Profile {
 }
 func publicSession(s domain.Session) domain.Session {
 	s.CredentialID = ""
+	s.ResumeNotes = liveResumeNotes(s.ResumeNotes, time.Now())
 	s.Pages = slices.Clone(s.Pages)
 	for i := range s.Pages {
 		s.Pages[i].URL = domain.PublicURL(s.Pages[i].URL)

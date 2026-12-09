@@ -11,22 +11,46 @@ export function SessionAttention({ session, state }: { session: Session; state: 
     (item) => item.sessionId === session.id && item.status === "waiting-human",
   );
   const busy = pendingTarget({ sessionId: session.id, runId: run?.id });
+  const canReturn = !run && session.agentResumeAvailable && !session.external;
   return (
     <div className="attention-banner session-attention">
-      <span>{run?.attention?.message ?? session.attentionReason}</span>
-      {run && (
+      <span>
+        {run?.attention?.message ??
+          session.attentionReason ??
+          "Finish the human step, then return control to the agent."}
+      </span>
+      {(run || canReturn) && (
         <label className="field">
-          Run recovery note
+          {run ? "Run recovery note" : "Agent recovery note"}
           <input
             value={note}
             onChange={(event) => setNote(event.target.value)}
             placeholder="What changed, for example: signed in"
-            required
+            required={!!run}
+            maxLength={2000}
             disabled={busy}
           />
         </label>
       )}
       <div className="button-row">
+        {canReturn && (
+          <button
+            className="text-button"
+            disabled={busy}
+            onClick={async () => {
+              setError("");
+              const result = await execute(
+                { type: "session.resume", sessionId: session.id, to: "agent", note: note.trim() },
+                { onError: setError },
+              );
+              if (result) setNote("");
+            }}
+          >
+            <PendingLabel type="session.resume" target={{ sessionId: session.id }}>
+              Return to agent
+            </PendingLabel>
+          </button>
+        )}
         {run && session.control !== "human" && (
           <button
             className="text-button"

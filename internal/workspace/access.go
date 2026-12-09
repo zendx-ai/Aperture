@@ -42,6 +42,7 @@ func (w *Workspace) RevokeCredential(ctx context.Context, credentialID string) e
 		return e
 	}
 	drain := []string{}
+	externalEnded := map[string]bool{}
 	w.controlMu.Lock()
 	for _, prior := range sessions {
 		s, e := w.session(prior.ID)
@@ -49,7 +50,7 @@ func (w *Workspace) RevokeCredential(ctx context.Context, credentialID string) e
 			w.controlMu.Unlock()
 			return e
 		}
-		if s.CredentialID == credentialID && reserved(s) && (s.Control == "agent" || s.CleanupPending) {
+		if s.CredentialID == credentialID && reserved(s) && (s.Control == "agent" || s.Control == "external" || s.CleanupPending) {
 			// Rotation can retain the same registry ID. Remove the independent
 			// failed-stop capability as well as revoking the live input grant;
 			// generation alone cannot revoke that original cleanup receipt.
@@ -57,11 +58,29 @@ func (w *Workspace) RevokeCredential(ctx context.Context, credentialID string) e
 				w.controlMu.Unlock()
 				return e
 			}
-			if _, e = w.revokeLocked(s, "attention", nil, "Agent credential revoked. Human control is available."); e != nil {
+			reason := "Agent credential revoked. Human control is available."
+			if s.Control == "external" {
+				reason = "external_control_ended"
+				externalEnded[s.ID] = true
+			}
+			var revoked *domain.Session
+			if revoked, e = w.revokeLocked(s, "attention", nil, reason); e != nil {
 				w.controlMu.Unlock()
 				return e
 			}
+			s = *revoked
 			drain = append(drain, s.ID)
+		}
+		if s.CredentialID == credentialID {
+			if e = w.store.Remove("agent-handoff", s.ID); e != nil {
+				w.controlMu.Unlock()
+				return e
+			}
+			s.AgentResumeAvailable = false
+			if e = w.saveSession(s, nil); e != nil {
+				w.controlMu.Unlock()
+				return e
+			}
 		}
 	}
 	w.controlMu.Unlock()
@@ -70,6 +89,11 @@ func (w *Workspace) RevokeCredential(ctx context.Context, credentialID string) e
 		go func(id string) { m := w.lock(id); m.Lock(); m.Unlock(); close(finished) }(id)
 		select {
 		case <-finished:
+			if externalEnded[id] {
+				if err := w.waitExternalClosed(ctx, id); err != nil {
+					return err
+				}
+			}
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(5 * time.Second):

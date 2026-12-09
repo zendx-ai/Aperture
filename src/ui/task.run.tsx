@@ -1,3 +1,4 @@
+import { OpenInProfile } from "./open-in-profile";
 import { useCommand, query } from "./client";
 import { download, PageButtons, moveTab, errorMessage, usePoll } from "./common";
 import { useCallback, useState } from "react";
@@ -297,6 +298,7 @@ export function TaskRun({
                 </p>
                 {records && (
                   <RecordTable
+                    profileId={run.identity.profileId}
                     records={records.items}
                     fields={fields.map((field) => ({
                       name: field.name,
@@ -496,9 +498,11 @@ export function TaskRun({
 }
 
 function RecordTable({
+  profileId,
   records,
   fields,
 }: {
+  profileId: string;
   records: CapturedRecord[];
   fields: { name: string; label: string }[];
 }) {
@@ -526,7 +530,11 @@ function RecordTable({
           {records.map((record) => (
             <tr key={record.id}>
               <td>
-                <SourceReference url={record.sourceUrl} sequence={record.pageSequence} />
+                <SourceReference
+                  profileId={profileId}
+                  url={record.sourceUrl}
+                  sequence={record.pageSequence}
+                />
                 <small>{new Date(record.capturedAt).toLocaleString()}</small>
               </td>
               {fields.map((field) => {
@@ -552,26 +560,22 @@ function RecordTable({
     </div>
   );
 }
-function SourceReference({ url, sequence }: { url: string; sequence: number }) {
-  const [status, setStatus] = useState("");
+function SourceReference({
+  profileId,
+  url,
+  sequence,
+}: {
+  profileId: string;
+  url: string;
+  sequence: number;
+}) {
   return (
-    <details className="record-source">
-      <summary>Page {sequence} source</summary>
-      <p>{url}</p>
-      <button
-        className="button quiet"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(url);
-            setStatus("Source URL copied.");
-          } catch {
-            setStatus("Select the source URL above to copy it.");
-          }
-        }}
-      >
-        Copy source URL
-      </button>
-      {status && <small role="status">{status}</small>}
-    </details>
+    <div className="record-source">
+      <OpenInProfile profileId={profileId} url={url} />
+      <details>
+        <summary>Page {sequence} source</summary>
+        <p>{url}</p>
+      </details>
+    </div>
   );
 }

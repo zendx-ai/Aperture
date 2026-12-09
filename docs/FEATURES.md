@@ -1,0 +1,75 @@
+# Feature coverage and status
+
+Reviewed: 2026-10-23. This inventory describes the inspected working tree and links every capability family to its owning instructions. The [documentation validation record](documentation-validation.md) identifies the source snapshot and checks. Exact fields, limits, authority and transport mappings live in the [command reference](reference/commands.md) and [API guide](API.md).
+
+## Read the status correctly
+
+**In source** means the implementation is present in the inspected tree, including uncommitted expansion work. **Planned** means an accepted ticket defines future behavior. **Deferred** means an accepted decision excludes the work from the current effort.
+
+Qualification is separate. A feature is qualified only for the dated candidate, engine, platform and client covered by its evidence. Missing real-client or browser acceptance remains unqualified. **Blocked externally** describes release gates requiring credentials, rights or an external runner. This documentation review does not qualify the current app or competitors.
+
+## Current capabilities
+
+All rows below are in source. The guide map covers Browser, Tasks, Attention, Collections, Activity, Artifacts, Checkpoints, Connections and Settings. Agent access is within Connections. The exhaustive reference covers **63 commands, 18 browser actions and 27 MCP tools**. HTTP routes and CLI conveniences have separate mappings in the API/reference guides.
+
+| Capability | What the user or agent can do | Owning instructions and limits |
+| --- | --- | --- |
+| Installation | Run the local service, development UI or Wails app; select a private workspace | [README](../README.md#run-locally), [Release](RELEASE.md); unsigned candidate and platform gates are explicit |
+| Profile lifecycle | Create/edit, search/filter, tag, duplicate/delete, retain a Quick session as a Profile | [Practice guide](guide.md), [commands](reference/commands.md); deletion has no Trash, duplication copies configuration without website state |
+| Engines and identity | Select native Chrome, explicit testing/legacy modes, optional native Canvas or experimental Linux worker; inspect capabilities | [Support](SUPPORT.md), [native engine](../engine/README.md), [worker notice](../docker/ENGINE-NOTICE.md); separate state is not a complete independent persona |
+| Identity settings | Configure locale, timezone, viewport, seed and current embedded proxy; inspect geometry and identity coverage | [Practice guide](guide.md), [API](API.md); context coverage depends on engine/display, reusable Proxy fleet tools are planned |
+| Session lifecycle/display | Start/stop saved or Quick sessions, show a window, reopen in a display mode | [Commands](reference/commands.md), [recovery](diagrams/control-and-recovery.md); cleanup must finish before reuse |
+| Tabs and input | Navigate/back/forward/reload, create/switch/close pages, click/fill/type/press/scroll/pointer, wait/hover/select | [Browser actions](reference/commands.md), [practice guide](guide.md); locators, scope and current control apply |
+| Pacing | Choose website rules, Fast or Natural for a grant; save profile/site settings and Task pacing | [Natural input](NATURAL_INPUT.md); pacing does not verify readiness or write success |
+| Ownership and handoff | Acquire/release/recover agent control, request Attention, take over and explicitly resume | [API](API.md), [control diagrams](diagrams/control-and-recovery.md); stale grants cannot resume input |
+| Durable grants/notes | Reuse private CLI grants, recover eligible same-client control and receive human notes | [Client setup](agents-setup.md), [troubleshooting](TROUBLESHOOTING.md); credential/client identity, locks, expiry and revocation govern recovery |
+| Observations/locators | Read scoped, filtered, interactive or diff observations, frame/shadow references and file output | [Observation options](reference/commands.md#observation-options); document changes invalidate references, caps and fallbacks are explicit |
+| Exact bindings | Resolve pinned text, records and staged files into fields; check resulting values | [Tasks](tasks.md), [commands](reference/commands.md); a successful binding does not confirm submission |
+| Page evaluation | Evaluate JavaScript with a current grant and bounded result/deadline handling | [Evaluation](reference/commands.md#evaluate-and-buffered-diagnostics); isolated JavaScript is not an origin/network sandbox |
+| Console/network | Read bounded/redacted diagnostic history with cursors and loss watermarks | [Diagnostics](agents-setup.md#inspect-an-expression-or-request-failure); console opt-in, network excludes headers/bodies, free-text redaction is not exhaustive |
+| Dialogs/uploads | Apply dialog policy, answer human dialogs, stage regular files and upload by reference | [Files/dialogs](reference/commands.md#dialogs-downloads-and-ad-hoc-scope); staging is bounded and human response does not itself resume control |
+| Downloads/screenshots | Inspect completed/interrupted downloads, retrieve artifacts, save PNG or request MCP JPEG | [Reference](reference/commands.md), [API](API.md); status, size and engine limits apply |
+| Recording | Start/stop built-in local WebM recording | [Practice guide](guide.md), [Support](SUPPORT.md); requires FFmpeg, separate from Agent Cast |
+| Collections | Capture visible records, append/deduplicate, page rows, open sources, export JSON/CSV/Markdown and delete | [Practice guide](guide.md), [commands](reference/commands.md); provenance and capture bounds remain attached |
+| Task configuration | Read defaults, save/version/archive/restore Tasks, preview current page and configure bounded collection | [Tasks](tasks.md), [reference](reference/commands.md); admin-authorized save does not require human approval on every call |
+| Durable Runs | Start, read, pause/resume/cancel/repeat; inspect events and retained records | [Tasks](tasks.md), [ADR 0003](adr/0003-durable-task-runs.md); immutable revisions, epochs, budgets and partial progress apply |
+| Result packets/comparison | Export acknowledged data, accept a baseline and compare compatible Runs | [Tasks](tasks.md); acceptance retains limitations, removal requires compatible complete results on both sides |
+| Pagination recovery | Resume a saved next-link cursor or restart stateful traversal with deduplication | [Tasks](tasks.md), [troubleshooting](TROUBLESHOOTING.md); recorded stateful restart keeps the Run partial |
+| Proposals/receipts | Prepare/review/reject declared writes and verify original postconditions | [Write outcomes](explainers/write-outcomes.html), [control diagrams](diagrams/control-and-recovery.md); local deduplication is not exactly-once website execution |
+| Attention/reconciliation | Resolve session/Run obstacles, proposals and uncertain outcomes in one inbox | [Practice guide](guide.md), [API](API.md); human reconciliation remains separate from machine verification |
+| Desktop notices | Configure eligible unfocused macOS Attention notices | [Practice guide](guide.md), [Support](SUPPORT.md); packaged acceptance is separate, evaluation groups do not notify |
+| Open in Profile | Open result/source URLs while acquiring or checking control | [API](API.md), [practice guide](guide.md); failures can return a private lease, conflicts do not silently use the OS browser |
+| External control | Attach an admin-authorized framework through an exclusive CDP ticket, then detach | [API](API.md), [external lifecycle](diagrams/control-and-recovery.md#external-attachment-and-restart); mediated commands are fenced, external work has a weaker contract |
+| Checkpoints | Save an inactive Profile with an integrity/coverage manifest; restore a new Profile | [Practice guide](guide.md), [Support](SUPPORT.md); original retained, authentication portability unguaranteed |
+| Connections/doctor | Generate scoped configurations for five clients, diagnose health/auth/MCP/configuration, use CLI skill | [Client setup](agents-setup.md); documented formats differ from live-client qualification |
+| Tokens/authority | Create read/run/admin credentials, replace/revoke and inspect access | [API](API.md), [reference](reference/commands.md); bearer tokens cannot claim human authority |
+| State/activity/resources | Read summary state and paged records/operations/events; inspect capacity, idle policy and measurements | [API](API.md), [guide](guide.md); server-sent events and retention settings are planned |
+| Storage/support export | Keep private browser/client/artifact data, encrypted proxy secrets and keys; preview redacted diagnostics | [Trust](../README.md#state-and-trust), [Troubleshooting](TROUBLESHOOTING.md); the complete database/files are not encrypted by default |
+| Practice/accessibility | Exercise synthetic collection/write/restore; keyboard focus, reduced motion and Unicode paths | [Guide](guide.md), [Design](../DESIGN.md), [dated validation](VALIDATION.md); local fixtures do not certify external sites |
+
+## Permissions and data handling
+
+The [API authority matrix](API.md) owns each operation's permission contract. Scopes do not replace leases, origins, Run epochs or human-only decisions. Takeover, engine policy, approval, result acceptance and manual reconciliation are examples of human-only work.
+
+| Data | Where it is used | What the operator needs to know |
+| --- | --- | --- |
+| Profile website state | Private local browser directory | Authentication can expire independently of files; not every cookie/file is encrypted |
+| Tokens/grants | Private local files and authenticated local requests | Generated configuration uses a token-file path; public state/diagnostics exclude the secret |
+| Observations/extracts/images/evaluation | Returned to a connected agent | That agent may send content to its model provider. Local browser operation does not guarantee zero egress |
+| Console/network history | Bounded diagnostic buffers and permitted reads | Console is opt-in; network omits headers/bodies and redacts URLs. Free-text secret detection is incomplete |
+| Files/recordings/checkpoints/exports | Private staging, artifact and profile storage | Content remains sensitive; export/agent access is a separate transfer. Restoring files cannot guarantee login |
+| External CDP | Admin-authorized external client | It can act outside mediated commands; mediated scope and outcome guarantees do not cover its work |
+
+## Approved planned features
+
+Wave 3 covers Proxy entities/revisions, authenticated native relay, paste/check/change-IP, suggested identity and strict country checks, groups/views/bulk operations, templates, Trash/restore/purge, cookies, portable encrypted archives, CSV import and the site-observation panel. Wave 4 covers the element picker, server-sent events, retention and takeover display. These have accepted tickets; they are not current instructions. [Expansion specification](../.scratch/aperture-expansion/spec.md#tickets).
+
+The [blueprint](BLUEPRINT.md#improve-the-recurring-journey) adds proposed activation/readiness/recovery improvements for the selected portal workflow. They need scoped implementation work and are distinct from current capabilities.
+
+## Deferred features and qualification
+
+The [backlog](BACKLOG.md#deferred-product-families) retains scheduling, cloud/teams/sync, embedded planning/RPA/synchronization, additional engines/platforms, extensions, mobile/media, commercial systems and automatic challenge providers. [Support](SUPPORT.md) owns platform/engine evidence; [Release](RELEASE.md) owns distribution gates.
+
+## Maintain coverage
+
+Update this family map and its owning guide when behavior changes. Keep exact definitions in the command reference. The command/MCP tests and `npm run docs:check` catch missing names, links and script references; source and behavior review still establish prose accuracy. Detailed inventories cover [agent/API](../.scratch/product-optimization-2026-10-23/coverage-agent-api.md), [user guides](../.scratch/product-optimization-2026-10-23/coverage-user-guide.md) and [runtime/release](../.scratch/product-optimization-2026-10-23/coverage-runtime-release.md).

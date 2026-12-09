@@ -1,3 +1,4 @@
+import type { Locator } from "./wave2.types";
 import type { EngineIdentity } from "./types";
 import type { InputMode } from "./types";
 import type { Lease } from "./commands";
@@ -20,12 +21,11 @@ export interface TaskDefaults {
   maxFields: number;
   maxBindings: number;
 }
-export interface PageCondition {
-  selector: string;
+export type PageCondition = Locator & {
   state: "visible" | "absent";
   textIncludes?: string;
   timeoutMs?: number;
-}
+};
 export interface FieldSource {
   selector?: string;
   read: "text" | "value" | "attribute";
@@ -44,10 +44,9 @@ export type ValueRef =
   | { kind: "text"; text: string }
   | { kind: "record"; runId: string; recordId: string; field: string; digest: string }
   | { kind: "file"; fileId: string; digest: string; sizeBytes: number };
-export interface FieldBinding {
-  selector: string;
+export type FieldBinding = Locator & {
   value: ValueRef;
-}
+};
 export interface SourceSpec {
   expectedPathPrefix?: string;
   url: string;

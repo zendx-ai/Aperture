@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"aperture/internal/domain"
+	"aperture/internal/store"
 	"context"
 	"os"
 	"path/filepath"
@@ -22,6 +23,12 @@ func (w *Workspace) recover(ctx context.Context) error {
 		return err
 	}
 	for _, s := range sessions {
+		if s.Dialog != nil {
+			s.Dialog = nil
+			if err := w.saveSession(s, nil); err != nil {
+				return err
+			}
+		}
 		if !reserved(s) && s.Status != "crashed" {
 			continue
 		}
@@ -46,8 +53,29 @@ func (w *Workspace) recover(ctx context.Context) error {
 		if s.FailureReason == nil {
 			s.FailureReason = new("Workspace restarted before the browser session finished.")
 		}
+		if s.Control == "external" {
+			var record externalRecord
+			found, err := w.store.Get("external-control", s.ID, &record)
+			if err != nil {
+				return err
+			}
+			if found {
+				if err := w.store.Transaction(func(tx *store.Tx) error {
+					if err := finishExternalOperation(tx, record, "workspace_stopped"); err != nil {
+						return err
+					}
+					if err := tx.Remove("external-reservation", record.ReservationID); err != nil {
+						return err
+					}
+					return tx.Remove("external-control", s.ID)
+				}); err != nil {
+					return err
+				}
+			}
+		}
 		s.Status = "crashed"
 		s.Control = "attention"
+		s.External = nil
 		s.Owner = nil
 		s.Generation++
 		s.Recording = false
@@ -87,6 +115,9 @@ func (w *Workspace) recover(ctx context.Context) error {
 	}
 
 	var props []domain.Proposal
+	if err = w.recoverDownloads(); err != nil {
+		return err
+	}
 	if err := w.store.List("proposal", &props); err != nil {
 		return err
 	}

@@ -1,5 +1,35 @@
 # Validation record
 
+## Wave 2 qualification and agent batch optimization · 2026-12-10
+
+All Wave 2 runtime, workspace, HTTP, agent CLI/MCP, Playwright UI, and external CDP features were independently reviewed (`gpt-6.2-astra` at `ultra` and `claude-opus-5-5` at `ultrathink` against baseline `234ae8a` plus Wave 2 / latency changes), corrected across P1/correctness findings, and qualified in headless/isolated execution on macOS:
+
+- **Security, durability, and protocol repairs**: enforced caller `Principal` scope on `GET /api/sessions/{id}/preview.jpg`, unified all `tokenRegistry` disk writes under `saveMu` without pre-write `LastUsedAt` mutation, restored `PRAGMA synchronous=FULL` on the SQLite writer while applying DSN `query_only=1` + `busy_timeout=5000` to all pooled read connections and moving `AttentionSources` reads onto the read pool, removed cached bundle signature skipping so `verifyNativeCanvas` always hashes on launch, bound `requestId` action/batch replay to caller principal while ignoring replayed historical `scope_violation` control revocations, added batch upload secret redaction and partial `dialog` policy prefix persistence, omitted untrusted observation dumps from durable `act-outcome` storage, preserved `batch {completed, total}` and `operationId` across HTTP/CLI/MCP errors, fixed Darwin exiting-child `EIO`/`EINVAL` handling in `enumerateProcessCommands`, switched CDP target relay URL checks to an explicit safe-scheme allowlist, and omitted `state` on `omitState: true` while refreshing live single-session fields.
+- **Verified checks (post-fix)**:
+  - `go test -race -count=1 -skip TestSuccessfulResponseLargerThanFormerLimit ./internal/domain ./internal/store ./internal/uploads ./internal/api ./internal/agent ./internal/workspace ./cmd/... ./desktop/...` and `go test -count=1 ./internal/agent -run TestSuccessfulResponseLargerThanFormerLimit`: all passed (`domain` 1.2s–1.3s, `store` 56s–67s, `uploads` 1.1s, `api` 35.3s, `agent` 46.1s + 1.97s 10x lock stress, `workspace` 174.8s, `cmd`/`desktop` ok).
+  - `APERTURE_TEST_DISPLAY=headless go test -count=1 -timeout 20m ./internal/browser`: passed (`511.970s`; worker/headed-only cases skipped).
+  - `APERTURE_TEST_DISPLAY=headless npm run test:e2e`: **42 passed, 1 skipped** (`4.5m`; Native Canvas UI case skipped cleanly without bundle).
+  - Isolated external CDP qualification (`npx playwright test --config tests/external/playwright.config.ts` against ephemeral `aperture serve` with Playwright `1.63.0` and Puppeteer Core `25.13.0`): **3 passed (`15.1s`)**, covering popup, OOPIF, dialog, Blob download artifact, download-policy refusal, identity refusal, disconnect, token revoke, and Browser desk takeover.
+  - `npm run check` (`79` formatted files, `75` linted), `npm run typecheck`, `npm run docs:check`, `npm run docs:test`, and `npm run build` (`vp build` + `go run ./cmd/aperture-build`): passed.
+- **Remaining explicit gates**: headed display/takeover visual checks, packaged macOS app notifications (`desktop/` bundle ID) and Apple Developer ID signing/notarization, Native Canvas runtime E2E with bundle installed, and Docker `fingerprint` worker runs while the local Docker daemon is stopped.
+
+## Documentation and feature coverage · 2026-10-23
+
+The [documentation audit](documentation-validation.md#23-october-2026-current-source-documentation-audit) records corrected instructions, broader link checks and the interactive explorer check. The [earlier feature-coverage review](documentation-validation.md#23-october-2026-feature-coverage-and-product-optimization) records feature mapping, diagrams and the Opus 5.5 product consultation. Neither reruns application, competitor or release qualification. Use [Features](FEATURES.md) and [Support](SUPPORT.md) to distinguish present code from dated acceptance.
+
+## Retained expansion qualification
+
+The October 23 documentation audit found parent-run logs that supersede earlier implementer notes saying the Wave 2 tests were only written. These are retained evidence, not checks rerun by the documentation audit. The logs do not identify a complete source snapshot and cannot qualify the current tree.
+
+| Retained evidence | Recorded outcome and limit |
+| --- | --- |
+| [External-client suite](../.scratch/aperture-expansion/qualification/wave2-external.txt) | Two attachment cases failed; the Browser desk case passed. Exit 1. Playwright was refused a page CDP session, and Puppeteer could not find a browser target. Download checks did not complete. |
+| [UI suite](../.scratch/aperture-expansion/qualification/wave2-e2e.txt) | 36 passed, six failed and one skipped. Failures cover Attention reconciliation, practice feedback, collection paging, pending-save behavior, Task recovery and uncertain-write recovery. |
+| [Browser package](../.scratch/aperture-expansion/qualification/wave2-browser.txt) | Failed with multiple test failures and a nil-pointer panic. The [October 11 repair record](../.scratch/aperture-expansion/qualification/wave2-fixes.md) reports targeted fixes and passing individual reruns, explicitly excluding a complete package, UI or external-client rerun. |
+| [Workspace, agent and API packages](../.scratch/aperture-expansion/qualification/wave2-workspace-real.txt) | All three packages passed in that recorded run. This does not replace browser or client qualification. |
+
+A final passing suite and exact candidate identity are still required. Keep the older native, UI and packaged evidence below within its original scope.
+
 ## Production expansion · 2026-10-03
 
 The [production expansion validation record](../.scratch/aperture-production/validation.md) tracks the current Tasks/Runs, browser, security and release work, including failed attempts and their repairs. It distinguishes controlled local acceptance from the exact candidate's release gates and external qualification. Earlier dated results below retain their original scope.

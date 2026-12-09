@@ -51,7 +51,11 @@ export function InspectPanel({
   }, [session?.activePageId, page?.url, observation]);
   async function observe() {
     if (!session) return;
-    const result = await execute({ type: "session.observe", sessionId: session.id });
+    const result = await execute({
+      type: "session.observe",
+      sessionId: session.id,
+      interactiveOnly: false,
+    });
     if (
       result?.data.observation &&
       currentSessionId.current === result.data.observation.sessionId
@@ -113,13 +117,24 @@ export function InspectPanel({
             Observe
           </button>
         </div>
-        <p className="muted">Capture page text and actionable elements.</p>
+        <p className="muted">Capture visible page text and elements across allowed frames.</p>
         {observation && (
           <>
             <div className="observation-meta">
               <span>Revision {observation.revision}</span>
               <time>{time(observation.capturedAt)}</time>
             </div>
+            {observation.coverage && (
+              <p className="muted compact">
+                Entered {observation.coverage.frames} frames.
+                {observation.coverage.excludedOrigins.length > 0 &&
+                  ` Excluded origins: ${observation.coverage.excludedOrigins.join(", ")}.`}
+                {observation.coverage.unavailableFrames?.length > 0 &&
+                  ` Unavailable frames: ${observation.coverage.unavailableFrames.map((frame) => `${frame.path.join("/")} (${frame.origin || "unknown origin"}: ${frame.reason})`).join(", ")}.`}
+                {observation.truncated &&
+                  ` Bounded by ${observation.coverage.limitedBy.join(", ") || "capture limits"}.`}
+              </p>
+            )}
             {observationStale && (
               <div className="inline-notice">
                 The page may have changed. Observe again before using a reference.
@@ -145,6 +160,9 @@ export function InspectPanel({
                     <small>
                       {element.role || element.tag}
                       {element.type ? ` · ${element.type}` : ""}
+                      {element.frame.path.length
+                        ? ` · Frame ${element.frame.path.join(" / ")}`
+                        : " · Top document"}
                     </small>
                   </span>
                 </button>

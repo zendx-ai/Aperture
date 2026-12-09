@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"html"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 	"aperture/internal/launch"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 // DataDir preserves Electron's existing macOS appUserData/workspace location.
@@ -111,6 +114,8 @@ func Run() error {
 	}
 	var service *launch.Service
 	var window *application.WebviewWindow
+	notificationContext, cancelNotifications := context.WithCancel(context.Background())
+	defer cancelNotifications()
 	app := application.New(application.Options{
 		Name: "Aperture", Description: "A local browser workspace for people and agents",
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
@@ -121,10 +126,30 @@ func Run() error {
 			}
 		}, ExitCode: 0},
 		OnShutdown: func() {
+			cancelNotifications()
 			if service != nil {
 				_ = service.Close()
 			}
 		},
+	})
+	var notificationBridge *NotificationBridge
+	registerNotifications(notificationBundleIdentifier(), func(native *notifications.NotificationService) {
+		notificationBridge = &NotificationBridge{native: native}
+		app.RegisterService(application.NewService(notificationBridge))
+		native.OnNotificationResponse(func(result notifications.NotificationResult) {
+			if result.Error != nil {
+				log.Print("desktop notification response failed")
+				return
+			}
+			id, ok := result.Response.UserInfo["attentionId"].(string)
+			if !ok || window == nil {
+				return
+			}
+			window.Restore()
+			window.Focus()
+			encoded, _ := json.Marshal(id)
+			window.ExecJS("sessionStorage.setItem('aperture.attention'," + string(encoded) + ");window.dispatchEvent(new CustomEvent('aperture:attention',{detail:" + string(encoded) + "}));")
+		})
 	})
 	service, err = startService(true, openExternal(app.Browser.OpenURL))
 	if err != nil {
@@ -133,13 +158,33 @@ func Run() error {
 	if err = installNavigationBoundary(service.URL); err != nil {
 		return showStartupError(app, errors.Join(err, service.Close()))
 	}
+	shellJS := desktopLinkInterceptor
+	if notificationBridge != nil {
+		shellJS += desktopNotificationBridge
+	}
 	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Aperture", Width: 1440, Height: 940, MinWidth: 860, MinHeight: 620,
 		BackgroundColour: application.NewRGB(247, 248, 247), URL: service.Server.LaunchURL(service.URL),
+		AllowSimpleEventEmit: notificationBridge != nil,
 		// The shell hosts the local trusted UI only; browsing sessions use separate Chromium processes.
-		// Open source links with the OS browser while keeping this WebView local.
-		JS: `document.addEventListener('click',event=>{const link=event.target instanceof Element?event.target.closest('a[href]'):null;if(!link)return;let target;try{target=new URL(link.href,location.href)}catch{return}if(target.origin===location.origin)return;event.preventDefault();if(target.protocol!=='http:'&&target.protocol!=='https:')return;void fetch('/api/open-external',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:target.href})}).then(response=>{if(!response.ok)throw new Error('open failed')}).catch(()=>window.dispatchEvent(new CustomEvent('aperture:notice',{detail:'The link could not be opened in your browser.'})))},true);`,
+		// Profile controls handle their own links; other external links use the OS browser.
+		JS: shellJS,
 	})
+	if notificationBridge != nil {
+		installNotificationPermissionHandlers(app, window, notificationBridge)
+		focusChanges := make(chan struct{}, 1)
+		for _, event := range []events.WindowEventType{events.Common.WindowFocus, events.Common.WindowLostFocus} {
+			window.OnWindowEvent(event, func(*application.WindowEvent) {
+				select {
+				case focusChanges <- struct{}{}:
+				default:
+				}
+			})
+		}
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			go pollAttention(notificationContext, service.Workspace.AttentionIDs, window.IsFocused, notificationBridge, focusChanges)
+		})
+	}
 	if err := app.Run(); err != nil {
 		return errors.Join(err, service.Close())
 	}
@@ -196,3 +241,5 @@ func showStartupError(app *application.App, startErr error) error {
 	}
 	return startErr
 }
+
+const desktopLinkInterceptor = `document.addEventListener('click',event=>{const link=event.target instanceof Element?event.target.closest('a[href]'):null;if(!link||link.closest('[data-open-in-profile]'))return;let target;try{target=new URL(link.href,location.href)}catch{return}if(target.origin===location.origin)return;event.preventDefault();if(target.protocol!=='http:'&&target.protocol!=='https:')return;void fetch('/api/open-external',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:target.href})}).then(response=>{if(!response.ok)throw new Error('open failed')}).catch(()=>window.dispatchEvent(new CustomEvent('aperture:notice',{detail:'The link could not be opened in your browser.'})))},true);`

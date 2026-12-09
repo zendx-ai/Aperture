@@ -53,7 +53,10 @@ var authorityCredentials = regexp.MustCompile(`(?i)^(\s*(?:[a-z][a-z\d+.-]*:)?//
 
 // PublicURL removes authority credentials, including from addresses that
 // net/url cannot parse, before a URL reaches public state or diagnostics.
+var controlTicketPath = regexp.MustCompile(`/cdp/[A-Za-z0-9_-]{43}(?:/|$)`)
+
 func PublicURL(v string) string {
+	v = controlTicketPath.ReplaceAllString(v, "/cdp/[redacted]/")
 	if authorityCredentials.MatchString(v) {
 		return authorityCredentials.ReplaceAllString(v, "${1}")
 	}
@@ -69,5 +72,5 @@ var diagnosticURLs = regexp.MustCompile(`(?i)\b[a-z][a-z\d+.-]*://[^\s<>" ]+`)
 
 // RedactText removes URL credentials from public messages and logs.
 func RedactText(text string) string {
-	return diagnosticURLs.ReplaceAllStringFunc(text, PublicURL)
+	return controlTicketPath.ReplaceAllString(diagnosticURLs.ReplaceAllStringFunc(text, PublicURL), "/cdp/[redacted]/")
 }

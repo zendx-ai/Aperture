@@ -41,12 +41,14 @@ export function WritePanel({
       return;
     }
     setProposalError("");
-    const verification: Verification = {
-      ...(verifySelector.trim() ? { selector: verifySelector.trim() } : {}),
+    const checks = {
       ...(verifyText.trim() ? { text: verifyText.trim() } : {}),
       ...(verifyUrl.trim() ? { urlIncludes: verifyUrl.trim() } : {}),
       timeoutMs: 5000,
     };
+    const verification: Verification = verifySelector.trim()
+      ? { ...checks, selector: verifySelector.trim() }
+      : checks;
     const body = {
       type: "proposal.create" as const,
       sessionId: session.id,

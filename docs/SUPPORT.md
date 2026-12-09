@@ -2,6 +2,8 @@
 
 The current implementation uses Go for the controller and Wails 3 for the desktop shell. Target websites run in separate native Chromium or Linux fingerprint Chromium processes. The desktop webview does not determine website fingerprint behavior.
 
+The retained [stable gate report](../release/stable/gates.json) was generated on 2026-10-03 and records `productionReady: false`. It does not qualify the current working tree. Source coverage and older passing checks below are dated evidence, not a fresh release assessment.
+
 ## Environment matrix
 
 | Surface | Documented local evidence | Limits |
@@ -9,8 +11,8 @@ The current implementation uses Go for the controller and Wails 3 for the deskto
 | Local HTTP/CLI/MCP and React UI | Go migration and subsequent defect checks on Intel macOS | Loopback, one workspace owner; remote hosting and team roles are future work. |
 | Packaged Wails desktop | Historical Intel macOS 15+ migration smoke; new candidate inventory and exact-artifact gate machinery | Unsigned candidates remain developer builds. Final production candidate smoke, signing/notarization and clean-machine install evidence are separate gates. Windows, Linux desktop and Apple Silicon distribution are not qualified here. |
 | Native browser | Actual regular Chrome fixtures cover actions, persistence, upload, process recovery and isolated renderer targets | New profiles use regular Chrome and system Keychain. Testing, custom and legacy engines carry explicit qualifications. A maintained engine label is not a release certificate. |
-| Fingerprint browser | Historical pinned Linux worker fixtures; current opt-in controls require explicit experimental acknowledgment | Experimental no-sandbox worker; source/redistribution and continuing security qualification remain unresolved. It is excluded from the supported native release gate; see [engine notice](../docker/ENGINE-NOTICE.md). |
-| Native Canvas privacy | Passed on the current Intel Mac: source build, 5,278 rendering checks, installed lifecycle and UI | Intel macOS source build only. Canvas text variation retains actual host identity and GPU; see [native engine](../engine/README.md). |
+| Fingerprint browser | Historical pinned Linux worker fixtures; requires explicit selection of the experimental Linux engine | Experimental no-sandbox worker; source/redistribution and continuing security qualification remain unresolved. It is excluded from the supported native release gate; see [engine notice](../docker/ENGINE-NOTICE.md). |
+| Native Canvas privacy | Historical Intel Mac evidence: source build, 5,278 rendering checks, installed lifecycle and UI | Intel macOS source build only. Canvas text variation retains actual host identity and GPU; see [native engine](../engine/README.md). |
 | Native trusted UI boundary | Real WebKit fixtures blocked script/form/popup/redirect/direct and lab navigation; native artifact/blob downloads and cancellation were exercised on the evolving source | Wails beta.27 native delegate adapter fails closed if its expected native surface changes. Repeat exact-candidate smoke after final build/signing. |
 | API access and support diagnostics | Real HTTP scope/rotation/revocation persistence tests, input cancellation/lease fencing, privacy allowlist and UI error/export journey | Local-user trust: scoped tokens do not sandbox arbitrary code already running as the workspace owner. Remote hosting and multi-user isolation are unsupported. |
 | Recording | Opt-in WebM checks with an external FFmpeg executable | FFmpeg must be available; it is not bundled. Availability is shown by the running engine. |
@@ -39,3 +41,11 @@ Read the [backlog](BACKLOG.md) for release gates: signed distribution, engine ri
 The release gate emits `PASS`, `FAIL` or `BLOCKED(external)` and exits nonzero unless all required gates pass. It verifies complete candidate hashes, exact source/build identity, retained private source snapshot, notices, required native test execution, vulnerability results, final candidate smoke, Developer ID signing, notarization, Gatekeeper and identified clean-machine installation evidence. A zero scanner exit code, absent test match or skipped engine test cannot substitute for its actual result. Optional experimental-engine tests are kept separate and do not establish support when unrun.
 
 There is no automatic updater. Follow the [manual verification, update and rollback procedure](RELEASE.md#update-manually-and-retain-a-recovery-path). Preserve both the previous application and its matching private workspace backup before a schema migration. Never use an older application to force-open a newer workspace schema.
+
+## Expanded agent surface
+
+Current source includes client setup/doctor, credential-bound durable grants, return-to-agent recovery notes, the attention inbox, bounded observation/locators, wait/hover/select/dialog actions, upload/download artifacts, evaluation/diagnostics and exclusive external control. See [Architecture](ARCHITECTURE.md#agent-connections-and-recovery), [commands](reference/commands.md) and [Troubleshooting](TROUBLESHOOTING.md#agent-journey-and-browser-work). Their presence does not establish qualification across every engine or operating system. Re-run real browser, adapter and exact-package checks for the final candidate.
+
+The [retained expansion qualification](VALIDATION.md#retained-expansion-qualification) records failed browser, UI and external-client batches plus bounded repairs. Those failures remain visible until the corresponding full checks pass on an identified candidate.
+
+The remaining proxy/fleet/portability and building/scale work is planned in [expansion waves 3 and 4](../.scratch/aperture-expansion/spec.md). Native host identity is shared across profiles; profile isolation is not universal fingerprint uniqueness or a guarantee against website detection.

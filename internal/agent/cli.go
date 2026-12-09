@@ -14,13 +14,23 @@ import (
 const Usage = `Aperture CLI
 
   state
+  doctor [--project ABSOLUTE_FOLDER]
   create <name>
-  start <profile-id> [--display window|background|headless]
-  quick [url] [--display window|background|headless]
+  start <profile-id> [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
+  quick [url] [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
+  open <profile-id> <url> [--request-id ID]
   acquire <session-id>
+  recover <session-id>
+  attach <session-id> [--request-id ID]
+  detach <session-id>
   release <session-id>
-  observe <session-id>
-  act <session-id> <action-json>
+  observe <session-id> [--page page-id] [--find text] [--scope-ref ref|--scope-selector selector] [--interactive-only true|false] [--max-elements 1..500] [--diff] [--to-file]
+  evaluate <session-id> <expression> [--page ID] [--frame SELECTOR] [--world isolated|page] [--timeout 1..30000] [--request-id ID]
+  console|network <session-id> [--page ID] [--cursor CURSOR] [--limit 1..200]
+  act <session-id> <action-json> [--request-id ID]
+  batch <session-id> <batch-json> [--request-id ID]
+  upload <absolute-path>
+  downloads <session-id>
   collect <session-id> [selector]
   stop <session-id>
   tasks [search]
@@ -46,16 +56,31 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		fmt.Fprint(out, Usage)
 		return nil
 	}
+	if args[0] == "doctor" {
+		return RunDoctor(ctx, dataDir, args[1:], out)
+	}
 	client, err := NewClient(dataDir, clientOwner("cli"), true)
 	if err != nil {
 		return err
 	}
+	defer client.Close()
 	if args[0] == "state" {
 		state, err := client.State(ctx)
 		if err != nil {
 			return err
 		}
 		printJSON(out, CompactState(state))
+		return nil
+	}
+	if args[0] == "upload" {
+		if len(args) != 2 {
+			return fmt.Errorf("upload requires one absolute file path")
+		}
+		result, err := client.Upload(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		printJSON(out, result)
 		return nil
 	}
 	arg := func(i int) string {
@@ -79,6 +104,11 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		if err == nil {
 			command, err = startCommand(input)
 		}
+	case "open":
+		if len(args) != 3 && (len(args) != 5 || args[3] != "--request-id" || args[4] == "") {
+			return fmt.Errorf("open requires profile-id, URL, and optional --request-id ID")
+		}
+		command, err = openCommand(openInput{ProfileID: arg(1), URL: arg(2), RequestID: arg(4)})
 	case "quick":
 		var input startInput
 		input, err = cliStartInput(args[1:], false)
@@ -87,16 +117,50 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		}
 	case "acquire":
 		command, err = controlCommand(client.Owner)(controlInput{Operation: "acquire", SessionID: arg(1)})
+	case "recover":
+		if len(args) != 2 && (len(args) != 4 || args[2] != "--request-id" || args[3] == "") {
+			return fmt.Errorf("recover requires session-id and optional --request-id ID")
+		}
+		command, err = controlCommand(client.Owner)(controlInput{Operation: "recover", SessionID: arg(1), RequestID: arg(3)})
+	case "attach":
+		if len(args) != 2 && (len(args) != 4 || args[2] != "--request-id" || args[3] == "") {
+			return fmt.Errorf("attach requires session-id and optional --request-id ID")
+		}
+		command, err = controlCommand(client.Owner)(controlInput{Operation: "attach", SessionID: arg(1), RequestID: arg(3)})
+	case "detach":
+		if len(args) != 2 {
+			return fmt.Errorf("detach requires session-id")
+		}
+		command, err = controlCommand(client.Owner)(controlInput{Operation: "detach", SessionID: arg(1)})
 	case "release":
 		command, err = controlCommand(client.Owner)(controlInput{Operation: "release", SessionID: arg(1)})
 	case "observe":
-		command = domain.Command{Type: "session.observe", SessionID: arg(1)}
+		command, err = cliObserveCommand(args[1:])
+	case "evaluate":
+		command, err = cliEvaluateCommand(args[1:])
+	case "console", "network":
+		command, err = cliDiagnosticCommand(args[0], args[1:])
 	case "act":
+		if len(args) != 3 && (len(args) != 5 || args[3] != "--request-id" || args[4] == "") {
+			return fmt.Errorf("act requires session-id, action JSON, and optional --request-id ID")
+		}
 		var action domain.BrowserAction
 		if err := domain.DecodeStrict(strings.NewReader(arg(2)), &action); err != nil {
 			return err
 		}
-		command = domain.Command{Type: "session.act", SessionID: arg(1), Action: &action}
+		command = domain.Command{Type: "session.act", SessionID: arg(1), Action: &action, RequestID: arg(4)}
+	case "batch":
+		if len(args) != 3 && (len(args) != 5 || args[3] != "--request-id" || args[4] == "") {
+			return fmt.Errorf("batch requires session-id, batch JSON, and optional --request-id ID")
+		}
+		var batch domain.BatchInput
+		if err := domain.DecodeStrict(strings.NewReader(arg(2)), &batch); err != nil {
+			return err
+		}
+		raw, _ := json.Marshal(batch)
+		command = domain.Command{Type: "session.batch", SessionID: arg(1), Input: raw, RequestID: arg(4)}
+	case "downloads":
+		command = domain.Command{Type: "session.downloads", SessionID: arg(1)}
 	case "collect":
 		selector := arg(2)
 		if selector == "" {
@@ -164,6 +228,32 @@ func cliStartInput(args []string, saved bool) (startInput, error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
+		case arg == "--console-capture":
+			if input.ConsoleCapture {
+				return input, fmt.Errorf("provide --console-capture once")
+			}
+			input.ConsoleCapture = true
+		case arg == "--dialogs":
+			i++
+			if i == len(args) || input.Dialogs != "" {
+				return input, fmt.Errorf("provide --dialogs once with auto or attention")
+			}
+			input.Dialogs = domain.DialogPolicy(args[i])
+			if input.Dialogs != domain.DialogAuto && input.Dialogs != domain.DialogAttention {
+				return input, fmt.Errorf("dialogs must be auto or attention")
+			}
+		case arg == "--allowed-origin":
+			i++
+			if i == len(args) {
+				return input, fmt.Errorf("--allowed-origin requires an HTTP or HTTPS origin")
+			}
+			if input.AllowedOrigins == nil {
+				input.AllowedOrigins = new([]string{})
+			}
+			*input.AllowedOrigins = append(*input.AllowedOrigins, args[i])
+			if len(*input.AllowedOrigins) > 32 {
+				return input, fmt.Errorf("provide at most 32 allowed origins")
+			}
 		case arg == "--display" || strings.HasPrefix(arg, "--display="):
 			if seenDisplay {
 				return input, fmt.Errorf("display may be specified only once")
@@ -216,4 +306,76 @@ func printJSON(w io.Writer, value any) {
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	_ = encoder.Encode(value)
+}
+
+func observeCommand(input observeInput) (domain.Command, error) {
+	if input.SessionID == "" {
+		return domain.Command{}, fmt.Errorf("sessionId is required")
+	}
+	if input.InteractiveOnly == nil {
+		input.InteractiveOnly = new(true)
+	}
+	if input.MaxElements != nil && (*input.MaxElements < 1 || *input.MaxElements > 500) {
+		return domain.Command{}, fmt.Errorf("maxElements must be 1 to 500")
+	}
+	if input.Scope != nil {
+		if err := (domain.Locator{Ref: input.Scope.Ref, Selector: input.Scope.Selector}).Validate(); err != nil {
+			return domain.Command{}, fmt.Errorf("scope: %w", err)
+		}
+	}
+	return domain.Command{Type: "session.observe", SessionID: input.SessionID, PageID: input.PageID, Find: input.Find, Scope: input.Scope, InteractiveOnly: input.InteractiveOnly, MaxElements: input.MaxElements, Diff: input.Diff, ToFile: input.ToFile}, nil
+}
+
+func cliObserveCommand(args []string) (domain.Command, error) {
+	var input observeInput
+	if len(args) == 0 {
+		return domain.Command{}, fmt.Errorf("observe requires a session-id")
+	}
+	input.SessionID = args[0]
+	for i := 1; i < len(args); i++ {
+		flag := args[i]
+		if flag == "--diff" {
+			input.Diff = new(true)
+			continue
+		}
+		if flag == "--to-file" {
+			input.ToFile = new(true)
+			continue
+		}
+		if i+1 >= len(args) {
+			return domain.Command{}, fmt.Errorf("%s requires a value", flag)
+		}
+		i++
+		value := args[i]
+		switch flag {
+		case "--page":
+			input.PageID = value
+		case "--find":
+			input.Find = value
+		case "--scope-ref", "--scope-selector":
+			if input.Scope != nil {
+				return domain.Command{}, fmt.Errorf("provide one scope")
+			}
+			input.Scope = &domain.ObservationScope{}
+			if flag == "--scope-ref" {
+				input.Scope.Ref = value
+			} else {
+				input.Scope.Selector = value
+			}
+		case "--interactive-only":
+			if value != "true" && value != "false" {
+				return domain.Command{}, fmt.Errorf("interactiveOnly must be true or false")
+			}
+			input.InteractiveOnly = new(value == "true")
+		case "--max-elements":
+			n, err := strconv.Atoi(value)
+			if err != nil {
+				return domain.Command{}, fmt.Errorf("maxElements must be 1 to 500")
+			}
+			input.MaxElements = &n
+		default:
+			return domain.Command{}, fmt.Errorf("unknown observe option %s", flag)
+		}
+	}
+	return observeCommand(input)
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,10 +25,12 @@ type TokenMetadata struct {
 	LastUsedAt string `json:"lastUsedAt,omitempty"`
 	RevokedAt  string `json:"revokedAt,omitempty"`
 	Default    bool   `json:"default"`
+	ClientID   string `json:"clientId,omitempty"`
 }
 type tokenRecord struct {
 	TokenMetadata
-	Hash string `json:"hash"`
+	Hash   string         `json:"hash"`
+	Client *clientBinding `json:"client,omitempty"`
 }
 type tokenRegistry struct {
 	Version int           `json:"version"`
@@ -37,6 +40,7 @@ type tokenAccess struct{ id, scope string }
 type tokenManager struct {
 	mu                                  sync.Mutex
 	mutationMu                          sync.Mutex
+	saveMu                              sync.Mutex
 	path, credentialPath, defaultSecret string
 	registry                            tokenRegistry
 	active                              map[string]map[uint64]context.CancelFunc
@@ -111,6 +115,9 @@ func openTokens(dir string) (*tokenManager, error) {
 			return nil, errors.New("unsupported token registry version")
 		}
 		for _, record := range m.registry.Tokens {
+			if err := validClientRecord(record); err != nil {
+				return nil, err
+			}
 			if record.ID == "" || !validScope(record.Scope) || len(record.Hash) != 64 {
 				return nil, errors.New("invalid token metadata")
 			}
@@ -148,57 +155,126 @@ func openTokens(dir string) (*tokenManager, error) {
 	}
 	m.defaultSecret = secret
 	m.registry = tokenRegistry{Version: 1, Tokens: []tokenRecord{{TokenMetadata: TokenMetadata{ID: "default", Name: "Local agent", Scope: "admin", CreatedAt: timestamp(), Default: true}, Hash: tokenHash(secret)}}}
-	if err = m.save(); err != nil {
+	if err = m.saveSnapshot(); err != nil {
 		return nil, err
 	}
 	return m, nil
 }
-func (m *tokenManager) save() error {
-	data, err := json.MarshalIndent(m.registry, "", "  ")
+func (m *tokenManager) marshalRegistryLocked() ([]byte, error) {
+	return marshalRegistry(m.registry)
+}
+func marshalRegistry(registry tokenRegistry) ([]byte, error) {
+	data, err := json.MarshalIndent(registry, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+func (m *tokenManager) saveSnapshot() error {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	m.mu.Lock()
+	data, err := marshalRegistry(m.registry)
+	m.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return privateWrite(m.path, append(data, '\n'))
+	return privateWrite(m.path, data)
+}
+func (m *tokenManager) touchLastUsed(id, hash string) error {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	m.mu.Lock()
+	next := timestamp()
+	snapshot := tokenRegistry{Version: m.registry.Version, Tokens: slices.Clone(m.registry.Tokens)}
+	idx := -1
+	for i := range snapshot.Tokens {
+		record := &snapshot.Tokens[i]
+		if record.ID == id && record.RevokedAt == "" && same(hash, record.Hash) {
+			last, _ := time.Parse(time.RFC3339, record.LastUsedAt)
+			if time.Since(last) < time.Minute {
+				m.mu.Unlock()
+				return nil
+			}
+			idx = i
+			record.LastUsedAt = next
+			break
+		}
+	}
+	m.mu.Unlock()
+	if idx < 0 {
+		return rejectedCredential
+	}
+	data, err := marshalRegistry(snapshot)
+	if err == nil {
+		err = privateWrite(m.path, data)
+	}
+	if err != nil {
+		return tokenProblem{"unavailable", "Credential usage could not be saved. Retry when workspace storage is available.", 503}
+	}
+	m.mu.Lock()
+	for i := range m.registry.Tokens {
+		record := &m.registry.Tokens[i]
+		if record.ID == id && record.RevokedAt == "" && same(hash, record.Hash) {
+			record.LastUsedAt = next
+			break
+		}
+	}
+	m.mu.Unlock()
+	return nil
 }
 func validScope(scope string) bool {
 	return scope == "read" || scope == "run" || scope == "admin"
 }
-func (m *tokenManager) Authenticate(ctx context.Context, header string) (context.Context, tokenAccess, func(), bool) {
+func (m *tokenManager) Authenticate(ctx context.Context, header string) (context.Context, tokenAccess, func(), error) {
 	value := strings.TrimPrefix(header, "Bearer ")
 	if value == header || len(value) > 256 {
-		return ctx, tokenAccess{}, func() {}, false
+		return ctx, tokenAccess{}, func() {}, rejectedCredential
 	}
 	hash := tokenHash(value)
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var matchedID, matchedScope, lastUsedAt string
 	for i := range m.registry.Tokens {
 		record := &m.registry.Tokens[i]
-		if record.RevokedAt != "" || !same(hash, record.Hash) {
-			continue
+		if record.RevokedAt == "" && same(hash, record.Hash) {
+			matchedID, matchedScope, lastUsedAt = record.ID, record.Scope, record.LastUsedAt
+			break
 		}
-		// Persist usage before admitting work. Failure is fail-closed.
-		last, _ := time.Parse(time.RFC3339, record.LastUsedAt)
-		if time.Since(last) >= time.Minute {
-			previousLastUsedAt := record.LastUsedAt
-			record.LastUsedAt = timestamp()
-			if m.save() != nil {
-				// A failed write must not suppress persistence on the next retry.
-				record.LastUsedAt = previousLastUsedAt
-				return ctx, tokenAccess{}, func() {}, false
-			}
-		}
-		ctx, cancel := context.WithCancel(ctx)
-		m.serial++
-		serial := m.serial
-		id := record.ID
-		if m.active[id] == nil {
-			m.active[id] = map[uint64]context.CancelFunc{}
-		}
-		m.active[id][serial] = cancel
-		access := tokenAccess{id: id, scope: record.Scope}
-		return ctx, access, func() { cancel(); m.mu.Lock(); delete(m.active[id], serial); m.mu.Unlock() }, true
 	}
-	return ctx, tokenAccess{}, func() {}, false
+	m.mu.Unlock()
+	if matchedID == "" {
+		return ctx, tokenAccess{}, func() {}, rejectedCredential
+	}
+	// Persist usage before admitting work. Failure is fail-closed.
+	if last, _ := time.Parse(time.RFC3339, lastUsedAt); time.Since(last) >= time.Minute {
+		if err := m.touchLastUsed(matchedID, hash); err != nil {
+			return ctx, tokenAccess{}, func() {}, err
+		}
+	}
+	m.mu.Lock()
+	stillValid := false
+	for i := range m.registry.Tokens {
+		record := &m.registry.Tokens[i]
+		if record.ID == matchedID && record.RevokedAt == "" && same(hash, record.Hash) {
+			stillValid = true
+			matchedScope = record.Scope
+			break
+		}
+	}
+	if !stillValid {
+		m.mu.Unlock()
+		return ctx, tokenAccess{}, func() {}, rejectedCredential
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	m.serial++
+	serial := m.serial
+	if m.active[matchedID] == nil {
+		m.active[matchedID] = map[uint64]context.CancelFunc{}
+	}
+	m.active[matchedID][serial] = cancel
+	m.mu.Unlock()
+	access := tokenAccess{id: matchedID, scope: matchedScope}
+	return ctx, access, func() { cancel(); m.mu.Lock(); delete(m.active[matchedID], serial); m.mu.Unlock() }, nil
 }
 
 type tokenProblem struct {
@@ -212,6 +288,7 @@ func (e tokenProblem) StatusValue() int  { return e.status }
 
 var invalidToken = tokenProblem{"INVALID_TOKEN", "Choose a name and read, run or admin scope.", 400}
 var missingToken = tokenProblem{"NOT_FOUND", "No such token.", 404}
+var rejectedCredential = tokenProblem{"AUTH_REQUIRED", "Open Aperture locally or supply your agent token.", 401}
 
 func validToken(name, scope string) bool {
 	return len(strings.TrimSpace(name)) > 0 && len(name) <= 100 && validScope(scope)
@@ -231,83 +308,187 @@ func (m *tokenManager) Create(name, scope string) (string, TokenMetadata, error)
 	if !validToken(name, scope) {
 		return "", TokenMetadata{}, invalidToken
 	}
+	m.mutationMu.Lock()
+	defer m.mutationMu.Unlock()
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if len(m.registry.Tokens) >= 100 {
+		m.mu.Unlock()
 		return "", TokenMetadata{}, tokenProblem{"TOKEN_LIMIT", "The local token registry is full.", 409}
 	}
 	secret := randomHex(32)
 	record := tokenRecord{TokenMetadata: TokenMetadata{ID: randomHex(12), Name: strings.TrimSpace(name), Scope: scope, CreatedAt: timestamp()}, Hash: tokenHash(secret)}
 	m.registry.Tokens = append(m.registry.Tokens, record)
-	if err := m.save(); err != nil {
-		m.registry.Tokens = m.registry.Tokens[:len(m.registry.Tokens)-1]
+	m.mu.Unlock()
+	if err := m.saveSnapshot(); err != nil {
+		m.mu.Lock()
+		if len(m.registry.Tokens) > 0 && m.registry.Tokens[len(m.registry.Tokens)-1].ID == record.ID {
+			m.registry.Tokens = m.registry.Tokens[:len(m.registry.Tokens)-1]
+		}
+		m.mu.Unlock()
 		return "", TokenMetadata{}, err
 	}
 	return secret, record.TokenMetadata, nil
 }
 
 func (m *tokenManager) Revoke(id string) (TokenMetadata, error) {
+	m.mutationMu.Lock()
+	defer m.mutationMu.Unlock()
+	return m.revokeLocked(id, true)
+}
+
+func (m *tokenManager) revokeLocked(id string, removeFiles bool) (TokenMetadata, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	idx := -1
+	var recordCopy tokenRecord
+	var cancels []context.CancelFunc
 	for i := range m.registry.Tokens {
 		record := &m.registry.Tokens[i]
 		if record.ID != id {
 			continue
 		}
+		idx = i
 		// Persist revocation before cancellation. Failed writes still deny the credential in memory.
 		record.RevokedAt = timestamp()
-		if err := m.save(); err != nil {
+		recordCopy = *record
+		for _, cancel := range m.active[id] {
+			cancels = append(cancels, cancel)
+		}
+		break
+	}
+	m.mu.Unlock()
+	if idx < 0 {
+		return TokenMetadata{}, missingToken
+	}
+	if err := m.saveSnapshot(); err != nil {
+		return TokenMetadata{}, err
+	}
+	for _, cancel := range cancels {
+		cancel()
+	}
+	if removeFiles && m.clientFile(recordCopy) != "" {
+		if err := os.Remove(m.clientFile(recordCopy)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return TokenMetadata{}, err
 		}
-		for _, cancel := range m.active[id] {
-			cancel()
+	}
+	if removeFiles {
+		if err := os.RemoveAll(filepath.Join(filepath.Dir(m.path), "clients", recordCopy.ID)); err != nil {
+			return TokenMetadata{}, err
 		}
-		if record.Default {
-			m.defaultSecret = ""
+	}
+	if recordCopy.Default {
+		m.mu.Lock()
+		m.defaultSecret = ""
+		m.mu.Unlock()
+		if removeFiles {
 			if err := os.Remove(m.credentialPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return TokenMetadata{}, err
 			}
 		}
-		return record.TokenMetadata, nil
 	}
-	return TokenMetadata{}, missingToken
+	return recordCopy.TokenMetadata, nil
 }
 
 func (m *tokenManager) Reissue(id string) (string, TokenMetadata, error) {
+	m.mutationMu.Lock()
+	defer m.mutationMu.Unlock()
+	return m.reissueLocked(id)
+}
+
+func (m *tokenManager) reissueLocked(id string) (string, TokenMetadata, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	idx := -1
+	var clientPath string
+	var isDefault bool
 	for i := range m.registry.Tokens {
 		record := &m.registry.Tokens[i]
 		if record.ID != id {
 			continue
 		}
 		if record.RevokedAt == "" {
+			m.mu.Unlock()
 			return "", TokenMetadata{}, errors.New("revoke the token before reissuing it")
 		}
-		secret := randomHex(32)
-		if record.Default {
-			if err := privateWrite(m.credentialPath, []byte(secret)); err != nil {
+		idx = i
+		clientPath = m.clientFile(*record)
+		isDefault = record.Default
+		break
+	}
+	m.mu.Unlock()
+	if idx < 0 {
+		return "", TokenMetadata{}, missingToken
+	}
+	secret := randomHex(32)
+	if clientPath != "" {
+		if err := privateDirectory(filepath.Dir(clientPath)); err != nil {
+			return "", TokenMetadata{}, err
+		}
+		info, err := os.Lstat(clientPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", TokenMetadata{}, err
+		}
+		if err == nil && (!info.Mode().IsRegular() || info.Mode().Perm() != 0600) {
+			if err := os.Remove(clientPath); err != nil {
 				return "", TokenMetadata{}, err
 			}
 		}
-		record.Hash, record.RevokedAt, record.LastUsedAt, record.CreatedAt = tokenHash(secret), "", "", timestamp()
-		if err := m.save(); err != nil {
-			record.RevokedAt = timestamp()
+		if err := privateWrite(clientPath, []byte(secret)); err != nil {
 			return "", TokenMetadata{}, err
 		}
-		if record.Default {
-			m.defaultSecret = secret
-		}
-		return secret, record.TokenMetadata, nil
 	}
-	return "", TokenMetadata{}, missingToken
+	if isDefault {
+		if err := privateWrite(m.credentialPath, []byte(secret)); err != nil {
+			return "", TokenMetadata{}, err
+		}
+	}
+	m.mu.Lock()
+	if idx >= len(m.registry.Tokens) || m.registry.Tokens[idx].ID != id {
+		m.mu.Unlock()
+		return "", TokenMetadata{}, missingToken
+	}
+	record := &m.registry.Tokens[idx]
+	record.Hash, record.RevokedAt, record.LastUsedAt, record.CreatedAt = tokenHash(secret), "", "", timestamp()
+	meta := record.TokenMetadata
+	m.mu.Unlock()
+	if err := m.saveSnapshot(); err != nil {
+		m.mu.Lock()
+		if idx < len(m.registry.Tokens) && m.registry.Tokens[idx].ID == id {
+			m.registry.Tokens[idx].RevokedAt = timestamp()
+		}
+		m.mu.Unlock()
+		return "", TokenMetadata{}, err
+	}
+	if isDefault {
+		m.mu.Lock()
+		m.defaultSecret = secret
+		m.mu.Unlock()
+	}
+	return secret, meta, nil
 }
 
 func (m *tokenManager) changeCredential(id string, reissue bool, drain func() error) (string, TokenMetadata, error) {
 	// Serialize the whole rotation while authentication uses only the short registry lock.
 	m.mutationMu.Lock()
 	defer m.mutationMu.Unlock()
-	metadata, err := m.Revoke(id)
+	if reissue {
+		m.mu.Lock()
+		var path string
+		for _, record := range m.registry.Tokens {
+			if record.ID == id {
+				path = m.clientFile(record)
+				break
+			}
+		}
+		m.mu.Unlock()
+		if path != "" {
+			if err := privateDirectory(filepath.Dir(path)); err != nil {
+				return "", TokenMetadata{}, err
+			}
+			if _, err := os.Lstat(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", TokenMetadata{}, err
+			}
+		}
+	}
+	metadata, err := m.revokeLocked(id, !reissue)
 	if err != nil {
 		return "", TokenMetadata{}, err
 	}
@@ -315,7 +496,7 @@ func (m *tokenManager) changeCredential(id string, reissue bool, drain func() er
 		return "", TokenMetadata{}, err
 	}
 	if reissue {
-		return m.Reissue(id)
+		return m.reissueLocked(id)
 	}
 	return "", metadata, nil
 }

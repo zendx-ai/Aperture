@@ -6,12 +6,27 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
+	"sync"
 	"time"
 
 	"aperture/internal/domain"
 )
 
+var hostDisplayCache struct {
+	mu      sync.Mutex
+	value   domain.DisplayConfiguration
+	expires time.Time
+}
+
 func hostMainDisplay(parent context.Context) domain.DisplayConfiguration {
+	hostDisplayCache.mu.Lock()
+	if !hostDisplayCache.expires.IsZero() && time.Now().Before(hostDisplayCache.expires) {
+		cached := hostDisplayCache.value
+		hostDisplayCache.mu.Unlock()
+		return cached
+	}
+	hostDisplayCache.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	// AppKit returns logical frame/work-area units; CoreGraphics returns the
@@ -22,5 +37,10 @@ func hostMainDisplay(parent context.Context) domain.DisplayConfiguration {
 	if err != nil || json.Unmarshal(data, &d) != nil || d.Physical.Width <= 0 || d.Physical.Height <= 0 || d.ScaleFactor < 0.5 || d.WorkArea.Width <= 0 || d.WorkArea.Height <= 0 {
 		return defaultDisplay()
 	}
+
+	hostDisplayCache.mu.Lock()
+	hostDisplayCache.value = d
+	hostDisplayCache.expires = time.Now().Add(5 * time.Second)
+	hostDisplayCache.mu.Unlock()
 	return d
 }

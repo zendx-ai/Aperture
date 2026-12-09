@@ -9,6 +9,8 @@ Aperture coordinates persistent browser identities and browser work shared betwe
 **Profile**: A saved browser identity, its configuration and private website state. It survives the end of a session.
 _Avoid_: Account (a website account is separate).
 
+**Website account**: An identity recognized by a particular website, with that website's permissions and sign-in state. A Profile can use accounts on several websites, and the same website account can be used from several Profiles.
+
 **Engine**: A browser implementation selected by a profile, with an explicit version, platform, capabilities and availability. The desktop interface is separate from the engine.
 
 **Session**: One running browser instance using a profile or disposable identity.
@@ -27,6 +29,8 @@ _Avoid_: Quick profile; saved profiles are always persistent.
 
 **Controller**: The person or agent currently entitled to issue mediated input to a session.
 
+**Agent connection**: A configured way for an external agent client to access the workspace under a credential and client identity. A connection does not itself grant control of a Session.
+
 **Lease**: A revocable grant of session control, identified by an owner and generation. Old grants cannot resume input after a takeover.
 
 **External control**: Exclusive control of a session by a program attached outside Aperture's mediated commands. Mediated guarantees do not cover what it does while attached.
@@ -42,7 +46,7 @@ _Avoid_: Quick profile; saved profiles are always persistent.
 **Run**: One durable attempt to execute a Task revision. It preserves the original configuration, collected records, progress, limitations and outcome.
 _Avoid_: Session when referring to the work rather than its running browser.
 
-**Attention**: A Run's request for a person to resolve a specific obstacle within a declared response window. Resume records the decision and gives the Run a new control generation.
+**Attention**: A request for a person to resolve an obstacle or review an outcome from browser work. A waiting Run also declares a response window and records the decision before resuming with a new control generation.
 
 **Binding**: An exact source value assigned to a browser field, with a check of the resulting value. A binding does not itself confirm a submission.
 

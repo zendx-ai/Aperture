@@ -298,9 +298,13 @@ func TestRunScopeRejectsRedirectAndPopup(t *testing.T) {
 }
 
 func TestCapturePreviewDoesNotChangeSessionScope(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, `<article>Preview row</article>`) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprint(w, `<article>Preview row</article>`)
+	}))
 	defer server.Close()
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
 		_, _ = fmt.Fprint(w, `<article>Human browsing</article>`)
 	}))
 	defer other.Close()
@@ -313,9 +317,9 @@ func TestCapturePreviewDoesNotChangeSessionScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = r.CapturePage(ctx, id, domain.PageCaptureInput{AllowedOrigins: []string{server.URL}, Limit: 10, Collection: domain.CollectionSpec{Rows: "article", Fields: []domain.FieldSpec{{Name: "text", Source: domain.FieldSource{Read: "text"}}}}})
-	if err != nil {
-		t.Fatal(err)
+	preview, err := r.CapturePage(ctx, id, domain.PageCaptureInput{AllowedOrigins: []string{server.URL}, Limit: 10, Collection: domain.CollectionSpec{Rows: "article", Fields: []domain.FieldSpec{{Name: "text", Source: domain.FieldSource{Read: "text"}}}}})
+	if err != nil || len(preview.Records) != 1 {
+		t.Fatalf("scoped preview did not capture its row: %+v %v", preview, err)
 	}
 	if err = r.Act(ctx, id, domain.BrowserAction{Type: "navigate", URL: other.URL}); err != nil {
 		t.Fatalf("preview changed the person's browsing scope: %v", err)
@@ -376,7 +380,7 @@ func TestBindingReadsSelectedFileBytes(t *testing.T) {
 	if _, err = os.Stat(sessionUploadDirectory(uploads, id)); !os.IsNotExist(err) {
 		t.Fatal("confirmed stop retained session upload copies")
 	}
-	if got, err := os.ReadFile(filepath.Join(uploads, fileID)); err != nil || string(got) != string(content) {
-		t.Fatal("upload cleanup altered the original managed file")
+	if _, err := os.Stat(filepath.Join(uploads, fileID)); !os.IsNotExist(err) {
+		t.Fatal("consumed upload staging was retained")
 	}
 }

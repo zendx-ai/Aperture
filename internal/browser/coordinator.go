@@ -32,15 +32,17 @@ func (c targetSession) send(req proto.Request) func(context.Context) error {
 }
 
 type coordinatedTarget struct {
-	info      *proto.TargetTargetInfo
-	parent    proto.TargetSessionID
-	session   proto.TargetSessionID
-	included  bool
-	waiting   bool
-	resumed   bool
-	bootstrap bool
-	done      chan struct{}
-	err       error
+	documentEpoch  uint64
+	info           *proto.TargetTargetInfo
+	parent         proto.TargetSessionID
+	session        proto.TargetSessionID
+	included       bool
+	waiting        bool
+	resumed        bool
+	bootstrap      bool
+	runtimeEnabled bool
+	done           chan struct{}
+	err            error
 }
 
 type identityError struct {
@@ -118,15 +120,65 @@ func (s *running) installCoordinator(ctx context.Context) error {
 	listening, cancel := s.browser.WithCancel()
 	s.coordinatorCancel = cancel
 	events := listening.Event()
+	diagnostics := s.startDiagnostics(listening.GetContext())
 	go func() {
 		for message := range events {
+			s.executionEvent(message)
+			s.queueDiagnostic(diagnostics, message)
 			switch message.Method {
+			case "Page.frameNavigated", "Page.documentOpened":
+				var frame *proto.PageFrame
+				if message.Method == "Page.frameNavigated" {
+					var e proto.PageFrameNavigated
+					if message.Load(&e) {
+						frame = e.Frame
+					}
+				} else {
+					var e proto.PageDocumentOpened
+					if message.Load(&e) {
+						frame = e.Frame
+					}
+				}
+				s.mu.Lock()
+				if t := s.targetSessions[message.SessionID]; t != nil && frame != nil && (frame.ParentID == "" || string(frame.ID) == string(t.info.TargetID)) {
+					t.documentEpoch++
+					for _, p := range s.pages {
+						if p.page.TargetID == t.info.TargetID {
+							p.navigated()
+						}
+					}
+				}
+				s.mu.Unlock()
+			case "Browser.downloadWillBegin":
+				var e proto.BrowserDownloadWillBegin
+				if message.Load(&e) && s.runtime != nil {
+					s.runtime.downloadBegin(listening.GetContext(), s, &e)
+				}
+			case "Browser.downloadProgress":
+				var e proto.BrowserDownloadProgress
+				if message.Load(&e) && s.runtime != nil {
+					s.runtime.downloadProgress(listening.GetContext(), s, &e)
+				}
+			case "Page.javascriptDialogOpening":
+				var e proto.PageJavascriptDialogOpening
+				if message.Load(&e) {
+					s.dialogOpened(listening.GetContext(), message.SessionID, &e)
+				}
+			case "Page.javascriptDialogClosed":
+				s.closeDialogs(message.SessionID, "")
+			case "Inspector.targetCrashed":
+				s.closeDialogs(message.SessionID, "")
+			case "Target.targetCrashed":
+				var e proto.TargetTargetCrashed
+				if message.Load(&e) {
+					s.closeDialogs("", e.TargetID)
+				}
 			case "Target.attachedToTarget":
 				var e proto.TargetAttachedToTarget
 				if !message.Load(&e) || e.TargetInfo == nil {
 					continue
 				}
-				t := &coordinatedTarget{info: e.TargetInfo, parent: message.SessionID, session: e.SessionID, waiting: e.WaitingForDebugger, done: make(chan struct{})}
+				t := &coordinatedTarget{documentEpoch: 1, info: e.TargetInfo, parent: message.SessionID, session: e.SessionID, waiting: e.WaitingForDebugger, done: make(chan struct{})}
 				s.mu.Lock()
 				s.targets[e.TargetInfo.TargetID] = t
 				s.targetSessions[e.SessionID] = t
@@ -147,6 +199,7 @@ func (s *running) installCoordinator(ctx context.Context) error {
 				if !message.Load(&e) {
 					continue
 				}
+				s.closeDialogs(e.SessionID, "")
 				s.mu.Lock()
 				t := s.targetSessions[e.SessionID]
 				delete(s.targetSessions, e.SessionID)
@@ -164,6 +217,7 @@ func (s *running) installCoordinator(ctx context.Context) error {
 				if !message.Load(&e) {
 					continue
 				}
+				s.closeDialogs("", e.TargetID)
 				s.mu.Lock()
 				delete(s.classifications, e.TargetID)
 				delete(s.targets, e.TargetID)
@@ -223,6 +277,13 @@ func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) 
 		s.classifications[t.info.TargetID] = included
 		s.mu.Unlock()
 		if !included {
+			if t.info.BrowserContextID != "" && t.info.BrowserContextID != s.browserContextID {
+				if err := (proto.BrowserSetDownloadBehavior{Behavior: proto.BrowserSetDownloadBehaviorBehaviorDeny, BrowserContextID: t.info.BrowserContextID}).Call(s.browser.Context(ctx)); err != nil {
+					t.err = err
+					s.terminateForIdentityFailure()
+					return
+				}
+			}
 			if t.info.URL == "" && t.info.Type != "page" && t.info.Type != "iframe" {
 				s.identityGap(string(t.info.Type), "identity", "unclassified_context")
 			}
@@ -245,6 +306,15 @@ func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) 
 				s.addPage(page)
 			}
 			t.err = err
+			if t.err == nil {
+				t.err = (proto.PageEnable{}).Call(c)
+			}
+		}
+		if t.err == nil && (t.info.Type == "page" || t.info.Type == "iframe") {
+			t.err = s.enableTargetRuntime(ctx, t)
+			if t.err == nil {
+				t.err = (proto.NetworkEnable{}).Call(c)
+			}
 		}
 	}
 	if t.err != nil {
@@ -286,6 +356,10 @@ func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) 
 		if s.targetDisappeared(parent, t, err) {
 			return
 		}
+		if s.targetDialog(t.session) {
+			s.identityGap(string(t.info.Type), "identity", "dialog_open")
+			return
+		}
 		s.reportIdentityError(t.info.Type, err, "verification_failed")
 		s.mu.Lock()
 		launching := !s.launched
@@ -297,6 +371,45 @@ func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) 
 }
 
 func workerTarget(kind proto.TargetTargetInfoType) bool { return kind != "page" && kind != "iframe" }
+
+func (s *running) enableTargetRuntime(ctx context.Context, t *coordinatedTarget) error {
+	s.runtimeEnableMu.Lock()
+	defer s.runtimeEnableMu.Unlock()
+	s.mu.Lock()
+	if s.input.ConsoleCapture && !s.runtimeEnabled {
+		s.runtimeEnabled, s.runtimeEnabledReason = true, domain.RuntimeConsoleCapture
+	}
+	enabled := s.runtimeEnabled
+	s.mu.Unlock()
+	if !enabled || t.runtimeEnabled {
+		return nil
+	}
+	if err := (proto.RuntimeEnable{}).Call(targetSession{s, t.session, ctx}); err != nil {
+		return err
+	}
+	t.runtimeEnabled = true
+	return nil
+}
+
+func (s *running) enableRuntime(ctx context.Context) error {
+	s.mu.Lock()
+	if !s.runtimeEnabled {
+		s.runtimeEnabled, s.runtimeEnabledReason = true, domain.RuntimePageEvaluation
+	}
+	var targets []*coordinatedTarget
+	for _, target := range s.targetSessions {
+		if target.included && (target.info.Type == "page" || target.info.Type == "iframe") {
+			targets = append(targets, target)
+		}
+	}
+	s.mu.Unlock()
+	for _, target := range targets {
+		if err := s.enableTargetRuntime(ctx, target); err != nil {
+			return contextAcquisitionError(err)
+		}
+	}
+	return nil
+}
 
 // configureIdentity configures a paused page or iframe before it is resumed.
 func (s *running) configureIdentity(c targetSession, kind proto.TargetTargetInfoType) error {

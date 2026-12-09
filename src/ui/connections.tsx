@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Copy, KeyRound, LockKeyhole, Plug, RotateCw } from "lucide-react";
 import { useClient } from "./client";
 import { CodeBlock, errorMessage } from "./common";
-import { requestJson } from "./request";
+import { postJson, requestJson } from "./request";
+import type { ClientSetup, SetupClient, TokenScope } from "../shared/connection.types";
 import { copyConnectionText, useConnectionInfo } from "./connection";
 import { AccessTokens } from "./access";
 
@@ -10,6 +11,7 @@ export function ConnectionsPage() {
   const { notify } = useClient();
   const { connection, connectionError, loading, reload } = useConnectionInfo();
   const [copyingToken, setCopyingToken] = useState(false);
+  const [clientRevision, setClientRevision] = useState(0);
   const copy = (text: string, label: string) => copyConnectionText(text, label, notify);
   async function copyToken() {
     setCopyingToken(true);
@@ -90,36 +92,13 @@ export function ConnectionsPage() {
                 </span>
               </div>
             </section>
-            <section className="settings-section">
-              <div className="settings-description">
-                <h3>MCP connection</h3>
-                <p>
-                  This copied configuration uses the default admin connection to your local
-                  workspace. For less access,{" "}
-                  <a href="#agent-access-title">create a scoped token</a> below. The copied snippet
-                  continues to use the default admin connection.
-                </p>
-              </div>
-              <div className="settings-controls">
-                <CodeBlock
-                  label="MCP configuration"
-                  copyLabel="Copy MCP configuration"
-                  value={JSON.stringify({ mcpServers: { aperture: connection.mcp } }, null, 2)}
-                  onCopy={() =>
-                    void copy(
-                      JSON.stringify({ mcpServers: { aperture: connection.mcp } }, null, 2),
-                      "MCP configuration",
-                    )
-                  }
-                />
-              </div>
-            </section>
+            <ClientConnection onConnected={() => setClientRevision((value) => value + 1)} />
             <section className="settings-section">
               <div className="settings-description">
                 <h3>HTTP API</h3>
                 <p>
-                  A token grants control of this workspace. Copy it only when configuring a trusted
-                  agent.
+                  This default token grants admin access. Use the client connection above for a
+                  separate scoped credential.
                 </p>
               </div>
               <div className="settings-controls">
@@ -129,7 +108,7 @@ export function ConnectionsPage() {
                   onClick={() => void copyToken()}
                 >
                   <KeyRound size={15} />
-                  {copyingToken ? "Copying token…" : "Copy API token"}
+                  {copyingToken ? "Copying token…" : "Copy default admin API token"}
                 </button>
                 <p className="field-help">
                   The token is retrieved only when you press this button.
@@ -156,7 +135,7 @@ export function ConnectionsPage() {
                 />
               </div>
             </section>
-            <AccessTokens notify={notify} onChange={reload} />
+            <AccessTokens notify={notify} onChange={reload} refreshKey={clientRevision} />
             <section className="connection-principles">
               <LockKeyhole size={17} />
               <p>
@@ -168,5 +147,154 @@ export function ConnectionsPage() {
         )
       )}
     </div>
+  );
+}
+
+const setupClients: { kind: SetupClient; label: string }[] = [
+  { kind: "claude-code", label: "Claude Code" },
+  { kind: "claude-desktop", label: "Claude Desktop" },
+  { kind: "cursor", label: "Cursor" },
+  { kind: "codex", label: "Codex" },
+  { kind: "vscode", label: "VS Code" },
+];
+
+function ClientConnection({ onConnected }: { onConnected: () => void }) {
+  const { notify } = useClient();
+  const [client, setClient] = useState<SetupClient>("claude-code");
+  const [scope, setScope] = useState<TokenScope>("run");
+  const [projectDir, setProjectDir] = useState("");
+  const [setup, setSetup] = useState<ClientSetup | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const needsProject = client === "claude-code" || client === "vscode";
+
+  async function connect(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setError("");
+    setSetup(null);
+    try {
+      const result = await postJson<ClientSetup>("/api/connection/tokens/clients", {
+        client,
+        scope,
+        projectDir: client === "claude-desktop" ? "" : projectDir.trim(),
+      });
+      setSetup(result);
+      onConnected();
+    } catch (cause) {
+      setError(errorMessage(cause, "The client could not be connected."));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="settings-section" aria-labelledby="connect-client-title">
+      <div className="settings-description">
+        <h3 id="connect-client-title">Connect a client</h3>
+        <p>
+          Choose your client and access level. Aperture keeps its token in a private file and copies
+          the configuration for you to install. Reconnecting reuses that token.
+        </p>
+      </div>
+      <div className="settings-controls">
+        <form className="access-create" onSubmit={(event) => void connect(event)}>
+          <label className="field">
+            Agent client
+            <select
+              value={client}
+              disabled={pending}
+              onChange={(event) => {
+                const choice = setupClients.find((item) => item.kind === event.target.value);
+                if (choice) setClient(choice.kind);
+                setSetup(null);
+              }}
+            >
+              {setupClients.map((item) => (
+                <option key={item.kind} value={item.kind}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Client access level
+            <select
+              value={scope}
+              disabled={pending}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === "read" || value === "run" || value === "admin") setScope(value);
+                setSetup(null);
+              }}
+            >
+              <option value="read">Read</option>
+              <option value="run">Run</option>
+              <option value="admin">Admin</option>
+            </select>
+          </label>
+          {client !== "claude-desktop" && (
+            <label className="field">
+              Project folder{needsProject ? "" : " (optional)"}
+              <input
+                value={projectDir}
+                required={needsProject}
+                disabled={pending}
+                placeholder="Absolute path to your project"
+                onChange={(event) => {
+                  setProjectDir(event.target.value);
+                  setSetup(null);
+                }}
+              />
+              {!needsProject && (
+                <span className="field-help">Leave empty for a user configuration.</span>
+              )}
+            </label>
+          )}
+          <button className="button secondary" disabled={pending}>
+            <Plug size={14} /> {pending ? "Connecting…" : "Connect client"}
+          </button>
+        </form>
+        {error && (
+          <p className="inline-error" role="alert">
+            {error}
+          </p>
+        )}
+        {setup && (
+          <>
+            <p className="field-help" role="status">
+              {setup.client.id} · {setup.client.scope} access. Merge this entry into{" "}
+              {setup.config.path}. Rotate or revoke its token under Agent access.
+            </p>
+            {setup.warning && (
+              <p className="inline-error" role="alert">
+                {setup.warning}
+              </p>
+            )}
+            <CodeBlock
+              label="Client configuration"
+              copyLabel="Copy client configuration"
+              value={setup.config.content}
+              onCopy={() =>
+                void copyConnectionText(setup.config.content, "Client configuration", notify)
+              }
+            />
+            {setup.config.command && (
+              <CodeBlock
+                label="Claude Code setup command"
+                copyLabel="Copy Claude Code setup command"
+                value={setup.config.command}
+                onCopy={() =>
+                  void copyConnectionText(setup.config.command ?? "", "Setup command", notify)
+                }
+              />
+            )}
+            <p className="field-help">
+              The configuration contains a token-file path. It contains no token.
+            </p>
+          </>
+        )}
+      </div>
+    </section>
   );
 }

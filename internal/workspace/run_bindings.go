@@ -2,17 +2,51 @@ package workspace
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"aperture/internal/domain"
 	"aperture/internal/store"
+	"aperture/internal/uploads"
 )
 
 var managedFileID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+func (w *Workspace) uploadReferences() (map[string]bool, error) {
+	refs := map[string]bool{}
+	var tasks []domain.Task
+	if err := w.store.List("task", &tasks); err != nil {
+		return nil, err
+	}
+	for _, task := range tasks {
+		for _, binding := range task.Config.Source.Bindings {
+			if binding.Value.Kind == "file" {
+				refs[binding.Value.FileID] = true
+			}
+		}
+	}
+	var proposals []domain.Proposal
+	if err := w.store.List("proposal", &proposals); err != nil {
+		return nil, err
+	}
+	for _, proposal := range proposals {
+		if (proposal.Status == "pending" || proposal.Status == "executing" || proposal.Status == "uncertain") && proposal.Action.Type == "upload" {
+			refs[proposal.Action.FileID] = true
+		}
+	}
+	return refs, nil
+}
+
+func (w *Workspace) withUploadReferences(change func() error) error {
+	return uploads.UpdateReferences(filepath.Join(w.dataDir, "uploads"), time.Now(), change)
+}
 
 func (w *Workspace) bindingSource(v domain.ValueRef, parameters map[string]string, profileID string) (string, string, error) {
 	if e := validateValueRef(v, parameters); e != nil {
@@ -45,12 +79,18 @@ func (w *Workspace) bindingSource(v domain.ValueRef, parameters map[string]strin
 			return "", "", fail("binding_missing", "Use a managed workspace upload ID.", 400)
 		}
 		path := filepath.Join(w.dataDir, "uploads", v.FileID)
-		info, e := os.Lstat(path)
-		if e != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != v.SizeBytes || info.Size() > 20<<20 {
+		file, release, e := uploads.Open(filepath.Dir(path), v.FileID)
+		if e != nil {
 			return "", "", fail("binding_missing", "The pinned upload is unavailable or changed.", 409)
 		}
-		digest, e := hashFile(path)
-		if e != nil || digest != v.Digest {
+		defer release()
+		info, e := file.Stat()
+		if e != nil || info.Size() != v.SizeBytes {
+			return "", "", fail("binding_missing", "The pinned upload is unavailable or changed.", 409)
+		}
+		digest := sha256.New()
+		n, e := io.Copy(digest, io.LimitReader(file, uploads.MaxBytes+1))
+		if e != nil || n != v.SizeBytes || hex.EncodeToString(digest.Sum(nil)) != v.Digest {
 			return "", "", fail("binding_missing", "The upload bytes do not match the pinned digest.", 409)
 		}
 		var meta struct {
@@ -80,8 +120,8 @@ func (w *Workspace) bindCommand(ctx context.Context, c domain.Command, p domain.
 	return d, e
 }
 func (w *Workspace) bindValue(ctx context.Context, sid string, lease *domain.Lease, p domain.Principal, b domain.FieldBinding, parameters map[string]string, requestID string) (*domain.BindingReceipt, error) {
-	if b.Selector == "" || !validSelector(b.Selector) {
-		return nil, fail("binding_invalid", "Choose one input selector.", 400)
+	if e := (domain.Locator{Ref: b.Ref, Selector: b.Selector, Frames: b.Frames, Shadow: b.Shadow}).Validate(); e != nil {
+		return nil, fail("binding_invalid", "binding: "+e.Error(), 400)
 	}
 	generation, e := w.grant(sid, p, lease)
 	if e != nil {
@@ -118,17 +158,20 @@ func (w *Workspace) bindValue(ctx context.Context, sid string, lease *domain.Lea
 		return nil, e
 	}
 	defer cancel()
-	before, e := w.runtime.ReadBindingTarget(input, sid, domain.BindingTarget{Selector: b.Selector})
+	before, e := w.runtime.ReadBindingTarget(input, sid, domain.BindingTarget{Ref: b.Ref, Selector: b.Selector, Frames: b.Frames, Shadow: b.Shadow})
 	if e != nil {
+		if scopeErr := w.attentionForScopeError(sid, e); scopeErr != nil {
+			return nil, scopeErr
+		}
 		return nil, asError(e)
 	}
 	policy, e := w.inputPolicy(sid)
 	if e != nil {
 		return nil, e
 	}
-	action := domain.BrowserAction{Type: "fill", Selector: b.Selector, Revision: &before.Revision, Text: text}
+	action := domain.BrowserAction{Type: "fill", Ref: b.Ref, Selector: b.Selector, Frames: b.Frames, Shadow: b.Shadow, Revision: &before.Revision, Text: text}
 	if b.Value.Kind == "file" {
-		action = domain.BrowserAction{Type: "upload", Selector: b.Selector, Revision: &before.Revision, FileID: b.Value.FileID}
+		action = domain.BrowserAction{Type: "upload", Ref: b.Ref, Selector: b.Selector, Frames: b.Frames, Shadow: b.Shadow, Revision: &before.Revision, FileID: b.Value.FileID}
 	}
 	op := w.operation("", session, p, "session.bind", "Bind an exact value", "running")
 	receipt := &domain.BindingReceipt{OperationID: op.ID, Coverage: "Outcome has not been verified."}
@@ -152,7 +195,14 @@ func (w *Workspace) bindValue(ctx context.Context, sid string, lease *domain.Lea
 		if e := w.finishOperation(op.ID, status, detail); e != nil {
 			return receipt, fail("receipt_failed", "Input may have run, but its receipt could not be saved.", 500)
 		}
+		if e := w.attentionForScopeError(sid, cause); e != nil {
+			return receipt, e
+		}
 		return receipt, asError(cause)
+	}
+	w.rememberDiagnosticSecrets(sid, text, fileName)
+	if action.Type == "upload" {
+		w.rememberDiagnosticUpload(sid, action.FileID)
 	}
 	if e = w.runtime.Act(input, sid, action, policy); e != nil {
 		status := "uncertain"
@@ -161,7 +211,7 @@ func (w *Workspace) bindValue(ctx context.Context, sid string, lease *domain.Lea
 		}
 		return failure(e, status)
 	}
-	after, e := w.runtime.ReadBindingTarget(input, sid, domain.BindingTarget{Selector: b.Selector, PageID: before.PageID, Revision: &before.Revision})
+	after, e := w.runtime.ReadBindingTarget(input, sid, domain.BindingTarget{Ref: b.Ref, Selector: b.Selector, Frames: b.Frames, Shadow: b.Shadow, PageID: before.PageID, Revision: &before.Revision})
 	if e == nil {
 		e = input.Err()
 	}

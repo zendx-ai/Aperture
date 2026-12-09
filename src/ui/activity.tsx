@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { ChevronDown, Clock3 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
 import { query, useClient } from "./client";
@@ -11,10 +10,12 @@ export function ActivityPage({
   state,
   onBrowse,
   onSelectProfile,
+  onAttention,
 }: {
   state: WorkspaceState;
   onBrowse: () => void;
   onSelectProfile: (id: string) => void;
+  onAttention: () => void;
 }) {
   const { execute, pendingTarget } = useClient();
   const {
@@ -33,36 +34,18 @@ export function ActivityPage({
     JSON.stringify([state.operations, state.operationCount]),
     "Activity could not be loaded. Retry loading.",
   );
-  const [activityFilter, setActivityFilter] = useState("all");
-  const proposals = state.proposals
-    .filter((item) => activityFilter === "all" || ["pending", "uncertain"].includes(item.status))
-    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const proposals = state.proposals.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
   const operations = [
     ...new Map([...history, ...state.operations].map((item) => [item.id, item])).values(),
-  ]
-    .filter(
-      (item) =>
-        activityFilter === "all" || ["failed", "uncertain", "waiting"].includes(item.status),
-    )
-    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+  ].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
   return (
     <div className="library-page activity-page">
       <div className="library-toolbar">
         <div className="segmented-control" aria-label="Activity filter">
-          <button
-            className={activityFilter === "all" ? "active" : ""}
-            aria-pressed={activityFilter === "all"}
-            onClick={() => setActivityFilter("all")}
-          >
+          <button className="active" aria-pressed={true}>
             All activity
           </button>
-          <button
-            className={activityFilter === "attention" ? "active" : ""}
-            aria-pressed={activityFilter === "attention"}
-            onClick={() => setActivityFilter("attention")}
-          >
-            Needs attention
-          </button>
+          <button onClick={onAttention}>Needs attention</button>
         </div>
         <span className="muted">{state.operationCount} recorded operations</span>
       </div>
@@ -87,11 +70,7 @@ export function ActivityPage({
               <span className="count">{proposals.length}</span>
             </div>
             {!proposals.length ? (
-              <p className="muted">
-                {activityFilter === "attention"
-                  ? "No declared operations are waiting for attention."
-                  : "Use Write in the browser inspector to prepare an operation."}
-              </p>
+              <p className="muted">Use Write in the browser inspector to prepare an operation.</p>
             ) : (
               <div className="review-list">
                 {proposals.map((proposal) => (

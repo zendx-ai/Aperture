@@ -664,3 +664,47 @@ func TestCoordinatorTakeoverDuringMeasurementCannotPublishVerified(t *testing.T)
 		t.Fatalf("in-flight observation published exact geometry after takeover: %+v", g)
 	}
 }
+
+type fakeOrderedWS struct {
+	frames [][]byte
+}
+
+func (f *fakeOrderedWS) Send([]byte) error { return nil }
+func (f *fakeOrderedWS) Read() ([]byte, error) {
+	if len(f.frames) == 0 {
+		return nil, io.EOF
+	}
+	next := f.frames[0]
+	f.frames = f.frames[1:]
+	return next, nil
+}
+
+func TestDiagnosticPreviewBoundedHandlesUnserializableNumbersAndOrderedSocketIDOrder(t *testing.T) {
+	for _, want := range []string{"NaN", "Infinity", "-Infinity", "-0"} {
+		got := diagnosticPreviewBounded(consoleArgPreview{
+			Type:                proto.RuntimeRemoteObjectTypeNumber,
+			UnserializableValue: proto.RuntimeUnserializableValue(want),
+		}, 64)
+		if got != want {
+			t.Fatalf("diagnosticPreviewBounded(%q) = %q, want %q", want, got, want)
+		}
+	}
+
+	ws := &orderedSocket{WebSocketable: &fakeOrderedWS{frames: [][]byte{
+		[]byte(`{"result":{"padding":"` + strings.Repeat("x", 96) + `","nested":true},"id":` + fmt.Sprintf("%d", orderedIDBase+1) + `}`),
+	}}}
+	replyCh := make(chan orderedReply, 1)
+	ws.pending.Store(orderedIDBase+1, replyCh)
+	ws.waiting.Store(1)
+	if _, err := ws.Read(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF after delivering ordered reply, got %v", err)
+	}
+	select {
+	case rep := <-replyCh:
+		if rep.err != nil {
+			t.Fatalf("unexpected reply error: %v", rep.err)
+		}
+	default:
+		t.Fatal("orderedSocket skipped valid reply whose id appeared after byte 48")
+	}
+}

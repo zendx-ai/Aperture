@@ -3,7 +3,17 @@
 import type { DisplayMode, EngineKind, InputMode, InputRule } from "./types.js";
 import type { TaskCommand } from "./task.types";
 
-type Target = { ref?: string; selector?: string; revision?: number };
+import type {
+  Locator,
+  ObserveOptions,
+  WaitCondition,
+  DialogPolicy,
+  EvaluationWorld,
+  ReconciliationOutcome,
+  EvaluationMember,
+} from "./wave2.types";
+
+type Target = Locator & { revision?: number };
 
 export type BrowserAction =
   | { type: "navigate"; url: string }
@@ -15,7 +25,12 @@ export type BrowserAction =
   | { type: "newPage"; url?: string }
   | { type: "switchPage" | "closePage"; pageId: string }
   | { type: "pointer"; x: number; y: number; button?: "left" | "right" }
-  | ({ type: "upload"; fileId: string } & Target);
+  | ({ type: "upload"; fileId: string } & Target)
+  | { type: "wait"; condition: WaitCondition; timeoutMs: number }
+  | ({ type: "hover" } & Target)
+  | ({ type: "select" } & Target &
+      ({ values: string[]; labels?: never } | { labels: string[]; values?: never }))
+  | { type: "dialog"; policy: DialogPolicy };
 
 export interface ProfileInput {
   name: string;
@@ -42,12 +57,14 @@ export interface ExtractInput {
   expectedCount?: number;
 }
 
-export interface Verification {
-  selector?: string;
+export type Verification = (
+  | Locator
+  | { ref?: never; selector?: never; frames?: never; shadow?: never }
+) & {
   text?: string;
   urlIncludes?: string;
   timeoutMs?: number;
-}
+};
 
 export interface Lease {
   sessionId: string;
@@ -56,7 +73,7 @@ export interface Lease {
   token: string;
 }
 
-export type Command =
+export type Command = (
   | TaskCommand
   | {
       type: "profile.enginePolicy";
@@ -72,25 +89,96 @@ export type Command =
   | { type: "profile.create"; input: ProfileInput }
   | { type: "profile.update"; profileId: string; input: Partial<ProfileInput> }
   | { type: "profile.duplicate" | "profile.delete"; profileId: string }
-  | { type: "session.start"; profileId: string; display?: DisplayMode; inputMode?: InputMode }
+  | {
+      type: "session.start";
+      consoleCapture?: boolean;
+      dialogs?: DialogPolicy;
+      profileId: string;
+      allowedOrigins?: string[];
+      display?: DisplayMode;
+      inputMode?: InputMode;
+    }
   | {
       type: "session.quick";
+      consoleCapture?: boolean;
+      dialogs?: DialogPolicy;
+      allowedOrigins?: string[];
       url?: string;
       engine?: EngineKind;
       display?: DisplayMode;
       inputMode?: InputMode;
     }
-  | { type: "session.takeover" | "session.resume" | "session.screenshot"; sessionId: string }
+  | { type: "session.takeover"; sessionId: string }
+  | { type: "session.screenshot"; sessionId: string; image?: boolean }
   | { type: "session.show"; sessionId: string }
   | { type: "session.reopen"; sessionId: string; display: "window" | "background" }
   | { type: "session.stop" | "session.release"; sessionId: string }
   | { type: "session.pacing"; sessionId: string; inputMode: InputMode }
   | { type: "session.attention"; sessionId: string; reason: string }
-  | { type: "session.observe"; sessionId: string; pageId?: string }
+  | ({ type: "session.observe"; sessionId: string; pageId?: string } & ObserveOptions)
+  | { type: "session.resume"; sessionId: string; to?: "human" | "agent"; note?: string }
+  | { type: "session.recover"; sessionId: string; requestId: string }
+  | {
+      type: "session.dialog";
+      sessionId: string;
+      dialogId: string;
+      accept: boolean;
+      promptText?: string;
+    }
+  | { type: "session.downloads"; sessionId: string }
+  | {
+      type: "session.evaluate";
+      sessionId: string;
+      pageId?: string;
+      frame?: string[];
+      expression: string;
+      world?: EvaluationWorld;
+      timeoutMs?: number;
+      requestId: string;
+      lease?: Lease;
+    }
+  | {
+      type: "session.console" | "session.network";
+      sessionId: string;
+      pageId?: string;
+      cursor?: string;
+      limit?: number;
+    }
+  | { type: "session.attach"; sessionId: string; requestId: string }
+  | { type: "session.detach"; sessionId: string }
+  | { type: "profile.open"; profileId: string; url: string; requestId: string; lease?: Lease }
+  | { type: "attention.list"; cursor?: string; limit?: number }
+  | {
+      type: "outcome.reconcile";
+      kind: "operation" | "proposal" | "run";
+      id: string;
+      outcome: ReconciliationOutcome;
+      reason: string;
+      expectedRevision: number;
+      requestId: string;
+    }
+  | {
+      type: "outcome.reconcile";
+      kind: "evaluations";
+      sessionId: string;
+      members: EvaluationMember[];
+      outcome: ReconciliationOutcome;
+      reason: string;
+      requestId: string;
+    }
   | {
       type: "session.act";
       sessionId: string;
       action: BrowserAction;
+      requestId?: string;
+    }
+  | {
+      type: "session.batch";
+      sessionId: string;
+      input: {
+        actions: BrowserAction[];
+        observe?: ObserveOptions & { pageId?: string };
+      };
       requestId?: string;
     }
   | { type: "session.extract"; sessionId: string; input: ExtractInput }
@@ -126,6 +214,7 @@ export type Command =
       type: "settings.update";
       input: {
         maxSessions?: number;
+        downloadMaxBytes?: number;
         defaultEngine?: EngineKind;
         defaultInteraction?: "instant" | "natural";
         idleTimeoutMinutes?: number;
@@ -133,4 +222,5 @@ export type Command =
         // Rejects the update with settings_conflict if the saved rules changed.
         expectedInputRules?: InputRule[];
       };
-    };
+    }
+) & { omitState?: boolean };

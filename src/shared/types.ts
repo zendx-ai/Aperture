@@ -1,3 +1,19 @@
+export type * from "./wave2.types";
+import type {
+  ResumeNote,
+  ExternalAttachment,
+  ExternalControl,
+  ObservationMetadata,
+  EvaluationResult,
+  DiagnosticPage,
+  Download,
+  AttentionPage,
+  AttentionSummary,
+  Reconciliation,
+  Dialog,
+  DialogPolicy,
+  DialogEvent,
+} from "./wave2.types";
 export type DisplayMode = "window" | "background" | "headless";
 export interface DisplayConfiguration {
   physical: { width: number; height: number };
@@ -54,7 +70,7 @@ export interface InputPacing {
   hostname?: string;
   rule?: InputRule;
 }
-export type ControlState = "agent" | "human" | "attention";
+export type ControlState = "agent" | "human" | "attention" | "external";
 
 export interface Profile {
   id: string;
@@ -78,6 +94,7 @@ export interface Profile {
 }
 
 export interface PageInfo {
+  revision?: number;
   id: string;
   url: string;
   title: string;
@@ -91,6 +108,16 @@ export interface SessionMetrics {
   actions: number;
 }
 export interface Session extends EngineIdentity {
+  runtimeEnabled: boolean;
+  runtimeEnabledReason?: "console_capture" | "page_evaluation";
+  consoleCapture: boolean;
+  attentionStartedAt?: string;
+  dialog?: Dialog;
+  dialogs?: DialogPolicy;
+  agentResumeAvailable?: boolean;
+  allowedOrigins?: string[];
+  resumeNotes?: ResumeNote[];
+  external?: ExternalControl;
   display: DisplayMode;
   identity: {
     coverage: "complete" | "partial";
@@ -120,6 +147,7 @@ export interface Session extends EngineIdentity {
 }
 
 export interface ElementReference {
+  frame: { path: string[]; origin: string };
   ref: string;
   role: string;
   name: string;
@@ -127,7 +155,7 @@ export interface ElementReference {
   type?: string;
   value?: string;
 }
-export interface Observation {
+export interface Observation extends ObservationMetadata {
   sessionId: string;
   pageId: string;
   revision: number;
@@ -187,6 +215,14 @@ export interface Proposal {
   updatedAt: string;
 }
 export interface Operation {
+  externalControl?: {
+    owner: string;
+    since: string;
+    until?: string;
+    endReason?: string;
+  };
+  dialog?: Dialog;
+  dialogEvents?: DialogEvent[];
   id: string;
   sessionId: string | null;
   profileId: string | null;
@@ -203,7 +239,18 @@ export interface Artifact {
   sha256?: string;
   id: string;
   name: string;
-  kind: "screenshot" | "recording" | "json" | "csv" | "markdown" | "run-result";
+  kind:
+    | "screenshot"
+    | "recording"
+    | "json"
+    | "csv"
+    | "markdown"
+    | "run-result"
+    | "download"
+    | "observation"
+    | "checkpoint"
+    | "cookie-export"
+    | "portable-archive";
   profileId: string | null;
   mimeType: string;
   bytes: number;
@@ -233,6 +280,7 @@ export interface EngineStatus extends EngineIdentity {
 export type ProfileEngineStatus = Pick<EngineStatus, "available" | "version" | "reason">;
 
 export interface WorkspaceSettings {
+  downloadMaxBytes?: number;
   maxSessions: number;
   defaultEngine: EngineKind;
   defaultInteraction: InteractionMode;
@@ -240,6 +288,9 @@ export interface WorkspaceSettings {
   inputRules: InputRule[];
 }
 export interface WorkspaceState {
+  reconciliationCount: number;
+  reconciliations: Reconciliation[];
+  attention?: AttentionSummary;
   tasks: TaskSummary[];
   runs: RunSummary[];
   taskCount: number;
@@ -262,10 +313,27 @@ export interface WorkspaceState {
   version: string;
 }
 
+export interface BatchResult {
+  completed: number;
+  total: number;
+}
+
 export interface CommandData extends TaskCommandData {
+  recoveryNotices?: string[];
+  image?: { data: string; mimeType: "image/jpeg"; width: number; height: number };
+  evaluation?: EvaluationResult;
+  console?: DiagnosticPage;
+  network?: DiagnosticPage;
+  downloads?: Download[];
+  dialogHistory?: DialogEvent[];
+  attention?: AttentionPage;
+  reconciliation?: Reconciliation;
+  attachment?: ExternalAttachment;
+  resumeNotes?: ResumeNote[];
   profile?: Profile;
   session?: Session;
   observation?: Observation;
+  batch?: BatchResult;
   collection?: CollectionSummary;
   collectionRecords?: CollectionRecordPage;
   operations?: OperationPage;
@@ -278,5 +346,5 @@ export interface CommandData extends TaskCommandData {
 }
 export interface CommandResult {
   data: CommandData;
-  state: WorkspaceState;
+  state?: WorkspaceState;
 }

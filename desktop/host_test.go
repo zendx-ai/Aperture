@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -40,10 +41,34 @@ func (b *waitingBrowser) Info(context.Context, string) (domain.RuntimeSessionInf
 	p := "page-1"
 	return domain.RuntimeSessionInfo{Version: "test", Pages: []domain.PageInfo{{ID: p, URL: "https://example.test", Title: "Test"}}, ActivePageID: &p, Metrics: domain.SessionMetrics{MemorySource: "unavailable"}}, nil
 }
-func (b *waitingBrowser) Observe(_ context.Context, id, _ string) (domain.Observation, error) {
+func (b *waitingBrowser) Observe(_ context.Context, id, _ string, options ...domain.ObserveOptions) (domain.Observation, error) {
 	return domain.Observation{SessionID: id, PageID: "page-1", URL: "https://example.test", Revision: 1, Elements: []domain.ElementReference{}}, nil
 }
-func (b *waitingBrowser) DraftDigest(context.Context, string) (string, error) { return "digest", nil }
+
+var errWave2 = &workspace.Error{Code: "not_implemented", Message: "Wave 2 runtime is not implemented.", StatusCode: 501}
+
+func (b *waitingBrowser) PageInfo(context.Context, string, string) (domain.PageInfo, error) {
+	return domain.PageInfo{ID: "page-1", Revision: 1, URL: "https://example.test", Title: "Test"}, nil
+}
+func (b *waitingBrowser) Evaluate(context.Context, string, domain.EvaluateInput) (domain.EvaluationResult, error) {
+	return domain.EvaluationResult{}, errWave2
+}
+func (b *waitingBrowser) Console(context.Context, string, domain.DiagnosticQuery) (domain.DiagnosticPage, error) {
+	return domain.DiagnosticPage{}, errWave2
+}
+func (b *waitingBrowser) Network(context.Context, string, domain.DiagnosticQuery) (domain.DiagnosticPage, error) {
+	return domain.DiagnosticPage{}, errWave2
+}
+func (b *waitingBrowser) Downloads(context.Context, string) ([]domain.Download, error) {
+	return nil, errWave2
+}
+func (b *waitingBrowser) RespondDialog(context.Context, string, domain.DialogResponse) error {
+	return errWave2
+}
+func (b *waitingBrowser) CDPEndpoint(context.Context, string) (string, error) { return "", errWave2 }
+func (b *waitingBrowser) DraftDigest(context.Context, string, ...domain.Locator) (string, error) {
+	return "digest", nil
+}
 func (b *waitingBrowser) Act(ctx context.Context, _ string, _ domain.BrowserAction, _ ...domain.InputPolicy) error {
 	b.once.Do(func() { close(b.entered) })
 	<-ctx.Done()
@@ -262,5 +287,31 @@ func TestTokenRotationCancelsInputAndFencesPriorLease(t *testing.T) {
 	defer response.Body.Close()
 	if response.StatusCode == 200 {
 		t.Fatal("replacement credential reused the revoked lease")
+	}
+}
+
+func TestDesktopProfileLinkSkipsExternalHandoff(t *testing.T) {
+	fixture := `
+let click;
+let opened = 0;
+let prevented = 0;
+globalThis.document = {addEventListener: (name, handler) => { click = handler; }};
+globalThis.location = {href:'http://127.0.0.1:4318/', origin:'http://127.0.0.1:4318'};
+globalThis.fetch = async () => { opened++; return {ok:true}; };
+globalThis.window = {dispatchEvent: () => {}};
+globalThis.Element = class {
+  constructor(marked) {this.href = 'https://example.test/record';this.marked = marked;}
+  closest(selector) {return selector==='a[href]' ? this : this.marked ? this : null;}
+};
+`
+	checks := `
+click({target:new Element(true), preventDefault:()=>{prevented++;}});
+if (opened !== 0 || prevented !== 0) throw new Error('Open in profile was handed to the OS browser');
+click({target:new Element(false), preventDefault:()=>{prevented++;}});
+if (opened !== 1 || prevented !== 1) throw new Error('Ordinary external link did not use the OS handoff');
+`
+	command := exec.Command("node", "--input-type=module", "-e", fixture+desktopLinkInterceptor+checks)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("desktop interceptor: %v\n%s", err, output)
 	}
 }

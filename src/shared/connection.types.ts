@@ -21,6 +21,20 @@ export interface TokenMetadata {
   lastUsedAt?: string;
   revokedAt?: string;
   default: boolean;
+  clientId?: string;
+}
+export type SetupClient = "claude-code" | "claude-desktop" | "cursor" | "codex" | "vscode";
+export interface ClientSetup {
+  client: {
+    id: string;
+    kind: SetupClient;
+    projectDir?: string;
+    credentialId: string;
+    scope: TokenScope;
+    tokenFile: string;
+  };
+  config: { path: string; format: "json" | "toml"; content: string; command?: string };
+  warning?: string;
 }
 export interface CreatedToken {
   token: string;

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 )
 
@@ -61,6 +62,7 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 	s.stopping = true
 	rec := s.recorder
 	s.mu.Unlock()
+	r.stopDownloads(ctx, s)
 	if rec != nil {
 		if artifact, err := rec.stop(); err == nil && artifact != nil {
 			s.mu.Lock()
@@ -113,6 +115,14 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 	if s.coordinatorCancel != nil {
 		s.coordinatorCancel()
 	}
+	_ = os.RemoveAll(downloadDirectory(s.input))
+	r.downloadsMu.Lock()
+	for guid, d := range r.downloads {
+		if d.session == s {
+			delete(r.downloads, guid)
+		}
+	}
+	r.downloadsMu.Unlock()
 	if e = r.finishLaunch(id); e != nil {
 		s.mu.Lock()
 		s.stopping = false
@@ -354,24 +364,24 @@ func (r *Runtime) reconcileIntent(ctx context.Context, id string) (bool, error) 
 	}
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(probe, "ps", "-axww", "-o", "pid=", "-o", "command=").Output()
+	procs, err := enumerateProcessCommands(probe)
 	if err != nil {
 		return true, failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
 	}
 	needle := "--aperture-launch-id=" + i.Nonce
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || !slices.Contains(fields[1:], needle) {
+	for _, proc := range procs {
+		fields := strings.Fields(proc.command)
+		if !slices.Contains(fields, needle) {
 			continue
 		}
-		pid, e := strconv.Atoi(fields[0])
-		if e != nil || pid <= 1 {
+		pid := proc.pid
+		if pid <= 1 {
 			return true, failure("CLEANUP_UNCONFIRMED", "Native process identity could not be read.")
 		}
-		if e = r.saveOwner(id, i.ProfileDirectory, pid); e != nil {
+		if e := r.saveOwner(id, i.ProfileDirectory, pid); e != nil {
 			return true, e
 		}
-		if _, e = r.cleanupOwner(id); e != nil {
+		if _, e := r.cleanupOwner(id); e != nil {
 			return true, e
 		}
 	}
@@ -426,38 +436,74 @@ func (r *Runtime) validateOwnership() error {
 	return errors.Join(errs...)
 }
 
-func (r *Runtime) confirmProfileProcessesAbsent(profiles map[string]bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var commands []string
-	if runtime.GOOS == "windows" {
-		ps := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | ForEach-Object { $_.CommandLine })`)
-		out, err := ps.Output()
-		if err != nil || json.Unmarshal(out, &commands) != nil {
-			return failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
-		}
-	} else {
-		out, err := exec.CommandContext(ctx, "ps", "-axww", "-o", "command=").Output()
-		if err != nil {
-			return failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
-		}
-		commands = strings.Split(string(out), "\n")
+type processCommand struct {
+	pid     int
+	command string
+}
+
+func shimmedPS() bool {
+	if !testing.Testing() {
+		return false
 	}
+	psPath, err := exec.LookPath("ps")
+	return err != nil || (psPath != "/bin/ps" && psPath != "/usr/bin/ps")
+}
+
+func enumeratePSProcesses(ctx context.Context) ([]processCommand, error) {
+	out, err := exec.CommandContext(ctx, "ps", "-axww", "-o", "pid=", "-o", "command=").Output()
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(string(out), "\n")
+	procs := make([]processCommand, 0, len(lines))
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		pid, e := strconv.Atoi(fields[0])
+		if e != nil {
+			continue
+		}
+		procs = append(procs, processCommand{pid: pid, command: strings.Join(fields[1:], " ")})
+	}
+	return procs, nil
+}
+
+func (r *Runtime) confirmProfileProcessesAbsent(profiles map[string]bool) error {
 	root, err := filepath.Abs(r.dataDir)
 	if err != nil {
 		return failure("CLEANUP_UNCONFIRMED", "The private workspace path could not be checked; preserve it.")
 	}
-	for _, command := range commands {
-		if runtime.GOOS == "windows" {
-			command = strings.ReplaceAll(command, `"`, "")
+	deadline := time.Now()
+	if !shimmedPS() {
+		deadline = deadline.Add(2 * time.Second)
+	}
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		procs, err := enumerateProcessCommands(ctx)
+		cancel()
+		if err != nil {
+			return failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
 		}
-		owned := strings.Contains(" "+command, " --user-data-dir="+root+string(filepath.Separator))
-		for dir := range profiles {
-			owned = owned || hasProfileArgument(command, dir)
+		ownedFound := false
+		for _, proc := range procs {
+			command := proc.command
+			owned := strings.Contains(" "+command, " --user-data-dir="+root+string(filepath.Separator))
+			for dir := range profiles {
+				owned = owned || hasProfileArgument(command, dir)
+			}
+			if owned {
+				ownedFound = true
+				break
+			}
 		}
-		if owned {
+		if !ownedFound {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
 			return failure("CLEANUP_UNCONFIRMED", "A browser using an owned profile remains; preserve the workspace and retry cleanup.")
 		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	return nil
 }

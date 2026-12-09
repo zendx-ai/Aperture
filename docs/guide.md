@@ -4,6 +4,48 @@ Use this guide to learn Aperture without an external account. The practice site 
 
 First complete [installation and launch](../README.md#run-locally). The examples use the default `http://127.0.0.1:4318`. Screenshots were captured in an isolated workspace on port 4328; use the address of your own running workspace. [Capture provenance](assets/README.md) records the version and environment.
 
+## Find the workspace tools
+
+| View | Use it to |
+| --- | --- |
+| Browser | Manage identities, browse tabs, inspect pages, collect visible records, and prepare writes. |
+| Tasks | Save collection configurations and inspect durable Runs. Follow the [Tasks guide](tasks.md). |
+| Attention | Resolve human steps, review proposals, and reconcile uncertain outcomes. |
+| Collections | Read saved research, revisit sources in their profile, and export records. |
+| Activity | Inspect operations, review proposals, and verify outcomes. |
+| Artifacts | Preview where supported and download screenshots, recordings, website downloads, and exports. |
+| Checkpoints | Inspect coverage and restore saved browser state into a new profile. |
+| Connections | Connect existing agents and manage their access. Follow [client setup](agents-setup.md). |
+| Settings | Set defaults, capacity, website input rules, and notifications; inspect engine availability. |
+
+## Manage saved identities
+
+In **Browser**, choose **Create profile**. Set its name, engine, start page, tags, and default input pacing. Expand **Identity & display** for locale, timezone, viewport, and the engine's seed. Regular Chromium retains the host's rendering identity. Native Canvas privacy varies Canvas text while retaining native device traits. The Linux worker has separate capabilities and qualifications. Read the engine's availability and qualification before saving.
+
+Expand **Proxy connection** to configure an upstream server. When editing, explicitly keep, replace, or clear credentials. Changing the server requires replacement credentials or an explicit choice to use none. Saved credentials cannot silently move to another server. Authenticated SOCKS5 requires the planned native credential relay and is currently rejected. A saved proxy setting does not establish an observed exit address or location.
+
+Use **Notes & operation policy** for notes and **Allow unattended declared writes**. Enabling this permits agents to dispatch declared operations without separate human review. It does not confirm a website's outcome.
+
+Search the profile list or filter by in-use state or engine. Stop a profile before editing, duplicating, deleting, or checkpointing it. **Duplicate profile** copies settings into a fresh identity with a new seed and unattended writes disabled. It does not copy website state. Use a checkpoint for the supported saved browser files. Current **Delete profile** removes its browser directory after confirming inactivity. It has no Trash recovery. Cancel or finish dependent Runs first.
+
+In **Settings → Local capacity**, set **Maximum sessions** and the agent **Idle timeout**. Zero disables idle expiry. Human control and attention remain open until stopped. Inspect session memory, traffic, requests, failures, and action counts in **Details**. These measurements do not establish task correctness.
+
+## Browse and inspect a page
+
+Take control before using the browser address, Back, Forward, Reload, and tab controls. Click the live preview to send pointer input. Use its focused-element text field, key buttons, and scroll controls for manual input through Aperture.
+
+In **Inspect**, choose **Observe**, then select an element reference or enter a CSS selector in **Browser action**. The form offers Click, Fill field, Type text, Press key, and Upload file. Fill replaces text; Type inserts at the current selection. References belong to an observation's document revision. Observe again after a page change or stale-reference error. Upload targets the page's file input and accepts a local file up to 20 MiB. Setting the file input does not confirm website submission.
+
+Agents also have frame and open-shadow locators, filtered or differential observation, wait, hover, select, exact bindings, evaluation, and bounded console/network histories through the [command reference](reference/commands.md). These are not all inspector controls. Evaluation can have page effects and end uncertain. Page-world evaluation enables detectable Runtime discovery until Stop. Opt-in console capture also enables it. Read diagnostic loss and redaction indicators before relying on a history.
+
+## Answer dialogs and retain files
+
+When a browser dialog appears in the desk, inspect its message. Enter **Prompt response** for a prompt, then choose **Accept** or **Dismiss**. Answering closes the dialog but does not resume a Run or restore agent control. Check the page and resume separately. Under mediated control, the default automatic policy accepts alert and beforeunload, dismisses confirm and prompt, and records the decision. The attention policy asks a person. Human-controlled window dialogs remain native; headless dialogs appear in the desk.
+
+Choose **Capture** to save a screenshot to **Artifacts**. Choose **Record** when the engine advertises support, then **Stop recording** to retain its WebM. Recording requires an external FFmpeg executable. Inspect skipped-frame information when present. Artifacts supports playback and download; download the file if playback is unavailable. Recordings can contain website content and remain private workspace data.
+
+Website downloads use managed private storage and explicit status. Agents read status with `session.downloads`; completed files become Artifacts. Failed or cancelled downloads are not completed files. Read the [command reference](reference/commands.md) for size, concurrency, retention, and engine limits. Generated exports and website downloads are different artifacts.
+
 ## 1. Start a saved profile
 
 Choose **Practice workspace** in the sidebar. Aperture creates a persistent practice Profile and starts a native Chromium Session at `/lab`.
@@ -41,6 +83,8 @@ Open the **Collect** inspector tab. Keep the CSS selector as `article`. Set **Co
 Expect **5 saved records** and a **Partial** boundary. This means the collector captured visible matching content; it did not traverse pagination or prove complete website coverage. The query and source remain beside each saved record.
 
 Open **Collections**, select the collection and choose **Export → JSON**. The export downloads and also appears in **Artifacts**. CSV and Markdown are available from the same menu. Stopping the browser does not delete the collection or its saved exports. Collections loads 100 records at a time. Choose **Load more** to continue; the count states how many of the saved records are shown. Newly captured records update the count and become available through Load more. Search matches collection names and their initial query; each loaded record still shows its first-capture query.
+
+Choose **Open in profile** beside a record's source or item link to open a new tab in the identity that collected it. If the profile is stopped, choose **Start** in that row; Aperture starts it and rechecks control before opening the link. A session controlled by another agent, busy in a Run, in attention or under external control shows its reason. Choose **Copy link** to retain the address. The same controls appear on Run records and in the desktop app; they never open the OS browser automatically.
 
 ![Five saved practice records with their source, query and partial-coverage explanation](assets/practice-collection.jpg)
 
@@ -107,3 +151,39 @@ Start the restored profile and open `/lab`. Observe its page text: the remembere
 Use **Connections → MCP configuration** for the running workspace's executable and private data path. The copied configuration uses the default admin connection. Use **Connections → Agent access** to create a named token with Read or Run scope when an agent needs less access; configure that credential as described in the API guide. Follow the [API guide](API.md) and [command reference](reference/commands.md) for HTTP, CLI and MCP examples. Keep tokens, browser files and recordings private.
 
 Use [Troubleshooting](TROUBLESHOOTING.md) when a step fails, and the [support matrix](SUPPORT.md) before extending this local exercise to another engine, operating system or external platform.
+
+## Resolve Attention
+
+Open **Attention** in the navigation, or choose **Needs attention** in Activity. Its badge counts unresolved sessions, waiting Runs, pending proposals and uncertain outcomes across the workspace. Linked operation/proposal uncertainty appears once. A waiting Run replaces its session item. Uncertain evaluations form one group per session with its exact operation count. For a pending dialog, choose **Answer dialog** to open it in the desk. Reconcile an evaluation group after inspecting its listed operations; new operations arriving later remain unresolved. Choose **Load more attention** to read beyond the newest 100 items.
+
+1. For a waiting Run or its session item, finish its human step in **Open browser**, enter a **Run recovery note**, and choose **Resume run**. This resumes that Run with the displayed attention ID and epoch. If the obstacle changed, review it again and write a new note.
+2. For an interrupted agent session, enter an **Agent recovery note** and choose **Return to agent**. The original agent recovers its new lease before sending input. **Take control** lets you complete the human step first. An ordinary human session offers **Resume**.
+3. For a pending proposal, choose **Review** and inspect its action and verification before approving or rejecting it.
+4. For an uncertain outcome, choose **Verify** when available. Otherwise inspect the saved result, enter a **Reconciliation reason**, choose the **Observed outcome**, and select **Reconcile**.
+
+A manual decision appears under **Reconciled by a person** and removes that evidence revision from Attention. Choosing **Unresolved** also records a decision and removes the item. The original evidence still states what the machine established, including uncertainty and partial Run results. A decision does not authorize replaying a write. If evidence changes, refresh Attention and review its new revision.
+
+A session with incomplete cleanup offers **Retry Stop**. A cleanly stopped session leaves Attention.
+
+To receive notifications, open the packaged macOS Aperture app, then choose **Settings → Attention notifications → Turn on notifications**. Settings shows whether permission is allowed. If macOS previously denied it, enable Aperture in system notification settings and choose **Refresh permission**. Evaluation groups never notify. An item can notify again after leaving and re-entering attention. Polling runs only with permission allowed and Aperture unfocused; several arrivals produce one notification. Click it to focus Aperture on the inbox item. Command-line development builds and the served interface show notifications unavailable.
+
+## External control
+
+Use external control when your program needs Playwright or Puppeteer against an existing browser identity.
+
+1. Start the saved profile and obtain its session ID.
+2. Release human control if a person holds the session. Use an admin connection to run `aperture cli attach SESSION --request-id ID`.
+3. Keep the returned ticket and URLs private. Connect within 60 seconds using the [documented client options](API.md#external-control).
+4. Work in the existing browser context. Aperture's mediated commands pause while the reservation or connection is active.
+5. Choose **Detach** in the Browser desk, run `aperture cli detach SESSION`, or disconnect the client.
+6. Inspect the resulting attention state before resuming. Runs remain paused, and uncertain effects need separate verification or reconciliation.
+
+The Browser desk displays the external owner, connection state and any prior attention reason. Human Stop and takeover remain available. Takeover ends external control into attention so you can inspect before resuming input; it does not immediately grant human input. Detach restores the prior reason alongside `external_control_ended`. An unused ticket expires into attention after 60 seconds. Every admitted connection leaves an uncertain **External control** history operation when it ends. Its separate Attention item remains after resume; reconcile it only after inspecting the external work.
+
+Playwright 1.63.0 and Puppeteer Core 25.13.0 have written qualification tests; their real-browser runs remain pending. CDP has reduced fidelity compared with Playwright's own protocol. Raw external work does not carry Aperture's mediated scope or outcome guarantees. Download settings, browser termination, extra contexts and profile identity overrides are refused. Register your own dialog handler. Downloads remain Aperture artifacts available through `session.downloads`; the external client receives no download file or download events under this contract. The written tests exercise a download on `/lab`. Existing recording continues, and buffered diagnostics and saved artifacts remain readable.
+
+## Check current support
+
+These instructions describe implemented controls and command behavior. The [support matrix](SUPPORT.md) and dated acceptance records own execution evidence. Visible-window behavior, packaged notifications, and the external Playwright/Puppeteer client matrix retain their recorded qualification gates.
+
+Proxy fleets and checks, groups and bulk actions, templates, Trash, cookie and portable-profile transfer, the “what sites see” panel, element picker, server-sent events, retention controls, and the richer takeover display are planned expansion tickets. Follow the [accepted expansion scope](../.scratch/aperture-expansion/spec.md) and [backlog](BACKLOG.md) for their state. Automatic CAPTCHA providers remain backlog-only; use manual attention and resume today.

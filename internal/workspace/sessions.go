@@ -90,16 +90,52 @@ func commandDisplay(c domain.Command, p domain.Principal) domain.DisplayMode {
 	return domain.DisplayWindow
 }
 
-func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.Principal, display domain.DisplayMode, inputMode domain.InputMode, origins []string, expectedProfileDigest string) (domain.CommandData, error) {
-	return w.startReserved(ctx, profileID, p, display, inputMode, origins, expectedProfileDigest, false)
+func commandOrigins(c domain.Command) []string {
+	if c.AllowedOrigins == nil {
+		return nil
+	}
+	return *c.AllowedOrigins
 }
-func (w *Workspace) startReserved(ctx context.Context, profileID string, p domain.Principal, display domain.DisplayMode, inputMode domain.InputMode, origins []string, expectedProfileDigest string, reopening bool) (domain.CommandData, error) {
+
+type sessionStartOptions struct {
+	ConsoleCapture bool
+	Dialogs        domain.DialogPolicy
+	OpenStartURL   bool
+}
+
+func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.Principal, display domain.DisplayMode, inputMode domain.InputMode, origins []string, expectedProfileDigest string, options ...sessionStartOptions) (domain.CommandData, error) {
+	return w.startReserved(ctx, profileID, p, display, inputMode, origins, expectedProfileDigest, false, options...)
+}
+func (w *Workspace) startReserved(ctx context.Context, profileID string, p domain.Principal, display domain.DisplayMode, inputMode domain.InputMode, origins []string, expectedProfileDigest string, reopening bool, options ...sessionStartOptions) (domain.CommandData, error) {
+	var startOptions sessionStartOptions
+	if len(options) > 0 {
+		startOptions = options[0]
+	}
 	var data domain.CommandData
 	w.lifecycleMu.Lock()
 	profile, err := w.profile(profileID)
 	if err != nil {
 		w.lifecycleMu.Unlock()
 		return data, err
+	}
+	if startOptions.OpenStartURL && len(origins) > 0 && profile.StartURL != "" && profile.StartURL != "about:blank" {
+		origin, originErr := domain.CanonicalOrigin(profile.StartURL)
+		allowed := false
+		for _, value := range origins {
+			candidate, e := domain.CanonicalOrigin(value)
+			allowed = allowed || originErr == nil && e == nil && origin == candidate
+		}
+		if !allowed {
+			cause := fail("scope_violation", "Choose a start URL within allowedOrigins.", 403)
+			op := w.operation("", domain.Session{ProfileID: profileID}, p, "session.start", cause.Message, "failed")
+			op.CompletedAt = new(now())
+			err = w.store.Set("operation", op.ID, op, nil)
+			w.lifecycleMu.Unlock()
+			if err != nil {
+				return data, err
+			}
+			return data, cause
+		}
 	}
 	if expectedProfileDigest != "" {
 		digest, e := w.profileExecutionDigest(profile)
@@ -144,7 +180,13 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 	rand.Read(token)
 	leaseToken := base64.RawURLEncoding.EncodeToString(token)
 	session := domain.Session{CredentialID: p.CredentialID, ID: newID(), ProfileID: profileID, Engine: profile.Engine, Status: "starting", Control: p.Kind, Owner: new(p.ID), Generation: 1, Pages: []domain.PageInfo{}, StartedAt: now(), Metrics: defaultMetrics()}
+	session.ConsoleCapture = startOptions.ConsoleCapture
 	session.InputMode = inputMode
+	session.Dialogs = domain.DialogAuto
+	if startOptions.Dialogs != "" {
+		session.Dialogs = startOptions.Dialogs
+	}
+	session.AllowedOrigins = origins
 	session.Display = display
 	session.Identity = domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}
 	lease := &domain.Lease{SessionID: session.ID, Owner: p.ID, Generation: 1, Token: leaseToken}
@@ -191,10 +233,13 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		return data, w.launchFailure(ctx, session.ID, false, e)
 	}
 	launchProfile := profile
-	if len(origins) > 0 {
+	sessionID := session.ID
+	if len(origins) > 0 && !startOptions.OpenStartURL {
 		launchProfile.StartURL = "about:blank"
 	}
-	info, e := w.runtime.Launch(ctx, domain.RuntimeLaunch{AllowedOrigins: origins, SessionID: session.ID, Profile: launchProfile, Proxy: proxy, DataDir: filepath.Join(w.dataDir, "profiles", profileID), Display: display, ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads")})
+	info, e := w.runtime.Launch(ctx, domain.RuntimeLaunch{ConsoleCapture: session.ConsoleCapture, DiagnosticSecrets: []string{leaseToken}, DownloadMaxBytes: settings.DownloadMaxBytes, RegisterDownload: func(d domain.Download, a domain.RuntimeArtifact) error {
+		return w.registerDownload(sessionID, profileID, d, a)
+	}, Controller: p.Kind, Run: p.Kind == "agent" && p.CredentialID == p.ID && strings.HasPrefix(p.ID, "run:"), Dialogs: session.Dialogs, OnDialog: func(d domain.Dialog) error { return w.dialogAttention(sessionID, d) }, OnDialogError: func() error { return w.dialogFailure(sessionID) }, OnScopeViolation: func() error { return w.startupScopeAttention(sessionID) }, OnDialogClosed: func(closed string, next *domain.Dialog) error { return w.dialogClosed(sessionID, closed, next) }, OnDialogEvent: func(e domain.DialogEvent) error { return w.recordDialogEvidence(sessionID, e.At, nil, &e) }, AllowedOrigins: origins, SessionID: sessionID, Profile: launchProfile, Proxy: proxy, DataDir: filepath.Join(w.dataDir, "profiles", profileID), Display: display, ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads")})
 	if e != nil {
 		if info.Identity.Coverage != "" || info.Version != "" {
 			if _, err = w.updateSession(session.ID, nil, func(s *domain.Session) {
@@ -243,6 +288,7 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 	}
 	w.touch(session.ID)
 	data.Session = &session
+	data.Lease = nil
 	if p.Kind == "agent" && session.Generation == lease.Generation && session.Owner != nil && *session.Owner == p.ID {
 		data.Lease = lease
 	}
@@ -364,6 +410,9 @@ func (w *Workspace) stopWithLifetime(ctx context.Context, id string, p *domain.P
 		w.cleanupFailed(id)
 		return nil, fail("browser_stop_failed", "Cleanup did not complete. Retry Stop before reopening this profile.", 502)
 	}
+	if err = w.interruptSavedDownloads(id, "session_stopped"); err != nil {
+		return nil, err
+	}
 	for _, a := range artifacts {
 		if _, e := w.runtimeArtifact(a, s.ProfileID); e != nil {
 			op := w.operation("", s, domain.Principal{Kind: "human", ID: "workspace"}, "artifact.capture", "Recording could not be retained", "failed")
@@ -389,6 +438,8 @@ func (w *Workspace) stopWithLifetime(ctx context.Context, id string, p *domain.P
 		s.StoppedAt = new(now())
 		s.Recording = false
 		s.AttentionReason = nil
+		s.Dialog = nil
+		s.AgentResumeAvailable = false
 	})
 	if err != nil {
 		return nil, err
@@ -447,7 +498,7 @@ func (w *Workspace) reopen(ctx context.Context, c domain.Command, p domain.Princ
 	if err != nil {
 		return domain.CommandData{}, err
 	}
-	data, err := w.startReserved(ctx, s.ProfileID, p, c.Display, s.InputMode, nil, "", true)
+	data, err := w.startReserved(ctx, s.ProfileID, p, c.Display, s.InputMode, s.AllowedOrigins, "", true, sessionStartOptions{Dialogs: s.Dialogs, OpenStartURL: true})
 	if err != nil {
 		release()
 		release = nil
@@ -486,7 +537,7 @@ func validateAction(a *domain.BrowserAction) error {
 		if a.URL != "" {
 			return validURL(a.URL)
 		}
-	case "click", "fill", "type", "upload":
+	case "click", "fill", "type", "upload", "hover", "select":
 		if a.Ref == "" && a.Selector == "" {
 			return fail("invalid_action", "Provide an observed reference or selector.", 400)
 		}
@@ -494,6 +545,17 @@ func validateAction(a *domain.BrowserAction) error {
 			return bad()
 		}
 		if a.Type == "upload" && !managedFileID.MatchString(a.FileID) {
+			return bad()
+		}
+	case "wait":
+		if a.TimeoutMS == nil || *a.TimeoutMS < 1 || *a.TimeoutMS > 60000 || a.Condition == nil {
+			return bad()
+		}
+		if err := a.Condition.Validate(); err != nil {
+			return fail("invalid_action", err.Error(), 400)
+		}
+	case "dialog":
+		if a.Policy != domain.DialogAuto && a.Policy != domain.DialogAttention {
 			return bad()
 		}
 	case "press":
@@ -519,10 +581,39 @@ func validateAction(a *domain.BrowserAction) error {
 	return nil
 }
 
+type replayedError struct{ err error }
+
+func (e replayedError) Error() string { return e.err.Error() }
+func (e replayedError) Unwrap() error { return e.err }
+
 type actOutcome struct {
 	Data       domain.CommandData `json:"data"`
 	Error      *Error             `json:"error,omitempty"`
 	StatusCode int                `json:"statusCode,omitempty"`
+}
+
+func (w *Workspace) rememberBatchObservation(opID string, obs domain.Observation) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.batchObs == nil {
+		w.batchObs = map[string]domain.Observation{}
+	}
+	if _, exists := w.batchObs[opID]; !exists {
+		w.batchObsOrder = append(w.batchObsOrder, opID)
+		for len(w.batchObsOrder) > 32 {
+			evict := w.batchObsOrder[0]
+			w.batchObsOrder = w.batchObsOrder[1:]
+			delete(w.batchObs, evict)
+		}
+	}
+	w.batchObs[opID] = obs
+}
+
+func (w *Workspace) batchObservation(opID string) (domain.Observation, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	obs, ok := w.batchObs[opID]
+	return obs, ok
 }
 
 func (w *Workspace) replayAct(record requestRecord) (domain.CommandData, error) {
@@ -531,9 +622,14 @@ func (w *Workspace) replayAct(record requestRecord) (domain.CommandData, error) 
 	if ok, err := w.store.Get("act-outcome", record.OperationID, &outcome); err != nil {
 		return data, err
 	} else if ok {
+		if outcome.Data.Observation == nil {
+			if obs, hasObs := w.batchObservation(record.OperationID); hasObs {
+				outcome.Data.Observation = &obs
+			}
+		}
 		if outcome.Error != nil {
 			outcome.Error.StatusCode = outcome.StatusCode
-			return outcome.Data, outcome.Error
+			return outcome.Data, replayedError{outcome.Error}
 		}
 		return outcome.Data, nil
 	}
@@ -554,19 +650,45 @@ func (w *Workspace) replayAct(record requestRecord) (domain.CommandData, error) 
 	return data, problem
 }
 func (w *Workspace) settleAct(op domain.Operation, data domain.CommandData, status string, cause error, replayable bool) (domain.CommandData, error) {
-	outcome := actOutcome{Data: w.publicData(data)}
-	op.Status = status
-	op.CompletedAt = new(now())
+	liveData := w.publicData(data)
+	var liveErr *Error
 	if cause != nil {
 		safe := *asError(cause)
 		safe.OperationID = op.ID
-		outcome.Error = &safe
-		outcome.StatusCode = outcome.Error.StatusCode
-		op.Detail = new(outcome.Error.Message)
+		if data.Batch != nil {
+			safe.Batch = data.Batch
+		}
+		liveErr = &safe
+	}
+	storedData := liveData
+	if storedData.Observation != nil {
+		if replayable {
+			w.rememberBatchObservation(op.ID, *storedData.Observation)
+		}
+		// Never persist untrusted page text or element values inside act-outcome.
+		storedData.Observation = nil
+	}
+	outcome := actOutcome{Data: storedData}
+	if liveErr != nil {
+		copyErr := *liveErr
+		outcome.Error = &copyErr
+		outcome.StatusCode = copyErr.StatusCode
+	}
+	op.Status = status
+	op.CompletedAt = new(now())
+	if liveErr != nil {
+		op.Detail = new(liveErr.Message)
 	} else {
 		op.Detail = new("Input dispatch completed; this is not a website transaction confirmation.")
 	}
 	if err := w.store.Transaction(func(tx *store.Tx) error {
+		var current domain.Operation
+		if found, err := tx.Operation(op.ID, &current); err != nil {
+			return err
+		} else if found {
+			op.Dialog = current.Dialog
+			op.DialogEvents = current.DialogEvents
+		}
 		if e := tx.Set("operation", op.ID, op, nil); e != nil {
 			return e
 		}
@@ -579,106 +701,21 @@ func (w *Workspace) settleAct(op domain.Operation, data domain.CommandData, stat
 		problem.OperationID = op.ID
 		return data, problem
 	}
-	if outcome.Error != nil {
-		return outcome.Data, outcome.Error
+	if liveErr != nil {
+		return liveData, liveErr
 	}
-	return outcome.Data, nil
+	return liveData, nil
 }
 func (w *Workspace) actCommand(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandData, error) {
-	var data domain.CommandData
-	canonical := canonicalJSON(map[string]any{"type": c.Type, "sessionId": c.SessionID, "action": c.Action})
-	h := hash(canonical)
-	key := c.RequestID
-	if c.RequestID != "" {
-		old, err := w.previousRequest(key, h)
-		if err != nil {
-			return data, err
-		}
-		if old != nil {
-			return w.replayAct(*old)
-		}
-	}
-	session, err := w.session(c.SessionID)
-	if err != nil {
-		return data, err
-	}
-	op := w.operation("", session, p, "session.act", "Browser "+c.Action.Type, "running")
-	data.OperationID = op.ID
-	w.mu.Lock()
-	w.actAttempts[op.ID] = true
-	w.mu.Unlock()
-	defer func() { w.mu.Lock(); delete(w.actAttempts, op.ID); w.mu.Unlock() }()
-	err = w.store.Transaction(func(tx *store.Tx) error {
-		if e := tx.Set("operation", op.ID, op, nil); e != nil {
-			return e
-		}
-		if c.RequestID != "" {
-			return tx.SaveRequest(key, h, requestRecord{SessionID: c.SessionID, OperationID: op.ID})
-		}
-		return nil
+	return w.executeInputOp(ctx, c, p, inputOpSpec{
+		kind:    "session.act",
+		summary: "Browser " + c.Action.Type,
+		payload: c.Action,
+		actions: []domain.BrowserAction{*c.Action},
+		validate: func() error {
+			return validateAction(c.Action)
+		},
 	})
-	if err != nil {
-		if c.RequestID != "" {
-			if old, e := w.previousRequest(key, h); e == nil && old != nil {
-				return w.replayAct(*old)
-			}
-		}
-		return data, err
-	}
-	rejected := func(err error) (domain.CommandData, error) {
-		return w.settleAct(op, data, "failed", err, c.RequestID != "")
-	}
-	if err = validateAction(c.Action); err != nil {
-		return rejected(err)
-	}
-	generation, err := w.grant(c.SessionID, p, c.Lease)
-	if err != nil {
-		return rejected(err)
-	}
-	m := w.lock(c.SessionID)
-	m.Lock()
-	defer m.Unlock()
-	if err = w.checkGeneration(c.SessionID, p, generation, c.Lease); err != nil {
-		return rejected(err)
-	}
-	policy, err := w.inputPolicy(c.SessionID)
-	if err != nil {
-		return rejected(err)
-	}
-	inputCtx, cancel, err := w.beginInput(ctx, c.SessionID, p, generation, c.Lease)
-	if err != nil {
-		return rejected(err)
-	}
-	if err = inputCtx.Err(); err != nil {
-		cancel()
-		return rejected(err)
-	}
-	err = w.runtime.Act(inputCtx, c.SessionID, *c.Action, policy)
-	cancelled := inputCtx.Err() != nil
-	if err == nil {
-		err = inputCtx.Err()
-	}
-	interrupted := cancelled && ctx.Err() == nil
-	cancel()
-	if interrupted && !preDispatchError(err, cancelled) {
-		err = fail("action_interrupted", "Control changed while input was in flight. Inspect the page before preparing another action.", 409)
-	}
-	if err != nil {
-		status := "uncertain"
-		if preDispatchError(err, cancelled) {
-			status = "failed"
-		}
-		return w.settleAct(op, data, status, err, c.RequestID != "")
-	}
-	if err = w.checkGeneration(c.SessionID, p, generation, c.Lease); err != nil {
-		return w.settleAct(op, data, "uncertain", err, c.RequestID != "")
-	}
-	w.touch(c.SessionID)
-	data.Session, err = w.sessionPointer(c.SessionID)
-	if err != nil {
-		return w.settleAct(op, data, "uncertain", err, c.RequestID != "")
-	}
-	return w.settleAct(op, data, "succeeded", nil, c.RequestID != "")
 }
 
 type requestRecord struct {
@@ -711,16 +748,18 @@ func (w *Workspace) operation(id string, s domain.Session, p domain.Principal, k
 	return domain.Operation{ID: id, SessionID: new(s.ID), ProfileID: new(s.ProfileID), Actor: p.ID, Type: kind, Summary: summary, Status: status, CreatedAt: now()}
 }
 func (w *Workspace) finishOperation(id, status, detail string) error {
-	var op domain.Operation
-	ok, err := w.store.Get("operation", id, &op)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fail("operation_missing", "Operation receipt is unavailable.", 500)
-	}
-	op.Status = status
-	op.Detail = &detail
-	op.CompletedAt = new(now())
-	return w.store.Set("operation", id, op, nil)
+	return w.store.Transaction(func(tx *store.Tx) error {
+		var op domain.Operation
+		ok, err := tx.Operation(id, &op)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fail("operation_missing", "Operation receipt is unavailable.", 500)
+		}
+		op.Status = status
+		op.Detail = &detail
+		op.CompletedAt = new(now())
+		return tx.Set("operation", id, op, nil)
+	})
 }

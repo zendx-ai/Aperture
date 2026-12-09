@@ -30,7 +30,7 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
 				t.Errorf("decode: %v", err)
 			}
-			_ = json.NewEncoder(w).Encode(domain.CommandResult{Data: domain.CommandData{Profile: &domain.Profile{ID: "p-1", Name: "Research"}}, State: domain.WorkspaceState{Version: "0.1.0"}})
+			_ = json.NewEncoder(w).Encode(domain.CommandResult{Data: domain.CommandData{Profile: &domain.Profile{ID: "p-1", Name: "Research"}}, State: &domain.WorkspaceState{Version: "0.1.0"}})
 		default:
 			w.WriteHeader(404)
 		}
@@ -60,7 +60,7 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 20 {
+	if len(listed.Tools) != 28 {
 		t.Fatalf("got %d MCP tools", len(listed.Tools))
 	}
 	for _, tool := range listed.Tools {
@@ -132,6 +132,13 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 		result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: input.name, Arguments: input.args})
 		if err != nil || !result.IsError || len(result.Content) != 1 {
 			t.Fatalf("%s: %v %#v", input.name, err, result)
+		}
+		if input.name == "aperture_control" {
+			text := result.Content[0].(*mcp.TextContent).Text
+			if !strings.Contains(text, "enum") {
+				t.Fatalf("invalid control operation bypassed schema: %s", text)
+			}
+			continue
 		}
 		var problem map[string]string
 		if err := json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &problem); err != nil || problem["error"] == "" {

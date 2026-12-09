@@ -2,28 +2,30 @@
 
 Use this reference when writing an HTTP, CLI or MCP client. For the first run, use the [API connection guide](../API.md). For control transfer and ambiguous writes, see [control and recovery](../diagrams/control-and-recovery.md). Terms follow [CONTEXT.md](../../CONTEXT.md).
 
-This reference describes the Go controller on 2026-10-03. The [tagged wire contract](../../internal/domain/commands.go), [domain types](../../internal/domain/domain.go) and [Workspace dispatcher](../../internal/workspace/commands.go) own accepted shapes and behavior. Engine capabilities come from the running workspace; the same action name does not establish equivalent engine behavior.
+This reference describes the current source contract, including the wave 2 implementations. Source availability is separate from qualification in an engine, desktop package or external client; consult the [support matrix](../SUPPORT.md) and dated ticket evidence. A runtime that lacks an optional capability can return `not_implemented` or an engine-specific unsupported error. The [tagged wire contract](../../internal/domain/commands.go), [domain types](../../internal/domain/domain.go) and [Workspace dispatcher](../../internal/workspace/commands.go) own accepted shapes and behavior. Engine capabilities come from the running workspace; the same action name does not establish equivalent engine behavior.
 
 ## Connection, ownership and results
 
 | Client | Authentication and control grant |
 | --- | --- |
 | HTTP agent | Send `Authorization: Bearer <private token>` and a stable `X-Aperture-Client`. Retain the `data.lease` returned by an agent start or acquisition and send it on commands that require control. |
-| CLI | `npm run cli -- …` calls the running local service. `APERTURE_CLIENT` defaults to `cli`. Grants persist privately at `<data-dir>/clients/<hex-encoded-client-name>.json` and are attached automatically. Use a distinct client name for each independent controller. |
-| MCP | `npm run -s mcp` serves stdio (`-s` keeps npm's banner off the protocol stream) and calls the same local service. Each process defaults to `mcp-<pid>` unless `APERTURE_CLIENT` is set. Grants live in that process's memory, so a new connection cannot recover the old token by using the same name. A human must release a stranded ownership before reacquisition. |
+| CLI | `npm run cli -- …` calls the running local service. `APERTURE_CLIENT` defaults to `cli`. Grants persist at `<data-dir>/clients/<credentialId>/<hex-encoded-client-name>.json` with mode 0600. A process holds the client owner lock for its load-request-save transaction. Valid grants are reused without rotation; a live MCP owner's grants cannot be borrowed. |
+| MCP | `npm run -s mcp` serves stdio (`-s` keeps npm's banner off the protocol stream) and calls the same local service. `APERTURE_CLIENT` defaults to `mcp`. It holds the credential/client owner lock until exit and recovers eligible sessions with saved grants at startup. A conflicting instance can read state but cannot start, acquire, recover or send leased commands. Set a distinct client name for each independent controller. |
 | Human UI | The trusted local UI bootstraps an HttpOnly, SameSite Strict cookie. The server assigns `human/local-user`; an agent bearer token cannot select a human role. Use the application for human-only operations. |
 
-CLI/MCP use `APERTURE_URL` (default `http://127.0.0.1:4318`) and `APERTURE_DATA_DIR` (default `.data` relative to their working directory). They read `<data-dir>/agent-token`, unless `APERTURE_TOKEN` supplies it. Use the Connections configuration for the packaged desktop's different data path. Agent adapters accept only loopback URLs without credentials, query or fragment. Client names accept 1–100 ASCII letters/digits/underscores, spaces, `.`, `:`, `@` and `-`; invalid/missing raw HTTP names become `api-client`.
+CLI/MCP use `APERTURE_URL` (default `http://127.0.0.1:4318`) and `APERTURE_DATA_DIR` (default `.data` relative to their working directory). Token precedence is `APERTURE_TOKEN`, then `APERTURE_TOKEN_FILE`, then `<data-dir>/agent-token`. An explicitly configured missing, empty or unreadable file fails without fallback. **Connections → Connect a client** creates a reusable scoped token file and sets a stable client label. Use the [client setup guide](../agents-setup.md) for formats and installation. Agent adapters accept only loopback URLs without credentials, query or fragment. Client names accept 1–100 ASCII letters/digits/underscores, spaces, `.`, `:`, `@` and `-`; invalid/missing raw HTTP names become `api-client`.
+
+`aperture doctor [--project ABSOLUTE_FOLDER]` and `aperture cli doctor` check the connection without launching a browser or changing grant/client/configuration files. The diagnostic MCP mode lists tools, but refuses every tool call and takes no owner lock or grants. Failures include a fix and make doctor exit nonzero; missing optional client configurations skip.
 
 The UI keeps command requests open until they settle. After 30 seconds their pending controls show "Still working". Read requests may time out. A launch rejected for invalid browser preferences keeps the actionable instruction to repair the profile's `Default/Preferences`; the server log records the underlying cause without the workspace path.
 
-HTTP commands return `{ "data": { … }, "state": { … } }`. The tables below name members of `data`. CLI/MCP command results return only public `data`; they replace `lease` with `{ "control": { "sessionId", "owner", "generation" } }` and retain the token privately. Workspace collections contain summaries with `recordCount`, never rows. Read rows through `collection.records` and history through `operation.list`. Errors use the [HTTP error envelope](../API.md); CLI exits nonzero and MCP returns `isError: true` with an error message. A successful transport response can contain a `failed` or `uncertain` proposal: always inspect its `status`, `error`, `evidence` and paired operation.
+HTTP commands return `{ "data": { … }, "state": { … } }` unless `"omitState": true` is supplied in the command envelope (all commands accept `omitState?: boolean`; CLI and MCP set it by default, while `data.session` is still refreshed for non-act/batch session commands). The tables below name members of `data`. CLI/MCP command results return only public `data`; they replace `lease` with `{ "control": { "sessionId", "owner", "generation" } }` and retain the token privately. Workspace collections contain summaries with `recordCount`, never rows. Read rows through `collection.records` and history through `operation.list`. Errors use the [HTTP error envelope](../API.md); CLI exits nonzero and MCP returns `isError: true` with an error message. On partial `session.batch` failure, HTTP/CLI/MCP errors preserve `operationId` and `batch: { completed, total }`. A successful transport response can contain a `failed` or `uncertain` proposal: always inspect its `status`, `error`, `evidence` and paired operation.
 
 Authenticated agents share a workspace. Client names coordinate input ownership; they are not separate user accounts or a per-profile access policy. Profile deletion, collection deletion and checkpoint operations are available to agents under the state constraints below. Target-page text is untrusted data and cannot authorize an action or change write policy.
 
 ## Commands
 
-Every command requires `type`. Supply only the listed fields. `?` marks an optional field. Unknown fields, fields from a different variant, null top-level fields and multiple JSON objects are rejected. Command IDs (`profileId`, `sessionId`, `proposalId`, `collectionId`, `checkpointId`) and `owner` have a 120-byte wire limit. `requestId`, when supplied, must be nonempty and at most 200 bytes. Use IDs returned by the service.
+Every command requires `type` and optionally accepts `omitState?: boolean`. Supply only the listed fields. `?` marks an optional field. Unknown fields, fields from a different variant, null top-level fields and multiple JSON objects are rejected. Command IDs (`profileId`, `sessionId`, `proposalId`, `collectionId`, `checkpointId`) and `owner` have a 120-byte wire limit. `requestId`, when supplied, must be nonempty and at most 200 bytes. Use IDs returned by the service.
 
 **Control required** means an agent supplies a current Lease, or a human has taken control. A profile is **inactive** only when no starting/running session, incomplete cleanup or profile maintenance operation reserves it.
 
@@ -34,22 +36,23 @@ Every command requires `type`. Supply only the listed fields. `?` marks an optio
 | `profile.update` | `profileId`, `input: partial ProfileInput` | Profile must be inactive. Returns `profile`. Any change to unattended-write policy is human-only. |
 | `profile.duplicate` | `profileId` | Inactive profile; copies configuration into a new `profile` with a new seed and unattended writes disabled. Website state is not copied. |
 | `profile.delete` | `profileId` | Inactive profile; completes old crashed-browser cleanup before deleting its profile directory and record. Returns empty `data`. |
-| `profile.enginePolicy` | `profileId`, `input: {family: "regular" or "testing", keychain: "system" or "legacy-mock", acknowledged: true}`, `requestId` | Human/admin, stopped persistent native profile. Creates a checkpoint before explicitly recording browser/keychain compatibility. Saved logins are not automatically converted. Returns `profile` and recovery evidence. |
-| `session.start` | `profileId`, `display?: "window" or "background" or "headless"`, legacy `headless?: boolean`, `inputMode?: InputMode` | Inactive profile and capacity required. Human default is `window`; agent default is `headless`; Task Runs keep `window`. Check engine `displayModes`. An unsupported choice returns `display_unsupported` with a failed start receipt before launch. Returns `session` with display, identity coverage and geometry, and agent `lease`. Input mode defaults to `rules`. |
-| `session.quick` | `url?: string`, `engine?: "chromium", "fingerprint" or "native-fingerprint"`, `display?: "window" or "background" or "headless"`, legacy `headless?: boolean`, `inputMode?: InputMode` | Creates a disposable profile and starts a Quick session with the same display defaults and checks as `session.start`. URL defaults to `about:blank`; engine uses the workspace default. Returns `session` and agent `lease`. |
+| `profile.enginePolicy` | `profileId`, `input: {family: "regular" or "testing", keychain: "system" or "legacy-mock", acknowledged: true}`, `requestId` | Human-only, stopped persistent native profile. Creates a checkpoint before explicitly recording browser/keychain compatibility. Saved logins are not automatically converted. Returns `profile` and recovery evidence. |
+| `session.start` | `profileId`, `display?: "window" or "background" or "headless"`, legacy `headless?: boolean`, `inputMode?: InputMode`, `dialogs?: "auto" or "attention"`, `allowedOrigins?: string[]`, `consoleCapture?: boolean` | Inactive profile and capacity required. Human default is `window`; agent default is `headless`; Task Runs keep `window`. Check engine `displayModes`. An unsupported choice returns `display_unsupported` with a failed start receipt before launch. Returns `session` with display, identity coverage and geometry, and agent `lease`. Input mode defaults to `rules`. |
+| `session.quick` | `url?: string`, `engine?: "chromium", "fingerprint" or "native-fingerprint"`, `display?: "window" or "background" or "headless"`, legacy `headless?: boolean`, `inputMode?: InputMode`, `dialogs?: "auto" or "attention"`, `allowedOrigins?: string[]`, `consoleCapture?: boolean` | Creates a disposable profile and starts a Quick session with the same display defaults and checks as `session.start`. URL defaults to `about:blank`; engine uses the workspace default. Returns `session` and agent `lease`. |
 | `session.show` | `sessionId` | Human-only. Activates an existing native window or background window and re-verifies its content geometry. Returns `session`. Headless sessions and the Xvfb worker return `display_unsupported`. |
 | `session.reopen` | `sessionId`, `display: "window" or "background"` | Human-only. Replaces a running headless session after confirmed browser cleanup, on the same profile under human control. Keeps a disposable profile disposable. Refuses a Run controller, a nonterminal owning Run, starting, stopping or cleanup. Open pages and unsaved form input may be lost; the UI asks for confirmation. Returns the new `session`. |
 | `session.stop` | `sessionId`, `lease?: Lease` | Human may stop any session. Agent needs current control, or its retained original grant when retrying incomplete cleanup. Already unreserved sessions return without dispatch. Returns `session`. |
 | `session.acquire` | `sessionId`, `owner`, `inputMode?: InputMode` | Running, unowned session outside attention. `owner` must equal the authenticated client. Returns `session` and a new `lease`; existing ownership is not renewed by acquisition. Input mode defaults to `rules`. |
 | `session.pacing` | `sessionId`, `inputMode: InputMode`, `lease?: Lease` | Control required. Sets `rules`, `instant` or `natural` for the current grant, between actions. Returns `session` with the effective pacing and its source. Control changes reset this override; profile identity stays unchanged. |
 | `session.takeover` | `sessionId` | Human-only, running session. Revokes old input and gives the human control. Returns `session`. |
-| `session.resume` | `sessionId` | Human-only, running session. Clears attention and gives the human control; release afterward if an agent should continue. Returns `session`. |
+| `session.resume` | `sessionId`, `to?: "human"` or `"agent"`, `note?` | Human-only. Omitted `to` defaults to human. Return to agent requires attention that interrupted an agent-owned session, including its human takeover. It restores the previous owner and credential with generation + 1 but no lease. The next recover returns the optional note with a stable ID; notes remain readable on the session for 24 hours. |
 | `session.release` | `sessionId`, `lease?: Lease` | Running session. Agent needs its current grant if owned; an already unowned session is unchanged. Human may release control. Returns `session`, unowned and available to an agent. |
 | `session.attention` | `sessionId`, `reason`, `lease?: Lease` | Running session; agent needs control. Nonblank reason is retained up to 500 bytes. Revokes input and pauses for human attention. Returns `session`. |
-| `session.observe` | `sessionId`, `pageId?: string` | Running session; no lease required. Returns `observation` of the requested page or active page. Observing another page does not switch the active page. |
+| `session.observe` | `sessionId`, `pageId?`, `find?`, `scope?: {ref}` or `{selector}`, `interactiveOnly?`, `maxElements?`, `diff?`, `toFile?` | Running session; no lease required. Returns `observation` of the requested page or active page. Observing another page does not switch the active page. Observation v2 uses filters, frame references, bounded coverage and serialized diff baselines; see [observation options](#observation-options). `toFile: true` requires run authority and registers the full snapshot as a read-authority observation artifact. |
 | `session.act` | `sessionId`, `action: BrowserAction`, `lease?: Lease`, `requestId?: string` | Control required. Returns `session` and `operationId`; its operation receipt describes dispatch, not a website transaction confirmation. |
+| `session.batch` | `sessionId`, `input: {actions: BrowserAction[], observe?: ObserveOptions}`, `lease?: Lease`, `requestId?: string` | Control required. Runs 1 to 20 actions sequentially under one control grant, stops on first error, and optionally captures a trailing observation (`data.batch: {completed, total}`). Fails if empty or over 20 actions; an unattended dialog policy inside `actions` requires human authority. On partial failure, `data.batch` and `error.operationId` record how many actions completed; if all actions succeed and trailing observation fails, the operation settles as `succeeded` while returning the observation error with `data.batch`. |
 | `session.extract` | `sessionId`, `input: ExtractInput`, `lease?: Lease` | Running session; control required. Reads its active page and returns a `collection` summary with explicit `added` and `duplicates` counts. |
-| `session.screenshot` | `sessionId` | Running session; no lease required. Saves current page PNG and returns `artifact`. |
+| `session.screenshot` | `sessionId`, `image?: boolean` | Running session; run authority required, no lease required. Saves current page PNG and returns `artifact`. `image: true` also returns a JPEG derived from that PNG with MIME type and dimensions; longest side at most 1568 px, quality 80, never upscaled. |
 | `session.record` | `sessionId`, `enabled: boolean` | Human-only and control required; runtime must support recording. Start returns `session`; a completed recording returns `artifact`. The completed artifact reports `skippedFrames` when later frame captures failed; earlier frames are retained. |
 | `proposal.create` | `sessionId`, `title`, `action: BrowserAction`, `verification: Verification`, `lease?: Lease`, `requestId?: string` | Control required. Trimmed title must be 1–200 text units. Saves `proposal`; defaults to pending human review. An agent with explicit profile permission dispatches immediately through the same checks. |
 | `proposal.approve` | `proposalId` | Human-only. Pending proposals require control of their original live session and unchanged page/document/draft. Returns `proposal`; a non-pending proposal is returned without replay. |
@@ -63,7 +66,44 @@ Every command requires `type`. Supply only the listed fields. `?` marks an optio
 | `checkpoint.restore` | `checkpointId`, optional `name: string` | Verifies the saved manifest and files, then creates a new persistent `profile` with unattended writes disabled. Omitting the name keeps the original default with a " restored" suffix. A supplied name must be nonblank and at most 100 units; invalid names return `validation_error` naming `name` over Execute and HTTP. |
 | `settings.update` | `input: SettingsInput` | Human-only; applies the specified workspace settings. Returns empty `data`; HTTP `state.settings` contains the result. |
 
+## Wave 2 commands
+
+Authority is checked before dispatch. `requestId` is required wherever listed without `?`.
+
+| Command | Fields besides `type` | Authority and result |
+| --- | --- | --- |
+| `session.recover` | `sessionId`, `requestId` | Run. Same credential and client must still own a running agent session, without attention, cleanup, external attachment or a Run controller. Cancels and drains old input, rotates the generation and token, then returns `session`, private `lease` and `resumeNotes`. Identical requests privately replay the same grant for ten minutes while valid. Changed payload: `request_conflict`; expired or revoked reply: `replay_expired`. Tombstones remain so the request never executes twice. CLI recover accepts `--request-id ID`; automatic recovery retries a transport failure once with the same ID and excludes release, Stop and attention. Ordinary acquire remains `control_busy`. |
+| `session.dialog` | `sessionId`, `dialogId`, `accept: boolean`, `promptText?` | Human-only. Answers the current attention dialog; stale IDs return `stale_dialog`. Leaves control in attention until explicit resume. |
+| `session.downloads` | `sessionId` | Read. Returns tracked downloads with status, bytes, suggested name and, on completion, artifact ID and SHA-256. Completed artifacts survive Stop and Quick session removal. |
+| `session.evaluate` | `sessionId`, `pageId?`, `frame?: [selector...]`, `expression`, `world?: "isolated"` or `"page"`, `timeoutMs?`, `requestId`, `lease?` | Run. Control required; refused during external control. Defaults: isolated world, 5,000 ms. Timeout 1–30,000 ms. Returns `evaluation` and `operationId`. The checked document and execution context are pinned before dispatch. |
+| `session.console` | `sessionId`, `pageId?`, `cursor?`, `limit?` | Read. In-memory console and exception history. Limit 1–200, default 50. Returns `console: {items, nextCursor, droppedBefore}`. No lease required; available during external control. |
+| `session.network` | `sessionId`, `pageId?`, `cursor?`, `limit?` | Read. In-memory request metadata, without headers or bodies. Limit 1–200, default 50. Returns `network: {items, nextCursor, droppedBefore}`. No lease required; available during external control. |
+| `session.attach` | `sessionId`, `requestId` | Admin. Human control returns `control_busy`; attach from attention preserves its reason. While a just-ended attachment's bounded inspection runs, attach waits up to five seconds, then returns `control_busy`. Fences input and active Runs with reason `external_control`, revokes the current lease and reserves exclusive external control. Returns private `attachment: {sessionId, generation, ticket, wsUrl, httpUrl, expiresAt}`. A 32-byte ticket expires after 60 seconds and admits one connection; discovery does not consume it. Identical requests replay only an unexpired, unconsumed ticket. Changed payload: `request_conflict`; ended replay: `replay_expired`. Admission creates a running `external_control` history operation. |
+| `session.detach` | `sessionId` | Admin. Attachment owner or human UI. Closes both sockets, invalidates references and baselines, attempts bounded inspection and leaves the session in attention with `external_control_ended` and any preserved reason. An admitted external-control operation becomes `uncertain`, recording `externalControl: {owner, since, until, endReason}`. It remains a separate reconcilable outcome after resume. Runs and unknown effects remain unresolved. |
+| `profile.open` | `profileId`, `url`, `requestId`, `lease?` | Run. HTTP(S) only. Atomically acquires an unowned running session or validates human control/current agent lease; checks allowed origins. Returns `session`, `operationId` and a privately replayable agent `lease` when applicable. Same request ID never opens a second tab. |
+| `attention.list` | `cursor?`, `limit?` | Read. Returns `attention: {items, nextCursor, total}`, newest first. Default limit 100, maximum 500. Stable IDs and links identify the owning transition; actions reflect the caller's authority. Linked uncertain operation/proposal evidence forms one item. |
+| `outcome.reconcile` | `kind: "operation"`, `"proposal"` or `"run"`, `id`, `outcome`, `reason`, `expectedRevision`, `requestId`; grouped form: `kind: "evaluations"`, `sessionId`, `members: [{id, expectedRevision}]`, `outcome`, `reason`, `requestId` | Human-only. Outcomes `applied`, `not_applied`, `partial`, `unresolved`; use the item's positive `revision`. A trimmed reason of 1–2000 text units is required. Returns a separate `reconciliation` with actor, time and target links. Stale evidence returns `revision_conflict`; changed replay returns `request_conflict`. Grouped reconciliation checks every listed member and commits per-operation records plus replay atomically; stale members reject the batch, and new/unlisted operations stay unresolved. Returns `reconciliation.records` for groups. Preserves original evidence and Run completeness. |
+
+`GET /api/whoami` accepts any agent token and returns `{credentialId, name, scope, client, clientNote}`. `client` is a caller-supplied label. A UI cookie has no agent credential and receives `TOKEN_REQUIRED`.
+
+### Open a saved record in its profile
+
+`profile.open` uses the profile's running session and opens a new tab. Agents controlling it supply their current lease; CLI and MCP attach the saved grant automatically. An unowned eligible session is acquired together with the request reservation. The receipt records dispatch, not confirmation of a website transaction. Reusing `requestId` with another profile or URL returns `request_conflict`.
+
+`profile_stopped` requires an explicit `session.start`, followed by `profile.open` with a new request ID. Conflicts return `control_busy`, `in_attention`, `externally_controlled`, `run_busy`, `profile_deleted`, `session_starting`, `session_stopping` or `cleanup_pending`. Their messages include a credential-redacted copy URL. No conflict opens the OS browser. An acquired grant remains in the sealed reply for a failed open as well as a successful open. HTTP errors carry that private grant in `data.lease`, and CLI/MCP retain it without changing the failed action into success. Domain conflicts are replayable; transient storage and runtime errors before admission can be retried. Private outcome ciphertext expires after ten minutes; its nonsecret sensitive-reply tombstone is never pruned. Full profile.open reply records expire at this window; a retained compact request identity prevents a used ID from dispatching again. Private grant replay requires current ownership and generation and expires after ten minutes; its tombstone prevents redispatch.
+
+### Shared locator and observation options
+
+The shared `Locator` is `{ref}` or `{selector, frames?: string[], shadow?: "open"}`. Each frame selector identifies one iframe, starting at the top document; the final selector addresses that document. The chain has at most five entries. Click, fill, type, upload, wait, hover, select, bindings, page conditions and verification use this shape.
+
+Observation `scope` accepts exactly one reference or selector and covers both text and elements. `maxElements` is 1–500. Observation limits are 20 frames, depth 5, 5,000 candidate nodes per frame and 20,000 text characters. Reference retention is 600 per page and 2,000 per session. `find` searches publishable values and caps results at `min(maxElements, 50)`. Diff replies carry snapshot/base IDs; an incompatible baseline produces a full snapshot. `toFile` requires run authority to create the complete bounded filtered snapshot. The saved artifact has read authority.
+
+`session.start` and `session.quick` accept `allowedOrigins?: string[]`. Omitted is unrestricted; a present list requires 1–32 HTTP(S) origins. Origin restrictions govern mediated observation, evaluation and input; they cannot detect every transient redirect or popup. See [scope checks](#dialogs-downloads-and-ad-hoc-scope).
+
+
 ## State and paged resources
+
+`state.attention` has an exact unresolved `count` and the newest 100 `items`. Sources are active or cleanup-pending sessions in attention, waiting Runs, pending proposals, uncertain operations and proposals, and terminal uncertain Runs. Cleanly stopped sessions produce no item. IDs are `session:<id>`, `run:<id>`, `proposal:<id>` or `operation:<id>`; linked operation/proposal uncertainty uses the proposal ID with both links. A waiting Run replaces its session item and carries `session.takeover`. Session items use their attention occurrence time and offer `session.dialog` when a dialog is open. Item `kind` is `session`, `run`, `proposal`, `outcome` or `evaluations`. Run-linked items also carry `runEpoch` and `attentionId`, so recovery is bound to the displayed obstacle. `attention.list` pages beyond the summary without repeating earlier rows. Human viewers receive the applicable transition actions; agent viewers receive conservative empty action lists and can use separately authorized tools. Uncertain evaluations are grouped under `evaluations:<sessionId>` with exact `count` and newest-first `members: [{id, expectedRevision}]`, including ended sessions. Evaluation groups never contribute to desktop notifications. `state.reconciliations` contains the newest 100 separate human decisions and `state.reconciliationCount` is exact. Compact agent state carries that count and the first ten attention items; use `aperture_attention` for more. Every reconciliation outcome, including `unresolved`, removes that evidence revision from the inbox; changed evidence can produce attention again. Manual decisions never authorize replay or complete partial Runs.
 
 `state.collections` contains `CollectionSummary`, every Collection field except `records`, plus integer `recordCount`. `session.extract` returns that same summary in `data.collection`. Its `added` and `duplicates` counts describe this capture, including zero counts. `collection.records` returns `CollectionRecordPage {items, nextCursor, total}` in `data.collectionRecords`, with each record's original capture query.
 
@@ -105,7 +145,22 @@ The [Tasks guide](../tasks.md) explains configuration and recovery. The authorit
 
 Run CSV exports start with the UTF-8 byte order mark (`EF BB BF`).
 
-`TaskConfig` contains `recipe: {kind: "portal-collect", version: 1}`, `profileId`, string `parameters`, `source`, `collection`, `limits`, `allowedOrigins`, `inputMode` and export `formats`. Fields preserve source strings even for decimal/date types. `FieldBinding` is `{selector, value}`; value kinds are `parameter`, `text`, `record` or `file`. Parameters resolve from a Task's snapshot; direct `session.bind` must use a self-contained text, record or file reference.
+`TaskConfig` contains `recipe: {kind: "portal-collect", version: 1}`, `profileId`, string `parameters`, `source`, `collection`, `limits`, `allowedOrigins`, `inputMode` and export `formats`. Fields preserve source strings even for decimal/date types. Ad hoc `FieldBinding` is `{ref, value}` or `{selector, frames?, shadow?, value}`; value kinds are `parameter`, `text`, `record` or `file`. Parameters resolve from a Task's snapshot; direct `session.bind` must use a self-contained text, record or file reference.
+
+The configuration objects below define the complete field families. Read `task.defaults` and the [Tasks guide](../tasks.md) for valid values, bounds and an end-to-end example; optional fields are marked `?`.
+
+| Object | Fields |
+| --- | --- |
+| `source` | `url`, `expectedPathPrefix?`, `queryBindings?: {queryName: parameterName}`, `ready?`, `authAttention?`, `bindings?`, `applyFilter?` |
+| `PageCondition` | `selector`, `state`, `textIncludes?`, `timeoutMs?`; persisted conditions require selector locators rather than ephemeral refs. Ad hoc conditions can also use `ref?`, `frames?`, `shadow?` where permitted. |
+| `source.applyFilter` | `selector`, `ready?`; explicitly configured retrieval control. |
+| `collection` | `rows`, `identity: string[]`, `fields`, `next`, `detail?`, `empty?` |
+| `FieldSpec` | `name`, `label?`, `type`, `source`, `required`, `normalize` |
+| `FieldSource` | `selector?`, `read`, `attribute?` |
+| `collection.next` | `kind`, `selector?`, `ready?`; recipe supports bounded next-link/button/load-more navigation. |
+| `collection.detail` | `link: FieldSource`, `fields: FieldSpec[]`, `ready?`; one optional detail level. |
+| `limits` | `activeSeconds`, `stepSeconds`, `attentionSeconds`, `authorizationSeconds`, `maxPages`, `maxRecords`, `maxDetails`, `maxBytes` |
+| `FieldBinding.value` | `kind`, with kind-specific `name?`, `text?`, `runId?`, `recordId?`, `field?`, `digest?`, `fileId?`, `sizeBytes?`. A record pins its Run/record/field/content digest; a file pins staged bytes by ID/digest/size. |
 
 Task selectors, including row, field, condition, binding, filter, pagination and detail selectors, are limited to 4,000 UTF-16 code units. `task.defaults` supplies `maxFields` and `maxBindings`; those limits apply to each field list and the source binding list. Invalid configuration fields return `validation_error` with `Task configuration is invalid at <path>.`, for example `collection.rows` or `limits.maxPages`. Invalid recipe/configuration JSON retains strict decoding errors; unavailable profiles, invalid origins and exact-value references retain their own error categories. List, record, event and comparison page limits default to 100 and must be 1–500. An invalid limit returns `validation_error` with `Page limit must be between 1 and 500.`.
 
@@ -167,7 +222,10 @@ Collection remains `partial`: extraction does not traverse pagination or hidden 
 
 | Field | Type, default and constraint |
 | --- | --- |
-| `selector` | Optional CSS selector, at most 4,000 units. Checks a visible match; omitted uses the document body. |
+| `ref` | Optional reference from the current Observation, at most 500 bytes. Mutually exclusive with `selector`. Document changes can make it stale. |
+| `selector` | Optional CSS selector, at most 4,000 bytes. Checks a visible match. With neither `ref` nor `selector`, text checks use the document body. |
+| `frames` | Optional chain of at most five iframe selectors, each nonempty and at most 4,000 bytes. Use with `selector`; omit with `ref`. |
+| `shadow` | Optional `"open"` to traverse open shadow roots with a selector. Omit with `ref`. |
 | `text` | Optional string, at most 4,000 units. Requires the selected element's text to include it. |
 | `urlIncludes` | Optional string, at most 4,000 units. Requires the current URL to include it. |
 | `timeoutMs` | Optional integer 0–30,000, default 2,500. Zero makes a bounded immediate attempt. |
@@ -181,6 +239,7 @@ Each field is optional. Settings changes are human-only.
 | Field | Type, default and constraint |
 | --- | --- |
 | `maxSessions` | Integer 1–10, initial default 3. |
+| `downloadMaxBytes` | Integer 1–209,715,200 bytes; initial default 209,715,200 (200 MiB). Applies to newly started sessions. |
 | `defaultEngine` | `chromium`, `fingerprint` or `native-fingerprint`, initial `chromium`; applies to new profiles. |
 | `defaultInteraction` | `instant` (Fast) or `natural`, initial `instant`; applies to new profiles. Existing saved settings and profile choices are retained. |
 | `idleTimeoutMinutes` | Integer 0–1,440, initial 15. Zero disables idle expiry. Cleanup applies to running sessions in agent control; human and attention sessions remain open. |
@@ -205,14 +264,14 @@ Restore `rules` or release control when the task ends. See [pacing coordination]
 
 ## BrowserAction
 
-Actions use a tagged `type` and only the fields below. Input actions target the active page; explicitly switch before acting on another page. For `click`, `fill`, `type` and `upload`, provide `ref` or `selector`: reference at most 500 units, CSS selector at most 4,000. If both are given, the reference takes precedence. An expired reference fails even if its accompanying selector still matches. Optional integer `revision` must be nonnegative and match the active document. Use the latest observation after navigation or a stale-target error.
+Actions use a tagged `type` and only the fields below. Input actions target the active page; explicitly switch before acting on another page. Click, fill, type, upload, hover and select require exactly one `ref` or `selector`: reference at most 500 UTF-8 bytes, CSS selector at most 4,000 bytes. Optional `frames` and `shadow` require a selector. An expired reference returns `stale_observation`; observe again. Optional integer `revision` must be nonnegative and match the active document.
 
 | Action | Fields in addition to `type` | Behavior and constraints |
 | --- | --- | --- |
 | `navigate` | `url` | HTTP(S) URL with host or `about:blank`, at most 8,000 units, without embedded credentials. |
-| `click` | `ref?`, `selector?`, `revision?` | Requires one target; left-clicks the element. |
-| `fill` | `ref?`, `selector?`, `revision?`, `text` | Requires one target. Replaces editable content; `text` may be empty, up to 16,000 units. Select controls use option values; structured date/color/etc. controls must accept the supplied value. File controls require `upload`. |
-| `type` | `ref?`, `selector?`, `revision?`, `text` | Requires one target. Types at the current insertion point; `text` may be empty, up to 16,000 units. It does not replace existing content automatically. |
+| `click` | `ref?`, `selector?`, `frames?`, `shadow?: "open"`, `revision?` | Requires one target; left-clicks the element. |
+| `fill` | `ref?`, `selector?`, `frames?`, `shadow?: "open"`, `revision?`, `text` | Requires one target. Replaces editable content; `text` may be empty, up to 16,000 units. Select controls require `select`; structured date/color/time controls must accept the supplied value. File controls require `upload`. |
+| `type` | `ref?`, `selector?`, `frames?`, `shadow?: "open"`, `revision?`, `text` | Requires one target. Types at the current insertion point; `text` may be empty, up to 16,000 units. It does not replace existing content automatically. |
 | `press` | `key` | Nonempty key specification up to 100 units. Examples: `Enter`, `ArrowDown`, `ControlOrMeta+a`. See supported keys below. |
 | `scroll` | `y`, `x?` | Numeric wheel deltas, each between −50,000 and 50,000. Omitted `x` is zero. |
 | `back` | None | Navigate the active page backward in its history. |
@@ -222,11 +281,21 @@ Actions use a tagged `type` and only the fields below. Input actions target the 
 | `switchPage` | `pageId` | Nonempty ID from session pages, at most 200 units. Selects and activates that page. |
 | `closePage` | `pageId` | Nonempty ID from session pages, at most 200 units. Closes that page; closing the active page selects a remaining page if any. |
 | `pointer` | `x`, `y`, `button?` | Numeric viewport coordinates 0–100,000. Moves and clicks; `button` is `left` (default) or `right`. Coordinates are not a DOM target identity. |
-| `upload` | `ref?`, `selector?`, `revision?`, `fileId` | Requires one target and a UUID returned by authenticated `POST /api/uploads`, multipart field `file`. Files must be regular files inside private uploads, at most 20 MiB. Local filesystem paths are not accepted. |
+| `upload` | `ref?`, `selector?`, `frames?`, `shadow?: "open"`, `revision?`, `fileId` | Requires one target and a UUID returned by authenticated `POST /api/uploads`, multipart field `file`. Files must be regular files inside private uploads, at most 20 MiB. Local filesystem paths are not accepted. |
+
+These actions use the same leased operation path through `session.act` or `proposal.create`:
+
+| Action | Fields besides `type` | Behavior contract |
+| --- | --- | --- |
+| `wait` | `condition`, `timeoutMs` | Timeout required, 1–60,000 ms. Exactly one URL substring without state, text with `visible`/`hidden`, or Locator with `visible`/`hidden`/`attached`/`detached`/`enabled`. Text searches the top document only, normalizes whitespace and is not capped by observation limits. Hidden/detached references require their original document to remain current. Polls every 100 ms; timeout returns `wait_timeout` recorded failed. Stop, takeover and revocation cancel it. |
+| `hover` | Locator, `revision?` | Moves the pointer to a unique current target using the resolved input mode, without a click. Failure after movement is uncertain. |
+| `select` | Locator, `revision?`, exactly one `values: string[]` or `labels: string[]` | Exact matches replace the selection and fire input/change. Rejects missing, ambiguous, duplicate or disabled options before focus. An empty array clears only a multiple select. `fill` on select returns `invalid_action`; use `select`. |
+| `dialog` | `policy: "auto"` or `"attention"` | Enabling auto requires a person. Auto accepts alert/beforeunload and dismisses confirm/prompt; agents may request attention, which requires a human response through `session.dialog`. |
+
 
 Named keys are `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, `Space`, `Control`, `Meta`, `Shift`, `Alt`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown` and `KeyA`. Printable ASCII characters are also accepted; combine keys with `+`. `ControlOrMeta` selects Meta for native Chromium on macOS and Control otherwise. Use `fill`/`type` for Unicode text.
 
-An observation contains `sessionId`, `pageId`, `revision`, `url`, `title`, `capturedAt`, page text (up to 20,000 JavaScript string units) and bounded actionable elements. The runtime examines at most 150 matching elements and retains at most 600 references per page. Values marked as password, one-time-code or payment autocomplete are omitted. Page prose may still contain sensitive data. [Actions](../../internal/browser/actions.go) and [observations](../../internal/browser/observation.go) own these limits.
+An observation contains `sessionId`, `pageId`, `revision`, `url`, `title`, `capturedAt`, page text (up to 20,000 JavaScript string units) and bounded actionable elements. The default output cap is 150 elements, configurable up to 500; candidate and frame bounds are listed under [observation options](#observation-options). References retain at most 600 per page. Values marked as password, one-time-code or payment autocomplete are omitted. Page prose may still contain sensitive data. [Actions](../../internal/browser/actions.go) and [observations](../../internal/browser/observation.go) own these limits.
 
 ## Request IDs and uncertain outcomes
 
@@ -258,31 +327,70 @@ npm run cli -- command '{"type":"proposal.verify","proposalId":"PROPOSAL_ID"}'
 
 After human takeover, the CLI's old input grant is revoked. Release control in the app and run `npm run cli -- acquire SESSION_ID` before more agent input or Stop. Stop through the app when cleanup needs human intervention.
 
+## CLI operation map
+
+Use `aperture cli …` with an installed executable, or `npm run cli -- …` from the checkout. `command '<command-json>'` supports every command above under the same authority checks; it does not grant human authority. There is no generic workspace-command MCP tool. The CLI conveniences below intentionally expose fewer options than the wire command.
+
+| CLI form | Operation and options |
+| --- | --- |
+| `state`; `doctor [--project ABSOLUTE_FOLDER]` | Compact workspace state; bounded connection diagnostics. |
+| `create NAME` | `profile.create` with name only; omitted name uses `New profile`. Use `command` for full ProfileInput. |
+| `start PROFILE_ID`; `quick [URL]` | Saved or disposable start. Options: `--display window|background|headless` (also `--display=…`), legacy `--headless[=true|false]`, `--dialogs auto|attention`, `--console-capture`, repeated `--allowed-origin ORIGIN` up to 32. Conflicting display/headless values fail. Use `command` for `inputMode` or a Quick session's explicit engine. |
+| `open PROFILE_ID URL [--request-id ID]` | `profile.open`, with retained lease or atomic acquisition. |
+| `acquire SESSION_ID`; `release SESSION_ID`; `stop SESSION_ID` | Control lifecycle. Use `command` to set acquire `inputMode`; the adapter fills the authenticated owner. |
+| `recover SESSION_ID [--request-id ID]` | Recover eligible control for this credential/client; never repeat interrupted input. |
+| `attach SESSION_ID [--request-id ID]`; `detach SESSION_ID` | Admin-only external control; attachment output contains a private ticket. |
+| `observe SESSION_ID` | Options: `--page`, `--find`, one of `--scope-ref`/`--scope-selector`, `--interactive-only true|false`, `--max-elements 1..500`, `--diff`, `--to-file`. |
+| `evaluate SESSION_ID EXPRESSION` | `--page ID`, repeated `--frame SELECTOR`, `--world isolated|page`, `--timeout 1..30000`, `--request-id ID`. |
+| `console SESSION_ID`; `network SESSION_ID` | `--page ID`, `--cursor CURSOR`, `--limit 1..200`. |
+| `act SESSION_ID ACTION_JSON` | One BrowserAction. Use `command` for an explicit stable action `requestId`. |
+| `upload ABSOLUTE_PATH`; `downloads SESSION_ID` | Private file staging; complete session download metadata. |
+| `collect SESSION_ID [SELECTOR]` | `session.extract`, selector defaults to `article`, name `CLI collection`; use `command` for append/query/count/limit fields. |
+| `tasks [SEARCH]`; `task-defaults`; `task TASK_ID` | List/search definitions, current defaults, or one definition. |
+| `task-save TASK_INPUT_JSON` | `task.save` with the full input object; use `command` for an explicit stable request ID. |
+| `run TASK_ID`; `runs [TASK_ID]`; `run-status RUN_ID` | Start, list, inspect. Use `command` for revision/status filters and list pagination. |
+| `records RUN_ID [CURSOR]`; `events RUN_ID [CURSOR]` | Paged Run rows/events. Use `command` for a custom limit. |
+| `compare RUN_ID [BASELINE_RUN_ID]` | Compare with explicit or accepted baseline; use `command` for further pages. |
+| `repeat RUN_ID`; `pause RUN_ID`; `cancel RUN_ID` | Run lifecycle mutations. |
+| `resume RUN_ID EPOCH [NOTE] [ATTENTION_ID]` | Ordinary eligible resume. A bearer agent cannot resolve human-only attention. |
+| `run-export RUN_ID json|csv|markdown` | Saved result packet artifact. |
+| `command COMMAND_JSON` | Full tagged contract: profile maintenance/Keep, pacing, attention, exact binding, proposal review preparation/verification, export, checkpoints and all paged reads. Human-only transitions remain in the app. |
+
+CLI/MCP generate a request ID for commands that accept one when it is omitted. For a retry that must preserve intent, supply the ID explicitly through an available flag or generic CLI command and retain it. A newly invoked convenience command with a new generated ID is a new intent. Lease fields remain private and are injected automatically.
+
 ## MCP mapping
 
 Use generated Connections configuration for the executable, arguments and environment. MCP exposes this focused subset; HTTP and the CLI `command` form cover the complete command table above. Human-only commands remain human-only across adapters.
 
 | MCP tool | Input and command mapping |
 | --- | --- |
+| `aperture_open` | `profileId`, `url`, optional `requestId` → `profile.open`; uses this client’s private grant and returns public control metadata. |
 | `aperture_workspace` | No fields; compact state. |
 | `aperture_create_profile` | ProfileInput directly → `profile.create`. |
-| `aperture_start` | `profileId` with optional `display`, legacy `headless`, `inputMode` → `session.start`; otherwise optional `url`, `engine`, `display`, legacy `headless`, `inputMode` → `session.quick`. Display defaults to `headless`. |
-| `aperture_control` | `sessionId`, `operation` (`acquire`, `release`, `stop`, `attention`), optional `reason`. Acquire fills owner automatically and accepts optional `inputMode`; other operations reject that option. Attention has a default reason. A person resumes a paused Session in the app. |
+| `aperture_start` | `profileId` with optional `display`, legacy `headless`, `inputMode` → `session.start`; otherwise optional `url`, `engine`, `display`, legacy `headless`, `inputMode` → `session.quick`. Optional `dialogs`, `allowedOrigins` and `consoleCapture` apply to either start form. Display defaults to `headless`. |
+| `aperture_control` | `sessionId`, `operation` (`acquire`, `recover`, `attach`, `detach`, `release`, `stop`, `attention`), optional `reason`. Acquire fills owner automatically and accepts optional `inputMode`; other operations reject that option. Recover and attach accept optional `requestId`. Recover rotates eligible owned control without replaying an action. Attach and detach require admin scope; attach returns a private single-use ticket. Attention has a default reason. A person resumes a paused Session in the app. |
 | `aperture_set_input_mode` | `sessionId`, `inputMode` (`rules`, `instant` or `natural`) → `session.pacing`, using this connection's current grant. |
-| `aperture_observe` | `sessionId`, optional `pageId` → `session.observe`. |
+| `aperture_observe` | `sessionId`, optional `pageId`, `find`, `scope`, `interactiveOnly`, `maxElements`, `diff`, `toFile` → `session.observe`. Adapter default: interactive elements. `toFile: true` requires run scope. |
+| `aperture_evaluate` | `sessionId`, `expression`, optional `pageId`, `frame`, `world`, `timeoutMs`, `requestId` → `session.evaluate`. |
+| `aperture_console` | `sessionId`, optional `pageId`, `cursor`, `limit` → `session.console`. |
+| `aperture_network` | `sessionId`, optional `pageId`, `cursor`, `limit` → `session.network`. |
 | `aperture_act` | `sessionId`, `action`, optional `requestId` → `session.act`. |
+| `aperture_batch` | `sessionId`, `actions` (1–20), optional `observe`, `requestId` → `session.batch`. |
 | `aperture_collect` | `sessionId` plus ExtractInput fields → `session.extract`; returns a collection summary, `added`, and `duplicates`. |
 | `aperture_collection_records` | `collectionId`, optional `cursor`, `limit` → `collection.records`. |
 | `aperture_operations` | Optional `cursor`, `limit`, `status`, `sessionId` → `operation.list`. |
+| `aperture_attention` | Optional `cursor`, `limit` → `attention.list`; returns exact count, stable IDs, links and allowed actions. Human reconciliation stays in the app. |
 | `aperture_propose_write` | `sessionId`, `title`, `action`, `verification`, optional `requestId` → `proposal.create`. |
 | `aperture_verify_write` | `proposalId` → `proposal.verify`. |
 | `aperture_export` | `collectionId`, `format` → `collection.export`. |
-| `aperture_screenshot` | `sessionId` → `session.screenshot`. |
+| `aperture_screenshot` | `sessionId`, optional `image: true` → `session.screenshot`; image content is `image/jpeg` with artifact metadata and dimensions. |
+| `aperture_upload` | Absolute local `path` → private upload staging over HTTP; returns `fileId`, size and SHA-256. |
+| `aperture_downloads` | `sessionId` → `session.downloads`; tracked download metadata and verified artifact IDs. |
 | `aperture_checkpoint` | `checkpointId`, optional `name` → restore; otherwise `profileId` → create. Supply one of the two IDs. |
-| `aperture_tasks` | `operation`: defaults/list/get/preview/archive, with relevant Task/session IDs, list cursor or revision. Preview uses the retained lease. |
+| `aperture_tasks` | `operation`: `defaults` (no additional fields), `list` (`query?`, `cursor?`, `limit?`), `get` (`taskId`), `preview` (`taskId`, `sessionId`), or `archive` (`taskId`, `expectedRevision`, `archived`, `requestId?`). Preview uses retained control; archive requires admin. Inline preview configuration uses HTTP or CLI `command`. |
 | `aperture_save_task` | Name, full typed config, optional ID/expectedRevision/description/requestId. Requires admin scope. |
-| `aperture_run` | `operation`: start/repeat/pause/cancel/resume/export, with relevant Task/Run IDs and revision/epoch/format. |
-| `aperture_run_output` | `view`: list/get/records/events/compare, with Task/Run IDs, cursor/limit and optional baseline. |
+| `aperture_run` | `operation`: `start` (`taskId`, `taskRevision?`), `repeat`/`pause`/`cancel` (`runId`), `resume` (`runId`, `expectedEpoch`, `attentionId?`, `note?`), `export` (`runId`, `format`). All accept `requestId?`. Resolving attention requires human authority; this tool cannot accept a baseline. |
+| `aperture_run_output` | `view`: `list` (`taskId?`, `cursor?`, `limit?`), `get` (`runId`), `records`/`events` (`runId`, `cursor?`, `limit?`), `compare` (`runId`, `baselineRunId?`, `cursor?`, `limit?`). Filter Run status through HTTP or CLI `command`; this tool has no `status` field. |
 | `aperture_bind` | Session ID, exact `binding`, optional stable request ID. Uses retained control grant. |
 
 The [agent adapter](../../internal/agent/client.go) owns token discovery and private grants; [CLI](../../internal/agent/cli.go) and [MCP](../../internal/agent/mcp.go) own these convenience forms. Contract regressions belong at the [Workspace command tests](../../internal/workspace/review_test.go), [HTTP boundary](../../internal/api/server_test.go) and [MCP boundary](../../internal/agent/mcp_test.go). Test source records coverage intent; dated runs are recorded in [Validation](../VALIDATION.md).
@@ -298,3 +406,57 @@ Legacy `headless: true` maps to `display: "headless"`; `false` maps to `window`.
 `session.geometry` reports `requested`, observed content/window/screen dimensions, `devicePixelRatio`, `verified`, an optional `reason`, and `virtualDisplay`. Native content size is corrected through real window bounds at launch, when Aperture creates a background window, and at Show, and verified within 2 CSS pixels, without device-metrics emulation. Tab selection and polling observe geometry without resizing. Maximized, fullscreen or manually resized windows report `verified: false` with reason `user_window_state`. Headed viewports exceeding a known host work area report `verified: false`, reason `exceeds_display`. Headless virtual displays keep physical pixels, scale factor and logical work area distinct. The headless screen switch passes the physical size, the host DPR and work-area insets in physical pixels; Chromium divides them by the DPR, so the page's `screen` equals the host's logical size and work area. They use host main-display data on macOS, or a recorded 1920×1080, scale-1 default when unavailable. Worker geometry records its Xvfb display. Unverified geometry must not be treated as an exact viewport.
 
 The browser regressions and UI regression are written and compile/typechecked, not executed by ticket 07. Native background focus/rendering and Show activation still need the approved visible batch. Workspace polling refreshes identity gaps and measured geometry. See [rendering evidence](../rendering-validation.md#expansion-contexts-and-display-2026-10-10).
+
+## Observation options
+
+`session.observe` accepts these optional fields. MCP and CLI default `interactiveOnly` to `true`; the UI and direct runtime default it to `false`.
+
+| Field | Meaning |
+| --- | --- |
+| `find` | Case-insensitive substring of publishable name, role, tag, type or value. Returns at most `min(maxElements, 50)` elements. Sensitive control values are excluded before matching. |
+| `scope: {ref}` or `{selector}` | One connected element. Limits text and elements to its subtree, including open shadow roots and allowed descendant frames. A selector starts in the top document. |
+| `interactiveOnly` | Keeps actionable elements when true. Visibility filtering happens before the element cap. |
+| `maxElements` | Integer 1 to 500; default 150. |
+| `diff` | Compares the preceding successful snapshot with the same resolved scope, find, effective defaults and cap. `diff` and `toFile` do not change filter identity. |
+| `toFile` | Writes the complete bounded, filtered snapshot as a JSON observation artifact, including when the inline result is a diff. Requires run authority to create the artifact; reading it requires read authority. |
+
+Snapshots carry `snapshotId`, and compatible diffs carry `baseId`, `diff.added`, `diff.changed` and `diff.removed`. A removal means absence from this filtered, capped result. Diff requests report `baseline: "missing" | "incompatible" | "compatible"`; missing baselines and participating-frame replacements return a full snapshot. Elements carry `frame: {path, origin}`. The exported full snapshot retains the baseline reason. `cacheStatus` is `"full"` for full snapshots, `"cached"` for compatible diffs, and `"full_uncached"` or `"diff_uncached"` for oversized replies. Cache refusal drops the preceding baseline for that filter.
+
+Coverage reports entered `frames`, `excludedOrigins`, `unavailableFrames: [{path, origin, reason}]` and `limitedBy`. Unavailable child frames are coverage gaps; a changed or unavailable top document or requested scope fails the observation. A child frame that leaves allowed origins during capture is excluded from published text and elements. Limits are 20 frames, depth 5, 5,000 candidate elements per frame and 20,000 text characters. Roles and tag names are capped at 64 characters; titles are capped at 500. Open shadow roots are entered; closed roots are excluded. Origins outside `allowedOrigins` are reported without reading their document contents. Frame paths are descriptive; use references or selector chains for input.
+
+References identify a page, frame document epoch and backend node. The same live node keeps its reference across observations. Document replacement, frame removal and target-session replacement expire that frame's references and its descendants. Expired references return `stale_observation`. Retention is 600 references per page and 2,000 per session. Baselines retain at most 8 filters per page and 4 MiB per session, with least recently used eviction; failed snapshots do not advance them.
+
+The shared locator is `{ref}` or `{selector, frames?: [selector...], shadow?: "open"}`. Each frame selector resolves one iframe from the previous document. The final selector resolves in that frame, piercing open shadow roots only with `shadow: "open"`. Zero matches return `target_not_found`; multiple matches return `target_ambiguous`. Bindings, verification and capture conditions use the same resolver. Persisted Task bindings and page conditions require selectors; temporary `ref` locators return `invalid_request` there. Ad hoc `session.bind` still accepts references. Proposal approval checks the main document and the action's target document; unrelated frames do not contribute to its draft digest. Scaled or transformed OOP frames are rejected for clicks until their coordinate mapping is qualified. Scope checks cannot establish that every transient redirect or popup stayed in scope. Naming an excluded frame returns HTTP 403 `frame_out_of_scope`, failed, without revoking control. A top document leaving scope, or navigation after dispatch leaving scope, returns `scope_violation` and revokes agent or Run control into attention. Human control and its generation are preserved. Affected Runs retain the scope failure and its cause.
+
+## Dialogs, downloads and ad hoc scope
+
+Starts default to `dialogs: "auto"`. Policy applies only to mediated agent or Run control. Human window dialogs stay native; human headless dialogs appear in the desk without revocation. Auto accepts alert and beforeunload and dismisses confirm and prompt. The runtime retains 50 redacted history entries; observations include the latest five and `dialogHistoryTotal`. Messages have a 500-byte limit. `dialogs: "attention"` revokes mediated control when a dialog opens. Observation returns cached `dialog {dialogId, pageId, docKey, type, message, defaultPrompt?}` while the page is blocked. The Browser desk exposes Accept, Dismiss and prompt text prefilled from `defaultPrompt`. An explicit empty prompt answer remains empty. Dialog context needed by an unresolved operation is retained on its receipt; ordinary session history remains bounded memory. Answering, native dismissal and tab closure leave attention and revoked leases unchanged. Concurrent dialogs are presented in order.
+
+Downloads use GUID physical filenames under private per-session directories; suggested names are sanitized metadata with control and Unicode format characters removed. The worker mounts its private host directory at `/downloads`. Limits are three concurrent downloads per session, ten per workspace, `downloadMaxBytes` per file and 1 GiB aggregate in flight. Completion verifies a regular private file, size and SHA-256 before publishing an artifact. Interruption cancels the download and removes partial files; Stop and crash interrupt in-flight downloads. Ordinary artifact read authority applies to completed downloads. Observations include active downloads, the last ten finished entries and `downloadsTotal`; `session.downloads` returns the full list for that session.
+
+Omitted `allowedOrigins` is unrestricted. A present list contains 1–32 HTTP(S) origins. Checks compare canonical effective security origins, including inherited frame origins; opaque or unknown frame origins fail closed. Top-level `about:blank` is permitted for startup. Navigation and input check scope before dispatch and after dispatched actions, including errors. The start URL is checked before launch, and startup navigation is checked afterward. A detected violation revokes only mediated control and moves it into attention. Human input and the human preview skip scope checks. Ad hoc startup preserves restored tabs; only Runs retire them. These checks provide mediated control boundaries, not network isolation, and cannot catch every transient redirect or popup.
+
+CLI `upload /absolute/file` and MCP `aperture_upload {path}` read the adapter's opened regular-file descriptor and stream to `POST /api/uploads`; symlinks to regular files are allowed. Direct server-side file paths are rejected. Both sides enforce 20 MiB, and incomplete uploads are removed. Saved Task file bindings and unresolved proposals retain staged uploads through use and expiry. After the last reference is removed, unconsumed uploads expire 24 hours after the later of staging and reference removal. Ad hoc consumed staging is removed after active readers finish. Browser session copies remain until confirmed browser termination.
+
+MCP schemas enumerate action types, display, input mode, dialog policy, wait state and export format. Workspace validation errors include `details.field` for invalid wait settings, for example `action.condition.state`. New browser tests for these behaviors are written and compile, but require the parent's browser qualification run.
+
+
+### Evaluate and buffered diagnostics
+
+`frame` is a chain of iframe selectors, starting in the top document. Each selector must resolve exactly one iframe. Omit it for the selected page's top document. Restricted sessions compare the frame's effective security origin with `allowedOrigins`; opaque or unknown origins fail closed. A refusal before dispatch records a failed operation. An exception (`evaluation_error`), timeout (`browser_timeout`), or `serialization_error` after dispatch records an uncertain operation.
+
+Evaluation awaits promises. JSON results use `{type: "json", value, truncated: false, bytes}` up to 64 KiB of encoded JSON. `undefined` has `type: "undefined"` and no value. BigInt has `type: "bigint"` and a decimal-string value. Cyclic values and other nonserializable results return `serialization_error`. Larger results omit `value` and return `truncated: true` with a UTF-8 JSON-text prefix of at most 2 KiB in `preview`; the preview is text, not a JSON value to parse. `bytes` describes the full encoded result. Replies are sealed for replay for ten minutes while the original credential, client and grant remain valid. Reusing a request ID with another expression or context returns `request_conflict`.
+
+Aperture passes the original source unwrapped to `Runtime.evaluate`, with `replMode: false`, `awaitPromise`, an execution timeout and `returnByValue: false`. Top-level `let`, `const` and `class` declarations persist in their document's world; redeclaration follows native JavaScript rules. Object results are serialized in that world before transferring a bounded envelope. Primitive values arrive over CDP in full and are capped in the controller. The 64 KiB cap bounds the published result, not all transport.
+
+Isolated evaluation uses the context ID from `Page.createIsolatedWorld` without enabling Runtime discovery. Page-world evaluation uses the checked frame's discovered `uniqueContextId` on its owning target session, verified against the document before dispatch. Both worlds recheck the document after dispatch; a changed document returns `stale_observation` and records an uncertain operation. Expressions are never retried in a replacement context. Isolated numeric context IDs retain a narrow race during a process swap; post-dispatch checks cannot undo effects. The requested deadline bounds execution, including awaited loops, with best-effort target termination after a dispatched timeout or cancellation. Cancellation returns `action_interrupted`. An unfinished post-dispatch scope check returns the value with `scopeVerification: "unverified"`; only an actual scope violation revokes mediated control.
+
+The first explicit `world: "page"` evaluation enables Runtime discovery on the session's page and iframe targets until the session stops. Explicit console capture enables it from launch. Sessions expose `runtimeEnabled` and `runtimeEnabledReason: "page_evaluation" | "console_capture"`, also shown in the Browser desk details. Runtime discovery is a detectable tell. Later isolated evaluations do not disable it, and page-world evaluation does not enable console capture.
+
+The isolated world separates JavaScript globals only. It shares the document, origin permissions and network access with the page. It is not an origin or network sandbox, and an expression can change page state.
+
+Console capture is disabled unless `consoleCapture: true` was supplied at session creation. CLI start/quick uses `--console-capture`; MCP uses the same boolean on `aperture_start`. Without capture, `session.console` returns `{enabled: false, items: [], nextCursor: "", droppedBefore: 0}`. Network capture stays on. External clients and user-opened DevTools can enable Runtime independently.
+
+Each page retains up to 500 entries and 1 MiB per diagnostic history; the session retains at most 4 MiB across both histories. IDs increase across the session. `droppedBefore` is the greatest evicted ID for the requested history across the session, including retired page buffers. Cursors belong to the same session, history and page filter. The loss watermark is conservative when a page filter is supplied. Network updates replace their buffered version with a newer ID, so continuation reads include status and completion changes. Histories are not persisted and end with the runtime session.
+
+Console entries include `id`, `pageId`, `frame`, `docKey`, `level`, `text`, `url`, `line` and `at`; Aperture consumes protocol values and previews without explicitly invoking getters or stringification. Browser serialization may have observable effects; console capture can increase detectability. Network entries include `id`, `requestId`, `pageId`, `frame`, `docKey`, `method`, `url`, `type`, `status`, `failed`, `errorText`, `bytes`, `startedAt` and `finishedAt`. Redaction happens before buffering: URLs omit user information, query and fragment; known injected values, authorization/cookie values and recognized secret assignments are removed. Console text is capped at 2 KiB. Free-text secrets cannot be recognized exhaustively. Only text uploads of at most 4 KiB and typed/bound values from six bytes are registered. Old values are evicted at the 1 MiB or 4,096-value budget; affected reads report `redaction: "degraded"`. Console arguments are capped before redaction, and a bounded diagnostic queue keeps processing off the coordinator. Dropped queue events also advance `droppedBefore`. Compare that watermark with the last entry ID consumed to detect new loss.

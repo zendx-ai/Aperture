@@ -275,7 +275,10 @@ func (w *Workspace) deleteProfile(id string, disposableOnly bool) error {
 	release := w.reserveProfile(id)
 	w.runMu.Unlock()
 	defer release()
-	sessions, _ := w.sessions()
+	sessions, err := w.sessions()
+	if err != nil {
+		return err
+	}
 	if err := w.stopCrashedSessions(context.Background(), sessions, id); err != nil {
 		return err
 	}

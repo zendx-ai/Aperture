@@ -116,7 +116,9 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 		r.nativeVersion = s.version
 	}
 	r.mu.Unlock()
-	info, err := r.Info(ctx, in.SessionID)
+	// prepare already enforced scope after the startup document; a reported
+	// violation leaves a running session in attention for a person (B-M4).
+	info, err := r.Info(domain.HumanInputContext(ctx), in.SessionID)
 	ready = err == nil
 	return info, err
 }
@@ -291,6 +293,8 @@ func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nat
 		return nil, failure("ENGINE_LAUNCH_FAILED", "Chromium version could not be read.")
 	}
 	s := &running{input: in, browser: b, launcher: l, version: v.Product, pages: map[string]*pageState{}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, identityReady: make(chan struct{}), bootstrapReady: make(chan struct{}), display: display, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, authAttempts: map[authRequest]bool{}, coverage: domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}, metrics: domain.SessionMetrics{MemorySource: "Unavailable; not sampled"}, enginePolicy: policy}
+	s.runtime = r
+	s.cdpEndpoint = transport.endpoint
 	s.sendCDP = transport.socket.send
 	transport.mu.Lock()
 	transport.owner = s
@@ -310,6 +314,7 @@ func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nat
 
 func (s *running) prepare(ctx context.Context) error {
 	in, b := s.input, s.browser
+	s.dialogPolicy = in.Dialogs
 	var e error
 	if err := s.installCoordinator(ctx); err != nil {
 		return failure("ENGINE_LAUNCH_FAILED", "Browser identity coordination could not be installed.")
@@ -325,6 +330,9 @@ func (s *running) prepare(ctx context.Context) error {
 	s.mu.Lock()
 	s.browserContextID = probeInfo.TargetInfo.BrowserContextID
 	s.mu.Unlock()
+	if err = s.enableDownloads(ctx); err != nil {
+		return failure("engine_launch_failed", "Private downloads could not be configured before navigation.")
+	}
 	if in.Display == domain.DisplayHeadless {
 		identity.ua = strings.ReplaceAll(identity.ua, "HeadlessChrome/", "Chrome/")
 		if identity.metadata != nil {
@@ -353,13 +361,16 @@ func (s *running) prepare(ctx context.Context) error {
 		return failure("ENGINE_LAUNCH_FAILED", "The browser identity probe could not be closed.")
 	}
 	if len(in.AllowedOrigins) > 0 {
-		// Restored tabs belong to a previous browsing context. A Run always
-		// begins with a fresh target and accepts only its declared origins.
-		if err := s.retireRestoredTargets(ctx, retainedTarget); err != nil {
-			return failure("ENGINE_LAUNCH_FAILED", "The prior browser pages could not be closed before starting the scoped Run. "+scrub(err, in.Proxy))
+		if in.Run {
+			if err := s.retireRestoredTargets(ctx, retainedTarget); err != nil {
+				return failure("ENGINE_LAUNCH_FAILED", "The prior browser pages could not be closed before starting the scoped Run. "+scrub(err, in.Proxy))
+			}
 		}
 		if e = s.setScope(ctx, in.AllowedOrigins); e != nil {
-			return e
+			var coded interface{ CodeValue() string }
+			if !errors.As(e, &coded) || !strings.EqualFold(coded.CodeValue(), "scope_violation") {
+				return e
+			}
 		}
 	}
 	if e = s.syncPages(ctx); e != nil {
@@ -385,13 +396,15 @@ func (s *running) prepare(ctx context.Context) error {
 		u, err := navigationURL(in.Profile.StartURL)
 		if err == nil {
 			u = s.browserURL(u)
-			p, _ := s.current("")
-			err = s.allowsURL(u)
+			p, err := s.current("")
+			if err == nil {
+				err = s.allowsURL(u)
+			}
 			if err == nil {
 				err = p.page.Context(ctx).Navigate(u)
 			}
 			if err == nil {
-				err = p.page.Context(ctx).Timeout(30 * time.Second).WaitLoad()
+				err = s.waitStartupDocument(ctx, p)
 			}
 		}
 		if err != nil {
@@ -400,6 +413,19 @@ func (s *running) prepare(ctx context.Context) error {
 				code = "PROXY_ERROR"
 			}
 			return failure(code, scrub(err, in.Proxy))
+		}
+	}
+	if err := s.verifyScope(ctx); err != nil {
+		var coded interface{ CodeValue() string }
+		if !errors.As(err, &coded) || !strings.EqualFold(coded.CodeValue(), "scope_violation") {
+			return err
+		}
+		if s.input.OnScopeViolation != nil {
+			if err := s.input.OnScopeViolation(); err != nil {
+				return err
+			}
+		} else {
+			return err
 		}
 	}
 	return nil

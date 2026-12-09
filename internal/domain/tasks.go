@@ -57,10 +57,13 @@ type SourceSpec struct {
 	ApplyFilter        *FilterAction     `json:"applyFilter,omitempty"`
 }
 type PageCondition struct {
-	Selector     string `json:"selector"`
-	State        string `json:"state"`
-	TextIncludes string `json:"textIncludes,omitempty"`
-	TimeoutMS    int    `json:"timeoutMs,omitempty"`
+	Ref          string   `json:"ref,omitempty"`
+	Frames       []string `json:"frames,omitempty"`
+	Shadow       string   `json:"shadow,omitempty"`
+	Selector     string   `json:"selector"`
+	State        string   `json:"state"`
+	TextIncludes string   `json:"textIncludes,omitempty"`
+	TimeoutMS    int      `json:"timeoutMs,omitempty"`
 }
 type FilterAction struct {
 	Selector string         `json:"selector"`
@@ -109,6 +112,9 @@ type ValueRef struct {
 	SizeBytes int64   `json:"sizeBytes,omitempty"`
 }
 type FieldBinding struct {
+	Ref      string   `json:"ref,omitempty"`
+	Frames   []string `json:"frames,omitempty"`
+	Shadow   string   `json:"shadow,omitempty"`
 	Selector string   `json:"selector"`
 	Value    ValueRef `json:"value"`
 }
@@ -303,9 +309,12 @@ type PageCapture struct {
 	Issues        []string         `json:"issues"`
 }
 type BindingTarget struct {
-	Selector string `json:"selector"`
-	PageID   string `json:"pageId,omitempty"`
-	Revision *int   `json:"revision,omitempty"`
+	Ref      string   `json:"ref,omitempty"`
+	Frames   []string `json:"frames,omitempty"`
+	Shadow   string   `json:"shadow,omitempty"`
+	Selector string   `json:"selector"`
+	PageID   string   `json:"pageId,omitempty"`
+	Revision *int     `json:"revision,omitempty"`
 }
 type BindingFile struct {
 	Digest string `json:"digest,omitempty"`

@@ -30,15 +30,31 @@ func ffmpegBinary() string {
 }
 func recordingAvailable() bool { return ffmpegBinary() != "" }
 func (r *Runtime) Screenshot(ctx context.Context, id string) ([]byte, error) {
+	return r.screenshot(ctx, id, true, proto.PageCaptureScreenshotFormatPng, nil)
+}
+
+func (r *Runtime) Preview(ctx context.Context, id string) ([]byte, error) {
+	return r.screenshot(ctx, id, !domain.IsHumanInput(ctx), proto.PageCaptureScreenshotFormatJpeg, new(75))
+}
+
+func (r *Runtime) screenshot(ctx context.Context, id string, scoped bool, format proto.PageCaptureScreenshotFormat, quality *int) ([]byte, error) {
 	s, e := r.get(id)
 	if e != nil {
 		return nil, e
+	}
+	if e = s.checkDialog(); e != nil {
+		return nil, e
+	}
+	if scoped {
+		if e = s.verifyScope(ctx); e != nil {
+			return nil, e
+		}
 	}
 	p, e := s.current("")
 	if e != nil {
 		return nil, e
 	}
-	image, e := p.page.Context(ctx).Timeout(10*time.Second).Screenshot(false, &proto.PageCaptureScreenshot{Format: proto.PageCaptureScreenshotFormatPng})
+	image, e := p.page.Context(ctx).Timeout(10*time.Second).Screenshot(false, &proto.PageCaptureScreenshot{Format: format, Quality: quality})
 	if e != nil {
 		return nil, wrapAction(e, s.input.Proxy)
 	}

@@ -14,7 +14,15 @@ const scopeDescriptions: Record<TokenScope, string> = {
 };
 const dateLabel = (value?: string) => (value ? new Date(value).toLocaleString() : "Not used yet");
 
-export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: () => void }) {
+export function AccessTokens({
+  notify,
+  onChange,
+  refreshKey = 0,
+}: {
+  notify: Notify;
+  onChange: () => void;
+  refreshKey?: number;
+}) {
   const [tokens, setTokens] = useState<TokenMetadata[]>([]);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
@@ -62,7 +70,7 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [load]);
+  }, [load, refreshKey]);
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -92,7 +100,10 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
         {},
       );
       if ("token" in result) {
-        saveToken(result);
+        if (result.metadata.clientId) {
+          dismissToken(result.metadata.id);
+          notify("Client token file replaced. Reconnect your client to restore control.");
+        } else saveToken(result);
       } else dismissToken(target.token.id);
       setConfirmation((current) => (current === target ? null : current));
       await load();
@@ -139,6 +150,7 @@ export function AccessTokens({ notify, onChange }: { notify: Notify; onChange: (
                   <span className="field-help">
                     {token.scope} · {token.revokedAt ? "Revoked" : "Active"}
                     {token.default ? " · default local connection" : ""}
+                    {token.clientId ? " · private client token file" : ""}
                   </span>
                   <span className="field-help">Last used: {dateLabel(token.lastUsedAt)}</span>
                 </div>

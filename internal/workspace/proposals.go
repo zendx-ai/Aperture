@@ -20,9 +20,22 @@ type proposalTarget struct {
 	DraftDigest string `json:"draftDigest"`
 }
 
+func proposalLocators(a domain.BrowserAction) []domain.Locator {
+	switch a.Type {
+	case "click", "fill", "type", "upload":
+		return []domain.Locator{{Ref: a.Ref, Selector: a.Selector, Frames: a.Frames, Shadow: a.Shadow}}
+	}
+	return nil
+}
+
 func validateVerification(v *domain.Verification) error {
 	if v == nil {
 		return fail("invalid_verification", "Verification settings are invalid.", 400)
+	}
+	if v.Ref != "" || v.Selector != "" {
+		if err := (domain.Locator{Ref: v.Ref, Selector: v.Selector, Frames: v.Frames, Shadow: v.Shadow}).Validate(); err != nil {
+			return fail("invalid_verification", "verification: "+err.Error(), 400)
+		}
 	}
 	if !validSelector(v.Selector) || textLength(v.Text) > 4000 || textLength(v.URLIncludes) > 4000 {
 		return fail("invalid_verification", "Verification settings are invalid.", 400)
@@ -66,11 +79,11 @@ func (w *Workspace) propose(ctx context.Context, c domain.Command, p domain.Prin
 	if err != nil {
 		return data, err
 	}
-	observation, err := w.runtime.Observe(ctx, c.SessionID, "")
+	observation, err := w.runtime.PageInfo(ctx, c.SessionID, "")
 	if err != nil {
 		return data, asError(err)
 	}
-	digest, err := w.runtime.DraftDigest(ctx, c.SessionID)
+	digest, err := w.runtime.DraftDigest(ctx, c.SessionID, proposalLocators(*c.Action)...)
 	if err != nil {
 		return data, asError(err)
 	}
@@ -80,23 +93,25 @@ func (w *Workspace) propose(ctx context.Context, c domain.Command, p domain.Prin
 	session, _ := w.session(c.SessionID)
 	at := now()
 	proposal := domain.Proposal{ID: newID(), SessionID: session.ID, ProfileID: session.ProfileID, Title: title, Destination: observation.URL, Action: publicAction(*c.Action), Verification: *c.Verification, Status: "pending", CreatedAt: at, UpdatedAt: at}
-	payload := proposalPayload{Action: *c.Action, Verification: *c.Verification, Target: proposalTarget{PageID: observation.PageID, Revision: observation.Revision, URL: observation.URL, DraftDigest: digest}}
+	payload := proposalPayload{Action: *c.Action, Verification: *c.Verification, Target: proposalTarget{PageID: observation.ID, Revision: observation.Revision, URL: observation.URL, DraftDigest: digest}}
 	sealed, err := w.seal(payload)
 	if err != nil {
 		return data, err
 	}
 	operation := w.operation(proposal.ID, session, p, "proposal.submit", title, "waiting")
-	err = w.store.Transaction(func(tx *store.Tx) error {
-		if err := tx.Set("proposal", proposal.ID, proposal, &sealed); err != nil {
-			return err
-		}
-		if err := tx.Set("operation", proposal.ID, operation, nil); err != nil {
-			return err
-		}
-		if c.RequestID != "" {
-			return tx.SaveRequest(c.RequestID, h, requestRecord{SessionID: session.ID, ProposalID: proposal.ID})
-		}
-		return nil
+	err = w.withUploadReferences(func() error {
+		return w.store.Transaction(func(tx *store.Tx) error {
+			if err := tx.Set("proposal", proposal.ID, proposal, &sealed); err != nil {
+				return err
+			}
+			if err := tx.Set("operation", proposal.ID, operation, nil); err != nil {
+				return err
+			}
+			if c.RequestID != "" {
+				return tx.SaveRequest(c.RequestID, h, requestRecord{SessionID: session.ID, ProposalID: proposal.ID})
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		if c.RequestID != "" {
@@ -125,10 +140,14 @@ func (w *Workspace) proposalPointer(id string) (*domain.Proposal, error) {
 	return &p, nil
 }
 func (w *Workspace) verifyResult(ctx context.Context, sessionID string, v domain.Verification) (domain.VerificationResult, error) {
-	if v.Selector == "" && v.Text == "" && v.URLIncludes == "" {
+	if v.Ref == "" && v.Selector == "" && v.Text == "" && v.URLIncludes == "" {
 		return domain.VerificationResult{Confirmed: false, Evidence: "No observable postcondition was supplied. Inspect before retrying."}, nil
 	}
-	return w.runtime.Verify(ctx, sessionID, v)
+	result, err := w.runtime.Verify(ctx, sessionID, v)
+	if scopeErr := w.attentionForScopeError(sessionID, err); scopeErr != nil {
+		return result, scopeErr
+	}
+	return result, err
 }
 
 // transitionProposal keeps a proposal and its receipt in one durable state.
@@ -150,11 +169,13 @@ func (w *Workspace) transitionProposal(proposal domain.Proposal, operationStatus
 		operation.Detail = nil
 		operation.CompletedAt = nil
 	}
-	return w.store.Transaction(func(tx *store.Tx) error {
-		if err := tx.Set("proposal", proposal.ID, proposal, nil); err != nil {
-			return err
-		}
-		return tx.Set("operation", operation.ID, operation, nil)
+	return w.withUploadReferences(func() error {
+		return w.store.Transaction(func(tx *store.Tx) error {
+			if err := tx.Set("proposal", proposal.ID, proposal, nil); err != nil {
+				return err
+			}
+			return tx.Set("operation", operation.ID, operation, nil)
+		})
 	})
 }
 
@@ -212,19 +233,22 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 		if err := w.transitionProposal(current, operationStatus, *current.Error, true); err != nil {
 			return nil, err
 		}
+		if err := w.attentionForScopeError(proposal.SessionID, cause); err != nil {
+			return nil, err
+		}
 		return &current, nil
 	}
 	if err = w.checkGeneration(proposal.SessionID, p, generation, lease); err != nil {
 		return failure(err)
 	}
-	observation, err := w.runtime.Observe(ctx, proposal.SessionID, "")
+	observation, err := w.runtime.PageInfo(ctx, proposal.SessionID, "")
 	if err != nil {
 		return failure(err)
 	}
-	if observation.PageID != payload.Target.PageID || observation.Revision != payload.Target.Revision || observation.URL != payload.Target.URL {
+	if observation.ID != payload.Target.PageID || observation.Revision != payload.Target.Revision || observation.URL != payload.Target.URL {
 		return failure(fail("stale_proposal", "The proposal page or document changed. Prepare a new proposal after inspection.", 409))
 	}
-	digest, err := w.runtime.DraftDigest(ctx, proposal.SessionID)
+	digest, err := w.runtime.DraftDigest(ctx, proposal.SessionID, proposalLocators(payload.Action)...)
 	if err != nil {
 		return failure(err)
 	}
@@ -253,6 +277,7 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 	}
 	defer cancel()
 	dispatched = true
+	w.rememberDiagnosticCommand(domain.Command{SessionID: proposal.SessionID, Action: &payload.Action})
 	err = w.runtime.Act(inputCtx, proposal.SessionID, payload.Action, policy)
 	if err != nil {
 		if preDispatchError(err, inputCtx.Err() != nil) {

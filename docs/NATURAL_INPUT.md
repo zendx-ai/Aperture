@@ -10,6 +10,12 @@ An explicit Fast/Natural choice belongs to the current control grant. Takeover, 
 
 Agents can set `inputMode` when starting or acquiring a session, or send `session.pacing` while holding its current lease. The accepted values are `rules`, `instant` (Fast) and `natural`. CLI uses the generic `command` form; MCP exposes `aperture_set_input_mode`. See the [command reference](reference/commands.md#inputmode-and-effective-pacing) for fields, grant handling and examples. Changing pacing does not allow an agent to change persistent website rules.
 
+## Choose pacing for a saved Task
+
+The Task editor offers **Use website and profile rules**, **Fast**, and **Paced**. Paced uses Natural input. Saving a Task captures its `inputMode`; starting or repeating a Run uses that configuration. Selecting rules lets the website policy and profile default resolve pacing at dispatch. A Task's choice does not edit persistent website rules.
+
+Readiness waits remain separate from pacing. Fast removes added delays while preserving actionability checks. Natural timing does not verify website success. Inspect the operation receipt or saved Run output.
+
 ## Save a website preference
 
 Use **Remember for this site** beside a running session, or manage website rules in Settings. Choose Fast or Natural for an HTTP(S) hostname and decide whether it includes subdomains. To follow the saved rule immediately, select **Use website rules**; an existing temporary override continues to win until it is cleared.

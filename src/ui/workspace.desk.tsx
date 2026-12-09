@@ -27,6 +27,7 @@ import {
 import type { Profile, WorkspaceState } from "../shared/types";
 import { QuickSave } from "./quick-save";
 import { SessionAttention } from "./session-attention";
+import { SessionDialog } from "./session-dialog";
 import { InputPacing } from "./input-pacing";
 import type { Selection, Act } from "./workspace.types";
 
@@ -58,7 +59,7 @@ export function BrowserDesk({
   onSelectSession: (id: string, profileId: string) => void;
 }) {
   const { profile, session, live, reserved, human, page, engine } = selection;
-  const { execute, pendingTarget, pendingFor } = useClient();
+  const { execute, notify, pendingTarget, pendingFor } = useClient();
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);
@@ -87,46 +88,63 @@ export function BrowserDesk({
     if (!addressDraft.current) setAddress(page?.url ?? profile?.startUrl ?? "");
   }, [page?.url, page?.id, profile?.startUrl, profile?.id]);
   useEffect(() => {
-    if (!live) return;
+    if (!live || session?.control === "external") return;
     const interval = setInterval(() => {
       if (!document.hidden) setPreviewTick((value) => value + 1);
     }, 1400);
     return () => clearInterval(interval);
-  }, [live, session?.id]);
+  }, [live, session?.id, session?.control]);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const executeRef = useRef(execute);
+  executeRef.current = execute;
+  const onActionRef = useRef(onAction);
+  onActionRef.current = onAction;
   useEffect(() => {
     const node = preview.current;
     if (!node || !session || !human) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let x = 0;
     let y = 0;
+    const sessionId = session.id;
+    function flush() {
+      timer = undefined;
+      if (busyRef.current || (Math.round(x) === 0 && Math.round(y) === 0)) {
+        if (busyRef.current && (x !== 0 || y !== 0)) {
+          timer = setTimeout(flush, 120);
+        }
+        return;
+      }
+      const dx = Math.round(x);
+      const dy = Math.round(y);
+      x = 0;
+      y = 0;
+      void executeRef
+        .current({
+          type: "session.act",
+          sessionId,
+          action: { type: "scroll", x: dx, y: dy },
+        })
+        .then((result) => {
+          if (result) {
+            onActionRef.current();
+          }
+        });
+    }
     function wheel(event: WheelEvent) {
       event.preventDefault();
-      if (busy) return;
       const multiplier = event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? 700 : 1;
       x += event.deltaX * multiplier;
       y += event.deltaY * multiplier;
-      if (timer) return;
-      timer = setTimeout(() => {
-        void execute({
-          type: "session.act",
-          sessionId: session!.id,
-          action: { type: "scroll", x: Math.round(x), y: Math.round(y) },
-        }).then((result) => {
-          if (result) {
-            onAction();
-          }
-        });
-        x = 0;
-        y = 0;
-        timer = undefined;
-      }, 120);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(flush, 120);
     }
     node.addEventListener("wheel", wheel, { passive: false });
     return () => {
       node.removeEventListener("wheel", wheel);
       if (timer) clearTimeout(timer);
     };
-  }, [session?.id, human, busy, execute]);
+  }, [session?.id, human]);
   function clickPreview(event: MouseEvent<HTMLImageElement>, button: "left" | "right" = "left") {
     if (!human || busy) return;
     event.preventDefault();
@@ -328,16 +346,22 @@ export function BrowserDesk({
               )) && (
               <button
                 className={`button small ${human ? "quiet" : "takeover"}`}
-                onClick={() =>
-                  void execute(
-                    { type: human ? "session.release" : "session.takeover", sessionId: session.id },
-                    {
-                      success: human
-                        ? "Control released to agents."
-                        : "You now control this session.",
-                    },
-                  )
-                }
+                onClick={() => {
+                  void execute({
+                    type: human ? "session.release" : "session.takeover",
+                    sessionId: session.id,
+                  }).then((result) => {
+                    if (!result) return;
+                    const control = result.data.session?.control;
+                    notify(
+                      control === "attention"
+                        ? "External control ended. Inspect the session before resuming."
+                        : control === "human"
+                          ? "You now control this session."
+                          : "Control released to agents.",
+                    );
+                  });
+                }}
                 disabled={controlPending(session.id)}
               >
                 <PendingLabel
@@ -350,266 +374,307 @@ export function BrowserDesk({
               </button>
             )}
           </div>
-          {(session.attentionReason ||
-            state.runs.some(
-              (run) => run.sessionId === session.id && run.status === "waiting-human",
-            )) && (
-            <SessionAttention key={`attention-${session.id}`} session={session} state={state} />
-          )}
-          {profile?.disposable && <QuickSave key={profile.id} profile={profile} />}
-          <div className="browser-tabs" aria-label="Browser tabs">
-            {session.pages.map((item) => (
-              <div
-                key={item.id}
-                className={`browser-tab ${item.id === session.activePageId ? "active" : ""}`}
-              >
-                <button
-                  disabled={!human || busy}
-                  onClick={() => void act({ type: "switchPage", pageId: item.id })}
-                  title={item.url}
-                  aria-pressed={item.id === session.activePageId}
-                >
-                  <Globe2 size={12} />
-                  <span>{item.title || pageLabel(item.url) || "New tab"}</span>
-                </button>
-                <button
-                  className="tab-close"
-                  disabled={!human || busy}
-                  aria-label={`Close ${item.title || "tab"}`}
-                  onClick={() => void act({ type: "closePage", pageId: item.id })}
-                >
-                  <X size={12} />
-                </button>
-              </div>
-            ))}
-            <button
-              className="icon-button new-tab"
-              aria-label="Open new browser tab"
-              disabled={!human || busy}
-              onClick={() => void act({ type: "newPage", url: "about:blank" })}
-            >
-              <Plus size={15} />
-            </button>
-          </div>
-          <form
-            className="address-bar"
-            onSubmit={(event) => {
-              event.preventDefault();
-              addressDraft.current = false;
-              void act({ type: "navigate", url: address.trim() });
-            }}
-          >
-            {(
-              [
-                { type: "back", label: "Go back", icon: ArrowLeft, size: 16 },
-                { type: "forward", label: "Go forward", icon: ArrowRight, size: 16 },
-                { type: "reload", label: "Reload page", icon: RotateCw, size: 14 },
-              ] as const
-            ).map(({ type, label, icon: Icon, size }) => (
-              <button
-                key={type}
-                type="button"
-                className="icon-button"
-                aria-label={label}
-                disabled={!human || busy}
-                onClick={() => void act({ type })}
-              >
-                <Icon size={size} />
-              </button>
-            ))}
-            <div className="address-input">
-              <Globe2 size={13} />
-              <input
-                aria-label="Browser address"
-                value={address}
-                onChange={(event) => {
-                  addressDraft.current = true;
-                  setAddress(event.target.value);
-                }}
-                disabled={!human || busy}
-                placeholder="Enter a URL"
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <button
-                type="submit"
-                className="icon-button"
-                aria-label="Navigate to address"
-                disabled={!human || busy || !address.trim()}
-              >
-                <ArrowRight size={14} />
-              </button>
-            </div>
-          </form>
-          <InputPacing
-            key={session.id}
-            session={session}
-            rules={state.settings.inputRules}
-            execute={execute}
-            busy={busy}
-            onManageRules={onManageRules}
-          />
-          <div
-            ref={preview}
-            className={`preview-container ${human ? "has-control" : ""}`}
-            aria-busy={!previewReady}
-          >
-            <div
-              className="preview-frame"
-              style={{
-                aspectRatio: `${session.geometry?.observed.innerWidth || profile?.viewport.width || 1440} / ${session.geometry?.observed.innerHeight || profile?.viewport.height || 900}`,
-              }}
-            >
-              <img
-                className={previewError ? "preview-image is-unavailable" : "preview-image"}
-                src={`/api/sessions/${encodeURIComponent(session.id)}/preview.jpg?t=${previewTick}`}
-                alt={
-                  human
-                    ? `Interactive preview of ${page?.title || "browser page"}. Click to interact; use the keyboard controls below to enter text.`
-                    : `Live preview of ${page?.title || "browser page"}`
-                }
-                draggable={false}
-                onLoad={() => {
-                  setPreviewReady(true);
-                  setPreviewError(false);
-                }}
-                onError={() => setPreviewError(true)}
-                onClick={(event) => clickPreview(event)}
-                onContextMenu={(event) => clickPreview(event, "right")}
-              />
-              {(!previewReady || previewError) && (
-                <div className="preview-message">
-                  <Monitor size={27} />
-                  <strong>
-                    {previewError ? "Preview is temporarily unavailable" : "Opening live preview…"}
-                  </strong>
-                  <span>
-                    {previewError
-                      ? "The browser session remains listed. We’ll retry shortly."
-                      : "The page will appear here when the browser is ready."}
-                  </span>
-                </div>
+          {session.control === "external" && (
+            <div className="attention-banner" role="group" aria-label="External control">
+              <strong>External control</strong>
+              <p>
+                {session.external?.owner ?? session.owner ?? "External client"} ·{" "}
+                {session.external?.connected ? "Connected" : "Waiting for connection"}
+              </p>
+              <p className="field-help">
+                Mediated browser commands are paused. Detaching requires inspection before work
+                resumes.
+              </p>
+              {session.external?.attentionReason && (
+                <p>Previous attention: {session.external.attentionReason}</p>
               )}
-            </div>
-          </div>
-          {human && (
-            <div className="manual-controls">
-              <form
-                className="manual-text"
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  if (
-                    manualText &&
-                    (await act({ type: "type", selector: ":focus", text: manualText }))
-                  )
-                    setManualText("");
-                }}
-              >
-                <input
-                  aria-label="Text for focused browser element"
-                  value={manualText}
-                  onChange={(event) => setManualText(event.target.value)}
-                  placeholder="Click a field in the page, then type here"
-                  disabled={busy}
-                />
-                <button
-                  type="submit"
-                  className="button small secondary"
-                  disabled={busy || !manualText}
-                >
-                  <PendingLabel type="session.act" target={{ sessionId: session.id }}>
-                    Send text
-                  </PendingLabel>
-                </button>
-              </form>
-              <div className="manual-keys">
-                <span>Keys</span>
-                {["Tab", "Enter", "Escape", "Backspace"].map((key) => (
-                  <button
-                    key={key}
-                    className="key-button"
-                    disabled={busy}
-                    onClick={() => void act({ type: "press", key })}
-                  >
-                    {key === "Escape" ? "Esc" : key === "Backspace" ? "Delete" : key}
-                  </button>
-                ))}
-                <span className="manual-spacer" />
-                <button
-                  className="icon-button"
-                  aria-label="Scroll page up"
-                  disabled={busy}
-                  onClick={() => void act({ type: "scroll", y: -500 })}
-                >
-                  <ArrowUp size={14} />
-                </button>
-                <button
-                  className="icon-button"
-                  aria-label="Scroll page down"
-                  disabled={busy}
-                  onClick={() => void act({ type: "scroll", y: 500 })}
-                >
-                  <ArrowDown size={14} />
-                </button>
-              </div>
-            </div>
-          )}
-          <footer className="viewer-footer">
-            <span>
-              <span className="status-dot live" />
-              Live browser <span className="subtle-divider">·</span>{" "}
-              {session.geometry?.observed.innerWidth ?? profile?.viewport.width ?? "—"} ×{" "}
-              {session.geometry?.observed.innerHeight ?? profile?.viewport.height ?? "—"}
-              {session.geometry && !session.geometry.verified && " · Viewport unverified"}
-            </span>
-            <div className="button-row">
               <button
-                className="button small quiet"
+                className="button small secondary"
                 disabled={busy}
-                onClick={() =>
-                  void execute(
-                    { type: "session.screenshot", sessionId: session.id },
-                    { success: "Screenshot saved to Artifacts." },
-                  )
-                }
+                onClick={() => void execute({ type: "session.detach", sessionId: session.id })}
               >
-                <Camera size={14} />
-                <PendingLabel type="session.screenshot" target={{ sessionId: session.id }}>
-                  Capture
+                <PendingLabel type="session.detach" target={{ sessionId: session.id }}>
+                  Detach
                 </PendingLabel>
               </button>
-              <button
-                className={`button small quiet ${session.recording ? "is-recording" : ""}`}
-                title={
-                  engine?.capabilities.some((item) => /record/i.test(item))
-                    ? "Record this browser session"
-                    : "This engine does not advertise recording support"
-                }
-                disabled={
-                  busy ||
-                  !human ||
-                  (!session.recording && !engine?.capabilities.some((item) => /record/i.test(item)))
-                }
-                onClick={() =>
-                  void execute(
-                    {
-                      type: "session.record",
-                      sessionId: session.id,
-                      enabled: !session.recording,
-                    },
-                    {
-                      success: session.recording
-                        ? "Recording saved to Artifacts."
-                        : "Recording started.",
-                    },
-                  )
-                }
-              >
-                <Circle size={11} fill={session.recording ? "currentColor" : "none"} />
-                {session.recording ? "Stop recording" : "Record"}
-              </button>
             </div>
-          </footer>
+          )}
+          {session.dialog && session.control !== "external" && (
+            <SessionDialog
+              key={session.dialog.dialogId}
+              sessionId={session.id}
+              dialog={session.dialog}
+            />
+          )}
+          {!session.dialog &&
+            (session.attentionReason ||
+              session.agentResumeAvailable ||
+              state.runs.some(
+                (run) => run.sessionId === session.id && run.status === "waiting-human",
+              )) && (
+              <SessionAttention key={`attention-${session.id}`} session={session} state={state} />
+            )}
+          {profile?.disposable && <QuickSave key={profile.id} profile={profile} />}
+          {session.control !== "external" && (
+            <>
+              <div className="browser-tabs" aria-label="Browser tabs">
+                {session.pages.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`browser-tab ${item.id === session.activePageId ? "active" : ""}`}
+                  >
+                    <button
+                      disabled={!human || busy}
+                      onClick={() => void act({ type: "switchPage", pageId: item.id })}
+                      title={item.url}
+                      aria-pressed={item.id === session.activePageId}
+                    >
+                      <Globe2 size={12} />
+                      <span>{item.title || pageLabel(item.url) || "New tab"}</span>
+                    </button>
+                    <button
+                      className="tab-close"
+                      disabled={!human || busy}
+                      aria-label={`Close ${item.title || "tab"}`}
+                      onClick={() => void act({ type: "closePage", pageId: item.id })}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="icon-button new-tab"
+                  aria-label="Open new browser tab"
+                  disabled={!human || busy}
+                  onClick={() => void act({ type: "newPage", url: "about:blank" })}
+                >
+                  <Plus size={15} />
+                </button>
+              </div>
+              <form
+                className="address-bar"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  addressDraft.current = false;
+                  void act({ type: "navigate", url: address.trim() });
+                }}
+              >
+                {(
+                  [
+                    { type: "back", label: "Go back", icon: ArrowLeft, size: 16 },
+                    { type: "forward", label: "Go forward", icon: ArrowRight, size: 16 },
+                    { type: "reload", label: "Reload page", icon: RotateCw, size: 14 },
+                  ] as const
+                ).map(({ type, label, icon: Icon, size }) => (
+                  <button
+                    key={type}
+                    type="button"
+                    className="icon-button"
+                    aria-label={label}
+                    disabled={!human || busy}
+                    onClick={() => void act({ type })}
+                  >
+                    <Icon size={size} />
+                  </button>
+                ))}
+                <div className="address-input">
+                  <Globe2 size={13} />
+                  <input
+                    aria-label="Browser address"
+                    value={address}
+                    onChange={(event) => {
+                      addressDraft.current = true;
+                      setAddress(event.target.value);
+                    }}
+                    disabled={!human || busy}
+                    placeholder="Enter a URL"
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="submit"
+                    className="icon-button"
+                    aria-label="Navigate to address"
+                    disabled={!human || busy || !address.trim()}
+                  >
+                    <ArrowRight size={14} />
+                  </button>
+                </div>
+              </form>
+              <InputPacing
+                key={session.id}
+                session={session}
+                rules={state.settings.inputRules}
+                execute={execute}
+                busy={busy}
+                onManageRules={onManageRules}
+              />
+              <div
+                ref={preview}
+                className={`preview-container ${human ? "has-control" : ""}`}
+                aria-busy={!previewReady}
+              >
+                <div
+                  className="preview-frame"
+                  style={{
+                    aspectRatio: `${session.geometry?.observed.innerWidth || profile?.viewport.width || 1440} / ${session.geometry?.observed.innerHeight || profile?.viewport.height || 900}`,
+                  }}
+                >
+                  <img
+                    className={previewError ? "preview-image is-unavailable" : "preview-image"}
+                    src={`/api/sessions/${encodeURIComponent(session.id)}/preview.jpg?t=${previewTick}`}
+                    alt={
+                      human
+                        ? `Interactive preview of ${page?.title || "browser page"}. Click to interact; use the keyboard controls below to enter text.`
+                        : `Live preview of ${page?.title || "browser page"}`
+                    }
+                    draggable={false}
+                    onLoad={() => {
+                      setPreviewReady(true);
+                      setPreviewError(false);
+                    }}
+                    onError={() => setPreviewError(true)}
+                    onClick={(event) => clickPreview(event)}
+                    onContextMenu={(event) => clickPreview(event, "right")}
+                  />
+                  {(!previewReady || previewError) && (
+                    <div className="preview-message">
+                      <Monitor size={27} />
+                      <strong>
+                        {previewError
+                          ? "Preview is temporarily unavailable"
+                          : "Opening live preview…"}
+                      </strong>
+                      <span>
+                        {previewError
+                          ? "The browser session remains listed. We’ll retry shortly."
+                          : "The page will appear here when the browser is ready."}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+              {human && (
+                <div className="manual-controls">
+                  <form
+                    className="manual-text"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      if (
+                        manualText &&
+                        (await act({ type: "type", selector: ":focus", text: manualText }))
+                      )
+                        setManualText("");
+                    }}
+                  >
+                    <input
+                      aria-label="Text for focused browser element"
+                      value={manualText}
+                      onChange={(event) => setManualText(event.target.value)}
+                      placeholder="Click a field in the page, then type here"
+                      disabled={busy}
+                    />
+                    <button
+                      type="submit"
+                      className="button small secondary"
+                      disabled={busy || !manualText}
+                    >
+                      <PendingLabel type="session.act" target={{ sessionId: session.id }}>
+                        Send text
+                      </PendingLabel>
+                    </button>
+                  </form>
+                  <div className="manual-keys">
+                    <span>Keys</span>
+                    {["Tab", "Enter", "Escape", "Backspace"].map((key) => (
+                      <button
+                        key={key}
+                        className="key-button"
+                        disabled={busy}
+                        onClick={() => void act({ type: "press", key })}
+                      >
+                        {key === "Escape" ? "Esc" : key === "Backspace" ? "Delete" : key}
+                      </button>
+                    ))}
+                    <span className="manual-spacer" />
+                    <button
+                      className="icon-button"
+                      aria-label="Scroll page up"
+                      disabled={busy}
+                      onClick={() => void act({ type: "scroll", y: -500 })}
+                    >
+                      <ArrowUp size={14} />
+                    </button>
+                    <button
+                      className="icon-button"
+                      aria-label="Scroll page down"
+                      disabled={busy}
+                      onClick={() => void act({ type: "scroll", y: 500 })}
+                    >
+                      <ArrowDown size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
+              <footer className="viewer-footer">
+                <span>
+                  <span className="status-dot live" />
+                  Live browser <span className="subtle-divider">·</span>{" "}
+                  {session.geometry?.observed.innerWidth ?? profile?.viewport.width ?? "—"} ×{" "}
+                  {session.geometry?.observed.innerHeight ?? profile?.viewport.height ?? "—"}
+                  {session.geometry && !session.geometry.verified && " · Viewport unverified"}
+                </span>
+                <div className="button-row">
+                  <button
+                    className="button small quiet"
+                    disabled={busy}
+                    onClick={() =>
+                      void execute(
+                        { type: "session.screenshot", sessionId: session.id },
+                        { success: "Screenshot saved to Artifacts." },
+                      )
+                    }
+                  >
+                    <Camera size={14} />
+                    <PendingLabel type="session.screenshot" target={{ sessionId: session.id }}>
+                      Capture
+                    </PendingLabel>
+                  </button>
+                  <button
+                    className={`button small quiet ${session.recording ? "is-recording" : ""}`}
+                    title={
+                      engine?.capabilities.some((item) => /record/i.test(item))
+                        ? "Record this browser session"
+                        : "This engine does not advertise recording support"
+                    }
+                    disabled={
+                      busy ||
+                      !human ||
+                      (!session.recording &&
+                        !engine?.capabilities.some((item) => /record/i.test(item)))
+                    }
+                    onClick={() =>
+                      void execute(
+                        {
+                          type: "session.record",
+                          sessionId: session.id,
+                          enabled: !session.recording,
+                        },
+                        {
+                          success: session.recording
+                            ? "Recording saved to Artifacts."
+                            : "Recording started.",
+                        },
+                      )
+                    }
+                  >
+                    <Circle size={11} fill={session.recording ? "currentColor" : "none"} />
+                    {session.recording ? "Stop recording" : "Record"}
+                  </button>
+                </div>
+              </footer>
+            </>
+          )}
         </>
       ) : (
         <DeskEmpty

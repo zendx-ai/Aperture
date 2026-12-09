@@ -3,7 +3,7 @@ package store
 import "aperture/internal/domain"
 
 func (s *Store) UnsettledOperations() ([]domain.Operation, error) {
-	rows, err := s.db.Query("SELECT data FROM operations WHERE status IN ('running','waiting','uncertain') ORDER BY created_at DESC,id DESC")
+	rows, err := s.reads.Query("SELECT data FROM operations WHERE status IN ('running','waiting','uncertain') ORDER BY created_at DESC,id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -13,7 +13,7 @@ func (s *Store) UnsettledOperations() ([]domain.Operation, error) {
 }
 
 func (s *Store) StateOperations() ([]domain.Operation, int, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.reads.Begin()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -55,7 +55,7 @@ func (s *Store) Operations(createdAt, id, status, sessionID string, limit int) (
 	}
 	query += " ORDER BY created_at DESC,id DESC LIMIT ?"
 	args = append(args, limit)
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.reads.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

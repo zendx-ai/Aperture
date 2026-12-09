@@ -1,81 +1,62 @@
 # Commercial product blueprint
 
+Updated: 2026-10-23. Product and evaluation direction; capability status is maintained in [Features](FEATURES.md).
+
 ## Product decision
 
-Build a maintained local Chromium browser workspace for developers and small technical automation teams using their existing agents. Research/search/collection is the first recurring job; reviewed posting and account operations share the same profiles and recovery model. Quick sessions minimize setup, saved profiles preserve continuity, and advanced controls remain explicit.
+Aperture serves developers whose existing agents need persistent browser profiles first, and multi-account operators second. The accepted scope is all four [expansion waves](../.scratch/aperture-expansion/spec.md), in dependency order. [ADR 0005](adr/0005-agent-first-scope.md) supersedes the October 3 demand-gated feature cut and same-portal cohort requirement. Payment, repeat use, correctness and support cost still govern commercial claims.
 
-The first draft implements the complete 40-story specification in `.scratch/aperture-v1/spec.md`. It is a working local product for evaluation. Commercial release still needs the evidence and distribution work below. The user delegated recommended decisions; one senior developer works eight hours daily with advanced coding agents. No paid infrastructure budget or deadline is invented.
+The user confirmed the next optimization goal on October 23: complete recurring work with less setup and human supervision. The first workflow is collection, comparison and export from signed-in portals. The [competitive research](../.scratch/product-optimization-2026-10-23/research.md) and [decision record](../.scratch/product-optimization-2026-10-23/decisions.md) contain the evidence and consultation status.
 
-## Research and competitive edge
+The product hypothesis is that one local workspace reduces recurring setup, diagnosis, interruption and result-verification effort. Profiles, MCP, live view, handoff and replay have close substitutes. No comparative advantage, paying cohort or product-market fit is established.
 
-The research covered the ten shortlisted products, an expanded 20-product audit, 29 feature categories, 20 initial community observations and 18 additional substantive community records. Evidence includes original GitHub issues/fixes, provider documentation, Reddit/forum posts and qualified customer reviews. Those counts describe coverage, not statistical demand. Chinese coverage is strongest for REDnote tooling and weaker for BOSS直聘/Taobao.
+## Current capabilities and delivery obligations
 
-The strongest actionable complaints concern lost sessions, wrong-page results, incomplete comment collection, unreliable publication confirmation, hard recovery and operating cost. Some cited failures were already fixed by competitors. Profiles, humanization, MCP, recording, locks and recovery are not novel individually. Our edge is a **hypothesis**: completing the whole job with fewer manual repairs at equal correctness, in one legible local workspace.
+The [feature inventory](FEATURES.md) covers every current capability family, its owning guide and its qualification limits. The [command reference](reference/commands.md) owns exact command, action, CLI and MCP contracts. These replace the former draft-versus-expansion table, whose Quick/Persistent/Inspect modes and missing agent features no longer described current source.
 
-Evidence and precise citations:
-
-- [20-competitor audit](../.scratch/fingerprint-browser-product/research/deep-competitor-gap-audit.md)
-- [Community needs and fix-status ledger](../.scratch/fingerprint-browser-product/research/deep-community-needs.md)
-- [Counterevidence and comparative validation](../.scratch/fingerprint-browser-product/research/edge-falsification-and-validation.md)
-- [Pricing, market and cost scenarios](../.scratch/fingerprint-browser-product/research/community-pain-and-market.md)
-- [Reference revisions and licensing](../.scratch/fingerprint-browser-product/research/reference-source-audit.md)
-
-## Complete feature inventory
-
-“Draft” means the stated subset is implemented; it does not imply full competitor parity. The remaining scope is retained rather than hidden behind a generic “advanced mode.”
-
-| Category | Working draft | Expansion |
+| Work | Current position | Owning source |
 | --- | --- | --- |
-| 1. Entry modes | Quick, Persistent and Inspect presets | Task-specific onboarding/templates |
-| 2. Browser identity | Native host path; seeded Linux worker; locale/timezone/viewport | Maintained coherent engine-level identity surfaces and explicit compatibility matrix |
-| 3. Identity continuity | Stable per-profile seed/configuration | Engine pinning per profile, upgrade/migration history and regression gates |
-| 4. Network identity | BYO proxy, encrypted credentials, explicit failures | Exit-IP/geo/DNS/WebRTC preflight and continuous consistency; provider adapters |
-| 5. VPN/DNS | Browser/worker network configuration only | Per-profile VPN and DNS route controls |
-| 6. Persistence | Real saved browser directories; disposable quick state | Declared extension/permission/bookmark and cross-platform portability policies |
-| 7. Profile operations | CRUD, clone, tags, search, notes | Bulk operations, templates, folders, trash and transfer |
-| 8. Recovery | Durable journal, stopped-profile checkpoints, verified new-profile restore | Retention, encrypted portable exports and migration preview |
-| 9. Agent interfaces | Local HTTP, CLI and MCP tools | SDKs and mediated Playwright/Puppeteer/Selenium bridges where supported |
-| 10. Observation | Page text/elements, document revisions, multi-page control | Frames, richer accessibility and structured schemas |
-| 11. Input | Immediate/paced mouse, keyboard and scrolling | Measured per-action tuning and deterministic replay controls |
-| 12. Human takeover | Lease revocation, preview, manual input and attention/resume | Stronger per-client roles and remote observer permissions |
-| 13. Fast execution | Reused sessions, compact agent outputs and local transport | Benchmarked batching, warm pools and end-to-end latency budgets |
-| 14. Resources | Capacity, agent idle expiry, RSS/traffic metrics | Adaptive budgets, CPU measurements, optional loading policies and benchmarked memory presets |
-| 15. Deployment | Local Go service, Intel macOS Wails 3 app, Linux fingerprint worker | Signed Windows/Apple Silicon builds and optional remote runners |
-| 16. Workflow tooling | Typed actions and durable outcomes | Schedules, queues, saved scripts, visual RPA and multiwindow synchronization |
-| 17. Observability | Operations/activity, verification and artifacts | Per-step diagnostics, filtered network/console traces and support bundles |
-| 18. Video | Opt-in local WebM and screenshots | Agent Cast annotations, redaction, action alignment and optional sharing |
-| 19. Files/extensions | File uploads and generated artifact downloads | Browser download manager, PDF and managed extensions |
-| 20. Teams | Single-owner local workspace with agent coordination | Accounts, roles, profile assignment, audit export and shared execution |
-| 21. Secrets/data | Private directories, encrypted proxy secrets, redacted summaries | OS keychain, token scopes, retention and customer-controlled sync |
-| 22. Access/challenges | Manual handoff and provider interface | Optional CAPTCHA providers, cost controls and verified-agent integrations |
-| 23. Mobile | Configurable viewport only | Touch/mobile emulation, explicit Android/WebKit/real-device distinctions |
-| 24. Media inputs | No camera/microphone simulation | Owned-application QA demand assessment before implementation |
-| 25. Maintenance | Pinned worker artifact/checksum and declared limitations | Engine update pipeline, signed installers, rollback and published compatibility history |
-| 26. Commercial | Pricing/validation plan, local working evaluation | Billing, license/offline grace, metering and support terms |
-| 27. Research | Visible records, source/time, append/dedupe and three exports | Site recipes, pagination/cursors, richer schemas and verified completeness |
-| 28. Operations | Reviewable declared writes, duplicate suppression and uncertainty | Maintained platform-specific preflight, receipts and attachment checks |
-| 29. Platform recipes | Controlled practice site and generic browser primitives | Versioned Reddit/REDnote, then BOSS直聘/Taobao workflows with acceptance evidence |
+| Profiles, engines, input, collections, writes, checkpoints and resources | In source; evidence is engine- and candidate-specific | [Practice guide](guide.md), [support](SUPPORT.md) |
+| Versioned Tasks and durable Runs with bindings, pagination, partial results, repeat, comparison and export | In source; original production acceptance is dated | [Tasks](tasks.md), [production spec](../.scratch/aperture-production/spec.md) |
+| Correctness and identity routing | Approved wave 1; preserve exact probe and qualification limits | [Expansion tickets](../.scratch/aperture-expansion/spec.md#tickets) |
+| Client setup, grants, observations/actions, diagnostics, external control and Attention | Wave 2 implementation in current tree; outstanding acceptance remains explicit | [Client setup](agents-setup.md), [support](SUPPORT.md) |
+| Proxy lifecycle, groups, bulk actions, templates, Trash, transfers and site-observation panel | Approved wave 3; planned | [Expansion decisions](../.scratch/aperture-expansion/decisions.md) |
+| Element picker, server-sent events, retention and takeover display | Approved wave 4; planned | [Expansion spec](../.scratch/aperture-expansion/spec.md) |
 
-## First paid release
+The engine choice remains host identity plus coherence fixes. Native profile state is separate while host-derived fingerprint characteristics may be shared. A persona engine requires a separate evidence-backed decision. Existing engines retain explicit capabilities and qualification. [ADR 0005](adr/0005-agent-first-scope.md).
 
-The [production expansion](../.scratch/aperture-production/spec.md) implements the next core: versioned configurable Tasks, durable Runs, rendered field capture, pagination and detail pages, exact bindings, reviewable partial output, comparisons, scoped credentials, diagnostics and explicit release gates. Its [live community research](../.scratch/aperture-production/research/live-demand.md) adds original X posts and current competitor counterevidence. These are implementation and validation claims, not proof of paying demand or superiority. The inventory above retains the original draft/expansion distinction; use the [Tasks guide](tasks.md) and current acceptance tickets for the new subset.
+## Improve the recurring journey
 
-The [2026-10-03 feature roadmap](feature-roadmap-2026-10-03.md) governs the next addition order. It narrows the paid experiment to one authorized customer-portal retrieval/comparison/export job and one accepted output, with a thin Tasks/Runs view over the existing browser and external-agent interfaces. Start with read/collect work and on-demand Repeat; the named social/job/shopping platforms remain compatibility-research candidates. Scheduling, embedded-model orchestration, teams and cloud are demand-gated expansion. The broader inventory remains intact.
+First use should end with a useful exported collection and a coverage statement. Recurring success requires a later Run against changed records, followed by a valid comparison. A connection handshake or successful page observation does not establish that journey.
 
-Start with local operator licensing and BYO agents/models/proxies. Test **$29/operator/month** with a usable **14-day trial**, both hypotheses. Compare real choices around $19/$29/$39. Unlimited stored profiles can coexist with clearly measured active capacity. Do not bundle unlimited proxy traffic, model tokens or bespoke site maintenance. Keep exports and honest recovery available during evaluation.
+1. Finish current-client and exact-candidate qualification. Provide a documented evaluation path on supported machines and keep external signing gates visibly blocked.
+2. Guide Connection, Profile, source checks, first Run and export, then second Run and comparison. Put actionable failures beside the failing step.
+3. Derive site readiness from dated Task/source evidence, including Profile/Task revision, proxy configuration and actual engine version. Current `source.ready` conditions can check visible account text; this is site-specific evidence. The proposed journey permits an observed marker or a recorded human acknowledgement that the expected account was not checked, counted separately. A reusable readiness view is proposed work.
+4. Make Attention explain the obstacle, retained progress and next action. Re-observe after takeover. Preserve each pagination mode's actual restart/resume behavior and uncertain outcomes.
+5. Expose result coverage, missing fields and comparison eligibility beside records and export. Only compatible complete Runs can report absence from the later captured scope. This is not proof of website deletion or immunity to ordering drift.
+6. Improve authoring through existing agent Task save/preview and the planned picker. Reviewable configuration changes are proposed work. Current admin-authorized `task.save` does not require human approval.
+7. Complete approved fleet and resource improvements in dependency order. Measure observation cost and operator effort together with correctness.
 
-Validate against the strongest free/local alternative and a hosted browser under matched tasks, network, accounts and model settings. Measure accepted output correctness, missed/duplicated records, unintended effects, human repair minutes, warm/cold latency, peak memory and total cost. Include long drafts, stale pages, dropped responses, process restarts and challenge handoff.
+These are optimization priorities, not a claim that the proposed guided journey or readiness view is implemented. Future changes require scoped tickets against accepted expansion contracts.
 
-Proposed early gates: ten qualified recurring-workflow users; six demonstrate the problem; five use the draft for two weeks; three independently pay; at least four of the five repeat useful work in week two. These are stopping rules, not market estimates. No outreach or payment collection has occurred.
+## Compare with the alternatives
 
-The $29 hypothesis needs support after onboarding below roughly ten minutes/user/month or a higher price supported by demand. At an illustrative $60/hour founder cost, 30 minutes of monthly support already costs $30 before fees and development. Compare contribution after payment fees, support, engine rights and infrastructure; no revenue forecast or top-down TAM is claimed.
+BrowserOS neo and Browser Use are close alternatives for a local browser driven by an existing agent. AdsPower and GoLogin bring agents to persistent profiles. Browserbase with Stagehand and Skyvern compete on infrastructure or completed portal jobs. Playwright MCP and Chrome DevTools MCP provide a simpler existing-browser alternative. Primary sources and limits are in the [research comparison](../.scratch/product-optimization-2026-10-23/research.md#similar-products-and-what-to-learn).
 
-## Release order
+Compare exported results using the same external agent where possible. Include a changed second Run, authentication expiry, wrong-account evidence, capped lists, reordered pagination and interrupted progress. Count failed attempts and setup/support work. Measure verified success and operator minutes per correct recurring result together. Report versions and engine differences; five repetitions are exploratory evidence.
 
-1. Complete and validate this local draft, including realistic failure paths and packaging.
-2. Run representative customer jobs and comparisons; repair measured reliability and performance gaps. Earn individual platform-workflow claims.
-3. Resolve exact binary redistribution, sandbox, signing/notarization, update/rollback and data-retention requirements; ship supported installers.
-4. Introduce paid licensing once repeat usage and payment evidence justify it.
-5. Expand from the inventory according to paid demand, beginning with bulk profiles, network consistency and maintained recipes. Add cloud/teams/RPA/mobile only when their separate operating costs are supportable.
+The hypothesis weakens if a simpler alternative produces equally correct results with equal or less recurring effort, users still manually verify every record, or support consumes the value saved. A need for scheduled start, remote execution or a different engine is evidence for a later scope decision; it does not silently change current commitments.
 
-The ambition remains broad coverage. Universal human indistinguishability, “passes all anti-bot systems,” permanent account safety and complete automation of all four sites are not testable release guarantees.
+## Price and commercial evidence
+
+Keep $29/operator/month and a usable 14-day trial as hypotheses. Compare real choices around $19/$29/$39 when an authorized pricing experiment exists. Model use, proxies, hosting and bespoke site maintenance have separate costs. A flat software price does not include unlimited external usage. Stored results and exports should remain accessible during evaluation.
+
+Earlier proposals of ten prospects, five operators, three payments and repeat use are management hypotheses, not observed demand. The former same-portal/output requirement was superseded by ADR 0005. Evaluate the identity-and-recovery journey across recurring jobs while keeping the selected collection/comparison workflow measurable.
+
+The earlier support-cost example remains illustrative: at $60/hour, 30 minutes of support costs $30 before fees and development. A $29 offer needs much lower recurring support or a higher empirically accepted price. No revenue forecast, payment collection or outreach occurred in this documentation task.
+
+## Distribution and deferred scope
+
+The current tree is not a newly qualified release. The retained October 3 gate report records `productionReady: false`; it does not cover later expansion changes. Signing, notarization, Gatekeeper and exact-candidate clean-install evidence remain external requirements. Use [Release](RELEASE.md) and [Support](SUPPORT.md) for gate and platform scope.
+
+Scheduling, a general embedded planner, visual RPA, a synchronizer, teams/cloud sync, mobile/cloud phones, a proxy shop, extension management and additional desktop qualification remain deferred. Automatic CAPTCHA providers remain backlog-only. [Backlog](BACKLOG.md) preserves these distinctions and the wider research inventory.

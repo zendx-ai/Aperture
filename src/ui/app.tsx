@@ -40,9 +40,15 @@ import { CheckpointsPage } from "./checkpoints";
 import { ConnectionsPage } from "./connections";
 import { SettingsPage } from "./settings";
 import { Tasks } from "./tasks";
+import { AttentionPage } from "./attention";
 import "./styles.css";
 
-type PageContext = ComponentProps<typeof Workspace> & { onBrowse: () => void };
+type PageContext = ComponentProps<typeof Workspace> & {
+  onBrowse: () => void;
+  onAttention: () => void;
+  attentionFocusId: string | null;
+  onAttentionFocusHandled: () => void;
+};
 
 const navigation: Record<
   View,
@@ -54,6 +60,20 @@ const navigation: Record<
     render: (app: PageContext) => ReactNode;
   }
 > = {
+  attention: {
+    label: "Attention",
+    icon: AlertCircle,
+    description: "Resolve obstacles and review uncertain outcomes.",
+    render: (app) => (
+      <AttentionPage
+        state={app.state}
+        onOpenSession={app.onSelectSession}
+        onBrowse={app.onBrowse}
+        focusId={app.attentionFocusId}
+        onFocusHandled={app.onAttentionFocusHandled}
+      />
+    ),
+  },
   browser: {
     label: "Browser",
     icon: Monitor,
@@ -81,6 +101,7 @@ const navigation: Record<
         state={app.state}
         onBrowse={app.onBrowse}
         onSelectProfile={app.onSelectProfile}
+        onAttention={app.onAttention}
       />
     ),
   },
@@ -117,13 +138,11 @@ function NavButton({
   id,
   view,
   onSelect,
-  pendingProposals,
   attentionCount,
 }: {
   id: View;
   view: View;
   onSelect: (id: View) => void;
-  pendingProposals: number;
   attentionCount: number;
 }) {
   const { label, icon: Icon } = navigation[id];
@@ -136,13 +155,10 @@ function NavButton({
     >
       <Icon size={18} />
       <span>{label}</span>
-      {id === "browser" && attentionCount > 0 && (
+      {id === "attention" && attentionCount > 0 && (
         <span className="nav-count" aria-label={`${attentionCount} need attention`}>
           {attentionCount}
         </span>
-      )}
-      {id === "operations" && pendingProposals > 0 && (
-        <span className="nav-count">{pendingProposals}</span>
       )}
     </button>
   );
@@ -150,6 +166,23 @@ function NavButton({
 
 function App() {
   const [view, setView] = useState<View>("browser");
+  const [attentionFocusId, setAttentionFocusId] = useState<string | null>(null);
+  const onAttentionFocusHandled = useCallback(() => setAttentionFocusId(null), []);
+  useEffect(() => {
+    const openAttention = (id: string) => {
+      setAttentionFocusId(id);
+      setView("attention");
+      sessionStorage.removeItem("aperture.attention");
+    };
+    const pending = sessionStorage.getItem("aperture.attention");
+    if (pending) openAttention(pending);
+    const listener = (event: Event) => {
+      if (event instanceof CustomEvent && typeof event.detail === "string")
+        openAttention(event.detail);
+    };
+    window.addEventListener("aperture:attention", listener);
+    return () => window.removeEventListener("aperture:attention", listener);
+  }, []);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [profileEditor, setProfileEditor] = useState<Profile | "new" | null>(null);
@@ -199,7 +232,8 @@ function App() {
       )
     );
   };
-  const practiceStarting = pendingFor(practiceMatch);
+  const [practiceActive, setPracticeActive] = useState(false);
+  const practiceStarting = practiceActive || pendingFor(practiceMatch);
   const practiceStillWorking = stillWorkingFor(practiceMatch);
   const quickStillWorking = stillWorkingFor((command) => command.type === "session.quick");
   useEffect(() => () => toastTimers.current.forEach(clearTimeout), []);
@@ -254,39 +288,36 @@ function App() {
     if (result?.data.session) selectSession(result.data.session.id, result.data.session.profileId);
   }
   async function practice() {
-    const profileResult = await execute({
-      type: "profile.create",
-      input: {
-        name: `Practice ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-        engine: "chromium",
-        startUrl: `${window.location.origin}/lab`,
-        tags: ["practice"],
-      },
-    });
-    if (!profileResult?.data.profile) return;
-    selectProfile(profileResult.data.profile.id);
-    const result = await execute({
-      type: "session.start",
-      profileId: profileResult.data.profile.id,
-    });
-    if (result?.data.session) {
-      selectSession(result.data.session.id, result.data.session.profileId);
-      if (result.data.session.control !== "human")
-        await execute({ type: "session.takeover", sessionId: result.data.session.id });
+    if (practiceActive) return;
+    setPracticeActive(true);
+    try {
+      const profileResult = await execute({
+        type: "profile.create",
+        input: {
+          name: `Practice ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+          engine: "chromium",
+          startUrl: `${window.location.origin}/lab`,
+          tags: ["practice"],
+        },
+      });
+      if (!profileResult?.data.profile) return;
+      selectProfile(profileResult.data.profile.id);
+      const result = await execute({
+        type: "session.start",
+        profileId: profileResult.data.profile.id,
+      });
+      if (result?.data.session) {
+        selectSession(result.data.session.id, result.data.session.profileId);
+        if (result.data.session.control !== "human")
+          await execute({ type: "session.takeover", sessionId: result.data.session.id });
+      }
+    } finally {
+      setPracticeActive(false);
     }
   }
 
   const activeSessions = state?.sessions.filter(occupied) ?? [];
-  const pendingProposals =
-    state?.proposals.filter((proposal) => proposal.status === "pending").length ?? 0;
-  const waitingRuns = state?.runs.filter((run) => run.status === "waiting-human") ?? [];
-  const waitingSessionIds = new Set(waitingRuns.map((run) => run.sessionId));
-  const attentionCount =
-    waitingRuns.length +
-    (state?.sessions.filter(
-      (session) =>
-        session.control === "attention" && occupied(session) && !waitingSessionIds.has(session.id),
-    ).length ?? 0);
+  const attentionCount = state?.attention?.count ?? 0;
   const selectedRetained =
     state?.profiles.some((profile) => profile.id === selectedProfileId) ||
     state?.sessions.some((session) => session.profileId === selectedProfileId && occupied(session));
@@ -327,7 +358,6 @@ function App() {
                   id={id}
                   view={view}
                   onSelect={setView}
-                  pendingProposals={pendingProposals}
                   attentionCount={attentionCount}
                 />
               ))}
@@ -341,7 +371,6 @@ function App() {
                   id={id}
                   view={view}
                   onSelect={setView}
-                  pendingProposals={pendingProposals}
                   attentionCount={attentionCount}
                 />
               ))}
@@ -489,6 +518,9 @@ function App() {
                     practiceStarting,
                     onManageRules: () => setView("settings"),
                     onBrowse: () => setView("browser"),
+                    onAttention: () => setView("attention"),
+                    attentionFocusId,
+                    onAttentionFocusHandled,
                   })}
               </>
             )}

@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import type { TaskConfig } from "../../src/shared/task.types";
+import { qualificationName } from "../../src/ui/engine-capabilities";
 
 test("paused progress exports and an unresolved write stays terminal after service recovery", async ({
   page,
@@ -235,7 +236,7 @@ test("paused progress exports and an unresolved write stays terminal after servi
     await page.getByRole("tab", { name: "Details", exact: true }).click();
     for (const [label, value] of [
       ["Engine family", session.engineFamily],
-      ["Qualification", session.qualification],
+      ["Qualification", session.qualification && qualificationName(session.qualification)],
       ["Keychain", session.keychainMode],
     ]) {
       if (!value) continue;

@@ -228,7 +228,7 @@ func (rn *runner) openSource() *runStop {
 	// readiness or authentication condition. A same-origin login redirect must
 	// never receive saved filter values merely because its selectors match.
 	sourceCtx, sourceDone := rn.stepContext()
-	observed, sourceErr := rn.w.runtime.Observe(sourceCtx, rn.session.ID, "")
+	observed, sourceErr := rn.w.runtime.PageInfo(sourceCtx, rn.session.ID, "")
 	sourceDone()
 	if sourceErr != nil {
 		return rn.fail(sourceErr)
@@ -427,12 +427,12 @@ func (rn *runner) enrichDetails(capture *domain.PageCapture) (int, int, error) {
 				if err := rn.act(domain.BrowserAction{Type: "newPage", URL: row.DetailURL}); err != nil {
 					return domain.PageCapture{}, err
 				}
-				observation, err := rn.w.runtime.Observe(rn.ctx, rn.session.ID, "")
+				observation, err := rn.w.runtime.PageInfo(rn.ctx, rn.session.ID, "")
 				if err != nil {
 					return domain.PageCapture{}, err
 				}
 				defer func() {
-					_ = rn.act(domain.BrowserAction{Type: "closePage", PageID: observation.PageID})
+					_ = rn.act(domain.BrowserAction{Type: "closePage", PageID: observation.ID})
 					_ = rn.act(domain.BrowserAction{Type: "switchPage", PageID: capture.PageID})
 				}()
 				detailCtx, end := rn.stepContext()

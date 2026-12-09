@@ -10,7 +10,6 @@ import (
 	"unicode"
 
 	"aperture/internal/domain"
-	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/input"
 	"github.com/go-rod/rod/lib/proto"
 )
@@ -83,7 +82,7 @@ func (p *pageState) inputCheck(ctx context.Context, revision int) error {
 	if changed {
 		return failure("STALE_OBSERVATION", "The page changed during input. Observe again.")
 	}
-	return nil
+	return checkLocatorDispatch(ctx)
 }
 func (p *pageState) move(ctx context.Context, revision int, target point, width float64) error {
 	start := p.pointer()
@@ -116,6 +115,11 @@ func (p *pageState) move(ctx context.Context, revision int, target point, width 
 		if e := p.inputCheck(ctx, revision); e != nil {
 			return e
 		}
+		if elapsed >= 1 || sample == 99 {
+			if err := checkLocatorDocument(ctx); err != nil {
+				return err
+			}
+		}
 		markDispatch(ctx)
 		if e := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseMoved, X: pos.x, Y: pos.y, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx)); e != nil {
 			return e
@@ -129,6 +133,9 @@ func (p *pageState) move(ctx context.Context, revision int, target point, width 
 }
 
 func (p *pageState) movePointerInstant(ctx context.Context, x, y float64) error {
+	if err := checkLocatorDispatch(ctx); err != nil {
+		return err
+	}
 	zero := 0
 	markDispatch(ctx)
 	if err := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseMoved, X: x, Y: y, Button: proto.InputMouseButtonNone, Buttons: &zero}).Call(p.page.Context(ctx)); err != nil {
@@ -138,36 +145,46 @@ func (p *pageState) movePointerInstant(ctx context.Context, x, y float64) error 
 	return nil
 }
 
-func (in *inputSession) clickElement(ctx context.Context, el *rod.Element) error {
+func (in *inputSession) clickElement(ctx context.Context, el *nodeHandle) error {
 	p := in.p
-	target := el.Context(ctx).Timeout(1500 * time.Millisecond)
+	target := el.Context(ctx)
 	if err := scrollActionElement(ctx, target); err != nil {
 		return fmt.Errorf("scroll click target: %w", err)
 	}
-	if err := target.WaitVisible(); err != nil {
+	if err := waitActionVisible(ctx, target); err != nil {
 		return fmt.Errorf("wait for visible click target: %w", err)
 	}
-	if err := target.WaitEnabled(); err != nil {
+	if err := ensureActionEnabled(ctx, target); err != nil {
 		return fmt.Errorf("wait for enabled click target: %w", err)
 	}
-	point, err := target.Interactable()
+	point, err := actionElementPoint(ctx, target)
 	if err != nil {
 		return fmt.Errorf("check click target: %w", err)
 	}
-	if err := p.movePointerInstant(ctx, point.X, point.Y); err != nil {
+	global, err := locatorPagePoint(ctx, point.X, point.Y)
+	if err != nil {
+		return err
+	}
+	if err := p.movePointerInstant(ctx, global.x, global.y); err != nil {
 		return fmt.Errorf("move pointer to click target: %w", err)
 	}
 	if err := hitTestActionPoint(ctx, target, point.X, point.Y); err != nil {
 		return fmt.Errorf("recheck click target: %w", err)
 	}
-	markDispatch(ctx)
-	if err := in.click(ctx, point.X, point.Y, proto.InputMouseButtonLeft, 0); err != nil {
+	current, err := locatorPagePoint(ctx, point.X, point.Y)
+	if err != nil {
+		return err
+	}
+	if current != global {
+		return failure("target_not_found", "The target frame moved before input. Inspect it again.")
+	}
+	if err := in.click(ctx, global.x, global.y, proto.InputMouseButtonLeft, 0); err != nil {
 		return fmt.Errorf("press click target: %w", err)
 	}
 	return nil
 }
 
-func naturalAction(ctx context.Context, s *running, p *pageState, el *rod.Element, a domain.BrowserAction) error {
+func naturalAction(ctx context.Context, s *running, p *pageState, el *nodeHandle, a domain.BrowserAction) error {
 	in := &inputSession{p: p, revision: p.rev()}
 	defer in.release()
 	if err := p.inputCheck(ctx, in.revision); err != nil {
@@ -176,6 +193,8 @@ func naturalAction(ctx context.Context, s *running, p *pageState, el *rod.Elemen
 	switch a.Type {
 	case "click":
 		return naturalClick(ctx, in, el)
+	case "hover":
+		return hoverElement(ctx, p, el, true)
 	case "pointer":
 		return naturalPointer(ctx, in, a)
 	case "scroll":
@@ -188,22 +207,22 @@ func naturalAction(ctx context.Context, s *running, p *pageState, el *rod.Elemen
 	return failure("BROWSER_ACTION_FAILED", "Unsupported natural browser action.")
 }
 
-func naturalClick(ctx context.Context, in *inputSession, el *rod.Element) error {
+func naturalClick(ctx context.Context, in *inputSession, el *nodeHandle) error {
 	p, revision := in.p, in.revision
 	var e error
 	if el == nil {
 		return failure("TARGET_NOT_FOUND", "Choose an element before clicking.")
 	}
-	if e = el.Context(ctx).Timeout(1500 * time.Millisecond).WaitVisible(); e != nil {
+	if e = waitActionVisible(ctx, el); e != nil {
 		return e
 	}
-	if e = el.Context(ctx).Timeout(1500 * time.Millisecond).WaitEnabled(); e != nil {
+	if e = ensureActionEnabled(ctx, el); e != nil {
 		return e
 	}
 	if e = scrollActionElement(ctx, el); e != nil {
 		return e
 	}
-	safePoint, e := el.Context(ctx).Interactable()
+	safePoint, e := actionElementPoint(ctx, el)
 	if e != nil {
 		return e
 	}
@@ -225,7 +244,11 @@ func naturalClick(ctx context.Context, in *inputSession, el *rod.Element) error 
 	u, v := variable(.35, .65), variable(.35, .65)
 	x := (1-u)*(1-v)*quad[0] + u*(1-v)*quad[2] + u*v*quad[4] + (1-u)*v*quad[6]
 	y := (1-u)*(1-v)*quad[1] + u*(1-v)*quad[3] + u*v*quad[5] + (1-u)*v*quad[7]
-	if e = p.move(ctx, revision, point{x, y}, 18); e != nil {
+	global, e := locatorPagePoint(ctx, x, y)
+	if e != nil {
+		return e
+	}
+	if e = p.move(ctx, revision, global, 18); e != nil {
 		return e
 	}
 	if e = p.inputCheck(ctx, revision); e != nil {
@@ -233,15 +256,25 @@ func naturalClick(ctx context.Context, in *inputSession, el *rod.Element) error 
 	}
 	if e = hitTestActionPoint(ctx, el, x, y); e != nil {
 		x, y = safePoint.X, safePoint.Y
-		if e = p.move(ctx, revision, point{x, y}, 18); e != nil {
+		global, e = locatorPagePoint(ctx, x, y)
+		if e != nil {
+			return e
+		}
+		if e = p.move(ctx, revision, global, 18); e != nil {
 			return e
 		}
 		if e = hitTestActionPoint(ctx, el, x, y); e != nil {
 			return e
 		}
 	}
-	markDispatch(ctx)
-	return in.click(ctx, x, y, proto.InputMouseButtonLeft, time.Duration(variable(42, 108))*time.Millisecond)
+	current, e := locatorPagePoint(ctx, x, y)
+	if e != nil {
+		return e
+	}
+	if current != global {
+		return failure("target_not_found", "The target frame moved before input. Inspect it again.")
+	}
+	return in.click(ctx, global.x, global.y, proto.InputMouseButtonLeft, time.Duration(variable(42, 108))*time.Millisecond)
 }
 
 func naturalPointer(ctx context.Context, in *inputSession, a domain.BrowserAction) error {
@@ -257,7 +290,6 @@ func naturalPointer(ctx context.Context, in *inputSession, a domain.BrowserActio
 	if a.Button == "right" {
 		button = proto.InputMouseButtonRight
 	}
-	markDispatch(ctx)
 	return in.click(ctx, *a.X, *a.Y, button, time.Duration(variable(42, 108))*time.Millisecond)
 }
 
@@ -294,6 +326,9 @@ func naturalScroll(ctx context.Context, in *inputSession, a domain.BrowserAction
 			dy = y - sentY
 		}
 		cursor := p.pointer()
+		if e = p.inputCheck(ctx, in.revision); e != nil {
+			return e
+		}
 		markDispatch(ctx)
 		if e = (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseWheel, X: cursor.x, Y: cursor.y, DeltaX: dx, DeltaY: dy, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx)); e != nil {
 			return e
@@ -329,20 +364,17 @@ func naturalPress(ctx context.Context, in *inputSession, spec string, mac bool) 
 	return nil
 }
 
-func naturalType(ctx context.Context, in *inputSession, el *rod.Element, text string, fill, mac bool) error {
+func naturalType(ctx context.Context, in *inputSession, el *nodeHandle, text string, fill, mac bool) error {
 	p := in.p
 	page := p.page.Context(ctx)
 	var e error
 	if el == nil {
 		return failure("TARGET_NOT_FOUND", "Choose an editable element before typing.")
 	}
+	if e = waitActionVisible(ctx, el); e != nil {
+		return e
+	}
 	if e = ensureActionWritable(ctx, el); e != nil {
-		return e
-	}
-	if e = el.Context(ctx).Timeout(1500 * time.Millisecond).WaitVisible(); e != nil {
-		return e
-	}
-	if e = el.Context(ctx).Timeout(1500 * time.Millisecond).WaitWritable(); e != nil {
 		return e
 	}
 	if fill {
@@ -370,6 +402,9 @@ func naturalType(ctx context.Context, in *inputSession, el *rod.Element, text st
 		if e = in.keyUp(modifier); e != nil {
 			return e
 		}
+		if e = checkLocatorDocument(ctx); e != nil {
+			return e
+		}
 		if e = in.keyDown(ctx, input.Backspace); e != nil {
 			return e
 		}
@@ -381,7 +416,8 @@ func naturalType(ctx context.Context, in *inputSession, el *rod.Element, text st
 	var previousKey *desktopKey
 	tempo := variable(72, 113)
 	shiftHeld := false
-	for _, cluster := range graphemeClusters(text) {
+	clusters := graphemeClusters(text)
+	for index, cluster := range clusters {
 		if e = checkContext(ctx); e != nil {
 			return e
 		}
@@ -425,6 +461,11 @@ func naturalType(ctx context.Context, in *inputSession, el *rod.Element, text st
 				shiftHeld = true
 			}
 			key := input.Key(ch)
+			if index == len(clusters)-1 {
+				if err := checkLocatorDocument(ctx); err != nil {
+					return err
+				}
+			}
 			if e = in.keyDown(ctx, key); e != nil {
 				return e
 			}
@@ -440,6 +481,14 @@ func naturalType(ctx context.Context, in *inputSession, el *rod.Element, text st
 					return e
 				}
 				shiftHeld = false
+			}
+			if e = p.inputCheck(ctx, in.revision); e != nil {
+				return e
+			}
+			if index == len(clusters)-1 {
+				if err := checkLocatorDocument(ctx); err != nil {
+					return err
+				}
 			}
 			markDispatch(ctx)
 			if e = page.InsertText(cluster); e != nil {

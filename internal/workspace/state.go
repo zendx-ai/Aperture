@@ -10,14 +10,56 @@ import (
 )
 
 func (w *Workspace) State(ctx context.Context) (domain.WorkspaceState, error) {
+	return w.StateFor(ctx, domain.Principal{})
+}
+
+func (w *Workspace) StateFor(ctx context.Context, viewer domain.Principal) (domain.WorkspaceState, error) {
 	ctx, done, err := w.beginCall(ctx)
 	if err != nil {
 		return domain.WorkspaceState{}, err
 	}
 	defer done()
-	return w.state(ctx)
+	return w.state(ctx, viewer)
 }
-func (w *Workspace) state(ctx context.Context) (domain.WorkspaceState, error) {
+
+func applyLiveSession(s *domain.Session, info domain.RuntimeSessionInfo) {
+	s.RuntimeEnabled = info.RuntimeEnabled
+	s.RuntimeEnabledReason = info.RuntimeEnabledReason
+	s.EngineVersion = info.Version
+	s.Pages = info.Pages
+	s.ActivePageID = info.ActivePageID
+	s.Metrics = info.Metrics
+	s.Recording = info.Recording
+	if info.Identity.Coverage != "" {
+		s.Identity = info.Identity
+	}
+	s.Geometry = info.Geometry
+}
+
+func (w *Workspace) refreshLiveSession(ctx context.Context, s *domain.Session) error {
+	if s == nil || s.Status != "running" || s.CleanupPending {
+		return nil
+	}
+	info, err := w.runtime.Info(ctx, s.ID)
+	if err == nil {
+		applyLiveSession(s, info)
+		return nil
+	}
+	code := asError(err).Code
+	if code != "session_closed" && code != "session_not_found" {
+		return nil
+	}
+	if err := w.lostSession(ctx, s.ID); err != nil {
+		return err
+	}
+	updated, err := w.session(s.ID)
+	if err == nil {
+		*s = updated
+	}
+	return nil
+}
+
+func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (domain.WorkspaceState, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.WorkspaceState{}, err
 	}
@@ -49,15 +91,7 @@ func (w *Workspace) state(ctx context.Context) (domain.WorkspaceState, error) {
 	for i := range sessions {
 		s := &sessions[i]
 		if info, ok := live[s.ID]; ok && s.Status == "running" && !s.CleanupPending {
-			s.EngineVersion = info.Version
-			s.Pages = info.Pages
-			s.ActivePageID = info.ActivePageID
-			s.Metrics = info.Metrics
-			s.Recording = info.Recording
-			if info.Identity.Coverage != "" {
-				s.Identity = info.Identity
-			}
-			s.Geometry = info.Geometry
+			applyLiveSession(s, info)
 		}
 	}
 	var state domain.WorkspaceState
@@ -141,6 +175,26 @@ func (w *Workspace) state(ctx context.Context) (domain.WorkspaceState, error) {
 		}
 	}
 	state.RunsOmitted = state.RunCount - len(state.Runs)
+	principal := domain.Principal{}
+	if len(viewer) != 0 {
+		principal = viewer[0]
+	}
+	attention, e := w.listAttention(domain.Command{}, principal)
+	if e != nil {
+		return state, e
+	}
+	state.Attention = &domain.AttentionSummary{Count: attention.Total, Items: attention.Items}
+	state.ReconciliationCount, e = w.store.ReconciliationCount()
+	if e != nil {
+		return state, e
+	}
+	state.Reconciliations, e = w.reconciliations()
+	if e != nil {
+		return state, e
+	}
+	if len(state.Reconciliations) > 100 {
+		state.Reconciliations = state.Reconciliations[:100]
+	}
 
 	state.Version = buildinfo.Current().Version
 	if state.Engines == nil {
@@ -178,6 +232,7 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 	}
 	w.retainCleanupGrant(s)
 	s.Status = "crashed"
+	s.Dialog = nil
 	s.FailureReason = new("The browser closed outside the workspace. Inspect saved state before continuing.")
 	s.CleanupPending = true
 	s.StoppedAt = nil
@@ -188,6 +243,9 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 		return err
 	}
 	s = *updated
+	if err = w.interruptSavedDownloads(id, "browser_closed"); err != nil {
+		return err
+	}
 	var proposals []domain.Proposal
 	if err := w.store.List("proposal", &proposals); err != nil {
 		return err

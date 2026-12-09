@@ -23,9 +23,9 @@ flowchart LR
 
 ## Ownership and persistence
 
-An exclusive transaction in a dedicated SQLite lock database enforces one process per workspace; OS process exit releases it. Ordinary state lives in a separate SQLite database. Profile launch reservations prevent concurrent launches. Active profiles cannot change identity configuration or be duplicated. Quick profile directories are removed only as part of their stop lifecycle.
+An exclusive transaction in a dedicated SQLite lock database enforces one process per workspace; OS process exit releases it. Ordinary state lives in a separate SQLite database. Profile launch reservations prevent concurrent launches. Active profiles cannot change identity configuration or be duplicated. Quick session identities are disposable until explicitly saved; their directories are removed only after confirmed cleanup.
 
-Control uses a token, owner and monotonic generation. Takeover revokes the previous generation, aborts input and drains queued work before subsequent human input proceeds. Low-level external access outside this coordinator is outside its ownership guarantees.
+Control uses a token, owner and monotonic generation. Takeover revokes the previous generation, aborts input and drains queued work before subsequent human input proceeds. Explicit external attachments reserve exclusive control through the coordinator; the attached program’s raw input remains outside mediated action and proposal guarantees.
 
 The private Session control module makes acquisition, generation changes and cancellation registration atomic. Its short control lock is separate from the queue that serializes browser work, so takeover can cancel an active action. Workspace shutdown cancels and drains public calls before closing SQLite or clearing the encryption key.
 
@@ -64,7 +64,7 @@ Workspace and compact agent responses include `profileEngines` overrides for sav
 
 Optional worker discovery refreshes in the background. Ordinary State reads return cached capability status, including an explicit initial checking state, while Launch validates the selected engine directly. Installed native executable discovery is cached; launch still checks its digest.
 
-State overlays live browser metadata on a fresh durable snapshot without rewriting Session rows on every poll. Public projection redacts typed copies instead of repeatedly serializing the whole library. The current interface still returns collection detail; paging that detail is a future contract change rather than an undocumented truncation.
+State overlays live browser metadata on a fresh durable snapshot without rewriting Session rows on every poll. Public projection redacts typed copies instead of repeatedly serializing the whole library. Workspace State returns collection summaries. Dedicated paged reads provide collection records and operation history; consumers must follow cursors rather than infer completeness from a summary.
 
 An observation references a specific page/document revision. Extraction captures record text and source information together. The runtime invalidates references on navigation and bounds reference retention. User input supports immediate or paced operation; pacing is independent from profile identity.
 
@@ -77,3 +77,21 @@ Capture writes real PNG/WebM files. Recording is optional, bounded and advertise
 `BrowserRuntime` is the engine boundary. `ChallengeProvider` reserves capabilities, submit/status/cancel for later optional integrations. Manual attention/resume is implemented now. A future provider must retain control ownership, bounded cost/time, cancellation and destination verification. Provider success must never auto-replay an uncertain original operation.
 
 The local API is intended for the workspace owner. Host and origin checks protect browser access. Managed browsers can load the service origin, so the human cookie is issued only to a window opened with the launch URL's per-process bootstrap secret; the trusted UI has no Node integration and target sites run separately. A same-user local process is trusted equally with the operator. Profile browser storage is not fully encrypted, and the development fingerprint worker still requires a production sandbox/distribution review. Wails 3 remains a beta dependency; [ADR 0001](adr/0001-wails-go-runtime.md) records the platform choice.
+
+## Agent connections and recovery
+
+The [client adapter](../internal/agent/client.go) accepts only loopback endpoints. Setup and [doctor](../internal/agent/doctor.go) inspect local connection configuration; diagnostic MCP does not execute browser tools. Scoped credentials identify authority, while `APERTURE_CLIENT` identifies the controller using it. [Private grants](../internal/agent/grants.go) bind durable lease files to credential identity, token fingerprint and client, use private file permissions and an owner lock, and reject concurrent ownership. Rotated or rejected credentials cannot recover an old grant merely by reusing a client name.
+
+[Grant recovery](../internal/workspace/control.go) requires a running session with the same agent credential and client, without pending cleanup, attention or a Run controller. Human return-to-agent creates a new generation and retained recovery notes; it does not revive an old lease. Restart recovery fences stale work and never replays an uncertain website write. The [attention inbox](../internal/workspace/attention.go) projects sessions, proposals, uncertain outcomes and Runs with only actions authorized for the viewer. Reconciliation records a person's assessment separately from automatic verification.
+
+[External control](../internal/workspace/external.go) issues a short-lived private attachment ticket and excludes mediated input while attached. Disconnect, detach, takeover and restart require control reconciliation and inspection. Raw CDP activity can change the website without a Proposal; an attachment is not a way to inherit declared-write guarantees.
+
+## Observation, evaluation and files
+
+[Observation and locator contracts](../internal/domain/wave2.go) provide bounded text/elements, scopes, filtering, diffs and file output. References belong to a document; navigation invalidates them. Locators choose exactly one reference or selector and can traverse bounded frame paths and open shadow roots. Unsupported or inaccessible contexts must remain visible as limitations.
+
+[Evaluation](../internal/workspace/evaluate.go) requires current control and an explicit request identity. The [runtime](../internal/browser/evaluate.go) defaults to an isolated world and a 5-second timeout, accepts a page world explicitly, and bounds timeouts to 1–30,000 ms. An isolated world is not a read-only sandbox: evaluated code can affect the page. Scope checks, dispatch tracking and private replay replies preserve the distinction between pre-dispatch failure and an uncertain post-dispatch outcome. Bounded [console/network diagnostics](../internal/browser/diagnostics.go) disclose dropped entries; they are not a full traffic archive.
+
+[Uploads](../internal/agent/upload.go) stage regular files up to 20 MiB and return workspace file IDs. Browser actions use those IDs rather than arbitrary local paths. [Downloads](../internal/workspace/downloads.go) retain status and register completed, verified private files as artifacts; restart marks unfinished downloads interrupted. Runtime limits include 200 MiB per download, three concurrent downloads per session and ten per workspace. Completed artifact metadata is separate from a session's temporary download directory.
+
+The implemented expansion surfaces above are source descriptions, not fresh runtime qualification. Proxy entities/revisions and relay delivery, fleet bulk tools, Templates, Trash, cookie/archive portability, the element picker, SSE, retention controls and takeover display remain in the later [expansion waves](../.scratch/aperture-expansion/spec.md). Accepted architecture decisions do not establish their implementation or release readiness.

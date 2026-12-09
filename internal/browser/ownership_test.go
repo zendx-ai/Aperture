@@ -224,10 +224,12 @@ func TestExplicitLegacyKeychainRecoveryPreservesCookie(t *testing.T) {
 	if err := r.ConfigureProfileEngine(ctx, profile, policy); err != nil {
 		t.Fatal(err)
 	}
+	// Workspace profiles always carry a viewport; without one the relaunched
+	// headless window lays out at 0x0 and observation finds no visible text.
 	launch := func(path string) string {
 		t.Helper()
 		id := uuid.NewString()
-		_, err := r.Launch(ctx, sessionLaunch(root, id, domain.Profile{Engine: "chromium", StartURL: server.URL + path}, func(in *domain.RuntimeLaunch) { in.DataDir = profile }))
+		_, err := r.Launch(ctx, sessionLaunch(root, id, domain.Profile{Engine: "chromium", Viewport: domain.Viewport{Width: 1000, Height: 800}, StartURL: server.URL + path}, func(in *domain.RuntimeLaunch) { in.DataDir = profile }))
 		if err != nil {
 			t.Fatal(err)
 		}

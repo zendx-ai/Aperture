@@ -25,15 +25,16 @@ type fakeWorkspace struct {
 	artifactPath string
 }
 
-func (f *fakeWorkspace) State(context.Context) (domain.WorkspaceState, error) {
+func (f *fakeWorkspace) StateFor(context.Context, domain.Principal) (domain.WorkspaceState, error) {
 	return domain.WorkspaceState{Version: buildinfo.Current().Version, Profiles: []domain.Profile{}}, nil
 }
 func (f *fakeWorkspace) Execute(_ context.Context, c domain.Command, p domain.Principal) (domain.CommandResult, error) {
 	f.command = c
 	f.principal = p
-	return domain.CommandResult{Data: domain.CommandData{}, State: domain.WorkspaceState{Version: buildinfo.Current().Version}}, nil
+	return domain.CommandResult{Data: domain.CommandData{}, State: &domain.WorkspaceState{Version: buildinfo.Current().Version}}, nil
 }
-func (f *fakeWorkspace) Preview(context.Context, string) ([]byte, error) {
+func (f *fakeWorkspace) Preview(_ context.Context, _ string, p domain.Principal) ([]byte, error) {
+	f.principal = p
 	return []byte("\x89PNG\r\n\x1a\n"), nil
 }
 func (f *fakeWorkspace) ArtifactFile(string) (string, string, string, error) {
@@ -452,5 +453,43 @@ func TestStrictJSONRoutesPreserveErrorBodies(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPreviewPassesAuthenticatedPrincipal(t *testing.T) {
+	fake := &fakeWorkspace{}
+	service, err := New(fake, Options{DataDir: privateTempDir(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	server := httptest.NewServer(service.Handler())
+	defer server.Close()
+
+	readSecret, _, err := service.tokens.Create("Reader", "read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/sessions/session-1/preview.jpg", nil)
+	req.Header.Set("Authorization", "Bearer "+readSecret)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || fake.principal.Kind != "agent" {
+		t.Fatalf("expected read bearer principal kind=agent, status=%d principal=%+v", resp.StatusCode, fake.principal)
+	}
+
+	cookie := bootstrapUI(t, service, server.URL)
+	uiReq, _ := http.NewRequest(http.MethodGet, server.URL+"/api/sessions/session-1/preview.jpg", nil)
+	uiReq.AddCookie(cookie)
+	uiResp, err := http.DefaultClient.Do(uiReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uiResp.Body.Close()
+	if uiResp.StatusCode != 200 || fake.principal.Kind != "human" {
+		t.Fatalf("expected UI principal kind=human, status=%d principal=%+v", uiResp.StatusCode, fake.principal)
 	}
 }

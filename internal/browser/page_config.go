@@ -17,7 +17,7 @@ type nativeIdentity struct {
 
 func (s *running) probeNativeIdentity(parent context.Context) (*nativeIdentity, error) {
 	browser := s.browser
-	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	request := s.newTarget()
 	request.URL, request.Background, request.Focus = "chrome://version", true, new(false)

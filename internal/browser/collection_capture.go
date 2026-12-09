@@ -3,6 +3,7 @@ package browser
 import (
 	"aperture/internal/domain"
 	"context"
+	"errors"
 	"fmt"
 	"github.com/google/uuid"
 	"slices"
@@ -17,11 +18,24 @@ const (
 	captureResultByteLimit = 4 << 20
 )
 
-const captureConditionScript = `c=>{` + jsVisible + jsCondition + `try{return condition(c,true)}catch{throw new Error('Invalid condition selector')}}`
-
 func captureCondition(ctx context.Context, p *pageState, c *domain.PageCondition) (bool, error) {
+	if c == nil {
+		return true, nil
+	}
+	node, err := p.resolve(ctx, domain.Locator{Ref: c.Ref, Selector: c.Selector, Frames: c.Frames, Shadow: c.Shadow})
+	if err != nil {
+		var coded interface{ CodeValue() string }
+		if errors.As(err, &coded) && strings.EqualFold(coded.CodeValue(), "target_not_found") {
+			return c.State == "absent" || c.State == "hidden", nil
+		}
+		return false, err
+	}
+	defer node.element.Release()
 	var result bool
-	err := evalJSON(ctx, p.page, captureConditionScript, []any{c}, &result)
+	err = nodeJSON(ctx, node.element, `function(state,text){`+jsPublish+`return state==='absent'?false:state==='hidden'?!visible(this):(state==='present'||visible(this))&&(!text||safeText(this).text.includes(text))}`, []any{c.State, c.TextIncludes}, &result)
+	if err == nil {
+		err = p.recheck(ctx, node)
+	}
 	return result, err
 }
 func waitCaptureReady(ctx context.Context, s *running, p *pageState, in domain.PageCaptureInput) error {
@@ -46,7 +60,7 @@ func waitCaptureReady(ctx context.Context, s *running, p *pageState, in domain.P
 		if in.AuthAttention != nil {
 			yes, e := captureCondition(wait, p, in.AuthAttention)
 			if e != nil {
-				return failure("SCHEMA_MISMATCH", "Authentication condition could not be evaluated.")
+				return e
 			}
 			if yes {
 				return failure("AUTH_ATTENTION", "The source needs a person to sign in or resolve its attention condition.")
@@ -54,7 +68,7 @@ func waitCaptureReady(ctx context.Context, s *running, p *pageState, in domain.P
 		}
 		yes, e := captureCondition(wait, p, in.Ready)
 		if e != nil {
-			return failure("SCHEMA_MISMATCH", "Readiness condition could not be evaluated.")
+			return e
 		}
 		if yes {
 			return nil
@@ -71,9 +85,8 @@ func waitCaptureReady(ctx context.Context, s *running, p *pageState, in domain.P
 
 // Configuration is passed as data into this fixed script. It reads a rendered
 // snapshot in one JS turn; it never evaluates caller-supplied code.
-const capturePageScript = `(spec,limit,detail)=>{
+const capturePageScript = `(spec,limit,detail,emptyCondition)=>{
 ` + jsVisible + `
-` + jsCondition + `
  const issues=[];let budget=4*1024*1024,truncated=false,schemaMatched=true;
  const field=(row,f)=>{const source=f.source,nodes=source.selector?Array.from(row.querySelectorAll(source.selector)):[row];const result={value:null,truncated:false,source};if(nodes.length!==1){result.missingReason=nodes.length?'ambiguous':'not_found';return result}const e=nodes[0];if(!visible(e)){result.missingReason='not_visible';return result}if(e.type==='password'||/password|one-time-code|cc-/.test(e.autocomplete||'')){result.missingReason='sensitive';return result}let value;if(source.read==='value'){if(!('value'in e)){result.missingReason='not_a_value_control';return result}value=e.value}else if(source.read==='attribute'){value=e.getAttribute(source.attribute);if(value===null){result.missingReason='attribute_missing';return result}}else if(source.read==='text'){value=e.innerText??e.textContent??''}else {result.missingReason='unsupported_read';return result}value=String(value);if(f.normalize==='trim')value=value.trim();if(f.required&&value===''){result.missingReason='empty';return result}if(f.type==='url'&&value){try{const u=new URL(value,location.href);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)throw 0;value=u.href}catch{result.missingReason='invalid_url';return result}}if(f.type==='decimal'&&!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)){result.missingReason='invalid_decimal';return result}if(f.type==='boolean'&&!['true','false'].includes(value)){result.missingReason='invalid_boolean';return result}const cap=Math.min(65536,Math.max(0,budget));if(value.length>cap){value=value.slice(0,cap);result.truncated=true;truncated=true}budget-=value.length;result.value=value;return result};
  try{
@@ -81,7 +94,7 @@ const capturePageScript = `(spec,limit,detail)=>{
  const records=[];
  for(const row of rows.slice(0,limit)){const fields=Object.create(null);for(const f of spec.fields){fields[f.name]=field(row,f);if(f.required&&fields[f.name].value===null){schemaMatched=false;issues.push('required_field_missing:'+f.name)}if(fields[f.name].truncated)issues.push('field_truncated:'+f.name)}let detailUrl='';if(spec.detail){const link=field(row,{source:spec.detail.link,type:'url',normalize:'none'});if(link.value!==null)detailUrl=link.value;else issues.push('detail_link_missing')};records.push({fields,detailUrl});if(budget<=0){truncated=true;issues.push('capture_size_limit');break}}
  let nextAvailable=false,nextUrl='';if(spec.next&&spec.next.kind!=='none'&&spec.next.selector){const nodes=Array.from(document.querySelectorAll(spec.next.selector)).filter(visible);if(nodes.length>1){schemaMatched=false;issues.push('pagination_ambiguous')}else if(nodes.length===1){const e=nodes[0];nextAvailable=!e.disabled&&e.getAttribute('aria-disabled')!=='true';if(nextAvailable&&spec.next.kind==='next-link'){try{const u=new URL(e.getAttribute('href'),location.href);if(!e.getAttribute('href')||!['http:','https:'].includes(u.protocol)||u.username||u.password)throw 0;nextUrl=u.href}catch{schemaMatched=false;issues.push('pagination_link_invalid');nextAvailable=false}}}}
- const emptyVerified=rows.length===0&&condition(spec.empty);if(rows.length===0&&!emptyVerified)issues.push('unverified_empty');return {url:location.href,capturedAt:new Date().toISOString(),records,nextAvailable,nextUrl,emptyVerified,schemaMatched,truncated,issues:Array.from(new Set(issues))};
+ const emptyVerified=rows.length===0&&emptyCondition;if(rows.length===0&&!emptyVerified)issues.push('unverified_empty');return {url:location.href,capturedAt:new Date().toISOString(),records,nextAvailable,nextUrl,emptyVerified,schemaMatched,truncated,issues:Array.from(new Set(issues))};
  }catch{return {error:'SCHEMA_MISMATCH'}}
 }`
 
@@ -208,6 +221,7 @@ func (r *Runtime) CapturePage(ctx context.Context, id string, in domain.PageCapt
 	if err != nil {
 		return out, err
 	}
+	p.attachLocator(s)
 	if err = waitCaptureReady(ctx, s, p, in); err != nil {
 		return out, err
 	}
@@ -219,7 +233,14 @@ func (r *Runtime) CapturePage(ctx context.Context, id string, in domain.PageCapt
 		domain.PageCapture
 		Error string `json:"error"`
 	}
-	err = evalJSON(ctx, p.page, capturePageScript, []any{in.Collection, in.Limit, in.Detail}, &snapshot)
+	emptyCondition := false
+	if in.Collection.Empty != nil {
+		emptyCondition, err = captureCondition(ctx, p, in.Collection.Empty)
+		if err != nil {
+			return out, err
+		}
+	}
+	err = evalJSON(ctx, p.page, capturePageScript, []any{in.Collection, in.Limit, in.Detail, emptyCondition}, &snapshot)
 	if err != nil {
 		return out, wrapAction(err, s.input.Proxy)
 	}

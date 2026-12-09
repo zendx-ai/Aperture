@@ -26,21 +26,38 @@ import (
 
 	"aperture/internal/domain"
 	"aperture/internal/store"
+	"aperture/internal/uploads"
 
 	"github.com/google/uuid"
 )
 
 type Error struct {
-	Code        string `json:"code"`
-	Message     string `json:"message"`
-	StatusCode  int    `json:"-"`
-	OperationID string `json:"operationId,omitempty"`
+	Lease       *domain.Lease             `json:"lease,omitempty"`
+	URL         string                    `json:"url,omitempty"`
+	CanStart    bool                      `json:"canStart,omitempty"`
+	Code        string                    `json:"code"`
+	Message     string                    `json:"message"`
+	StatusCode  int                       `json:"-"`
+	OperationID string                    `json:"operationId,omitempty"`
+	Details     *domain.ValidationDetails `json:"details,omitempty"`
+	Batch       *domain.BatchResult       `json:"batch,omitempty"`
 }
 
+func (e *Error) LeaseValue() *domain.Lease       { return e.Lease }
+func (e *Error) BatchValue() *domain.BatchResult { return e.Batch }
+
+func (e *Error) CopyURLValue() string     { return e.URL }
+func (e *Error) CanStartValue() bool      { return e.CanStart }
 func (e *Error) OperationIDValue() string { return e.OperationID }
 func (e *Error) Error() string            { return e.Message }
 func (e *Error) CodeValue() string        { return e.Code }
 func (e *Error) StatusValue() int         { return e.StatusCode }
+func (e *Error) FieldPathValue() string {
+	if e.Details == nil {
+		return ""
+	}
+	return e.Details.Field
+}
 func fail(code, message string, status int) *Error {
 	return &Error{Code: code, Message: message, StatusCode: status}
 }
@@ -48,6 +65,7 @@ func fail(code, message string, status int) *Error {
 var safeRuntimeMessages = map[string]string{
 	"target_ambiguous":              "The selector matched more than one element. Choose a unique selector or a current element reference before retrying.",
 	"scope_violation":               "The browser reached a destination outside the allowed origins. Review the source and origin settings; wider scope requires a new Run.",
+	"frame_out_of_scope":            "Choose a frame within allowedOrigins, or start a new session with the intended origins.",
 	"source_mismatch":               "The current page does not match the configured source. Inspect the source address and readiness condition.",
 	"engine_unavailable":            "The selected browser is unavailable. Install or qualify it, or choose a supported engine in the Profile.",
 	"engine_launch_failed":          "The selected browser could not start. Check its installation and profile engine policy, then inspect cleanup status before retrying.",
@@ -68,9 +86,16 @@ var runtimeErrorPolicies = map[string]runtimeErrorPolicy{
 	"session_closed": {409, true}, "page_closed": {409, true}, "stale_observation": {409, false},
 	"target_not_found": {409, true}, "target_ambiguous": {409, true}, "invalid_action": {400, true},
 	"action_cancelled": {409, true}, "validation_error": {400, true}, "lease_required": {403, true},
-	"stale_lease": {409, true}, "control_busy": {409, true},
+	"stale_lease": {409, true}, "control_busy": {409, true}, "frame_out_of_scope": {403, true},
 	"display_unsupported": {409, true},
-	"invalid_file":        {400, true}, "invalid_url": {400, true},
+	"not_implemented":     {501, true}, "wait_timeout": {408, true},
+	"option_not_found": {409, true}, "dialog_open": {409, true},
+	"stale_dialog":     {409, true},
+	"evaluation_error": {400, false}, "serialization_error": {400, false},
+	"externally_controlled": {409, true}, "replay_expired": {409, true},
+	"request_conflict": {409, true}, "scope_violation": {403, false},
+	"profile_stopped": {409, true}, "profile_deleted": {404, true},
+	"invalid_file": {400, true}, "invalid_url": {400, true},
 }
 
 func preDispatchError(err error, cancelled bool) bool {
@@ -167,7 +192,7 @@ func confirmedClean(s domain.Session) bool {
 	return s.Status == "crashed" && !s.CleanupPending && s.StoppedAt != nil
 }
 func defaults() domain.WorkspaceSettings {
-	return domain.WorkspaceSettings{MaxSessions: 3, DefaultEngine: "chromium", DefaultInteraction: "instant", IdleTimeoutMinutes: 15, InputRules: []domain.InputRule{}}
+	return domain.WorkspaceSettings{DownloadMaxBytes: domain.DownloadMaxBytes, MaxSessions: 3, DefaultEngine: "chromium", DefaultInteraction: "instant", IdleTimeoutMinutes: 15, InputRules: []domain.InputRule{}}
 }
 
 // Optional scheduling barriers are installed only by the regression harness.
@@ -212,15 +237,20 @@ func (h *authorityScheduling) atExportStage() {
 // browser work and file streaming must not hold runMu.
 type Workspace struct {
 	authorityScheduling *authorityScheduling
+	repliesMu           sync.Mutex
 	runMu               sync.Mutex
 	runWorkers          map[string]*runWorker
 	dataDir             string
 	runtime             domain.BrowserRuntime
+	untrackUploads      func()
+	downloadMu          sync.Mutex
 	store               *store.Store
 	key                 []byte
 	mu                  sync.Mutex
 	lifecycleMu         sync.Mutex
 	controlMu           sync.Mutex
+	recovering          map[string]*recoveryFence
+	external            map[string]*externalLifetime
 	collectionMu        sync.Mutex
 	calls               sync.WaitGroup
 	callContext         context.Context
@@ -230,6 +260,8 @@ type Workspace struct {
 	sessionLocks        map[string]*sync.Mutex
 	inputs              map[string]context.CancelFunc
 	actAttempts         map[string]bool
+	batchObs            map[string]domain.Observation
+	batchObsOrder       []string
 	profileLocks        map[string]bool
 	stopping            map[string]chan struct{}
 	activity            map[string]time.Time
@@ -290,8 +322,32 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 		st.Close()
 		return nil, err
 	}
+	if err = w.expireSensitiveReplies(time.Now()); err != nil {
+		st.Close()
+		return nil, err
+	}
+	if err = w.pruneOpenRecords(time.Now()); err != nil {
+		st.Close()
+		return nil, err
+	}
 	w.runWorkers = map[string]*runWorker{}
 	w.callContext, w.callCancel = context.WithCancel(context.Background())
+	w.untrackUploads, err = uploads.TrackReferences(filepath.Join(abs, "uploads"), w.uploadReferences)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	initialized := false
+	defer func() {
+		if !initialized {
+			w.untrackUploads()
+			w.callCancel()
+		}
+	}()
+	if err = uploads.Sweep(filepath.Join(dataDir, "uploads"), time.Now()); err != nil {
+		st.Close()
+		return nil, err
+	}
 	if err = w.recover(context.Background()); err != nil {
 		st.Close()
 		return nil, err
@@ -318,9 +374,22 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 				return
 			case <-ticker.C:
 				w.expireIdle(idleCtx)
+				if err := uploads.Sweep(filepath.Join(w.dataDir, "uploads"), time.Now()); err != nil {
+					log.Printf("upload expiry failed: %s", domain.RedactText(err.Error()))
+				}
+				if err := w.expireSensitiveReplies(time.Now()); err != nil {
+					log.Printf("sensitive reply expiry failed: %s", domain.RedactText(err.Error()))
+				}
+				if err := w.pruneOpenRecords(time.Now()); err != nil {
+					log.Print("open reply cleanup failed")
+				}
+				if err := w.pruneDownloadRecords(); err != nil {
+					log.Print("download record cleanup failed")
+				}
 			}
 		}
 	}()
+	initialized = true
 	return w, nil
 }
 func (w *Workspace) Close() error {
@@ -346,6 +415,9 @@ func (w *Workspace) Close() error {
 			}
 		}
 		runtimeErr := w.runtime.Close()
+		if w.untrackUploads != nil {
+			w.untrackUploads()
+		}
 		for i := range w.key {
 			w.key[i] = 0
 		}
@@ -396,6 +468,9 @@ func (w *Workspace) settings() (domain.WorkspaceSettings, error) {
 	if settings.InputRules == nil {
 		settings.InputRules = []domain.InputRule{}
 	}
+	if settings.DownloadMaxBytes == 0 {
+		settings.DownloadMaxBytes = domain.DownloadMaxBytes
+	}
 	return settings, nil
 }
 func (w *Workspace) sessions() ([]domain.Session, error) {
@@ -423,14 +498,33 @@ func settleCleanSession(s *domain.Session) {
 		s.AttentionReason = nil
 	}
 }
-func (w *Workspace) saveSession(s domain.Session, leaseHash *string) error {
+func (w *Workspace) saveSession(s domain.Session, leaseHash *string) (err error) {
+	defer func() {
+		if err == nil {
+			w.notifyControl(s)
+		}
+	}()
 	settleCleanSession(&s)
 	s.FailureReason = publicDiagnostic(s.FailureReason)
 	if s.InputMode == "" || s.Owner == nil || !active(s) {
 		s.InputMode = "rules"
 	}
 	s.Pacing = domain.InputPacing{}
+	if s.Status == "stopped" {
+		s.AgentResumeAvailable = false
+		return w.store.Transaction(func(tx *store.Tx) error {
+			if err := tx.Remove("agent-handoff", s.ID); err != nil {
+				return err
+			}
+			return tx.SaveSession(s.ID, s.ProfileID, s.Status, s, leaseHash)
+		})
+	}
 	return w.store.SaveSession(s.ID, s.ProfileID, s.Status, s, leaseHash)
+}
+func (w *Workspace) notifyControl(s domain.Session) {
+	if runtime, ok := w.runtime.(interface{ ControlChanged(string, string) }); ok {
+		runtime.ControlChanged(s.ID, s.Control)
+	}
 }
 func get[T any](s *store.Store, kind, id, message string) (T, error) {
 	var value T
@@ -476,7 +570,10 @@ func (w *Workspace) inactive(id string) error {
 	w.mu.Lock()
 	busy := w.profileLocks[id]
 	w.mu.Unlock()
-	sessions, _ := w.sessions()
+	sessions, err := w.sessions()
+	if err != nil {
+		return err
+	}
 	for _, s := range sessions {
 		if s.ProfileID == id && reserved(s) {
 			busy = true
@@ -655,17 +752,37 @@ func strict(raw json.RawMessage, out any) error {
 	}
 	return nil
 }
-func (w *Workspace) Preview(ctx context.Context, sessionID string) ([]byte, error) {
+func (w *Workspace) Preview(ctx context.Context, sessionID string, p domain.Principal) ([]byte, error) {
 	ctx, done, err := w.beginCall(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
+	if (p.Kind != "human" && p.Kind != "agent") || p.ID == "" {
+		return nil, fail("validation_error", "Authenticated principal is required.", 400)
+	}
+	if err := w.rejectExternalCommand(domain.Command{Type: "session.screenshot", SessionID: sessionID}); err != nil {
+		return nil, err
+	}
 	if _, err := w.running(sessionID); err != nil {
 		return nil, err
 	}
-	image, err := w.runtime.Screenshot(ctx, sessionID)
+	runtimeCtx := ctx
+	if p.Kind == "human" {
+		runtimeCtx = domain.HumanInputContext(ctx)
+	}
+	var image []byte
+	if runtime, ok := w.runtime.(interface {
+		Preview(context.Context, string) ([]byte, error)
+	}); ok {
+		image, err = runtime.Preview(runtimeCtx, sessionID)
+	} else {
+		image, err = w.runtime.Screenshot(runtimeCtx, sessionID)
+	}
 	if err != nil {
+		if scopeErr := w.attentionForScopeError(sessionID, err); scopeErr != nil {
+			return nil, scopeErr
+		}
 		return nil, asError(err)
 	}
 	return image, nil
@@ -709,4 +826,12 @@ func validProxyHostPort(value string) bool {
 	}
 	n, err := strconv.Atoi(port)
 	return err == nil && n > 0 && n <= 65535
+}
+
+func (w *Workspace) ArtifactAuthority(id string) (domain.Authority, error) {
+	artifact, err := get[domain.Artifact](w.store, "artifact", id, "Artifact not found.")
+	if err != nil {
+		return "", err
+	}
+	return domain.ArtifactAuthority(artifact.Kind), nil
 }

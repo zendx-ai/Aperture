@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import type { CommandResult } from "../../src/shared/types";
+import type { CommandResult, WorkspaceState } from "../../src/shared/types";
 
 test("an operator creates a profile, collects real records, exports them and saves a restore point", async ({
   page,
@@ -39,7 +39,7 @@ test("an operator creates a profile, collects real records, exports them and sav
   await expect(page.getByText("5 saved records", { exact: true })).toBeVisible();
   const liveStateResponse = await page.request.get("/api/state");
   expect(liveStateResponse.ok(), await liveStateResponse.text()).toBeTruthy();
-  const liveState = (await liveStateResponse.json()) as CommandResult["state"];
+  const liveState = (await liveStateResponse.json()) as WorkspaceState;
   const liveSession = liveState.sessions.find((session) => session.status === "running")!;
   const secondCollectionResponse = await api(page.request).commandResponse({
     type: "session.extract",
@@ -49,7 +49,7 @@ test("an operator creates a profile, collects real records, exports them and sav
   expect(secondCollectionResponse.ok(), await secondCollectionResponse.text()).toBeTruthy();
   const secondCollectionResult = (await secondCollectionResponse.json()) as CommandResult;
   const pinnedCollection = secondCollectionResult.data.collection!;
-  const firstCollection = secondCollectionResult.state.collections.find(
+  const firstCollection = secondCollectionResult.state!.collections.find(
     (collection) => collection.name === "Practice reading list",
   )!;
   await page.getByRole("tab", { name: "Details", exact: true }).click();
@@ -202,7 +202,7 @@ test("an uncertain operation can be verified through a replacement session in bo
   await command({
     type: "session.act",
     sessionId: session!.id,
-    action: { type: "fill", selector: "#fault-mode", text: "uncertain" },
+    action: { type: "select", selector: "#fault-mode", values: ["uncertain"] },
   });
   const { proposal } = await command({
     type: "proposal.create",
@@ -229,10 +229,6 @@ test("an uncertain operation can be verified through a replacement session in bo
   await expect(page.getByRole("button", { name: "All activity", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
-  );
-  await expect(page.getByRole("button", { name: "Needs attention", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "false",
   );
   const operation = page.locator(".review-row").filter({ hasText: "Reconcile restarted session" });
   await expect(

@@ -60,10 +60,12 @@ func (f *fakeBrowser) Info(context.Context, string) (domain.RuntimeSessionInfo, 
 	v := "page-1"
 	return domain.RuntimeSessionInfo{Version: "test", Pages: []domain.PageInfo{{ID: "page-1", URL: f.url, Title: "Research"}}, ActivePageID: &v, Metrics: domain.SessionMetrics{MemorySource: "unavailable"}}, nil
 }
-func (f *fakeBrowser) Observe(_ context.Context, sessionID, pageID string) (domain.Observation, error) {
+func (f *fakeBrowser) Observe(_ context.Context, sessionID, pageID string, options ...domain.ObserveOptions) (domain.Observation, error) {
 	return domain.Observation{SessionID: sessionID, PageID: "page-1", Revision: 1, URL: f.url, Title: "Research", CapturedAt: "2026-10-03T00:00:00.000Z", Text: "Research", Elements: []domain.ElementReference{}}, nil
 }
-func (f *fakeBrowser) DraftDigest(context.Context, string) (string, error) { return f.draft, nil }
+func (f *fakeBrowser) DraftDigest(context.Context, string, ...domain.Locator) (string, error) {
+	return f.draft, nil
+}
 func (f *fakeBrowser) Act(ctx context.Context, _ string, a domain.BrowserAction, _ ...domain.InputPolicy) error {
 	f.mu.Lock()
 	f.actions = append(f.actions, a)
@@ -661,4 +663,29 @@ func TestCollectionPublicURLsPreserveProvenanceWithoutCredentials(t *testing.T) 
 	if strings.Contains(string(b), "secret") || strings.Contains(string(b), "pass@") {
 		t.Fatal("credentials leaked")
 	}
+}
+
+func (f *fakeBrowser) PageInfo(context.Context, string, string) (domain.PageInfo, error) {
+	return domain.PageInfo{ID: "page-1", Revision: 1, URL: f.url, Title: "Research"}, nil
+}
+func (*fakeBrowser) Evaluate(context.Context, string, domain.EvaluateInput) (domain.EvaluationResult, error) {
+	return domain.EvaluationResult{}, wave2NotImplemented()
+}
+func (*fakeBrowser) Console(context.Context, string, domain.DiagnosticQuery) (domain.DiagnosticPage, error) {
+	return domain.DiagnosticPage{}, wave2NotImplemented()
+}
+func (*fakeBrowser) Network(context.Context, string, domain.DiagnosticQuery) (domain.DiagnosticPage, error) {
+	return domain.DiagnosticPage{}, wave2NotImplemented()
+}
+func (*fakeBrowser) Downloads(context.Context, string) ([]domain.Download, error) {
+	return nil, wave2NotImplemented()
+}
+func (*fakeBrowser) RespondDialog(context.Context, string, domain.DialogResponse) error {
+	return wave2NotImplemented()
+}
+func (*fakeBrowser) CDPEndpoint(context.Context, string) (string, error) {
+	return "", wave2NotImplemented()
+}
+func wave2NotImplemented() error {
+	return &workspace.Error{Code: "not_implemented", Message: "Wave 2 runtime is not implemented.", StatusCode: 501}
 }

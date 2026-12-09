@@ -65,12 +65,12 @@ func TestSelectFillUsesCurrentContextForStoredReference(t *testing.T) {
 			time.Sleep(3200 * time.Millisecond)
 			action, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			if err = r.Act(action, id, domain.BrowserAction{Type: "fill", Ref: ref, Revision: &ob.Revision, Text: "b"}); err != nil {
+			if err = r.Act(action, id, domain.BrowserAction{Type: "select", Ref: ref, Revision: &ob.Revision, Values: new([]string{"b"})}); err != nil {
 				t.Fatalf("expired observation context affected action: %v", err)
 			}
 			rows, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#selected"})
 			if err != nil || len(rows) != 1 || rows[0].Text != "b" {
-				t.Fatalf("select fill result: %+v %v", rows, err)
+				t.Fatalf("select result: %+v %v", rows, err)
 			}
 		})
 	}
@@ -94,8 +94,8 @@ func TestSelectFillDoesNotWaitForPageRAF(t *testing.T) {
 			defer resume.Stop()
 			action, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			if err := r.Act(action, id, domain.BrowserAction{Type: "fill", Selector: "#choice", Text: "b"}); err != nil {
-				t.Fatalf("select fill waited for page RAF: %v", err)
+			if err := r.Act(action, id, domain.BrowserAction{Type: "select", Selector: "#choice", Values: new([]string{"a", "b"})}); err != nil {
+				t.Fatalf("select waited for page RAF: %v", err)
 			}
 			rows, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#events"})
 			if err != nil || len(rows) != 1 {

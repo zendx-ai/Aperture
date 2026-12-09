@@ -1,17 +1,10 @@
 import { PendingLabel } from "./pending-label";
 import { useEffect, useState } from "react";
-import {
-  ArrowUpRight,
-  ChevronDown,
-  Download,
-  ExternalLink,
-  Layers3,
-  Search,
-  Trash2,
-} from "lucide-react";
+import { ChevronDown, Download, Layers3, Search, Trash2 } from "lucide-react";
 import type { CollectionSummary, WorkspaceState } from "../shared/types";
 import { usePagedCommand } from "./use-paged-command";
 import { query, useClient } from "./client";
+import { OpenInProfile } from "./open-in-profile";
 import { download, pageLabel } from "./common";
 import { color, date, Empty, profileName, safeUrl } from "./library.common";
 
@@ -300,29 +293,17 @@ function CollectionDetail({
                       </div>
                     </td>
                     <td>
-                      {safeUrl(record.sourceUrl) ? (
-                        <a
-                          className="source-link"
-                          href={safeUrl(record.sourceUrl)!}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                          title={record.sourceUrl}
-                        >
-                          {pageLabel(record.sourceUrl)}
-                          <ArrowUpRight size={12} />
-                        </a>
-                      ) : (
-                        <span className="muted break-word">{record.sourceUrl}</span>
+                      <span className="source-link" title={record.sourceUrl}>
+                        {pageLabel(record.sourceUrl)}
+                      </span>
+                      {safeUrl(record.sourceUrl) && (
+                        <OpenInProfile profileId={collection.profileId} url={record.sourceUrl} />
                       )}
-                      {safeUrl(record.href) && (
-                        <a
-                          className="record-item-link"
-                          href={safeUrl(record.href)!}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                        >
-                          Open item <ExternalLink size={11} />
-                        </a>
+                      {safeUrl(record.href) && record.href && (
+                        <div className="record-item-link">
+                          <small>Item link</small>
+                          <OpenInProfile profileId={collection.profileId} url={record.href} />
+                        </div>
                       )}
                     </td>
                     <td>

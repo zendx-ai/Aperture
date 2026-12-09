@@ -244,7 +244,7 @@ func TestRepeatedAuthenticationRemainsDeniedUntilTokenPersistenceRecovers(t *tes
 		return response.StatusCode
 	}
 	for attempt := 1; attempt <= 3; attempt++ {
-		if status := request(); status != http.StatusUnauthorized {
+		if status := request(); status != http.StatusServiceUnavailable {
 			t.Fatalf("authentication attempt %d accepted while the token registry remained nonprivate: HTTP %d", attempt, status)
 		}
 	}

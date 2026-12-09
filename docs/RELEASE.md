@@ -4,9 +4,19 @@ The current distribution target is **macOS 15+ on Intel**. Packaging produces an
 
 The host inspected on 2026-10-03 has **zero valid code-signing identities**. Developer ID signing, notarization, Gatekeeper and a clean-user installation cannot be reported as passed from this host's unsigned smoke. The [support matrix](SUPPORT.md) owns the supported-environment claims.
 
+The retained [stable gate report](../release/stable/gates.json), generated on 2026-10-03, records `productionReady: false`. The current expanded tree has not been qualified by that report. Preserve its candidate identity and dated findings; generate new evidence for newly built bytes.
+
 ## Create a reviewable candidate
 
-Run from the repository root with the pinned npm dependencies installed, the repo-pinned Go toolchain available, and Xcode command-line tools available:
+Run from the repository root in an interactive Intel macOS 15+ session. Install these prerequisites before the full candidate checks:
+
+- The [development toolchain](../README.md#run-locally) and Xcode command-line tools.
+- Python 3.14 or later for the [engine-tool fixture suite](../engine/BUILDING.md#check-the-exporter-tools).
+- Regular Google Chrome for the native and headed browser checks.
+- FFmpeg on `PATH`, or its executable path in `APERTURE_FFMPEG_PATH`. Recording is optional for ordinary use but required by the release recording gate.
+- Playwright's UI browser, installed after `npm ci` with `npx playwright install chromium`.
+
+Build and check the candidate:
 
 ```sh
 npm ci
@@ -80,3 +90,9 @@ npm run release:audit -- --restore-source .data/rebuild-source
 ```
 
 Keep the original snapshot unchanged. The reconstruction retains `aperture-source.json` as its input record. Its `source.json` lists every retained path, original mode and hash, and records the exact product version, base revision, dirty flag, build time, platform and Go version. Install dependencies from the retained lockfiles and use the recorded toolchain on the same supported platform. The [build implementation](../internal/release/build.go) supplies explicit linker metadata and disables implicit VCS stamping, so a different reconstruction directory cannot silently substitute its Git identity. The retained source identifies the build inputs; native toolchains, dependency downloads and signing/notarization remain separately verified inputs. A public distribution may operationally require a reviewed release tag, but the local candidate's source truth is its retained snapshot and exact hash.
+
+## Requalify expanded browser and agent behavior
+
+Candidate evidence must cover the implemented connection and browser journey: setup/doctor and credential rejection, durable grant ownership/recovery, attention and human return, exclusive external attach/disconnect, observation reference invalidation, evaluation dispatch uncertainty, dialogs, staged uploads and completed/interrupted downloads. Include browser/session process cleanup and restart with saved Tasks and Runs. [Architecture](ARCHITECTURE.md) identifies the modules; [Support](SUPPORT.md) distinguishes available checks from executed evidence.
+
+A source-only check cannot qualify native notifications, external browser clients, display behavior or a downloaded artifact on another operating system. Record the actual engine, platform and candidate for each exercised path. Later expansion-wave proxy/fleet/portability and scale plans must not appear in candidate claims before implementation and matching evidence.

@@ -7,7 +7,7 @@ import (
 )
 
 func (s *Store) CollectionSummaries() ([]domain.CollectionSummary, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.reads.Begin()
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func (s *Store) CollectionSummaries() ([]domain.CollectionSummary, error) {
 }
 
 func (s *Store) CollectionRecords(id string, after int64, limit int) ([]domain.CollectionRecord, int, bool, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.reads.Begin()
 	if err != nil {
 		return nil, 0, false, err
 	}

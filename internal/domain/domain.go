@@ -183,9 +183,10 @@ type ProfileInput struct {
 	AllowUnattendedWrites *bool            `json:"allowUnattendedWrites,omitempty"`
 }
 type PageInfo struct {
-	ID    string `json:"id"`
-	URL   string `json:"url"`
-	Title string `json:"title"`
+	Revision int    `json:"revision,omitempty"`
+	ID       string `json:"id"`
+	URL      string `json:"url"`
+	Title    string `json:"title"`
 }
 type SessionMetrics struct {
 	MemoryMB       *float64 `json:"memoryMb"`
@@ -196,6 +197,17 @@ type SessionMetrics struct {
 	Actions        int64    `json:"actions"`
 }
 type Session struct {
+	RuntimeEnabled       bool                 `json:"runtimeEnabled"`
+	RuntimeEnabledReason RuntimeEnabledReason `json:"runtimeEnabledReason,omitempty"`
+	ConsoleCapture       bool                 `json:"consoleCapture"`
+	AttentionStartedAt   string               `json:"attentionStartedAt,omitempty"`
+	Dialog               *Dialog              `json:"dialog,omitempty"`
+	Dialogs              DialogPolicy         `json:"dialogs,omitempty"`
+	AllowedOrigins       []string             `json:"allowedOrigins,omitempty"`
+	ResumeNotes          []ResumeNote         `json:"resumeNotes,omitempty"`
+	AgentResumeAvailable bool                 `json:"agentResumeAvailable,omitempty"`
+	External             *ExternalControl     `json:"external,omitempty"`
+
 	Display         DisplayMode      `json:"display"`
 	Identity        IdentityCoverage `json:"identity"`
 	Geometry        *SessionGeometry `json:"geometry,omitempty"`
@@ -234,15 +246,34 @@ type Principal struct {
 	Kind         string `json:"kind"`
 	ID           string `json:"id"`
 }
+type ElementFrame struct {
+	Path   []string `json:"path"`
+	Origin string   `json:"origin"`
+}
 type ElementReference struct {
-	Ref   string `json:"ref"`
-	Role  string `json:"role"`
-	Name  string `json:"name"`
-	Tag   string `json:"tag"`
-	Type  string `json:"type,omitempty"`
-	Value string `json:"value,omitempty"`
+	Frame ElementFrame `json:"frame"`
+	Ref   string       `json:"ref"`
+	Role  string       `json:"role"`
+	Name  string       `json:"name"`
+	Tag   string       `json:"tag"`
+	Type  string       `json:"type,omitempty"`
+	Value string       `json:"value,omitempty"`
 }
 type Observation struct {
+	Baseline           string               `json:"baseline,omitempty"`
+	SnapshotID         string               `json:"snapshotId,omitempty"`
+	BaseID             string               `json:"baseId,omitempty"`
+	Truncated          bool                 `json:"truncated,omitempty"`
+	Coverage           *ObservationCoverage `json:"coverage,omitempty"`
+	Diff               *ObservationDiff     `json:"diff,omitempty"`
+	Dialog             *Dialog              `json:"dialog,omitempty"`
+	DialogHistory      []DialogEvent        `json:"dialogHistory,omitempty"`
+	DialogHistoryTotal int                  `json:"dialogHistoryTotal,omitempty"`
+	DownloadsTotal     int                  `json:"downloadsTotal,omitempty"`
+	Downloads          []Download           `json:"downloads,omitempty"`
+	Artifact           *Artifact            `json:"artifact,omitempty"`
+	CacheStatus        string               `json:"cacheStatus,omitempty"`
+
 	SessionID  string             `json:"sessionId"`
 	PageID     string             `json:"pageId"`
 	Revision   int                `json:"revision"`
@@ -298,24 +329,81 @@ type OperationPage struct {
 	NextCursor string      `json:"nextCursor"`
 }
 type BrowserAction struct {
-	Type     string   `json:"type"`
-	URL      string   `json:"url,omitempty"`
-	Ref      string   `json:"ref,omitempty"`
-	Selector string   `json:"selector,omitempty"`
-	Revision *int     `json:"revision,omitempty"`
-	Text     string   `json:"text,omitempty"`
-	Key      string   `json:"key,omitempty"`
-	X        *float64 `json:"x,omitempty"`
-	Y        *float64 `json:"y,omitempty"`
-	PageID   string   `json:"pageId,omitempty"`
-	Button   string   `json:"button,omitempty"`
-	FileID   string   `json:"fileId,omitempty"`
+	Frames    []string       `json:"frames,omitempty"`
+	Shadow    string         `json:"shadow,omitempty"`
+	Condition *WaitCondition `json:"condition,omitempty"`
+	TimeoutMS *int           `json:"timeoutMs,omitempty"`
+	Values    *[]string      `json:"values,omitempty"`
+	Labels    *[]string      `json:"labels,omitempty"`
+	Policy    DialogPolicy   `json:"policy,omitempty"`
+	Type      string         `json:"type"`
+	URL       string         `json:"url,omitempty"`
+	Ref       string         `json:"ref,omitempty"`
+	Selector  string         `json:"selector,omitempty"`
+	Revision  *int           `json:"revision,omitempty"`
+	Text      string         `json:"text,omitempty"`
+	Key       string         `json:"key,omitempty"`
+	X         *float64       `json:"x,omitempty"`
+	Y         *float64       `json:"y,omitempty"`
+	PageID    string         `json:"pageId,omitempty"`
+	Button    string         `json:"button,omitempty"`
+	FileID    string         `json:"fileId,omitempty"`
 }
 type Verification struct {
-	Selector    string `json:"selector,omitempty"`
-	Text        string `json:"text,omitempty"`
-	URLIncludes string `json:"urlIncludes,omitempty"`
-	TimeoutMS   *int   `json:"timeoutMs,omitempty"`
+	Ref         string   `json:"ref,omitempty"`
+	Frames      []string `json:"frames,omitempty"`
+	Shadow      string   `json:"shadow,omitempty"`
+	Selector    string   `json:"selector,omitempty"`
+	Text        string   `json:"text,omitempty"`
+	URLIncludes string   `json:"urlIncludes,omitempty"`
+	TimeoutMS   *int     `json:"timeoutMs,omitempty"`
+}
+type BatchObserveOptions struct {
+	PageID          string            `json:"pageId,omitempty"`
+	Find            string            `json:"find,omitempty"`
+	Scope           *ObservationScope `json:"scope,omitempty"`
+	InteractiveOnly *bool             `json:"interactiveOnly,omitempty"`
+	MaxElements     *int              `json:"maxElements,omitempty"`
+	Diff            *bool             `json:"diff,omitempty"`
+	ToFile          *bool             `json:"toFile,omitempty"`
+}
+
+func (o BatchObserveOptions) ToObserveOptions(registerArtifact func(*Artifact) error) (ObserveOptions, error) {
+	if o.MaxElements != nil && (*o.MaxElements < 1 || *o.MaxElements > 500) {
+		return ObserveOptions{}, fmt.Errorf("maxElements must be 1 to 500")
+	}
+	if len(o.Find) > 4000 {
+		return ObserveOptions{}, fmt.Errorf("find must be at most 4000 bytes")
+	}
+	if o.Scope != nil {
+		if err := (Locator{Ref: o.Scope.Ref, Selector: o.Scope.Selector}).Validate(); err != nil {
+			return ObserveOptions{}, fmt.Errorf("scope: %s", err.Error())
+		}
+	}
+	opts := ObserveOptions{
+		Find:            o.Find,
+		Scope:           o.Scope,
+		InteractiveOnly: o.InteractiveOnly,
+		MaxElements:     o.MaxElements,
+		Diff:            o.Diff,
+		ToFile:          o.ToFile,
+	}
+	if opts.InteractiveOnly == nil {
+		opts.InteractiveOnly = new(true)
+	}
+	if opts.ToFile != nil && *opts.ToFile && registerArtifact != nil {
+		opts.RegisterArtifact = registerArtifact
+	}
+	return opts, nil
+}
+
+type BatchInput struct {
+	Actions []BrowserAction      `json:"actions"`
+	Observe *BatchObserveOptions `json:"observe,omitempty"`
+}
+type BatchResult struct {
+	Completed int `json:"completed"`
+	Total     int `json:"total"`
 }
 type ExtractInput struct {
 	Selector      string `json:"selector,omitempty"`
@@ -340,16 +428,19 @@ type Proposal struct {
 	UpdatedAt    string        `json:"updatedAt"`
 }
 type Operation struct {
-	ID          string  `json:"id"`
-	SessionID   *string `json:"sessionId"`
-	ProfileID   *string `json:"profileId"`
-	Actor       string  `json:"actor"`
-	Type        string  `json:"type"`
-	Summary     string  `json:"summary"`
-	Status      string  `json:"status"`
-	Detail      *string `json:"detail"`
-	CreatedAt   string  `json:"createdAt"`
-	CompletedAt *string `json:"completedAt"`
+	ExternalControl *ExternalControlPeriod `json:"externalControl,omitempty"`
+	Dialog          *Dialog                `json:"dialog,omitempty"`
+	DialogEvents    *[]DialogEvent         `json:"dialogEvents,omitempty"`
+	ID              string                 `json:"id"`
+	SessionID       *string                `json:"sessionId"`
+	ProfileID       *string                `json:"profileId"`
+	Actor           string                 `json:"actor"`
+	Type            string                 `json:"type"`
+	Summary         string                 `json:"summary"`
+	Status          string                 `json:"status"`
+	Detail          *string                `json:"detail"`
+	CreatedAt       string                 `json:"createdAt"`
+	CompletedAt     *string                `json:"completedAt"`
 }
 type Artifact struct {
 	SkippedFrames int     `json:"skippedFrames,omitempty"`
@@ -387,6 +478,7 @@ type EngineStatus struct {
 	Capabilities  []string      `json:"capabilities"`
 }
 type WorkspaceSettings struct {
+	DownloadMaxBytes   int64           `json:"downloadMaxBytes"`
 	MaxSessions        int             `json:"maxSessions"`
 	DefaultEngine      EngineKind      `json:"defaultEngine"`
 	DefaultInteraction InteractionMode `json:"defaultInteraction"`
@@ -394,28 +486,43 @@ type WorkspaceSettings struct {
 	InputRules         []InputRule     `json:"inputRules"`
 }
 type WorkspaceState struct {
-	OperationCount     int                           `json:"operationCount"`
-	OperationsOmitted  int                           `json:"operationsOmitted"`
-	TaskCount          int                           `json:"taskCount"`
-	RunCount           int                           `json:"runCount"`
-	TasksOmitted       int                           `json:"tasksOmitted"`
-	RunsOmitted        int                           `json:"runsOmitted"`
-	UnresolvedRunCount int                           `json:"unresolvedRunCount"`
-	ProfileEngines     map[string]EngineAvailability `json:"profileEngines,omitempty"`
-	Tasks              []TaskSummary                 `json:"tasks"`
-	Runs               []RunSummary                  `json:"runs"`
-	Profiles           []Profile                     `json:"profiles"`
-	Sessions           []Session                     `json:"sessions"`
-	Collections        []CollectionSummary           `json:"collections"`
-	Proposals          []Proposal                    `json:"proposals"`
-	Operations         []Operation                   `json:"operations"`
-	Artifacts          []Artifact                    `json:"artifacts"`
-	Checkpoints        []Checkpoint                  `json:"checkpoints"`
-	Engines            []EngineStatus                `json:"engines"`
-	Settings           WorkspaceSettings             `json:"settings"`
-	Version            string                        `json:"version"`
+	ReconciliationCount int                           `json:"reconciliationCount"`
+	Reconciliations     []Reconciliation              `json:"reconciliations"`
+	Attention           *AttentionSummary             `json:"attention,omitempty"`
+	OperationCount      int                           `json:"operationCount"`
+	OperationsOmitted   int                           `json:"operationsOmitted"`
+	TaskCount           int                           `json:"taskCount"`
+	RunCount            int                           `json:"runCount"`
+	TasksOmitted        int                           `json:"tasksOmitted"`
+	RunsOmitted         int                           `json:"runsOmitted"`
+	UnresolvedRunCount  int                           `json:"unresolvedRunCount"`
+	ProfileEngines      map[string]EngineAvailability `json:"profileEngines,omitempty"`
+	Tasks               []TaskSummary                 `json:"tasks"`
+	Runs                []RunSummary                  `json:"runs"`
+	Profiles            []Profile                     `json:"profiles"`
+	Sessions            []Session                     `json:"sessions"`
+	Collections         []CollectionSummary           `json:"collections"`
+	Proposals           []Proposal                    `json:"proposals"`
+	Operations          []Operation                   `json:"operations"`
+	Artifacts           []Artifact                    `json:"artifacts"`
+	Checkpoints         []Checkpoint                  `json:"checkpoints"`
+	Engines             []EngineStatus                `json:"engines"`
+	Settings            WorkspaceSettings             `json:"settings"`
+	Version             string                        `json:"version"`
 }
 type CommandData struct {
+	Image           *ScreenshotImage    `json:"image,omitempty"`
+	Evaluation      *EvaluationResult   `json:"evaluation,omitempty"`
+	Console         *DiagnosticPage     `json:"console,omitempty"`
+	Network         *DiagnosticPage     `json:"network,omitempty"`
+	Downloads       []Download          `json:"downloads,omitempty"`
+	DialogHistory   []DialogEvent       `json:"dialogHistory,omitempty"`
+	Attention       *AttentionPage      `json:"attention,omitempty"`
+	Reconciliation  *Reconciliation     `json:"reconciliation,omitempty"`
+	Attachment      *ExternalAttachment `json:"attachment,omitempty"`
+	ResumeNotes     []ResumeNote        `json:"resumeNotes,omitempty"`
+	RecoveryNotices []string            `json:"recoveryNotices,omitempty"`
+
 	CollectionRecords *CollectionRecordPage `json:"collectionRecords,omitempty"`
 	Operations        *OperationPage        `json:"operations,omitempty"`
 	Added             *int                  `json:"added,omitempty"`
@@ -435,16 +542,44 @@ type CommandData struct {
 	Session           *Session              `json:"session,omitempty"`
 	Lease             *Lease                `json:"lease,omitempty"`
 	Observation       *Observation          `json:"observation,omitempty"`
+	Batch             *BatchResult          `json:"batch,omitempty"`
 	Collection        *CollectionSummary    `json:"collection,omitempty"`
 	Proposal          *Proposal             `json:"proposal,omitempty"`
 	Artifact          *Artifact             `json:"artifact,omitempty"`
 	Checkpoint        *Checkpoint           `json:"checkpoint,omitempty"`
 }
 type CommandResult struct {
-	Data  CommandData    `json:"data"`
-	State WorkspaceState `json:"state"`
+	Data  CommandData     `json:"data"`
+	State *WorkspaceState `json:"state,omitempty"`
 }
 type Command struct {
+	Members          []EvaluationMember    `json:"members,omitempty"`
+	ConsoleCapture   bool                  `json:"consoleCapture,omitempty"`
+	Dialogs          DialogPolicy          `json:"dialogs,omitempty"`
+	Image            *bool                 `json:"image,omitempty"`
+	To               string                `json:"to,omitempty"`
+	Note             string                `json:"note,omitempty"`
+	Find             string                `json:"find,omitempty"`
+	Scope            *ObservationScope     `json:"scope,omitempty"`
+	InteractiveOnly  *bool                 `json:"interactiveOnly,omitempty"`
+	MaxElements      *int                  `json:"maxElements,omitempty"`
+	Diff             *bool                 `json:"diff,omitempty"`
+	ToFile           *bool                 `json:"toFile,omitempty"`
+	AllowedOrigins   *[]string             `json:"allowedOrigins,omitempty"`
+	DialogID         string                `json:"dialogId,omitempty"`
+	Accept           *bool                 `json:"accept,omitempty"`
+	PromptText       *string               `json:"promptText,omitempty"`
+	Frame            []string              `json:"frame,omitempty"`
+	Expression       string                `json:"expression,omitempty"`
+	World            EvaluationWorld       `json:"world,omitempty"`
+	TimeoutMS        *int                  `json:"timeoutMs,omitempty"`
+	Cursor           string                `json:"cursor,omitempty"`
+	Limit            *int                  `json:"limit,omitempty"`
+	Kind             string                `json:"kind,omitempty"`
+	ID               string                `json:"id,omitempty"`
+	Outcome          ReconciliationOutcome `json:"outcome,omitempty"`
+	ExpectedRevision *int                  `json:"expectedRevision,omitempty"`
+
 	Display      DisplayMode     `json:"display,omitempty"`
 	TaskID       string          `json:"taskId,omitempty"`
 	RunID        string          `json:"runId,omitempty"`
@@ -469,30 +604,46 @@ type Command struct {
 	Enabled      *bool           `json:"enabled,omitempty"`
 	Format       string          `json:"format,omitempty"`
 	Name         string          `json:"name,omitempty"`
+	FindProvided bool            `json:"-"`
 	NameProvided bool            `json:"-"`
 	InputMode    InputMode       `json:"inputMode,omitempty"`
+	OmitState    bool            `json:"omitState,omitempty"`
 }
 type RuntimeLaunch struct {
-	Display        DisplayMode  `json:"display"`
-	AllowedOrigins []string     `json:"allowedOrigins,omitempty"`
-	SessionID      string       `json:"sessionId"`
-	Profile        Profile      `json:"profile"`
-	Proxy          *ProxyConfig `json:"proxy"`
-	DataDir        string       `json:"dataDir"`
-	ArtifactDir    string       `json:"artifactDir"`
-	UploadDir      string       `json:"uploadDir"`
+	ConsoleCapture    bool                                  `json:"consoleCapture,omitempty"`
+	Controller        string                                `json:"-"`
+	Run               bool                                  `json:"-"`
+	DiagnosticSecrets []string                              `json:"-"`
+	Dialogs           DialogPolicy                          `json:"dialogs,omitempty"`
+	DownloadMaxBytes  int64                                 `json:"downloadMaxBytes,omitempty"`
+	OnDialog          func(Dialog) error                    `json:"-"`
+	OnDialogError     func() error                          `json:"-"`
+	OnScopeViolation  func() error                          `json:"-"`
+	OnDialogClosed    func(string, *Dialog) error           `json:"-"`
+	OnDialogEvent     func(DialogEvent) error               `json:"-"`
+	RegisterDownload  func(Download, RuntimeArtifact) error `json:"-"`
+	Display           DisplayMode                           `json:"display"`
+	AllowedOrigins    []string                              `json:"allowedOrigins,omitempty"`
+	SessionID         string                                `json:"sessionId"`
+	Profile           Profile                               `json:"profile"`
+	Proxy             *ProxyConfig                          `json:"proxy"`
+	DataDir           string                                `json:"dataDir"`
+	ArtifactDir       string                                `json:"artifactDir"`
+	UploadDir         string                                `json:"uploadDir"`
 }
 type RuntimeSessionInfo struct {
-	Identity      IdentityCoverage `json:"identity"`
-	Geometry      *SessionGeometry `json:"geometry,omitempty"`
-	EngineFamily  string           `json:"engineFamily,omitempty"`
-	Qualification string           `json:"qualification,omitempty"`
-	KeychainMode  string           `json:"keychainMode,omitempty"`
-	Version       string           `json:"version"`
-	Pages         []PageInfo       `json:"pages"`
-	ActivePageID  *string          `json:"activePageId"`
-	Metrics       SessionMetrics   `json:"metrics"`
-	Recording     bool             `json:"recording"`
+	RuntimeEnabled       bool                 `json:"runtimeEnabled"`
+	RuntimeEnabledReason RuntimeEnabledReason `json:"runtimeEnabledReason,omitempty"`
+	Identity             IdentityCoverage     `json:"identity"`
+	Geometry             *SessionGeometry     `json:"geometry,omitempty"`
+	EngineFamily         string               `json:"engineFamily,omitempty"`
+	Qualification        string               `json:"qualification,omitempty"`
+	KeychainMode         string               `json:"keychainMode,omitempty"`
+	Version              string               `json:"version"`
+	Pages                []PageInfo           `json:"pages"`
+	ActivePageID         *string              `json:"activePageId"`
+	Metrics              SessionMetrics       `json:"metrics"`
+	Recording            bool                 `json:"recording"`
 }
 type RuntimeArtifact struct {
 	SkippedFrames int    `json:"skippedFrames,omitempty"`
@@ -510,8 +661,15 @@ type BrowserRuntime interface {
 	Launch(context.Context, RuntimeLaunch) (RuntimeSessionInfo, error)
 	Stop(context.Context, string) ([]RuntimeArtifact, error)
 	Info(context.Context, string) (RuntimeSessionInfo, error)
-	Observe(context.Context, string, string) (Observation, error)
-	DraftDigest(context.Context, string) (string, error)
+	Observe(context.Context, string, string, ...ObserveOptions) (Observation, error)
+	PageInfo(context.Context, string, string) (PageInfo, error)
+	Evaluate(context.Context, string, EvaluateInput) (EvaluationResult, error)
+	Console(context.Context, string, DiagnosticQuery) (DiagnosticPage, error)
+	Network(context.Context, string, DiagnosticQuery) (DiagnosticPage, error)
+	Downloads(context.Context, string) ([]Download, error)
+	RespondDialog(context.Context, string, DialogResponse) error
+	CDPEndpoint(context.Context, string) (string, error)
+	DraftDigest(context.Context, string, ...Locator) (string, error)
 	Act(context.Context, string, BrowserAction, ...InputPolicy) error
 	Extract(context.Context, string, ExtractInput) ([]ResearchRecord, error)
 	Verify(context.Context, string, Verification) (VerificationResult, error)

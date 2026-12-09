@@ -244,7 +244,11 @@ func (w *Workspace) resumeRun(ctx context.Context, c domain.Command, p domain.Pr
 	d.Run = &r
 	return d, e
 }
-func (w *Workspace) pauseRunForSession(sessionID string) error {
+func (w *Workspace) pauseRunForSession(sessionID string, reasons ...string) error {
+	reason := "human_takeover"
+	if len(reasons) != 0 {
+		reason = reasons[0]
+	}
 	w.runMu.Lock()
 	defer w.runMu.Unlock()
 	runs, err := w.store.ActiveRuns()
@@ -256,7 +260,7 @@ func (w *Workspace) pauseRunForSession(sessionID string) error {
 			continue
 		}
 		if _, _, e := w.updateRunLocked(r.ID, atEpoch(r.Epoch, domain.RunRunning), func(r *domain.Run) error {
-			w.applyStopLocked(r, runStop{To: domain.RunWaitingHuman, Reason: "human_takeover", Fence: true})
+			w.applyStopLocked(r, runStop{To: domain.RunWaitingHuman, Reason: reason, Fence: true})
 			return nil
 		}, func(tx *store.Tx, r domain.Run) error {
 			return tx.AddRunEvent(runEvent(r, "paused", "Session control changed; explicitly resume after inspecting the page."))

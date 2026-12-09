@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,6 +22,14 @@ import (
 func TestConcurrentSendProtectsLeasesAndKeepsRequestsConcurrent(t *testing.T) {
 	var active, peak atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/whoami" {
+			json.NewEncoder(w).Encode(domain.CredentialInfo{CredentialID: "credential"})
+			return
+		}
+		if r.URL.Path == "/api/state" {
+			json.NewEncoder(w).Encode(domain.WorkspaceState{})
+			return
+		}
 		var command domain.Command
 		if err := json.NewDecoder(r.Body).Decode(&command); err != nil {
 			t.Errorf("decode command: %v", err)
@@ -38,7 +47,7 @@ func TestConcurrentSendProtectsLeasesAndKeepsRequestsConcurrent(t *testing.T) {
 		if command.Type == "session.act" && command.Lease == nil {
 			t.Errorf("action %s has no retained lease", command.SessionID)
 		}
-		result := domain.CommandResult{State: domain.WorkspaceState{Version: "0.1.0"}}
+		result := domain.CommandResult{State: &domain.WorkspaceState{Version: "0.1.0"}}
 		if command.Type == "session.acquire" {
 			result.Data.Lease = &domain.Lease{SessionID: command.SessionID, Owner: "race-test", Generation: 1, Token: "private"}
 		}
@@ -53,6 +62,10 @@ func TestConcurrentSendProtectsLeasesAndKeepsRequestsConcurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := client.OwnGrants(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
 	run := func(makeCommand func(int) domain.Command, count int) {
 		t.Helper()
 		var group sync.WaitGroup
@@ -85,18 +98,19 @@ func TestConcurrentSendProtectsLeasesAndKeepsRequestsConcurrent(t *testing.T) {
 	if peak.Load() < 2 {
 		t.Fatalf("network requests were serialized: peak=%d", peak.Load())
 	}
-	var saved [][2]json.RawMessage
-	contents, readErr := os.ReadFile(client.leaseFile())
+	var saved grantFile
+	grantFile := filepath.Join(os.Getenv("APERTURE_DATA_DIR"), "clients", "credential", "726163652d74657374.json")
+	contents, readErr := os.ReadFile(grantFile)
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
 	if err := json.Unmarshal(contents, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if len(saved) != 25 {
-		t.Fatalf("persisted %d leases, expected 25", len(saved))
+	if len(saved.Leases) != 25 {
+		t.Fatalf("persisted %d leases, expected 25", len(saved.Leases))
 	}
-	for path, mode := range map[string]os.FileMode{client.leaseFile(): 0600, filepath.Dir(client.leaseFile()): 0700} {
+	for path, mode := range map[string]os.FileMode{grantFile: 0600, filepath.Dir(grantFile): 0700} {
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
@@ -105,12 +119,13 @@ func TestConcurrentSendProtectsLeasesAndKeepsRequestsConcurrent(t *testing.T) {
 			t.Fatalf("%s permissions: %o", path, info.Mode().Perm())
 		}
 	}
+	client.Close()
 	reloaded, err := NewClient(os.Getenv("APERTURE_DATA_DIR"), "race-test", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reloaded.leases) != 25 {
-		t.Fatalf("reloaded %d leases, expected 25", len(reloaded.leases))
+	if _, err := reloaded.Send(t.Context(), domain.Command{Type: "session.act", SessionID: "session-49", Action: &domain.BrowserAction{Type: "reload"}}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -189,7 +204,10 @@ func TestSuccessfulResponseLargerThanFormerLimit(t *testing.T) {
 	if len(result.Data.CollectionRecords.Items) != count {
 		t.Fatal("response records lost")
 	}
-	compact := CompactState(result.State).(map[string]any)
+	if result.State == nil {
+		t.Fatal("missing state")
+	}
+	compact := CompactState(*result.State).(map[string]any)
 	summaries := compact["collections"].([]map[string]any)
 	if summaries[0]["recordCount"] != count {
 		t.Fatal("compact count mismatch")
@@ -223,5 +241,26 @@ func TestCLIErrorRetainsOperationID(t *testing.T) {
 	err := RunCLI(t.Context(), t.TempDir(), []string{"act", "session-1", `{"type":"click","selector":"#target"}`}, &output)
 	if err == nil || !strings.Contains(err.Error(), "operation-123") || !strings.Contains(err.Error(), "page_closed") {
 		t.Fatalf("CLI lost operation ID: %v", err)
+	}
+}
+
+func TestCompactStateBoundsAttentionAndOmitsReconciliationHistory(t *testing.T) {
+	state := domain.WorkspaceState{Attention: &domain.AttentionSummary{Count: 73}, ReconciliationCount: 400, Reconciliations: []domain.Reconciliation{{ID: "private-history"}}}
+	for i := 0; i < 73; i++ {
+		state.Attention.Items = append(state.Attention.Items, domain.AttentionItem{ID: fmt.Sprintf("operation:%d", i)})
+	}
+	data, err := json.Marshal(CompactState(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Attention           domain.AttentionSummary
+		ReconciliationCount int
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Attention.Count != 73 || len(got.Attention.Items) != 10 || got.ReconciliationCount != 400 || bytes.Contains(data, []byte("private-history")) {
+		t.Fatalf("compact attention: %s", data)
 	}
 }

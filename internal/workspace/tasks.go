@@ -38,7 +38,7 @@ func origin(raw string) (string, error) {
 func validSelector(s string) bool { return textLength(s) <= 4000 }
 
 func validCondition(c *domain.PageCondition) bool {
-	return c == nil || c.Selector != "" && validSelector(c.Selector) && (c.State == "visible" || c.State == "absent") && len(c.TextIncludes) <= 4000 && c.TimeoutMS >= 0 && c.TimeoutMS <= 120000
+	return c == nil || (domain.Locator{Ref: c.Ref, Selector: c.Selector, Frames: c.Frames, Shadow: c.Shadow}).Validate() == nil && (c.State == "visible" || c.State == "absent") && len(c.TextIncludes) <= 4000 && c.TimeoutMS >= 0 && c.TimeoutMS <= 120000
 }
 func validFieldSource(f domain.FieldSource) bool {
 	if !validSelector(f.Selector) {
@@ -71,6 +71,24 @@ func validFields(fields []domain.FieldSpec) bool {
 	return true
 }
 func (w *Workspace) validateTaskConfig(c *domain.TaskConfig) error {
+	conditions := []*domain.PageCondition{c.Source.Ready, c.Source.AuthAttention, c.Collection.Empty}
+	conditions = append(conditions, c.Collection.Next.Ready)
+	if c.Collection.Detail != nil {
+		conditions = append(conditions, c.Collection.Detail.Ready)
+	}
+	if c.Source.ApplyFilter != nil {
+		conditions = append(conditions, c.Source.ApplyFilter.Ready)
+	}
+	for _, condition := range conditions {
+		if condition != nil && condition.Ref != "" {
+			return fail("invalid_request", "Save a selector for Task page conditions; references expire with their page.", 400)
+		}
+	}
+	for _, binding := range c.Source.Bindings {
+		if binding.Ref != "" {
+			return fail("invalid_request", "Save a selector for Task bindings; references expire with their page.", 400)
+		}
+	}
 	if len(canonicalJSON(c)) > domain.DefaultTaskSettings().MaxConfigBytes {
 		return fail("validation_error", "Task configuration exceeds the 128 KiB limit.", 400)
 	}
@@ -148,8 +166,8 @@ func (w *Workspace) validateTaskConfig(c *domain.TaskConfig) error {
 		return bad("source.bindings")
 	}
 	for i, b := range c.Source.Bindings {
-		if b.Selector == "" || !validSelector(b.Selector) {
-			return bad("source.bindings[" + fmtInt(i) + "].selector")
+		if e := (domain.Locator{Ref: b.Ref, Selector: b.Selector, Frames: b.Frames, Shadow: b.Shadow}).Validate(); e != nil {
+			return bad("source.bindings[" + fmtInt(i) + "]: " + e.Error())
 		}
 		if e := validateValueRef(b.Value, c.Parameters); e != nil {
 			return e
@@ -531,14 +549,16 @@ func (w *Workspace) saveTaskLocked(c domain.Command, p domain.Principal) (domain
 	} else if in.ExpectedRevision != 0 {
 		return d, fail("task_revision_conflict", "A new task has no prior revision.", 409)
 	}
-	e := w.store.Transaction(func(tx *store.Tx) error {
-		if e := tx.Set("task", t.ID, t, nil); e != nil {
-			return e
-		}
-		if e := tx.Set("task-revision", t.ID+":"+fmtInt(t.Revision), t, nil); e != nil {
-			return e
-		}
-		return saveTaskRequest(tx, c, p, taskRequest{TaskID: t.ID})
+	e := w.withUploadReferences(func() error {
+		return w.store.Transaction(func(tx *store.Tx) error {
+			if e := tx.Set("task", t.ID, t, nil); e != nil {
+				return e
+			}
+			if e := tx.Set("task-revision", t.ID+":"+fmtInt(t.Revision), t, nil); e != nil {
+				return e
+			}
+			return saveTaskRequest(tx, c, p, taskRequest{TaskID: t.ID})
+		})
 	})
 	d.Task = &t
 	return d, e

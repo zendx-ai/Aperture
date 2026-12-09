@@ -58,8 +58,11 @@ func (r *displayRuntime) SetRunScope(context.Context, string, []string) error { 
 func (r *displayRuntime) Act(context.Context, string, domain.BrowserAction, ...domain.InputPolicy) error {
 	return nil
 }
-func (r *displayRuntime) Observe(_ context.Context, id, _ string) (domain.Observation, error) {
+func (r *displayRuntime) Observe(_ context.Context, id, _ string, _ ...domain.ObserveOptions) (domain.Observation, error) {
 	return domain.Observation{SessionID: id, PageID: "page", URL: "https://example.test/research", Revision: 1}, nil
+}
+func (r *displayRuntime) PageInfo(_ context.Context, _, _ string) (domain.PageInfo, error) {
+	return domain.PageInfo{ID: "page", URL: "https://example.test/research", Revision: 1}, nil
 }
 func (r *displayRuntime) CapturePage(ctx context.Context, _ string, _ domain.PageCaptureInput) (domain.PageCapture, error) {
 	close(r.captureStarted)

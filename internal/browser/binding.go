@@ -14,8 +14,10 @@ func (r *Runtime) ReadBindingTarget(ctx context.Context, id string, in domain.Bi
 	if err != nil {
 		return out, err
 	}
-	if err = s.verifyScope(ctx); err != nil {
-		return out, err
+	if !domain.IsHumanInput(ctx) {
+		if err = s.verifyScope(ctx); err != nil {
+			return out, err
+		}
 	}
 	p, err := s.current(in.PageID)
 	if err != nil {
@@ -25,9 +27,12 @@ func (r *Runtime) ReadBindingTarget(ctx context.Context, id string, in domain.Bi
 	if in.Revision != nil && *in.Revision != revision {
 		return out, failure("STALE_OBSERVATION", "The binding document changed; observe it again.")
 	}
-	if in.Selector == "" {
-		return out, failure("BINDING_TARGET_INVALID", "A binding requires a selector.")
+	p.attachLocator(s)
+	node, err := p.resolve(ctx, domain.Locator{Ref: in.Ref, Selector: in.Selector, Frames: in.Frames, Shadow: in.Shadow})
+	if err != nil {
+		return out, err
 	}
+	defer node.element.Release()
 	var result struct {
 		Value string `json:"value"`
 		Files []struct {
@@ -38,19 +43,24 @@ func (r *Runtime) ReadBindingTarget(ctx context.Context, id string, in domain.Bi
 		Kind  string `json:"kind"`
 		Error string `json:"error"`
 	}
-	err = evalJSON(ctx, p.page, `async selector=>{`+jsVisible+`let nodes;try{nodes=document.querySelectorAll(selector)}catch{return {error:'BINDING_TARGET_INVALID'}};if(nodes.length!==1)return {error:nodes.length?'BINDING_TARGET_AMBIGUOUS':'TARGET_NOT_FOUND'};const e=nodes[0],type=(e.type||'').toLowerCase(),a=(e.autocomplete||'').toLowerCase();if(type==='password'||/password|one-time-code|cc-/.test(a))return {error:'SECRET_BINDING_FORBIDDEN'};if(!e.isConnected||!visible(e)||e.disabled||e.readOnly)return {error:'BINDING_TARGET_UNAVAILABLE'};if(type==='file'){const selected=Array.from(e.files||[]);if(selected.length>1||selected.some(f=>f.size>20*1024*1024))return {error:'BINDING_VALUE_TOO_LARGE'};const files=[];for(const f of selected){const data=new Uint8Array(await f.arrayBuffer());if(data.length!==f.size)return {error:'BINDING_FILE_CHANGED'};let bytes='';for(let i=0;i<data.length;i+=32768)bytes+=String.fromCharCode(...data.subarray(i,i+32768));files.push({name:f.name,size:f.size,bytes:btoa(bytes)})}if(!e.isConnected||selected.length!==(e.files||[]).length||selected.some((f,i)=>f!==e.files[i]))return {error:'BINDING_FILE_CHANGED'};return {kind:'file',files,value:''}};if(!['INPUT','TEXTAREA','SELECT'].includes(e.tagName)&&!e.isContentEditable)return {error:'BINDING_TARGET_INVALID'};const value=['checkbox','radio'].includes(type)?String(e.checked):e.isContentEditable?e.textContent:e.value;if(value.length>1048576)return {error:'BINDING_VALUE_TOO_LARGE'};return {value,kind:e.isContentEditable?'contenteditable':type||e.tagName.toLowerCase()}}`, []any{in.Selector}, &result)
+	err = nodeJSON(ctx, node.element, `async function(){`+jsVisible+`const e=this,type=(e.type||'').toLowerCase(),a=(e.autocomplete||'').toLowerCase();if(type==='password'||/password|one-time-code|cc-/.test(a))return {error:'SECRET_BINDING_FORBIDDEN'};if(!e.isConnected||!visible(e)||e.disabled||e.readOnly)return {error:'BINDING_TARGET_UNAVAILABLE'};if(type==='file'){const selected=Array.from(e.files||[]);if(selected.length>1||selected.some(f=>f.size>20*1024*1024))return {error:'BINDING_VALUE_TOO_LARGE'};const files=[];for(const f of selected){const data=new Uint8Array(await f.arrayBuffer());if(data.length!==f.size)return {error:'BINDING_FILE_CHANGED'};let bytes='';for(let i=0;i<data.length;i+=32768)bytes+=String.fromCharCode(...data.subarray(i,i+32768));files.push({name:f.name,size:f.size,bytes:btoa(bytes)})}if(!e.isConnected||selected.length!==(e.files||[]).length||selected.some((f,i)=>f!==e.files[i]))return {error:'BINDING_FILE_CHANGED'};return {kind:'file',files,value:''}};if(!['INPUT','TEXTAREA','SELECT'].includes(e.tagName)&&!e.isContentEditable)return {error:'BINDING_TARGET_INVALID'};const value=['checkbox','radio'].includes(type)?String(e.checked):e.isContentEditable?e.textContent:e.value;if(value.length>1048576)return {error:'BINDING_VALUE_TOO_LARGE'};return {value,kind:e.isContentEditable?'contenteditable':type||e.tagName.toLowerCase()}}`, nil, &result)
 	if err != nil {
 		return out, wrapAction(err, s.input.Proxy)
 	}
 	if result.Error != "" {
 		return out, failure(result.Error, "The exact binding target cannot be read safely; inspect its selector and control type.")
 	}
+	if err = p.recheck(ctx, node); err != nil {
+		return out, err
+	}
 	changed := p.rev() != revision
 	if changed {
 		return out, failure("STALE_OBSERVATION", "The binding document changed during read-back.")
 	}
-	if err = s.verifyScope(ctx); err != nil {
-		return out, err
+	if !domain.IsHumanInput(ctx) {
+		if err = s.verifyScope(ctx); err != nil {
+			return out, err
+		}
 	}
 	files := make([]domain.BindingFile, 0, len(result.Files))
 	if len(result.Files) > 1 {

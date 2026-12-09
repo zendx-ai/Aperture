@@ -1,13 +1,16 @@
 package store
 
 import (
+	"aperture/internal/domain"
 	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -15,8 +18,17 @@ import (
 var ErrInUse = errors.New("workspace already open")
 
 type Store struct {
-	db   *sql.DB
-	lock *sql.DB
+	db    *sql.DB
+	reads *sql.DB
+	lock  *sql.DB
+}
+
+func sqliteReadDSN(path string) string {
+	return (&url.URL{
+		Scheme:   "file",
+		Path:     filepath.ToSlash(path),
+		RawQuery: "_pragma=busy_timeout(5000)&_pragma=query_only(1)",
+	}).String()
 }
 
 func Open(path string) (*Store, error) {
@@ -76,6 +88,16 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.Contains(path, ":memory:") {
+		st.reads = db
+	} else {
+		reads, err := sql.Open("sqlite", sqliteReadDSN(path))
+		if err != nil {
+			return nil, err
+		}
+		reads.SetMaxOpenConns(4)
+		st.reads = reads
+	}
 	for _, file := range []string{path + "-wal", path + "-shm", path + ".lock-journal"} {
 		if err = os.Chmod(file, 0600); err != nil && !os.IsNotExist(err) {
 			return nil, err
@@ -85,10 +107,14 @@ func Open(path string) (*Store, error) {
 	return st, nil
 }
 func (s *Store) Close() error {
+	var readErr error
+	if s.reads != nil && s.reads != s.db {
+		readErr = s.reads.Close()
+	}
 	err := s.db.Close()
 	s.lock.Exec("ROLLBACK")
 	s.lock.Close()
-	return err
+	return errors.Join(readErr, err)
 }
 func (s *Store) Get(kind, id string, out any) (bool, error) {
 	var raw string
@@ -96,7 +122,7 @@ func (s *Store) Get(kind, id string, out any) (bool, error) {
 	if kind == "operation" {
 		query, args = "SELECT data FROM operations WHERE id=?", []any{id}
 	}
-	err := s.db.QueryRow(query, args...).Scan(&raw)
+	err := s.reads.QueryRow(query, args...).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -110,7 +136,7 @@ func (s *Store) List(kind string, out any) error {
 	if kind == "operation" {
 		query, args = "SELECT data FROM operations ORDER BY created_at DESC,id DESC", nil
 	}
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.reads.Query(query, args...)
 	if err != nil {
 		return err
 	}
@@ -163,7 +189,7 @@ func set(exec func(string, ...any) (sql.Result, error), kind, id string, value a
 }
 func (s *Store) Secret(kind, id string) (string, error) {
 	var value sql.NullString
-	err := s.db.QueryRow("SELECT secret FROM documents WHERE kind=? AND id=?", kind, id).Scan(&value)
+	err := s.reads.QueryRow("SELECT secret FROM documents WHERE kind=? AND id=?", kind, id).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -183,7 +209,7 @@ func (s *Store) Remove(kind, id string) error {
 func (s *Store) Session(id string, out any) (bool, string, error) {
 	var raw string
 	var lease sql.NullString
-	err := s.db.QueryRow("SELECT data,lease_hash FROM sessions WHERE id=?", id).Scan(&raw, &lease)
+	err := s.reads.QueryRow("SELECT data,lease_hash FROM sessions WHERE id=?", id).Scan(&raw, &lease)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", nil
 	}
@@ -193,7 +219,7 @@ func (s *Store) Session(id string, out any) (bool, string, error) {
 	return true, lease.String, json.Unmarshal([]byte(raw), out)
 }
 func (s *Store) Sessions(out any) error {
-	rows, err := s.db.Query("SELECT data FROM sessions ORDER BY rowid DESC")
+	rows, err := s.reads.Query("SELECT data FROM sessions ORDER BY rowid DESC")
 	if err != nil {
 		return err
 	}
@@ -201,12 +227,20 @@ func (s *Store) Sessions(out any) error {
 }
 
 func (s *Store) SaveSession(id, profileID, status string, value any, leaseHash *string) error {
+	return saveSession(s.db.Exec, id, profileID, status, value, leaseHash)
+}
+
+func (t *Tx) SaveSession(id, profileID, status string, value any, leaseHash *string) error {
+	return saveSession(t.tx.Exec, id, profileID, status, value, leaseHash)
+}
+
+func saveSession(exec func(string, ...any) (sql.Result, error), id, profileID, status string, value any, leaseHash *string) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
 	if leaseHash == nil {
-		res, e := s.db.Exec("UPDATE sessions SET profile_id=?,status=?,data=? WHERE id=?", profileID, status, string(data), id)
+		res, e := exec("UPDATE sessions SET profile_id=?,status=?,data=? WHERE id=?", profileID, status, string(data), id)
 		if e != nil {
 			return e
 		}
@@ -216,12 +250,12 @@ func (s *Store) SaveSession(id, profileID, status string, value any, leaseHash *
 		}
 		return nil
 	}
-	_, err = s.db.Exec("INSERT INTO sessions(id,profile_id,status,data,lease_hash) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET profile_id=excluded.profile_id,status=excluded.status,data=excluded.data,lease_hash=excluded.lease_hash", id, profileID, status, string(data), *leaseHash)
+	_, err = exec("INSERT INTO sessions(id,profile_id,status,data,lease_hash) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET profile_id=excluded.profile_id,status=excluded.status,data=excluded.data,lease_hash=excluded.lease_hash", id, profileID, status, string(data), *leaseHash)
 	return err
 }
 func (s *Store) Request(id string) (hash string, result json.RawMessage, found bool, err error) {
 	var raw string
-	err = s.db.QueryRow("SELECT hash,result FROM requests WHERE id=?", id).Scan(&hash, &raw)
+	err = s.reads.QueryRow("SELECT hash,result FROM requests WHERE id=?", id).Scan(&hash, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, false, nil
 	}
@@ -247,6 +281,18 @@ func (s *Store) Transaction(run func(*Tx) error) error {
 
 type Tx struct{ tx *sql.Tx }
 
+func (t *Tx) Operation(id string, out *domain.Operation) (bool, error) {
+	var raw string
+	err := t.tx.QueryRow("SELECT data FROM operations WHERE id=?", id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal([]byte(raw), out)
+}
+
 func (t *Tx) Set(kind, id string, value any, secret *string) error {
 	return set(t.tx.Exec, kind, id, value, secret)
 }
@@ -268,7 +314,7 @@ func (t *Tx) SaveRequest(id, hash string, result any) error {
 }
 
 func (s *Store) EncryptedSecrets() ([]string, error) {
-	rows, e := s.db.Query("SELECT secret FROM documents WHERE secret IS NOT NULL AND secret<>''")
+	rows, e := s.reads.Query("SELECT secret FROM documents WHERE secret IS NOT NULL AND secret<>''")
 	if e != nil {
 		return nil, e
 	}

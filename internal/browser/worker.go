@@ -75,7 +75,9 @@ func containerName(id string) string { return "aperture-session-" + sha256Hex([]
 func workerDockerArgs(in domain.RuntimeLaunch) []string {
 	name := containerName(in.SessionID)
 	uploads := sessionUploadDirectory(in.UploadDir, in.SessionID)
+	downloads := downloadDirectory(in)
 	args := []string{"run", "--detach", "--rm", "--init", "--user", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()), "--name", name, "--label", "io.aperture.session=" + in.SessionID, "--label", "io.aperture.managed=true", "--platform", "linux/amd64", "--memory", "1536m", "--cpus", "2", "--shm-size", "512m", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,size=512m,mode=1777", "--publish", "127.0.0.1::9222", "--mount", "type=bind,source=" + in.DataDir + ",target=/profile", "--mount", "type=bind,source=" + uploads + ",target=/uploads,readonly", "--env", "APERTURE_SEED=" + strconv.Itoa(in.Profile.Seed), "--env", "APERTURE_LOCALE=" + in.Profile.Locale, "--env", "APERTURE_TIMEZONE=" + in.Profile.Timezone, "--env", "APERTURE_WIDTH=" + strconv.Itoa(in.Profile.Viewport.Width), "--env", "APERTURE_HEIGHT=" + strconv.Itoa(in.Profile.Viewport.Height)}
+	args = append(args, "--mount", "type=bind,source="+downloads+",target=/downloads")
 	if in.Proxy != nil {
 		args = append(args, "--env", "APERTURE_PROXY="+strings.TrimSuffix(workerURL(in.Proxy.Server), "/"))
 	}
@@ -91,12 +93,15 @@ func launchWorker(ctx context.Context, in domain.RuntimeLaunch, spawning func())
 	if a := fingerprintAvailability(ctx); !a.available {
 		return nil, nil, failure("ENGINE_UNAVAILABLE", a.reason)
 	}
-	for _, path := range []string{in.DataDir, in.UploadDir} {
+	for _, path := range []string{in.DataDir, in.UploadDir, in.ArtifactDir} {
 		if strings.Contains(path, ",") {
 			return nil, nil, failure("ENGINE_LAUNCH_FAILED", "Docker profile and upload paths cannot contain commas.")
 		}
 	}
 	name := containerName(in.SessionID)
+	if e := os.MkdirAll(downloadDirectory(in), 0700); e != nil {
+		return nil, nil, failure("engine_launch_failed", "The private download directory could not be prepared.")
+	}
 	if e := os.MkdirAll(sessionUploadDirectory(in.UploadDir, in.SessionID), 0700); e != nil {
 		return nil, nil, failure("ENGINE_LAUNCH_FAILED", "The session upload staging directory could not be prepared.")
 	}

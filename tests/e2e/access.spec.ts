@@ -1,6 +1,41 @@
 import { api } from "./api";
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+test("connecting Claude Code shows a run-scoped configuration without its secret", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Connections", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "Agent client", exact: true })
+    .selectOption("claude-code");
+  await page.getByLabel("Project folder", { exact: true }).fill(path.resolve("."));
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/connection/tokens/clients") &&
+      response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Connect client", exact: true }).click();
+  const response = await responsePromise;
+  expect(response.ok()).toBe(true);
+  const setup = await response.json();
+  const secret = await readFile(setup.client.tokenFile, "utf8");
+  expect(setup.client.scope).toBe("run");
+  const configuration = page
+    .locator(".code-block")
+    .filter({ has: page.getByText("Client configuration", { exact: true }) })
+    .locator("pre");
+  await expect(configuration).toContainText("APERTURE_TOKEN_FILE");
+  await expect(configuration).toContainText('"timeout": 120000');
+  expect(await configuration.textContent()).not.toContain(secret);
+  expect(JSON.stringify(setup)).not.toContain(secret);
+  await expect(
+    page.getByRole("button", { name: "Copy client configuration", exact: true }),
+  ).toBeEnabled();
+});
 
 test("revocation errors refresh access state and diagnostics save the reviewed bytes", async ({
   page,

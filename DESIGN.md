@@ -154,7 +154,7 @@ Controls use the control radius. Compact badges and references use the compact r
 ## Components
 
 - **Primary and secondary buttons:** consistent spacing, visible hover and focus states, and disabled states reflecting actual availability.
-- **Profile rows:** stable identity, engine/mode, running state and a separate launch action. Avoid nested interactive elements.
+- **Profile rows:** saved identity, selected engine, running state and a separate launch action. Saved profiles are persistent; display mode belongs to launching a session. Avoid nested interactive elements.
 - **Live viewer:** real page imagery stays separate from the trusted interface. Takeover changes the controller label and reveals manual input controls only after acknowledgment.
 - **Inspector:** Details, Inspect, Collect and Write use the same field vocabulary. Verification language describes what is actually checked.
 - **Evidence rows:** collections carry source, capture time and completeness; operations show pending, confirmed or uncertain outcomes without invented success.

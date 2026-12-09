@@ -18,21 +18,24 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"aperture/internal/buildinfo"
 	"aperture/internal/domain"
+	"aperture/internal/uploads"
 
 	"github.com/google/uuid"
 )
 
 type Workspace interface {
-	State(context.Context) (domain.WorkspaceState, error)
+	StateFor(context.Context, domain.Principal) (domain.WorkspaceState, error)
 	Diagnostics(context.Context) (domain.WorkspaceDiagnostics, error)
 	RevokeCredential(context.Context, string) error
 	Execute(context.Context, domain.Command, domain.Principal) (domain.CommandResult, error)
-	Preview(context.Context, string) ([]byte, error)
+	Preview(context.Context, string, domain.Principal) ([]byte, error)
 	ArtifactFile(string) (path, name, mime string, err error)
+	ArtifactAuthority(string) (domain.Authority, error)
 	Close() error
 }
 
@@ -46,14 +49,19 @@ type Options struct {
 }
 
 type Server struct {
-	workspace Workspace
-	options   Options
-	tokens    *tokenManager
-	uiToken   string
-	uiSecret  string
-	lab       *practiceLab
-	http      *http.Server
-	listener  net.Listener
+	cdpMu          sync.Mutex
+	cdpCommands    sync.WaitGroup
+	cdpConnections map[*cdpConnection]bool
+	cdpClosing     bool
+	cdpNow         func() time.Time
+	workspace      Workspace
+	options        Options
+	tokens         *tokenManager
+	uiToken        string
+	uiSecret       string
+	lab            *practiceLab
+	http           *http.Server
+	listener       net.Listener
 }
 
 func New(workspace Workspace, options Options) (*Server, error) {
@@ -132,6 +140,7 @@ func (s *Server) StopAccepting() error {
 
 func (s *Server) Close() error {
 	acceptErr := s.StopAccepting()
+	s.closeCDPConnections()
 	var shutdownErr error
 	if s.http != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -152,6 +161,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")
 	if isLab {
 		s.lab.Handle(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/cdp/") {
+		s.cdpRoute(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -177,9 +190,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]any{"ok": true, "version": buildinfo.Current().Version, "build": buildinfo.Current()})
 			return
 		}
-		principal, request, done, ok := s.principal(r)
-		if !ok {
-			writeError(w, 401, "AUTH_REQUIRED", "Open Aperture locally or supply your agent token.", "")
+		principal, request, done, err := s.principal(r)
+		if err != nil {
+			writeWorkspaceError(w, err)
 			return
 		}
 		defer done()
@@ -213,20 +226,20 @@ func same(a, b string) bool {
 	return len(a) == len(b) && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-func (s *Server) principal(r *http.Request) (domain.Principal, *http.Request, func(), bool) {
+func (s *Server) principal(r *http.Request) (domain.Principal, *http.Request, func(), error) {
 	if cookie, err := r.Cookie("aperture_ui"); err == nil && same(cookie.Value, s.uiToken) {
-		return domain.Principal{Kind: "human", ID: "local-user"}, r, func() {}, true
+		return domain.Principal{Kind: "human", ID: "local-user"}, r, func() {}, nil
 	}
-	ctx, access, done, ok := s.tokens.Authenticate(r.Context(), r.Header.Get("Authorization"))
-	if ok {
+	ctx, access, done, err := s.tokens.Authenticate(r.Context(), r.Header.Get("Authorization"))
+	if err == nil {
 		id := r.Header.Get("X-Aperture-Client")
 		if !clientName.MatchString(id) {
 			id = "api-client"
 		}
 		request := r.WithContext(context.WithValue(ctx, tokenContextKey{}, access))
-		return domain.Principal{Kind: "agent", ID: id, CredentialID: access.id}, request, done, true
+		return domain.Principal{Kind: "agent", ID: id, CredentialID: access.id}, request, done, nil
 	}
-	return domain.Principal{}, r, func() {}, false
+	return domain.Principal{}, r, func() {}, err
 }
 
 func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
@@ -236,8 +249,21 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		s.tokenRoutes(w, r, principal)
 	case path == "/api/diagnostics/preview" || path == "/api/diagnostics/export":
 		s.diagnostics(w, r, principal)
+	case path == "/api/whoami" && r.Method == http.MethodGet:
+		access, ok := r.Context().Value(tokenContextKey{}).(tokenAccess)
+		if !ok {
+			writeError(w, 403, "TOKEN_REQUIRED", "Supply an agent token to inspect its credential.", "")
+			return
+		}
+		for _, metadata := range s.tokens.List() {
+			if metadata.ID == access.id {
+				writeJSON(w, 200, domain.CredentialInfo{CredentialID: access.id, Name: metadata.Name, Scope: domain.Scope(access.scope), Client: principal.ID, ClientNote: "client is a caller-supplied label, not a verified identity"})
+				return
+			}
+		}
+		writeError(w, 401, "AUTH_REQUIRED", "Supply a current agent token.", "")
 	case path == "/api/state" && r.Method == http.MethodGet:
-		state, err := s.workspace.State(r.Context())
+		state, err := s.workspace.StateFor(r.Context(), principal)
 		if err != nil {
 			writeWorkspaceError(w, err)
 			return
@@ -248,6 +274,11 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		var command domain.Command
 		err := domain.DecodeStrict(r.Body, &command)
 		if err != nil && !errors.Is(err, domain.ErrTrailingJSON) {
+			var field interface{ FieldPathValue() string }
+			if errors.As(err, &field) {
+				writeWorkspaceError(w, err)
+				return
+			}
 			writeError(w, 400, "INVALID_COMMAND", redact(err.Error()), "command")
 			return
 		}
@@ -259,32 +290,67 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			writeError(w, 400, "INVALID_COMMAND", "Supply one JSON command.", "command")
 			return
 		}
-		if !requireScope(w, r, domain.CommandScope(command.Type)) {
+		authority := domain.CommandAuthorityFor(command)
+		if !requireAuthority(w, r, principal, authority) {
 			return
+		}
+		if command.Type == "session.attach" {
+			s.cdpMu.Lock()
+			if s.cdpClosing {
+				s.cdpMu.Unlock()
+				writeError(w, 503, "unavailable", "The external-control service is shutting down.", "")
+				return
+			}
+			s.cdpCommands.Add(1)
+			s.cdpMu.Unlock()
+			defer s.cdpCommands.Done()
 		}
 		result, err := s.workspace.Execute(r.Context(), command, principal)
 		if err != nil {
 			writeWorkspaceError(w, err)
 			return
 		}
+		if a := result.Data.Attachment; a != nil {
+			httpScheme, wsScheme := "http://", "ws://"
+			if r.TLS != nil {
+				httpScheme, wsScheme = "https://", "wss://"
+			}
+			a.HTTPURL = httpScheme + r.Host + a.HTTPURL
+			a.WSURL = wsScheme + r.Host + a.WSURL
+		}
 		writeJSON(w, 200, result)
 	case strings.HasPrefix(path, "/api/sessions/") && strings.HasSuffix(path, "/preview.jpg") && r.Method == http.MethodGet:
+		if !requireScope(w, r, "read") {
+			return
+		}
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/sessions/"), "/preview.jpg")
 		if !validPathID(id) {
 			writeError(w, 404, "NOT_FOUND", "No such session.", "")
 			return
 		}
-		image, err := s.workspace.Preview(r.Context(), id)
+		image, err := s.workspace.Preview(r.Context(), id, principal)
 		if err != nil {
 			writeWorkspaceError(w, err)
 			return
 		}
-		w.Header().Set("Content-Type", "image/png")
+		contentType := http.DetectContentType(image)
+		if !strings.HasPrefix(contentType, "image/") {
+			contentType = "image/jpeg"
+		}
+		w.Header().Set("Content-Type", contentType)
 		_, _ = w.Write(image)
 	case strings.HasPrefix(path, "/api/artifacts/") && strings.HasSuffix(path, "/file") && r.Method == http.MethodGet:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/artifacts/"), "/file")
 		if !validPathID(id) {
 			writeError(w, 404, "NOT_FOUND", "No such artifact.", "")
+			return
+		}
+		authority, err := s.workspace.ArtifactAuthority(id)
+		if err != nil {
+			writeWorkspaceError(w, err)
+			return
+		}
+		if !requireAuthority(w, r, principal, authority) {
 			return
 		}
 		filePath, name, mime, err := s.workspace.ArtifactFile(id)
@@ -378,7 +444,7 @@ func validPathID(id string) bool {
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, (20<<20)+4096)
+	r.Body = http.MaxBytesReader(w, r.Body, uploads.MaxBytes+4096)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		writeError(w, 400, "INVALID_UPLOAD", "Choose a file to upload.", "")
@@ -412,29 +478,39 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := filepath.Join(uploadDir, id)
+	complete := false
+	defer func() {
+		if !complete {
+			_ = os.Remove(target)
+			_ = os.Remove(target + ".json")
+		}
+	}()
 	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		writeWorkspaceError(w, err)
 		return
 	}
 	digest := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(file, digest), io.LimitReader(filePart, (20<<20)+1))
+	n, copyErr := io.Copy(io.MultiWriter(file, digest), io.LimitReader(filePart, uploads.MaxBytes+1))
 	closeErr := file.Close()
-	if copyErr != nil || closeErr != nil || n > 20<<20 {
-		_ = os.Remove(target)
-		writeError(w, 400, "INVALID_UPLOAD", "Files must be smaller than 20 MB.", "")
+	if copyErr != nil || closeErr != nil || n > uploads.MaxBytes {
+		writeError(w, 400, "INVALID_UPLOAD", "Upload a complete file of at most 20 MiB.", "")
 		return
 	}
-	name := filepath.Base(filePart.FileName())
-	if name == "." {
+	if _, e := reader.NextPart(); e != io.EOF {
+		writeError(w, 400, "INVALID_UPLOAD", "Upload exactly one file in a complete multipart request.", "")
+		return
+	}
+	name := filepath.Base(strings.ReplaceAll(filePart.FileName(), "\\", "/"))
+	if name == "." || name == ".." || name == "" {
 		name = "upload"
 	}
 	metadata, _ := json.Marshal(map[string]string{"name": name, "mimeType": filePart.Header.Get("Content-Type")})
 	if err := os.WriteFile(target+".json", metadata, 0600); err != nil {
-		_ = os.Remove(target)
 		writeWorkspaceError(w, err)
 		return
 	}
+	complete = true
 	writeJSON(w, 200, map[string]any{"fileId": id, "name": name, "bytes": n, "sha256": hex.EncodeToString(digest.Sum(nil))})
 }
 
@@ -493,12 +569,40 @@ func writeWorkspaceError(w http.ResponseWriter, err error) {
 	if status < 400 || status > 599 {
 		status = 500
 	}
-	inner := map[string]string{"code": code, "message": message}
+	inner := map[string]any{"code": code, "message": message}
+	var field interface{ FieldPathValue() string }
+	if errors.As(err, &field) && field.FieldPathValue() != "" {
+		inner["details"] = map[string]string{"field": field.FieldPathValue()}
+	}
 	var withOperation interface{ OperationIDValue() string }
 	if errors.As(err, &withOperation) && withOperation.OperationIDValue() != "" {
 		inner["operationId"] = withOperation.OperationIDValue()
 	}
-	writeJSON(w, status, map[string]any{"error": inner})
+	var open interface {
+		CopyURLValue() string
+		CanStartValue() bool
+	}
+	if errors.As(err, &open) && open.CopyURLValue() != "" {
+		inner["url"] = redact(open.CopyURLValue())
+		inner["canStart"] = open.CanStartValue()
+	}
+	body := map[string]any{"error": inner}
+	var errData domain.CommandData
+	var hasData bool
+	var grant interface{ LeaseValue() *domain.Lease }
+	if errors.As(err, &grant) && grant.LeaseValue() != nil {
+		errData.Lease = grant.LeaseValue()
+		hasData = true
+	}
+	var batch interface{ BatchValue() *domain.BatchResult }
+	if errors.As(err, &batch) && batch.BatchValue() != nil {
+		errData.Batch = batch.BatchValue()
+		hasData = true
+	}
+	if hasData {
+		body["data"] = errData
+	}
+	writeJSON(w, status, body)
 }
 
 func redact(message string) string {

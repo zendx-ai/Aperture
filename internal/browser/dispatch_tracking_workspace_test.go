@@ -74,10 +74,13 @@ func (r dispatchOutcomeRuntime) Close() error { return nil }
 func (r dispatchOutcomeRuntime) Act(context.Context, string, domain.BrowserAction, ...domain.InputPolicy) error {
 	return r.err
 }
-func (r dispatchOutcomeRuntime) Observe(_ context.Context, session, _ string) (domain.Observation, error) {
+func (r dispatchOutcomeRuntime) Observe(_ context.Context, session, _ string, options ...domain.ObserveOptions) (domain.Observation, error) {
 	return domain.Observation{SessionID: session, PageID: "page", URL: "https://example.test", Revision: 1}, nil
 }
-func (r dispatchOutcomeRuntime) DraftDigest(context.Context, string) (string, error) {
+func (r dispatchOutcomeRuntime) PageInfo(context.Context, string, string) (domain.PageInfo, error) {
+	return domain.PageInfo{ID: "page", URL: "https://example.test", Revision: 1}, nil
+}
+func (r dispatchOutcomeRuntime) DraftDigest(context.Context, string, ...domain.Locator) (string, error) {
 	return "draft", nil
 }
 func (r dispatchOutcomeRuntime) Verify(context.Context, string, domain.Verification) (domain.VerificationResult, error) {

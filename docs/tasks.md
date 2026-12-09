@@ -33,7 +33,7 @@ Create a persistent profile first. Sign in using its browser when the source req
 
 Values stay strings, including decimal values, Unicode, punctuation and whitespace. Trimming is explicit. A decimal field does not convert `0007.50` into a floating-point number. Source URL, capture time, page identity and revision accompany each record.
 
-Expand a record's **Page source** to inspect or copy its URL. To revisit it with the same identity, open that Profile in Browser and use the copied address. The trusted desktop interface does not navigate into collected website content.
+Expand a record's **Page source** to inspect its URL. Choose **Open in profile** to revisit it in the collecting identity, or **Copy link** to retain the address. A stopped profile offers **Start** first. Busy, attention, Run-owned, or externally controlled sessions explain why opening is unavailable. The trusted desktop interface does not navigate into collected website content.
 
 ## Use parameters, exact bindings and detail pages
 
@@ -42,6 +42,7 @@ Choose **Advanced JSON / import** to edit the full typed configuration. Export c
 - `parameters` maps names to exact strings.
 - `source.queryBindings` maps URL query keys to parameter names.
 - `source.expectedPathPrefix` explicitly permits a known source redirect path. By default the Run checks the requested path, so a same-origin login redirect cannot silently become the source.
+- `source.ready` can check a site-specific account marker through its selector and `textIncludes`; `source.authAttention` identifies an authentication obstacle. Visible account text is evidence, not identity proof. A Task without an account marker has not established which website account is signed in.
 - `source.bindings` assigns parameters, literal text or versioned saved values to selectors before collection. `source.applyFilter` identifies the filter control and optional readiness condition.
 - `collection.detail` follows a configured link for one level of additional fields. Detail failures remain limitations in the result.
 - `collection.next.ready` can declare readiness after a button or load-more action.
@@ -67,7 +68,7 @@ This is a configuration fragment, not a complete Task or a supported-site claim.
 
 ## Recover a Run
 
-When a Run waits for attention, open its browser and choose **Take control** to resolve the stated obstacle. In the Browser attention banner, add a **Run recovery note** (required) and choose **Resume run** within its response window. The banner resumes the owning Run with its current epoch and attention ID. You can also resume from the Run details with a recovery note. The Browser navigation badge counts waiting Runs and sessions that need attention, counting a Run and its session once. Aperture releases a Run-owned browser after its 10-minute hold expires; resuming then starts a replacement browser and re-establishes the configured source before work continues. Active processing time and human waiting time are shown separately. Expired authorization requires a fresh Run.
+When a Run waits for attention, open its browser and choose **Take control** to resolve the stated obstacle. In the Browser attention banner, add a **Run recovery note** (required) and choose **Resume run** within its response window. The banner resumes the owning Run with its current epoch and attention ID. You can also resume from the Run details with a recovery note. The Attention navigation badge counts unresolved sessions, waiting Runs, proposals, and uncertain outcomes. A waiting Run and its session count once. Use the inbox to reach the owning Run or session. Aperture releases a Run-owned browser after its 10-minute hold expires; resuming then starts a replacement browser and re-establishes the configured source before work continues. Active processing time and human waiting time are shown separately. Expired authorization requires a fresh Run.
 
 Pause and cancellation fence older work. Saved rows remain available. After a controller restart, inspect an interrupted Run before resuming. Link pagination can retain a next URL. Button and load-more workflows may restart from the source and deduplicate; the interface states this rather than promising restoration of arbitrary page memory.
 
@@ -88,11 +89,21 @@ Transitions outside the owning worker increment `epoch` once to reject stale cal
 
 `clocks.humanWaitMs` charges an unresolved attention interval once when the interval ends, through the earlier of the end time and its deadline. Negative intervals charge zero. Reads project an open interval without persisting it. Expiry produces `failed` with `authority_expired` or `attention_expired`; it does not create a human resolution. `cleanupPending` reports unfinished browser cleanup independently of a terminal Run outcome.
 
+## Manage a saved Task
+
+Use **Edit** to create a new saved revision. **Archive** prevents new starts without removing saved Runs or changing active snapshots. **Restore task** makes it available again. Archiving does not cancel work; use the Run's Pause or Cancel control. Task archiving is separate from the planned profile Trash feature.
+
+The editor offers **Input pacing**: Use website and profile rules, Fast, or Paced. Paced uses Natural input. The Run captures this configuration. Follow [Input pacing](NATURAL_INPUT.md) for temporary choices and persistent rules.
+
 ## Interpret results
 
 `complete-within-scope` refers to the configured collection and its observable stopping condition. It does not mean every record on a website. Partial, unknown, missing, conflicting and truncated data remain explicit. CSV escapes spreadsheet formula prefixes; JSON is the best format for preserving exact values and full evidence.
 
 Comparison uses stable keys and compatible scope. A record absent from a partial or changed search is **not observed**, not removed. Accepting partial results records your review; it does not erase their limitations. A later edit to selectors or parameters can make a baseline incompatible.
+
+Both Runs must be complete within compatible captured scope before the comparison reports a removal. That means absence from the later captured result, not proof that the website deleted the record. A changing list can move records between pages without the browser detecting every omission. Preserve that limitation when interpreting or sharing comparisons.
+
+Run details separate **Records**, **Activity**, and **Compare with baseline**. Inspect limitations and captured configuration alongside progress. **Export saved progress** exports acknowledged rows before completion. It does not wait for new rows or establish completeness. Saved exports remain available with the Run and in Artifacts.
 
 Outputs are paged. Continue using the returned cursor to read more; do not interpret one page as the full result. Data remains in the private workspace until explicitly managed. There is no hidden “keep only the last N Runs” deletion policy.
 

@@ -59,8 +59,13 @@ func markDispatch(ctx context.Context) {
 }
 
 type Runtime struct {
+	downloadsMu       sync.Mutex
+	downloads         map[string]*trackedDownload
 	hostDisplay       func(context.Context) domain.DisplayConfiguration
 	mu                sync.Mutex
+	controllers       map[string]string
+	dialogTotals      map[string]int
+	dialogFaults      map[string]bool
 	sessions          map[string]*running
 	stopped           map[string]bool
 	launchNoResources map[string]bool

@@ -1,6 +1,6 @@
 # Control and recovery
 
-Read this when deciding who can act, what Stop retains, or how to handle a write with missing confirmation. Fields and commands are in the [command reference](../reference/commands.md); remedies are in [Troubleshooting](../TROUBLESHOOTING.md). These diagrams describe the current Go implementation, checked on 2026-10-03.
+Read this when deciding who can act, what Stop retains, or how to handle a write with missing confirmation. Fields and commands are in the [command reference](../reference/commands.md); remedies are in [Troubleshooting](../TROUBLESHOOTING.md). These diagrams describe source contracts reviewed on 2026-10-23. Historical test references retain their original evidence scope; this documentation review did not execute runtime checks.
 
 ## Profile and session lifetime
 
@@ -9,7 +9,7 @@ A Profile holds identity configuration and private website files. A Session is o
 ```mermaid
 flowchart TD
   P["Inactive Profile"] -->|"Start; reserve profile and capacity"| S["Session: starting"]
-  Q["Quick start"] -->|"Create quick Profile"| S
+  Q["Quick start"] -->|"Create disposable identity"| S
   S -->|"Engine launched"| R["Session: running"]
   S -->|"Launch failed"| C["Crashed; cleanup attempted"]
   R -->|"Stop or agent idle expiry"| X["Revoke input; cleanup pending"]
@@ -18,15 +18,15 @@ flowchart TD
   C -->|"Cleanup unconfirmed: retain reservation"| X
   X -->|"Cleanup succeeds"| T["Session: stopped"]
   C -->|"Cleanup succeeds"| I["Crashed session retained as history"]
-  T -->|"Persistent or inspect"| P
-  I -->|"Persistent or inspect"| P
+  T -->|"Saved profile"| P
+  I -->|"Saved profile"| P
   T -->|"Quick"| D["Remove quick Profile and website files"]
-  I -->|"Restart recovery of quick mode"| D
+  I -->|"Restart recovery of quick session"| D
 ```
 
 Only one starting/running session can use a profile. Incomplete cleanup also reserves the profile and consumes fleet capacity. Editing, duplication, deletion and checkpoint creation require an inactive profile. A failed Stop is a reason to retry cleanup, not to bypass the reservation.
 
-`persistent` and `inspect` retain files after Stop. `quick` removes its profile and files when cleanup succeeds. Collections, saved artifacts and operation history are separate records. Duplicating a profile copies configuration with a new seed; checkpoint restore copies verified saved files into a new persistent profile. Both disable unattended writes on the new profile.
+Saved profiles retain files after Stop. Quick sessions remove their disposable identity and files when cleanup succeeds unless explicitly saved first. Collections, saved artifacts and operation history are separate records. Duplicating a profile copies configuration with a new seed; checkpoint restore copies verified saved files into a new persistent profile. Both disable unattended writes on the new profile.
 
 Source: [session start/stop](../../internal/workspace/sessions.go), [profile lifecycle](../../internal/workspace/profiles.go), [restart recovery](../../internal/workspace/recovery.go), [checkpoints](../../internal/workspace/checkpoints.go). Public tests: `TestCleanupReservationAndQuickDisposal`, `TestConcurrentFleetReservation` and `TestProposalDedupResearchExportAndCheckpoint` in [workspace_test.go](../../internal/workspace/workspace_test.go).
 
@@ -46,6 +46,7 @@ stateDiagram-v2
   Agent --> Human: Human takes over
   Attention --> Human: Human resumes or takes over
   Available --> Human: Human takes over
+  Human --> Agent: Eligible return with new generation
   Human --> Available: Human releases
   Agent --> Available: Owner releases with current Lease
   Agent --> Attention: Owner requests attention
@@ -61,7 +62,7 @@ Control changes increment the generation and clear the old token hash. Takeover 
 
 Input pacing can be overridden for the current grant with `session.pacing` or selected at start/acquisition. The change applies between actions. Takeover, release, attention, stop and restart clear that override to `rules`, which follows the most specific website rule and then the profile default. A new controller chooses its own override. See [InputMode](../reference/commands.md#inputmode-and-effective-pacing) and the [pacing coordinator](../../internal/workspace/pacing.go).
 
-Acquisition fails while any controller owns the session, including the same agent. It also fails during attention. Resume gives the person control; it does not restore the agent's old lease. To continue with an agent, the person releases and the agent acquires a new grant. MCP exposes a resume option, but the workspace rejects it for an agent; use the application.
+Acquisition fails while a controller owns the session or attention blocks it. A person may resume human control or return eligible interrupted work to its agent. Return-to-agent records recovery notes and advances the generation; the agent recovers a new grant with its original credential/client. The old lease never becomes valid again. Run attention uses its own epoch and attention identity through `run.resume`.
 
 Idle cleanup stops running sessions in agent control after the configured idle interval. It preserves human and attention sessions. Set `idleTimeoutMinutes` to zero in Settings to disable it. A disconnected agent is not an automatic control transfer.
 
@@ -111,3 +112,20 @@ For an uncertain proposal:
 Stable request IDs suppress duplicate local dispatch for identical `session.act` and `proposal.create` requests. They do not provide exactly-once third-party transactions. Failed or uncertain responses must be interpreted from stored evidence, not inferred from HTTP success, a click animation or elapsed time.
 
 Source: [proposal dispatch/reconciliation](../../internal/workspace/proposals.go), [request deduplication](../../internal/workspace/sessions.go), [restart reconciliation](../../internal/workspace/recovery.go). Public tests: `TestProposalDedupResearchExportAndCheckpoint`, `TestProposalReceiptCrashRecovery` and `TestConcurrentApprovalAndRejectionKeepReceiptConsistent` in [workspace_test.go](../../internal/workspace/workspace_test.go). Dated execution evidence belongs in [Validation](../VALIDATION.md).
+
+## External attachment and restart
+
+```mermaid
+stateDiagram-v2
+  state "Mediated control" as Mediated
+  state "Exclusive external control" as External
+  state "Attention and inspection" as Inspect
+  Mediated --> External: Authorized attach with private ticket
+  External --> Inspect: Disconnect, detach or takeover
+  Inspect --> Mediated: Authorized resume with new generation
+  External --> Inspect: Workspace restart reconciliation
+```
+
+An external attachment excludes mediated input. The program can act without Proposals, so its effects need inspection after interruption. A ticket and a durable local grant are private authority, not exportable public session metadata. Persisted grants are keyed by credential and client and protected by an owner lock; they cannot recover revoked credentials, crashed browser processes or uncertain writes. See [external control](../../internal/workspace/external.go), [grant recovery](../../internal/workspace/control.go) and [private grants](../../internal/agent/grants.go).
+
+The [attention inbox](../../internal/workspace/attention.go) combines blocked sessions, pending proposals, uncertain outcomes and waiting Runs. It exposes actions according to the viewer's authority and item revision. Resolving one item does not silently confirm unrelated operations. Completed download artifacts survive independently; unfinished downloads become interrupted during [restart recovery](../../internal/workspace/downloads.go).

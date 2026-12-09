@@ -2,11 +2,11 @@
 
 A local browser workspace for people and AI agents. Aperture keeps saved Chromium profiles, coordinates human and agent control, stores source-backed research, and makes consequential browser actions reviewable.
 
-Start with the [documentation index](docs/index.md), follow the [illustrated practice guide](docs/guide.md), or explore [how write outcomes work](docs/explainers/write-outcomes.html). Maintainers use the [contributor workflow](docs/CONTRIBUTING.md).
+Start with the [documentation index](docs/index.md), check [feature coverage and status](docs/FEATURES.md), follow the [illustrated practice guide](docs/guide.md), or explore [how write outcomes work](docs/explainers/write-outcomes.html). Maintainers use the [contributor workflow](docs/CONTRIBUTING.md).
 
 ## Run locally
 
-Development needs Go 1.26+, Node.js/npm for the React build, and an installed Chromium engine. Node.js is a build tool; the controller and desktop app run in Go. The current Wails 3 desktop build is validated on Intel macOS 15+. Docker is needed only for the experimental fingerprint Chromium worker.
+Development needs Go 1.26+ with the repository-selected 1.26.8 toolchain, Node.js matching `^22.18.0 || ^24.11.0 || >=26.0.0`, npm 11.17.0, and installed regular Google Chrome. The Node.js range comes from the locked Vite+ dependency; npm is pinned in `package.json`. Node.js is a build tool; the controller and desktop app run in Go. Historical Wails 3 desktop validation covers Intel macOS 15+; later expansion changes need their own candidate qualification. Docker is needed only for the experimental fingerprint Chromium worker.
 
 ```sh
 npm ci
@@ -16,7 +16,7 @@ npm start
 
 Open the **Open Aperture** address it prints. Its `#bootstrap=` fragment grants this browser window the local operator's authority; the bare `http://127.0.0.1:4318` address alone does not, so a browser controlled by an agent cannot claim it. The **Practice workspace** is a synthetic local website: create a profile, collect five visible records, export them, and try a reviewed practice post without using an external account.
 
-For repeatable work, open **Tasks → Set up practice task** and follow the [Tasks guide](docs/tasks.md). The native runtime prefers installed regular Chrome. `npm run setup:browser` installs a separate Chrome for Testing build for explicit testing use; it is not a maintained everyday-browser substitute.
+For repeatable work, open **Tasks → Set up practice task** and follow the [Tasks guide](docs/tasks.md): collect and export a first Run, accept its result as a baseline, then repeat and compare. Partial data keeps its limitations. The native runtime prefers installed regular Chrome. `npm run setup:browser` installs a separate Chrome for Testing build for explicit testing use; it is not a maintained everyday-browser substitute.
 
 For the Wails 3 desktop app, stop the standalone server first, then run `npm run desktop`. `npm run dev` starts the Go service and the Vite+ development server on ports 4318 and 4317 and prints the development UI's launch address. To build a local macOS app:
 
@@ -39,6 +39,12 @@ The resulting `release/Aperture.app` is an unsigned candidate until the [release
 - Integrity-checked checkpoints of stopped profiles and restoration into a new profile.
 - Authenticated loopback HTTP, a Go CLI and stdio MCP tools. **Connections** shows the configuration for the running workspace; the [command reference](docs/reference/commands.md#mcp-mapping) lists every tool.
 - Named read/run/admin connection tokens, rotation/revocation and a previewable diagnostics export. Scopes coordinate authenticated clients; they do not sandbox arbitrary programs running as the same operating-system user.
+- Client configuration generation, `aperture doctor`, private durable grants and recovery notes; the five documented client formats have separate live-client qualification.
+- Filtered/diff observations with frame and shadow-root locators, waits/hover/select, dialog policies, bounded file staging/downloads and image responses.
+- Lease-controlled JavaScript evaluation, opt-in console capture and bounded redacted network metadata. Isolated-world evaluation does not provide origin or network isolation.
+- Attention inbox, human reconciliation, eligible macOS notices, open-in-profile and exclusive external framework attachment. Each retains its authority and qualification limits.
+
+The [feature inventory](docs/FEATURES.md) maps these capabilities to instructions and evidence. Approved proxy-fleet, bulk, template, Trash, transfer, picker, event-stream and retention work remains planned. [Backlog](docs/BACKLOG.md) identifies deferred work.
 
 ## Fingerprint engine
 
@@ -48,7 +54,9 @@ For **Native Chromium · Canvas privacy**, use the separate [native engine build
 
 ## Agent connection
 
-Open **Connections → MCP configuration** and copy the generated command into your agent client. It points to the Go executable and keeps the private workspace path with the connection. The CLI uses the same local API and retains its lease privately:
+Open **Connections → Connect a client**, choose your client and copy its configuration. Each instance receives a separate token with `run` scope by default. The configuration uses a private token-file path and contains no secret. Reconnect reuses that file; Replace and Revoke are explicit actions in Agent access. See the [client setup guide](docs/agents-setup.md) for five client formats, timeouts and the CLI skill.
+
+Run `aperture doctor` with the generated environment to diagnose the connection without launching a browser. The CLI uses the same local API and retains its lease privately:
 
 ```sh
 npm run cli -- state
@@ -58,15 +66,17 @@ npm run cli -- collect SESSION_ID article
 npm run cli -- stop SESSION_ID
 ```
 
-`APERTURE_CLIENT` distinguishes concurrent agents; `APERTURE_URL` and `APERTURE_DATA_DIR` select another local instance. See the [API and agent contract](docs/API.md) for commands, proposals and errors.
+Set `APERTURE_TOKEN_FILE` to the client's private file for scoped CLI access. `APERTURE_TOKEN` takes precedence; an explicitly configured missing or empty file fails without using the legacy default admin token. `APERTURE_CLIENT` distinguishes concurrent agents; `APERTURE_URL` and `APERTURE_DATA_DIR` select another local instance. See the [API and agent contract](docs/API.md) for commands, proposals and errors.
 
 ## State and trust
 
 The repository service stores private state in `.data/`; the packaged app uses its macOS Application Support directory. Only one controller process may own a workspace at a time. Stop the app before backing up the complete directory, including its encryption key. Missing or mismatched keys fail closed when encrypted state exists. Proxy passwords are encrypted at rest and excluded from public state. Browser cookies, collections and recordings are sensitive local files; the workspace does not encrypt the entire database.
 
-The service binds to loopback, authenticates clients and rejects hostile web origins. Target-page content is untrusted agent data. Review applies to declared writes; generic low-level clicks can also submit forms, so use proposals for consequential actions. A confirmed page condition is evidence, not an exactly-once transaction guarantee.
+The service binds to loopback, authenticates clients and rejects hostile web origins. Target-page content is untrusted agent data. Review applies to declared writes; generic low-level clicks can also submit forms, so use proposals for consequential actions. A confirmed page condition is evidence, not an exactly-once transaction guarantee. An external agent can send returned page content to its model provider; local browser storage does not guarantee zero data egress.
 
 ## Verify
+
+Install the locked Playwright UI browser once with `npx playwright install chromium` before `test:e2e`. It is separate from the regular Chrome engine used by Aperture profiles. See [release prerequisites](docs/RELEASE.md#create-a-reviewable-candidate) for the complete candidate checks.
 
 ```sh
 npm run typecheck
@@ -81,6 +91,6 @@ npm run package:desktop
 npm run test:desktop        # requires an interactive Intel macOS 15+ session
 ```
 
-The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [3 October defect review](docs/review-2026-10-03.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. The focused 40-story spec is in `.scratch/aperture-v1/spec.md`.
+The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. The current [expansion specification](.scratch/aperture-expansion/spec.md) follows the durable [production core](.scratch/aperture-production/spec.md); the original 40-story draft and [October 3 review](docs/review-2026-10-03.md) are historical.
 
 Reddit, REDnote, BOSS直聘 and Taobao can be opened as ordinary websites, but authenticated workflows there are not certified by the local tests. Automatic CAPTCHA providers are backlog-only. Billing, managed hosting, team administration and signed commercial distribution are later work.

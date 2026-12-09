@@ -239,7 +239,7 @@ func TestNewestObservationReferencesSurviveBoundedEviction(t *testing.T) {
 	requireNativeChrome(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = io.WriteString(w, `<title>References</title><p id="count">0</p><main id="buttons"></main><script>document.querySelector('#buttons').innerHTML=Array.from({length:160},(_,i)=>'<button onclick="document.querySelector(\'#count\').textContent=String(Number(document.querySelector(\'#count\').textContent)+1)">Item '+i+'</button>').join('')</script>`)
+		_, _ = io.WriteString(w, `<title>References</title><p id="count">0</p><main id="older"></main><main id="newer"></main><script>for(const id of ['older','newer'])document.getElementById(id).innerHTML=Array.from({length:400},(_,i)=>'<button onclick="document.querySelector(\'#count\').textContent=String(Number(document.querySelector(\'#count\').textContent)+1)">'+id+' '+i+'</button>').join('')</script>`)
 	}))
 	defer server.Close()
 	root := t.TempDir()
@@ -252,22 +252,24 @@ func TestNewestObservationReferencesSurviveBoundedEviction(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// A live node keeps its reference across observations, so only more than
+	// 600 distinct references on one page evict the least recently used ones.
 	var first, last domain.Observation
-	for i := 0; i < 5; i++ {
-		ob, err := r.Observe(ctx, id, "")
+	for i, scope := range []string{"#older", "#newer"} {
+		ob, err := r.Observe(ctx, id, "", domain.ObserveOptions{Scope: &domain.ObservationScope{Selector: scope}, InteractiveOnly: new(true), MaxElements: new(500)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(ob.Elements) != 150 {
-			t.Fatalf("observation %d returned %d refs", i, len(ob.Elements))
+		if len(ob.Elements) != 400 {
+			t.Fatalf("observation %s returned %d refs", scope, len(ob.Elements))
 		}
 		if i == 0 {
 			first = ob
 		}
 		last = ob
 	}
-	if e = r.Act(ctx, id, domain.BrowserAction{Type: "click", Ref: first.Elements[0].Ref, Revision: &first.Revision}); e == nil {
-		t.Fatal("old ref remained after bounded eviction")
+	if e = r.Act(ctx, id, domain.BrowserAction{Type: "click", Ref: first.Elements[0].Ref, Revision: &first.Revision}); !strings.EqualFold(ownerErrorCode(e), "stale_observation") {
+		t.Fatalf("old ref remained after bounded eviction: %v", e)
 	}
 	for _, ref := range last.Elements[10:30] {
 		if e = r.Act(ctx, id, domain.BrowserAction{Type: "click", Ref: ref.Ref, Revision: &last.Revision}); e != nil {

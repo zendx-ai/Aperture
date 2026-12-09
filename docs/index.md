@@ -2,6 +2,8 @@
 
 Aperture keeps browser identities, coordinates people and agents, and preserves the results of browser work. Choose the path that matches your task.
 
+[Feature coverage and status](FEATURES.md) maps all current capability families to their guides, qualification evidence and planned work. The [current blueprint](BLUEPRINT.md) explains the user-selected portal collection/comparison optimization.
+
 ## Use Aperture
 
 1. [Install and launch](../README.md#run-locally).
@@ -16,6 +18,7 @@ The interactive page opens directly in a browser from this checkout. In a source
 ## Connect an agent
 
 - [Connection and API guide](API.md): HTTP authentication, CLI/MCP, ownership, observations and declared writes.
+- [Client setup guide](agents-setup.md): scoped token files, five client configurations, doctor and the CLI skill.
 - [Complete command reference](reference/commands.md): every command and browser action, required fields and restrictions.
 - [Control and recovery diagrams](diagrams/control-and-recovery.md): sessions, leases, proposals and receipts.
 - [Natural input](NATURAL_INPUT.md): pacing, supported text behavior and cancellation.
@@ -33,7 +36,9 @@ The interactive page opens directly in a browser from this checkout. In a source
 ## Understand scope and decisions
 
 - [Product purpose](../PRODUCT.md), [commercial blueprint](BLUEPRINT.md) and [expansion backlog](BACKLOG.md).
-- [Feature roadmap and research synthesis](feature-roadmap-2026-10-03.md): prioritized additions, the bounded Tasks/Runs proposal, commercial gates and customer-validation plan.
+- [Current feature inventory](FEATURES.md), [approved expansion](../.scratch/aperture-expansion/spec.md) and [agent-first decision](adr/0005-agent-first-scope.md).
+- [October 23 competitive research and optimization](../.scratch/product-optimization-2026-10-23/research.md), with [consultation and decisions](../.scratch/product-optimization-2026-10-23/decisions.md).
+- [October 3 roadmap](feature-roadmap-2026-10-03.md): historical research; ADR 0005 supersedes its feature-demand gates and same-portal cohort requirement.
 - [Design system](../DESIGN.md).
 - [Linux engine provenance and limits](../docker/ENGINE-NOTICE.md), [native Canvas engine](../engine/README.md), [rendering evidence](rendering-validation.md) and [third-party notices](../THIRD_PARTY_NOTICES.md).
 - [Original 40-story draft](../.scratch/aperture-v1/spec.md) and [documentation effort](../.scratch/aperture-documentation/spec.md).

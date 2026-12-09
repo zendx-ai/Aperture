@@ -7,6 +7,7 @@ The [documentation index](index.md) is the reader entrance. Keep explanations in
 | Information | Owning source |
 | --- | --- |
 | Domain meaning | [CONTEXT](../CONTEXT.md) |
+| Feature coverage and availability | [Features](FEATURES.md), with qualification linked to [Support](SUPPORT.md) |
 | Install and launch | [README](../README.md) |
 | Operator steps and screenshots | [Practice guide](guide.md) |
 | API usage and exact command fields | [API](API.md) and [command reference](reference/commands.md), checked against the Go domain/workspace |
@@ -17,6 +18,8 @@ The [documentation index](index.md) is the reader entrance. Keep explanations in
 | How to change the project | [Contributor workflow](CONTRIBUTING.md) and [agent guidance](agents/issue-tracker.md) |
 
 Link the owner from related material. Update current instructions when behavior changes. Preserve historical claims with their original scope; mark superseded research clearly. Use a revision lookup such as `git show afd5dfa:src/core/workspace.ts` when explaining removed historical code.
+
+Keep availability and qualification separate. Current source, approved planned work and deferred work are different states. A source review does not establish real-client or release acceptance. Record the base revision and a source-content snapshot when documentation describes an uncommitted tree. Keep exact command/field definitions in the reference and capability-level navigation in Features.
 
 ## Write for understanding
 
@@ -33,7 +36,13 @@ npm run docs:check
 npm run docs:test
 ```
 
-`docs:check` checks maintained local Markdown/HTML links and fragments and referenced npm scripts. Go tests in `internal/domain` and `internal/agent` enforce command/action and MCP tool reference coverage. These checks do not validate external website availability, prose truth or engine behavior. `docs:test` checks the interactive explorer through a real browser; see its output for the browser used.
+`docs:check` checks local Markdown/HTML links, fragments and referenced npm scripts in the root guides, `docs/`, `engine/`, `docker/`, `tests/external/` and the documentation effort under `.scratch/aperture-documentation/`. Go tests in `internal/domain` and `internal/agent` enforce command/action and MCP tool reference coverage:
+
+```sh
+go test ./internal/domain ./internal/agent -run '^(TestEveryCommandAndActionIsDocumented|TestMCPToolsHaveCommandReferenceRows)$' -count=1
+```
+
+These checks do not validate external website availability, prose truth or engine behavior. `docs:test` checks the interactive explorer through a real browser; see its output for the browser used.
 
 Open [write-outcomes.html](explainers/write-outcomes.html) directly in a browser. To preview the documentation over loopback, run this from the repository root and open `http://127.0.0.1:4330/explainers/write-outcomes.html`:
 

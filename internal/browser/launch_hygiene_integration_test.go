@@ -40,7 +40,9 @@ func TestAuthenticatedProxyPopupAtSessionStart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	const id = "proxy-popup"
-	r, _, err := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Interaction: "instant", StartURL: "http://aperture-popup.invalid/start"}, func(in *domain.RuntimeLaunch) {
+	// Workspace profiles always carry a viewport; without one the headless
+	// popup lays out at 0x0 and observation finds no visible text.
+	r, _, err := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Interaction: "instant", Viewport: domain.Viewport{Width: 1000, Height: 800}, StartURL: "http://aperture-popup.invalid/start"}, func(in *domain.RuntimeLaunch) {
 		in.Proxy = &domain.ProxyConfig{Server: proxy.URL, Username: "popup-user", Password: "popup-secret"}
 	})
 	if err != nil {
@@ -85,7 +87,7 @@ func TestObservationCapsVisibleControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	observation, err := r.Observe(ctx, id, "")
+	observation, err := r.Observe(ctx, id, "", domain.ObserveOptions{InteractiveOnly: new(true)})
 	if err != nil {
 		t.Fatal(err)
 	}

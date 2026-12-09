@@ -12,11 +12,11 @@ The user chose Wails 3 for the desktop shell and Go for the controller, storage,
 
 ## Users
 
-Developers and small technical automation teams using their existing AI agents for recurring browser research and account operations. One senior developer supervises advanced coding agents; the first paid scope is focused.
+Developers and small technical automation teams using their existing AI agents for recurring browser work are primary. Multi-account operators are secondary. [ADR 0005](docs/adr/0005-agent-first-scope.md) records the accepted order.
 
 ## Product Purpose
 
-A practical Chromium fingerprint browser that keeps identities coherent, lets people and agents coordinate real browser work, preserves useful results, and explains what happened when work is interrupted.
+A local Chromium workspace that keeps saved profiles coherent, coordinates people and agents, preserves useful results, and explains interrupted work. Native profiles isolate website state while retaining shared host-derived fingerprint characteristics.
 
 ## Positioning
 
@@ -25,6 +25,8 @@ Hypothesis to validate: a complete local operating experience reduces repeated s
 ## Operating Context
 
 The web interface runs in Wails on desktop or through the local service. Research/search/collection is primary; posting and other user-directed operations also matter. The first commercial experiment is a recurring authorized portal collection/comparison/export job. Reddit, REDnote, BOSS直聘 and Taobao remain scoped workflow-research candidates. A controlled local practice site supplies repeatable verification without posting to real accounts. Existing agents connect through API, CLI and MCP. Human login and challenge handoff remain normal states.
+
+On October 23, the user selected successful recurring work with less setup and supervision as the optimization goal, with signed-in portal collection, comparison and export first. Measure first-Run collection/export and a later comparison separately. The [blueprint](docs/BLUEPRINT.md) owns the optimization plan; [Features](docs/FEATURES.md) separates current source, approved planned work and qualification. All four expansion waves remain approved.
 
 ## Capabilities and Constraints
 
@@ -37,6 +39,8 @@ Aperture is the working product name selected under the user's delegated recomme
 ## Evidence on Hand
 
 The local Wayfinder research covers 29 candidate feature categories, 20 detailed competitors, community evidence and technical limits. Reference source checkouts live in `.references`; exact revisions and provenance are recorded in the research. No paying users, product-market fit, live platform pass rates or testimonials exist.
+
+The [October 23 comparison](.scratch/product-optimization-2026-10-23/research.md) checks close desktop, identity-browser, infrastructure and existing-browser substitutes against official sources. Documented competitor claims are not comparative runtime results.
 
 ## Product Principles
 

@@ -1,13 +1,14 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,16 +24,72 @@ import (
 )
 
 type Client struct {
-	Endpoint      string
-	Owner         string
-	DataDir       string
-	PersistLeases bool
-	mu            sync.Mutex
-	leases        map[string]domain.Lease
-	http          *http.Client
+	Endpoint         string
+	Owner            string
+	DataDir          string
+	PersistLeases    bool
+	diagnostic       bool
+	mu               sync.Mutex
+	leases           map[string]domain.Lease
+	profileSessions  map[string]string
+	grantMu          sync.Mutex
+	grants           *grantStore
+	ownerLock        *os.File
+	mcpOwner         bool
+	ownershipErr     error
+	startupRecovered bool
+	recoveryNotices  []string
+	closed           bool
+	authRejected     bool
+	generations      map[string]int
+	resumeNotes      map[string][]domain.ResumeNote
+	http             *http.Client
 }
 
 var ownerName = regexp.MustCompile(`^[\w .:@-]{1,100}$`)
+var errDiagnosticTools = errors.New("the diagnostic server does not run tools; connect a normal Aperture MCP server")
+
+type requestError struct {
+	status      int
+	code        string
+	message     string
+	operationID string
+	fingerprint string
+	batch       *domain.BatchResult
+}
+
+type transportError struct{}
+
+func (*transportError) Error() string {
+	return "the local workspace did not return a response; inspect the operation before retrying a write"
+}
+
+type workspaceResponseError struct{ error }
+
+type resumeNotesError struct {
+	cause error
+	notes []domain.ResumeNote
+}
+
+func (e *resumeNotesError) Error() string {
+	notes, _ := json.Marshal(e.notes)
+	return e.cause.Error() + " Resume notes: " + string(notes)
+}
+func (e *resumeNotesError) Unwrap() error { return e.cause }
+
+func (e *requestError) Error() string {
+	message := e.code + ": " + e.message
+	if e.status == 401 {
+		message += " The credential was rejected; reconnect or rotate this client's token in Connections."
+	}
+	if e.operationID != "" {
+		message += " Operation ID: " + e.operationID + "."
+	}
+	if e.batch != nil {
+		message += fmt.Sprintf(" Completed %d of %d actions.", e.batch.Completed, e.batch.Total)
+	}
+	return message
+}
 
 func NewClient(dataDir, owner string, persistLeases bool) (*Client, error) {
 	endpoint := os.Getenv("APERTURE_URL")
@@ -54,28 +111,6 @@ func NewClient(dataDir, owner string, persistLeases bool) (*Client, error) {
 		return nil, err
 	}
 	client := &Client{Endpoint: strings.TrimRight(endpoint, "/"), Owner: owner, DataDir: dataDir, PersistLeases: persistLeases, leases: map[string]domain.Lease{}, http: &http.Client{Timeout: 120 * time.Second}}
-	if persistLeases {
-		data, err := os.ReadFile(client.leaseFile())
-		if err == nil {
-			var pairs [][2]json.RawMessage
-			if err = json.Unmarshal(data, &pairs); err != nil {
-				return nil, err
-			}
-			for _, pair := range pairs {
-				var id string
-				var lease domain.Lease
-				if err = json.Unmarshal(pair[0], &id); err != nil {
-					return nil, err
-				}
-				if err = json.Unmarshal(pair[1], &lease); err != nil {
-					return nil, err
-				}
-				client.leases[id] = lease
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-	}
 	return client, nil
 }
 
@@ -86,35 +121,21 @@ func clientOwner(fallback string) string {
 	return fallback
 }
 
-func (c *Client) leaseFile() string {
-	return filepath.Join(c.DataDir, "clients", hex.EncodeToString([]byte(c.Owner))+".json")
-}
-
-// saveLeasesLocked must be called with c.mu held. It atomically replaces the
-// private file so concurrent MCP calls cannot leave a partial or stale snapshot.
-func (c *Client) saveLeasesLocked() error {
-	if !c.PersistLeases {
-		return nil
-	}
-	pairs := make([][2]any, 0, len(c.leases))
-	for id, lease := range c.leases {
-		pairs = append(pairs, [2]any{id, lease})
-	}
-	data, err := json.Marshal(pairs)
+func (c *Client) resolvedToken() (token, source, fingerprint string, err error) {
+	token, source, err = clientToken(c.DataDir)
 	if err != nil {
-		return err
+		return "", source, "", err
 	}
-	return domain.WritePrivateFile(c.leaseFile(), data)
+	return token, source, credentialFingerprint(token), nil
 }
 
 func (c *Client) request(ctx context.Context, path string, method string, body any, out any) error {
-	token := os.Getenv("APERTURE_TOKEN")
-	if token == "" {
-		data, err := os.ReadFile(filepath.Join(c.DataDir, "agent-token"))
-		if err != nil {
-			return errors.New("open Aperture first, or set APERTURE_DATA_DIR to its private workspace directory")
-		}
-		token = strings.TrimSpace(string(data))
+	if c.diagnostic {
+		return errDiagnosticTools
+	}
+	token, _, _, err := c.resolvedToken()
+	if err != nil {
+		return err
 	}
 	var reader io.Reader
 	if body != nil {
@@ -135,11 +156,12 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 	}
 	response, err := c.http.Do(req)
 	if err != nil {
-		return errors.New("the local workspace did not return a response; inspect the operation before retrying a write")
+		return &transportError{}
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var problem struct {
+			Data  domain.CommandData `json:"data"`
 			Error struct {
 				Code        string `json:"code"`
 				Message     string `json:"message"`
@@ -147,33 +169,176 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 			} `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&problem)
+		if result, ok := out.(*domain.CommandResult); ok {
+			result.Data = problem.Data
+		}
 		if problem.Error.Code == "" {
 			problem.Error.Code = fmt.Sprint(response.StatusCode)
 		}
 		if problem.Error.Message == "" {
 			problem.Error.Message = "request failed"
 		}
-		if problem.Error.OperationID != "" {
-			return fmt.Errorf("%s: %s Operation ID: %s.", problem.Error.Code, problem.Error.Message, problem.Error.OperationID)
-		}
-		return fmt.Errorf("%s: %s", problem.Error.Code, problem.Error.Message)
+		return &requestError{status: response.StatusCode, code: problem.Error.Code, message: problem.Error.Message, operationID: problem.Error.OperationID, fingerprint: credentialFingerprint(token), batch: problem.Data.Batch}
 	}
-	return json.NewDecoder(response.Body).Decode(out)
+	if err := json.NewDecoder(bufio.NewReaderSize(response.Body, 64<<10)).Decode(out); err != nil {
+		var networkError net.Error
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &networkError) {
+			return &transportError{}
+		}
+		return &workspaceResponseError{err}
+	}
+	return nil
+}
+
+func clientToken(dataDir string) (string, string, error) {
+	if token := os.Getenv("APERTURE_TOKEN"); token != "" {
+		return token, "APERTURE_TOKEN", nil
+	}
+	path, explicit := os.LookupEnv("APERTURE_TOKEN_FILE")
+	if explicit {
+		data, err := readClientToken(path)
+		if err != nil || strings.TrimSpace(string(data)) == "" {
+			return "", "APERTURE_TOKEN_FILE", errors.New("APERTURE_TOKEN_FILE must name a readable, nonempty token file; reconnect this client in Connections")
+		}
+		return strings.TrimSpace(string(data)), "APERTURE_TOKEN_FILE", nil
+	}
+	data, err := readClientToken(filepath.Join(dataDir, "agent-token"))
+	if err != nil || strings.TrimSpace(string(data)) == "" {
+		return "", "agent-token", errors.New("open Aperture first, or set APERTURE_DATA_DIR to its private workspace directory")
+	}
+	return strings.TrimSpace(string(data)), "agent-token", nil
+}
+
+func readClientToken(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 4096 {
+		return nil, errors.New("token source must be a regular 0600 file smaller than 4 KiB")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) || opened.Mode().Perm() != 0600 {
+		return nil, errors.New("token source changed while opening; reconnect this client")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 4097))
+	if len(data) > 4096 {
+		return nil, errors.New("token source exceeds 4 KiB")
+	}
+	return data, err
 }
 
 func (c *Client) State(ctx context.Context) (domain.WorkspaceState, error) {
 	var state domain.WorkspaceState
 	err := c.request(ctx, "/api/state", http.MethodGet, nil, &state)
+	var rejected *requestError
+	if errors.As(err, &rejected) && rejected.status == 401 {
+		c.grantMu.Lock()
+		if c.grants != nil {
+			err = errors.Join(err, c.purgeGrants(context.WithoutCancel(ctx), c.grants, false, rejected.fingerprint))
+		} else {
+			err = errors.Join(err, c.purgeRejectedGrants(context.WithoutCancel(ctx), rejected.fingerprint))
+		}
+		c.grantMu.Unlock()
+	}
 	return state, err
 }
 
 func (c *Client) Send(ctx context.Context, command domain.Command) (domain.CommandResult, error) {
+	if c.diagnostic {
+		return domain.CommandResult{}, errDiagnosticTools
+	}
+	c.grantMu.Lock()
+	if !c.PersistLeases || !requiresGrantOwnership(command) {
+		c.grantMu.Unlock()
+		return c.send(ctx, command, nil, false)
+	}
+	if c.mcpOwner {
+		if err := c.ownGrantsLocked(ctx); err != nil {
+			c.grantMu.Unlock()
+			return domain.CommandResult{}, err
+		}
+	}
+	s, err := c.grantStore(ctx)
+	if err != nil {
+		var rejected *requestError
+		if errors.As(err, &rejected) && rejected.status == 401 {
+			err = errors.Join(err, c.purgeRejectedGrants(context.WithoutCancel(ctx), rejected.fingerprint))
+		}
+		c.grantMu.Unlock()
+		return domain.CommandResult{}, err
+	}
+	if c.mcpOwner {
+		c.grantMu.Unlock()
+		return c.send(ctx, command, s, false)
+	}
+	defer c.grantMu.Unlock()
+	owner, err := s.lock(ctx, true, false)
+	if err != nil {
+		if !requiresGrantOwnership(command) {
+			return c.send(ctx, command, nil, false)
+		}
+		return domain.CommandResult{}, err
+	}
+	defer releaseGrantOwner(owner)
+	lock, err := s.lock(ctx, false, false)
+	if err != nil {
+		return domain.CommandResult{}, err
+	}
+	defer lock.Close()
+	leases, err := s.load()
+	if err != nil {
+		return domain.CommandResult{}, err
+	}
+	c.mu.Lock()
+	c.leases = leases
+	c.mu.Unlock()
+	return c.send(ctx, command, s, true)
+}
+
+func (c *Client) send(ctx context.Context, command domain.Command, s *grantStore, locked bool) (domain.CommandResult, error) {
 	if command.Type == "session.acquire" {
 		command.Owner = c.Owner
 	}
+	sessionID := command.SessionID
+	if command.Type == "profile.open" {
+		if command.Lease != nil {
+			sessionID = command.Lease.SessionID
+		} else {
+			c.mu.Lock()
+			sessionID = c.profileSessions[command.ProfileID]
+			c.mu.Unlock()
+			if sessionID == "" {
+				var state domain.WorkspaceState
+				err := c.request(ctx, "/api/state", http.MethodGet, nil, &state)
+				if err != nil {
+					var rejected *requestError
+					if errors.As(err, &rejected) && rejected.status == 401 {
+						if s == nil && c.PersistLeases {
+							err = errors.Join(err, c.purgeRejectedGrants(context.WithoutCancel(ctx), rejected.fingerprint))
+						} else {
+							err = errors.Join(err, c.purgeGrants(context.WithoutCancel(ctx), s, locked, rejected.fingerprint))
+						}
+					}
+					return domain.CommandResult{}, err
+				}
+				for _, session := range state.Sessions {
+					if session.ProfileID == command.ProfileID && session.Status == "running" {
+						sessionID = session.ID
+						break
+					}
+				}
+			}
+		}
+	}
 	if command.Lease == nil && domain.CommandAccepts(command.Type, "lease") {
 		c.mu.Lock()
-		if lease, ok := c.leases[command.SessionID]; ok {
+		if lease, ok := c.leases[sessionID]; ok {
 			command.Lease = &lease
 		}
 		c.mu.Unlock()
@@ -181,33 +346,87 @@ func (c *Client) Send(ctx context.Context, command domain.Command) (domain.Comma
 	if command.RequestID == "" && domain.CommandAccepts(command.Type, "requestId") {
 		command.RequestID = uuid.NewString()
 	}
+	command.OmitState = true
 	var result domain.CommandResult
 	err := c.request(ctx, "/api/command", http.MethodPost, command, &result)
 	if err != nil {
+		if result.Data.Lease != nil {
+			if retainErr := c.retainResult(ctx, command, result, s, locked); retainErr != nil {
+				return result, errors.Join(err, retainErr)
+			}
+		}
+		var problem *requestError
+		if errors.As(err, &problem) {
+			if problem.status == 401 {
+				if s == nil && c.PersistLeases {
+					err = errors.Join(err, c.purgeRejectedGrants(context.WithoutCancel(ctx), problem.fingerprint))
+				} else {
+					err = errors.Join(err, c.purgeGrants(context.WithoutCancel(ctx), s, locked, problem.fingerprint))
+				}
+			}
+			if problem.code == "stale_lease" && command.Lease != nil && command.Type != "session.recover" && command.Type != "session.release" && command.Type != "session.stop" && command.Type != "session.attention" {
+				var recovered domain.CommandResult
+				recovery := domain.Command{Type: "session.recover", SessionID: sessionID, RequestID: uuid.NewString()}
+				recoveryErr := c.request(ctx, "/api/command", http.MethodPost, recovery, &recovered)
+				var transport *transportError
+				if errors.As(recoveryErr, &transport) && ctx.Err() == nil {
+					recoveryErr = c.request(ctx, "/api/command", http.MethodPost, recovery, &recovered)
+				}
+				var rejected *requestError
+				if errors.As(recoveryErr, &rejected) && rejected.status == 401 {
+					recoveryErr = errors.Join(recoveryErr, c.purgeGrants(context.WithoutCancel(ctx), s, locked, rejected.fingerprint))
+				}
+				if recoveryErr == nil {
+					recoveryErr = c.retainResult(ctx, recovery, recovered, s, locked)
+				}
+				if recoveryErr == nil {
+					err = fmt.Errorf("%w Control recovered; the action was not retried. Observe before preparing a new action.", err)
+					c.queueResumeNotes(sessionID, recovered.Data.ResumeNotes)
+				} else {
+					err = fmt.Errorf("%w Control recovery failed: %v. The action was not retried.", err, recoveryErr)
+				}
+			}
+		}
+		if notes := c.takeResumeNotes(sessionID); len(notes) != 0 {
+			err = &resumeNotesError{cause: err, notes: notes}
+		}
 		if command.RequestID != "" {
+			if notices := c.takeRecoveryNotices(); len(notices) != 0 {
+				err = fmt.Errorf("%w Startup recovery: %s", err, strings.Join(notices, "; "))
+			}
 			return result, fmt.Errorf("%w Request ID: %s. This ID returns the first outcome for the identical command; inspect it before preparing a new action.", err, command.RequestID)
+		}
+		if notices := c.takeRecoveryNotices(); len(notices) != 0 {
+			err = fmt.Errorf("%w Startup recovery: %s", err, strings.Join(notices, "; "))
 		}
 		return result, err
 	}
-	if result.Data.Lease != nil {
-		c.mu.Lock()
-		c.leases[result.Data.Lease.SessionID] = *result.Data.Lease
-		err := c.saveLeasesLocked()
-		c.mu.Unlock()
-		if err != nil {
-			return result, err
-		}
+	if err := c.retainResult(ctx, command, result, s, locked); err != nil {
+		return result, err
 	}
-	if command.Type == "session.release" || command.Type == "session.stop" {
+	if result.Data.Session != nil && result.Data.Session.ProfileID != "" {
 		c.mu.Lock()
-		delete(c.leases, command.SessionID)
-		err := c.saveLeasesLocked()
-		c.mu.Unlock()
-		if err != nil {
-			return result, err
+		if result.Data.Session.Status == "running" {
+			if c.profileSessions == nil {
+				c.profileSessions = map[string]string{}
+			}
+			c.profileSessions[result.Data.Session.ProfileID] = result.Data.Session.ID
+		} else if c.profileSessions[result.Data.Session.ProfileID] == result.Data.Session.ID {
+			delete(c.profileSessions, result.Data.Session.ProfileID)
 		}
+		c.mu.Unlock()
 	}
+	result.Data.ResumeNotes = mergeResumeNotes(result.Data.ResumeNotes, c.takeResumeNotes(sessionID))
+	result.Data.RecoveryNotices = c.takeRecoveryNotices()
 	return result, nil
+}
+
+func (c *Client) takeRecoveryNotices() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	notices := c.recoveryNotices
+	c.recoveryNotices = nil
+	return notices
 }
 
 func CompactState(state domain.WorkspaceState) any {
@@ -261,7 +480,13 @@ func CompactState(state domain.WorkspaceState) any {
 	if uncertainTotal > len(uncertain) {
 		uncertainSummary["note"] = "Additional uncertain operations are available through operation.list."
 	}
-	return map[string]any{"version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "operationCount": state.OperationCount, "operationsOmitted": state.OperationCount - len(operations), "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints, "taskCount": state.TaskCount, "runCount": state.RunCount, "tasksOmitted": state.TasksOmitted, "runsOmitted": state.RunsOmitted, "unresolvedRunCount": state.UnresolvedRunCount}
+	var attention *domain.AttentionSummary
+	if state.Attention != nil {
+		copy := *state.Attention
+		copy.Items = copy.Items[:min(len(copy.Items), 10)]
+		attention = &copy
+	}
+	return map[string]any{"attention": attention, "reconciliationCount": state.ReconciliationCount, "version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "operationCount": state.OperationCount, "operationsOmitted": state.OperationCount - len(operations), "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints, "taskCount": state.TaskCount, "runCount": state.RunCount, "tasksOmitted": state.TasksOmitted, "runsOmitted": state.RunsOmitted, "unresolvedRunCount": state.UnresolvedRunCount}
 }
 
 func PublicResult(result domain.CommandResult) any {

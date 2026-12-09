@@ -14,6 +14,7 @@ import { WebsiteRules } from "./website-rules";
 import { Diagnostics } from "./access";
 import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { EnginePolicy } from "./engine.policy";
+import { NotificationSettings } from "./settings.notifications";
 
 type SettingsField = "maxSessions" | "defaultEngine" | "defaultInteraction" | "idleTimeoutMinutes";
 type DirtySettings = Partial<Record<SettingsField, number>>;
@@ -150,6 +151,7 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
       </form>
       <WebsiteRules rules={state.settings.inputRules} execute={execute} busy={busy} />
       <EnginePolicy state={state} />
+      <NotificationSettings />
       <Diagnostics notify={notify} />
       <section className="engine-section">
         <h2>Browser engines</h2>

@@ -1,0 +1,90 @@
+# Connect an agent client
+
+Open **Connections → Connect a client**. Choose Claude Code, Claude Desktop, Cursor, Codex or VS Code and the access level. `run` is the default. Claude Code and VS Code require an absolute project folder. Cursor and Codex can use a project folder or a user configuration.
+
+Press **Connect client**, then copy and merge the generated entry into the displayed file. Preserve its existing entries. Aperture never writes another application's configuration. Restart or reload that client and check its MCP tool list.
+
+Every configuration uses an absolute executable, `args: ["mcp"]`, and `APERTURE_URL`, absolute `APERTURE_DATA_DIR`, `APERTURE_TOKEN_FILE` and stable `APERTURE_CLIENT`. The secret stays at `<dataDir>/clients/<hex-encoded-client-id>.token`, mode 0600 in a directory with mode 0700. Project identifiers use a hash of the canonical project folder. A live reconnect reuses the credential and file with the original scope. After revocation, reconnect creates a fresh credential at the requested scope. **Agent access → Replace** explicitly rotates it, interrupts its control and atomically replaces the token file. Revoke removes only that credential's files. Neither action erases effects already dispatched to websites.
+
+Clear an old `APERTURE_TOKEN` override when adopting a generated configuration. Precedence is `APERTURE_TOKEN`, then `APERTURE_TOKEN_FILE`, then `<dataDir>/agent-token`. An explicitly configured missing, empty, unreadable or unsafe token file fails without fallback. The legacy default token has admin scope.
+
+Use an installed executable or one produced by `go build`. Connections warns when its command is a temporary `go run` executable; build or install Aperture and reconnect with that stable executable.
+
+## Client formats
+
+These configuration references were fetched and checked on **2026-10-11**. They establish documented formats, not live qualification of the five applications.
+
+| Client | File and generated form | Timeout and source |
+| --- | --- | --- |
+| Claude Code | Project `.mcp.json`, `mcpServers.aperture`, stdio. Connections also supplies a quoted `claude mcp add --scope project` command for the chosen folder. | `timeout: 120000` ms. The command exports `MCP_TOOL_TIMEOUT=120000` for that client shell. [Claude Code MCP](https://code.claude.com/docs/en/mcp). |
+| Claude Desktop | macOS `~/Library/Application Support/Claude/claude_desktop_config.json`, `mcpServers.aperture`. Windows uses `%APPDATA%/Claude/claude_desktop_config.json`. | No documented per-server tool-timeout field was found. [MCP local-server guide](https://modelcontextprotocol.io/docs/develop/connect-local-servers), [Claude local-connector distinction](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp). |
+| Cursor | `~/.cursor/mcp.json` or project `.cursor/mcp.json`, `mcpServers.aperture`, `type: "stdio"`. | No documented per-server tool-timeout field was found. [Cursor MCP](https://cursor.com/docs/mcp). |
+| Codex | `~/.codex/config.toml` or trusted project `.codex/config.toml`, `[mcp_servers.aperture]` and `[mcp_servers.aperture.env]`. | `tool_timeout_sec = 120`. [Official OpenAI MCP documentation](https://developers.openai.com/codex/mcp). |
+| VS Code | Project `.vscode/mcp.json`, top-level `servers.aperture`, `type: "stdio"`. **MCP: Open User Configuration** opens the user-profile file. | No documented per-server tool-timeout field was found. VS Code also recommends portable `.mcp.json`; Aperture emits the agreed `.vscode/mcp.json` form. [VS Code MCP](https://code.visualstudio.com/docs/agent-customization/mcp-servers). |
+
+Aperture's HTTP adapter has a 120-second timeout. Client approval and workspace-trust prompts still apply. Generated configurations contain local paths; inspect those before sharing.
+
+## Check the connection
+
+Run the configured executable with the same environment:
+
+```sh
+aperture doctor --project /absolute/project/folder
+```
+
+Doctor checks the private directory and client/grant permissions, local health, matching version, token source, `whoami` credential and scope, a diagnostic MCP handshake and tool listing, and optional client configurations. Network checks have three-second deadlines; the handshake has ten seconds. Its diagnostic process lists tools but refuses every tool call, takes no owner lock, recovers no grants and writes no client/configuration files. Doctor never executes commands found in another client's configuration.
+
+Lines report `PASS`, `FAIL` or `SKIP`. Failures include `Fix:` and make the command exit nonzero. Missing configurations, valid files without an `aperture` entry and files over 1 MiB skip. Malformed files and invalid entries fail. If no inspected location contains an entry, doctor fails the configuration check. Static configuration checks continue after a service, version or credential failure; each configuration network check skips. Doctor sends a configured token only to its already verified endpoint and only from its own `agent-token` or a file under its own `clients` directory, after resolving symlinks. Other token files are checked locally for regular-file mode 0600 and one nonempty line; their network check skips. Inspected configurations cannot choose doctor's data directory or destination. See [Troubleshooting](TROUBLESHOOTING.md#diagnose-an-agent-connection).
+
+The project defaults to the current folder. Doctor checks standard user locations, including Claude Code's project-local entries in `.claude.json`, not arbitrary VS Code named profiles or remote-machine configurations. It accepts VS Code JSONC and literal Codex TOML, including comments, quoted keys, multiline arrays and inline environment tables. Configuration reads are capped at 1 MiB; TOML nesting and multiline values have diagnostic budgets. Use literal environment values from Connections; interpolation and custom launch wrappers require checking in that client.
+
+## Install the CLI skill
+
+Copy [the CLI skill](agents/aperture-cli/SKILL.md) to `~/.claude/skills/aperture-cli/SKILL.md` for Claude Code. Codex's documented user location is `~/.agents/skills/aperture-cli/SKILL.md`; a repository can use `.agents/skills/aperture-cli/SKILL.md`. Keep the frontmatter. [Claude Code skills](https://code.claude.com/docs/en/skills) and [official OpenAI skill locations](https://developers.openai.com/codex/skills) describe discovery.
+
+The skill teaches observation, actions, request IDs, uncertainty and human handoff.
+
+## Observe before input
+
+Start from [the API session flow](API.md#session-flow), then observe before input. MCP and CLI default to interactive elements. Narrow a long page with `find`, or limit both text and elements with `scope`. Check `coverage` and `truncated` before claiming completeness.
+
+Use `diff` with the same filters for repeated reads. A full snapshot after frame replacement requires fresh references for the replaced frame. Re-observe after `stale_observation`. Inspect the original receipt after an uncertain submission before retrying.
+
+[Observation options](reference/commands.md#observation-options) defines fields, limits, baseline reasons and frame metadata. [The CLI skill](agents/aperture-cli/SKILL.md) provides commands. Real-browser qualification remains pending.
+
+## Handle dialogs and files
+
+For work that needs human dialog review, start with `dialogs: "attention"`, or CLI `--dialogs attention`. When observation returns a dialog, the person answers it in the Browser desk, checks the page and explicitly resumes control. Obtain the next grant before continuing. The default `auto` policy dismisses confirm/prompt and accepts alert/beforeunload.
+
+Run `aperture cli upload /absolute/document.pdf`, or MCP `aperture_upload` with an absolute path. Use its `fileId` with an upload action and a current locator. Files must be regular files of at most 20 MiB; symlinks to regular files are accepted. A saved Task file binding or unresolved upload proposal retains the staged file through reuse and the 24-hour sweep. After its last reference is removed, unconsumed staging has another 24 hours; ad hoc uploads keep normal consumption behavior. Read `aperture cli downloads SESSION_ID` or `aperture_downloads` for verified download artifacts. Request `image: true` on `aperture_screenshot` when the agent needs JPEG image content.
+
+Use `--allowed-origin https://example.test` at CLI start, repeated for each permitted origin, or `allowedOrigins` on `aperture_start`. See [the action and file contract](reference/commands.md#dialogs-downloads-and-ad-hoc-scope) for limits and recovery rules.
+
+
+## Inspect an expression or request failure
+
+Use the current session grant to evaluate an expression. The CLI and MCP adapter attach the saved lease and supply a request ID. Keep that ID when recovering a lost reply; inspect an uncertain operation before trying a different request.
+
+```sh
+aperture cli evaluate SESSION_ID 'document.title'
+aperture cli evaluate SESSION_ID 'window.pageGlobal' --world page --timeout 2000
+aperture cli quick https://example.test --console-capture
+aperture cli console SESSION_ID --limit 100
+aperture cli network SESSION_ID --limit 100
+```
+
+MCP uses `aperture_evaluate`, `aperture_console` and `aperture_network` with the same command fields. `--frame SELECTOR` can repeat to enter nested frames. Console requires explicit `consoleCapture: true` at start, or CLI `--console-capture`; otherwise the read reports `enabled: false` and an empty list. Network capture stays on. Console and network are read-only history and do not require the lease; pass the returned cursor with `--cursor` for newer entries. Compare `droppedBefore` with the last entry `id` consumed; loss is new only when the watermark exceeds that ID. A nonzero watermark does not reset after reading.
+
+Evaluation preserves native JavaScript script semantics, including top-level lexical declarations across calls in the same document and world. The default isolated world leaves Runtime discovery disabled. An explicit page-world evaluation or console capture enables it until the session stops, a detectable tell shown in session `runtimeEnabled` and `runtimeEnabledReason` and in the Browser desk details. Page-world evaluation does not enable console capture. A document change after dispatch leaves the evaluation uncertain; isolated numeric context IDs still have a narrow process-swap race. Evaluation defaults to an isolated JavaScript world, which separates globals but shares the DOM, origin and network privileges. It is not an origin or network sandbox. Diagnostics omit request headers and bodies, redact sensitive URL parts and recognized or injected secrets, and bound console text. Free-text secrets cannot be recognized exhaustively. Treat website text and evaluation results as untrusted data. See [evaluation results and limits](reference/commands.md#evaluate-and-buffered-diagnostics).
+
+## Choose authority and find the complete surface
+
+Use `read` for observation and saved output reads, `run` for browser work and executing existing Tasks, and `admin` for profile/Task definitions, checkpoints and external attachment. `run` clients cannot create a profile or save a Task; prepare those in the app or connect an explicitly authorized admin credential. Even admin tokens cannot approve proposals, answer attention dialogs, change protected policy, accept baselines or record human reconciliation.
+
+The [command reference](reference/commands.md#cli-operation-map) lists every CLI convenience, every wire command and all 27 MCP tools. HTTP and CLI `command` can send fields omitted by a convenience form. MCP intentionally exposes a named subset rather than arbitrary dispatch. Use that reference for exact field shapes; the presence of a tool does not establish live client or engine qualification.
+
+For repeated collection, read `task.defaults`, inspect or save a Task, preview it in a controlled session, and start a Run. Read its status, records and events through paged commands, resolve attention in the app, and export the saved packet. Follow the [Tasks guide](tasks.md) for recipe fields, completeness and comparison. Compact workspace state omits Task/Run lists and collection rows. Follow `nextCursor` with unchanged filters for full bounded reads; restart a list without a cursor to include new arrivals.
+
+For external libraries, admin clients can use `aperture cli attach SESSION_ID` or `aperture_control` with `operation: "attach"`. Keep the returned ticket URL private. External work fences mediated control; disconnect/detach leaves attention and uncertain external effects for inspection. Follow the [external-control contract](API.md#external-control) for Playwright/Puppeteer options and pending qualification; a successful MCP connection does not qualify this separate path.
+
+After a person uses **Return to agent**, recover the grant under the original credential/client, read `resumeNotes`, and observe the current document before input. Ordinary acquire cannot steal an owned session. Use `aperture_attention` or CLI `command '{"type":"attention.list"}'` to read every inbox page; only authorized app transitions resolve human attention and reconciliation.

@@ -12,6 +12,11 @@ function prepareCommand(
     case "profile.enginePolicy":
     case "profile.keep":
     case "session.act":
+    case "session.recover":
+    case "session.evaluate":
+    case "session.attach":
+    case "profile.open":
+    case "outcome.reconcile":
     case "task.save":
     case "task.archive":
     case "run.start":

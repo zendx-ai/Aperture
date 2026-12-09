@@ -25,6 +25,9 @@ function walk(directory) {
 const files = [
   ...['README.md', 'AGENTS.md', 'CONTEXT.md', 'PRODUCT.md', 'DESIGN.md', 'THIRD_PARTY_NOTICES.md'].map((p) => resolve(root, p)),
   ...walk(resolve(root, 'docs')),
+  ...walk(resolve(root, 'engine')),
+  ...walk(resolve(root, 'docker')),
+  ...walk(resolve(root, 'tests/external')),
   ...walk(resolve(root, '.scratch/aperture-documentation')),
 ];
 let scripts = {};

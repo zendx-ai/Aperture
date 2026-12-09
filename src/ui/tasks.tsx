@@ -50,6 +50,7 @@ export function Tasks({
 
   const refresh = useCallback(() => setReload((value) => value + 1), []);
   useEffect(() => {
+    if (!active || (defaults && reload === 0)) return;
     const controller = new AbortController();
     void taskQuery({ type: "task.defaults" }, controller.signal)
       .then((result) => {
@@ -60,7 +61,7 @@ export function Tasks({
           setError(errorMessage(reason, "Task defaults could not be loaded."));
       });
     return () => controller.abort();
-  }, [reload]);
+  }, [reload, active]);
   // The page stays mounted to keep its selection, so each visit rereads the list.
   useEffect(() => {
     if (!active) return;

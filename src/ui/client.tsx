@@ -13,7 +13,10 @@ import { ApiError, requestJson } from "./request";
 import { createCommandSender, type CommandDraft } from "./command-request";
 export type { CommandDraft } from "./command-request";
 
-export type ExecuteOptions = { success?: string; onError?: (message: string) => void };
+export type ExecuteOptions = {
+  success?: string;
+  onError?: (message: string, error: unknown) => void;
+};
 export type Execute = (
   command: CommandDraft,
   options?: ExecuteOptions,
@@ -33,6 +36,7 @@ type QueryCommand = Extract<
       | "run.compare"
       | "collection.records"
       | "operation.list"
+      | "attention.list"
       | "session.observe";
   }
 >;
@@ -57,6 +61,7 @@ export async function query(command: QueryCommand, signal?: AbortSignal) {
 }
 export type Notify = (message: string, kind?: "success" | "error") => void;
 export type View =
+  | "attention"
   | "browser"
   | "tasks"
   | "collections"
@@ -224,27 +229,36 @@ export function useWorkspaceClient(notify: Notify) {
     async (draft, { success, onError } = {}) => {
       const command = draft;
       const snapshotsBefore = snapshots.current;
+      let appliedState = false;
       commands.add(command);
       try {
         const result = await sendCommand<CommandResult>(draft);
         // A poll or mutation applied meanwhile may hold a newer snapshot.
         // Selection callbacks need a fresh read that includes this mutation.
         revision.current += 1;
-        if (commands.current.length === 1 && snapshots.current === snapshotsBefore)
+        if (
+          commands.current.length === 1 &&
+          snapshots.current === snapshotsBefore &&
+          result.state
+        ) {
           setState(result.state);
-        else await refresh();
+          appliedState = true;
+        } else {
+          await refresh();
+          appliedState = true;
+        }
         setConnectionError(null);
         if (success) notify(success);
         return result;
       } catch (error) {
         const message = errorMessage(error, "The command could not be completed.");
-        if (onError) onError(message);
+        if (onError) onError(message, error);
         else notify(message, "error");
         return null;
       } finally {
         snapshots.current += 1;
         commands.remove(command);
-        if (commands.current.length === 0) void refresh();
+        if (!appliedState && commands.current.length === 0) void refresh();
       }
     },
     [commands, notify, refresh, sendCommand],

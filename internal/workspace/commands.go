@@ -3,9 +3,13 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"aperture/internal/domain"
+	"aperture/internal/store"
 )
 
 func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandResult, error) {
@@ -22,16 +26,44 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 		return out, fail("validation_error", "Authenticated principal is required.", 400)
 	}
 	data, err := w.executeData(ctx, c, p)
+	var replayedErr replayedError
+	replayed := errors.As(err, &replayedErr)
+	if replayed {
+		err = replayedErr.err
+	}
+	if data.Lease != nil {
+		w.rememberDiagnosticSecrets(data.Lease.SessionID, data.Lease.Token)
+	}
+	if data.Attachment != nil {
+		w.rememberDiagnosticSecrets(c.SessionID, data.Attachment.Ticket, data.Attachment.HTTPURL, data.Attachment.WSURL)
+	}
+	if !replayed {
+		if scopeErr := w.attentionForScopeError(c.SessionID, err); scopeErr != nil {
+			return out, scopeErr
+		}
+	}
 	if err != nil {
+		if data.Batch != nil {
+			out.Data.Batch = data.Batch
+			out.Data.OperationID = data.OperationID
+		}
 		return out, err
 	}
-	out.State, err = w.state(ctx)
-	if data.Session != nil && c.Type != "session.act" {
-		for _, session := range out.State.Sessions {
-			if session.ID == data.Session.ID {
-				data.Session = new(session)
-				break
+	if !c.OmitState {
+		state, stateErr := w.state(ctx, p)
+		err = stateErr
+		out.State = &state
+		if data.Session != nil && c.Type != "session.act" && c.Type != "session.batch" {
+			for _, session := range state.Sessions {
+				if session.ID == data.Session.ID {
+					data.Session = new(session)
+					break
+				}
 			}
+		}
+	} else if data.Session != nil && c.Type != "session.act" && c.Type != "session.batch" {
+		if refreshErr := w.refreshLiveSession(ctx, data.Session); refreshErr != nil {
+			return out, refreshErr
 		}
 	}
 	out.Data = w.publicData(data)
@@ -39,7 +71,24 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 }
 func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandData, error) {
 	if err := domain.ValidateCommand(c); err != nil {
-		return domain.CommandData{}, fail("validation_error", "Command settings are invalid: "+err.Error(), 400)
+		problem := fail("validation_error", "Command settings are invalid: "+err.Error(), 400)
+		var field interface{ FieldPathValue() string }
+		if errors.As(err, &field) {
+			problem.Details = &domain.ValidationDetails{Field: field.FieldPathValue()}
+		}
+		return domain.CommandData{}, problem
+	}
+	authority := domain.CommandAuthorityFor(c)
+	if !authority.Valid() {
+		return domain.CommandData{}, fail("authority_required", "This command has no declared authority.", 403)
+	}
+	if authority == domain.AuthorityHuman {
+		if err := human(p); err != nil {
+			return domain.CommandData{}, err
+		}
+	}
+	if err := w.rejectExternalCommand(c); err != nil {
+		return domain.CommandData{}, err
 	}
 	if isTaskCommand(c.Type) {
 		return w.taskCommand(ctx, c, p)
@@ -47,6 +96,10 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	var data domain.CommandData
 	var err error
 	switch c.Type {
+	case "attention.list":
+		data.Attention, err = w.listAttention(c, p)
+	case "outcome.reconcile":
+		data.Reconciliation, err = w.reconcileOutcome(c, p)
 	case "profile.create":
 		var input domain.ProfileInput
 		if err = strict(c.Input, &input); err == nil {
@@ -61,10 +114,12 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		data.Profile, err = w.keepProfile(c, p)
 	case "profile.duplicate":
 		data.Profile, err = w.duplicateProfile(c.ProfileID, p)
+	case "profile.open":
+		data, err = w.openProfile(ctx, c, p)
 	case "profile.delete":
 		err = w.deleteProfile(c.ProfileID, false)
 	case "session.start":
-		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, nil, "")
+		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
 	case "session.quick":
 		name, start := "Quick session", "about:blank"
 		if c.URL != "" {
@@ -77,7 +132,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		var profile *domain.Profile
 		profile, err = w.createProfileWithLifetime(input, p, true)
 		if err == nil {
-			data, err = w.startScoped(ctx, profile.ID, p, commandDisplay(c, p), c.InputMode, nil, "")
+			data, err = w.startScoped(ctx, profile.ID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
 			if err != nil {
 				_ = w.deleteProfile(profile.ID, true)
 			}
@@ -95,6 +150,12 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		}
 	case "session.pacing":
 		data.Session, err = w.setInputMode(ctx, c, p)
+	case "session.attach":
+		data, err = w.attachExternal(ctx, c, p)
+	case "session.detach":
+		data.Session, err = w.detachExternal(ctx, c, p)
+	case "session.recover":
+		data, err = w.recoverGrant(ctx, c, p)
 	case "session.takeover", "session.resume", "session.release", "session.attention":
 		var changed bool
 		data.Session, changed, err = w.changeControl(c, p)
@@ -109,13 +170,22 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 			m := w.lock(c.SessionID)
 			m.Lock()
 			m.Unlock()
+			if data.Session != nil && data.Session.AttentionReason != nil && (*data.Session.AttentionReason == "external_control_ended" || strings.HasPrefix(*data.Session.AttentionReason, "external_control_ended: ")) {
+				if err = w.waitExternalClosed(ctx, c.SessionID); err != nil {
+					break
+				}
+			}
 			data.Session, err = w.sessionPointer(c.SessionID)
 		}
 	case "session.observe":
 		_, err = w.running(c.SessionID)
 		if err == nil {
 			var o domain.Observation
-			o, err = w.runtime.Observe(ctx, c.SessionID, c.PageID)
+			o, err = w.runtime.Observe(ctx, c.SessionID, c.PageID, domain.ObserveOptions{
+				Find: c.Find, Scope: c.Scope, InteractiveOnly: c.InteractiveOnly,
+				MaxElements: c.MaxElements, Diff: c.Diff, ToFile: c.ToFile,
+				RegisterArtifact: w.observeArtifactRegistrar(c.SessionID),
+			})
 			if err != nil {
 				err = asError(err)
 			}
@@ -124,8 +194,21 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 				w.touch(c.SessionID)
 			}
 		}
+	case "session.evaluate":
+		data, err = w.evaluateCommand(ctx, c, p)
+	case "session.console":
+		data.Console, err = w.diagnosticCommand(ctx, c)
+	case "session.network":
+		data.Network, err = w.diagnosticCommand(ctx, c)
 	case "session.act":
 		data, err = w.actCommand(ctx, c, p)
+	case "session.batch":
+		data, err = w.batchCommand(ctx, c, p)
+	case "session.dialog":
+		w.rememberDiagnosticCommand(c)
+		data.Session, err = w.answerDialog(ctx, c)
+	case "session.downloads":
+		data, err = w.downloadCommandData(ctx, c.SessionID)
 	case "session.extract":
 		var input domain.ExtractInput
 		if err = strict(c.Input, &input); err == nil {
@@ -139,6 +222,11 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 			bytes, err = w.runtime.Screenshot(ctx, s.ID)
 			if err != nil {
 				err = asError(err)
+			}
+			if err == nil {
+				if c.Image != nil && *c.Image {
+					data.Image, err = screenshotImage(bytes)
+				}
 			}
 			if err == nil {
 				data.Artifact, err = w.saveArtifact("screenshot.png", "screenshot", new(s.ProfileID), "image/png", bytes)
@@ -192,6 +280,69 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	return data, err
 }
 
+func (w *Workspace) observeArtifactRegistrar(sessionID string) func(*domain.Artifact) error {
+	return func(a *domain.Artifact) error {
+		session, err := w.session(sessionID)
+		if err != nil {
+			return err
+		}
+		a.ProfileID = new(session.ProfileID)
+		path := filepath.Join(w.dataDir, "artifacts", a.ID)
+		return w.store.Transaction(func(tx *store.Tx) error {
+			if err := tx.Set("artifact", a.ID, *a, nil); err != nil {
+				return err
+			}
+			return tx.Set("artifact-path", a.ID, path, nil)
+		})
+	}
+}
+
+func (w *Workspace) attentionForScopeError(sessionID string, cause error) error {
+	if cause == nil || sessionID == "" {
+		return nil
+	}
+	problem := asError(cause)
+	if problem.Code != "scope_violation" {
+		return nil
+	}
+	w.runMu.Lock()
+	defer w.runMu.Unlock()
+	w.controlMu.Lock()
+	session, err := w.running(sessionID)
+	if err == nil && session.Control != "agent" {
+		w.controlMu.Unlock()
+		return nil
+	}
+	if err == nil {
+		_, err = w.revokeLocked(session, "attention", nil, problem.Message)
+	}
+	w.controlMu.Unlock()
+	if err != nil {
+		return err
+	}
+	runs, err := w.store.ActiveRuns()
+	if err != nil {
+		return err
+	}
+	for _, r := range runs {
+		if r.SessionID != sessionID || r.Status != domain.RunRunning {
+			continue
+		}
+		if _, _, err := w.updateRunLocked(r.ID, atEpoch(r.Epoch, domain.RunRunning), func(r *domain.Run) error {
+			w.applyStopLocked(r, runStop{To: domain.RunWaitingHuman, Reason: "scope_violation", Cause: problem, Fence: true})
+			return nil
+		}, func(tx *store.Tx, r domain.Run) error {
+			return tx.AddRunEvent(runEvent(r, string(domain.RunWaitingHuman), attentionMessage("scope_violation")))
+		}); err != nil {
+			return err
+		}
+		if worker := w.runWorkers[r.ID]; worker != nil {
+			worker.cancel()
+		}
+	}
+	return nil
+}
+
 func (w *Workspace) sessionPointer(id string) (*domain.Session, error) {
 	s, e := w.session(id)
 	if e != nil {
@@ -230,6 +381,12 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 				return fail("validation_error", "Workspace settings are invalid.", 400)
 			}
 			s.MaxSessions = n
+		case "downloadMaxBytes":
+			var n int64
+			if err := strict(raw, &n); err != nil || n < 1 || n > domain.DownloadMaxBytes {
+				return fail("validation_error", "downloadMaxBytes must be 1 to 209715200.", 400)
+			}
+			s.DownloadMaxBytes = n
 		case "defaultEngine":
 			var e domain.EngineKind
 			if json.Unmarshal(raw, &e) != nil || !e.Valid() {

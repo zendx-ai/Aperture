@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -20,9 +21,10 @@ import (
 // client or bypass configuration. Its event lifetime stays session-wide.
 type coordinatorTransport struct {
 	rod.CDPClient
-	socket *orderedSocket
-	mu     sync.Mutex
-	owner  *running
+	endpoint string
+	socket   *orderedSocket
+	mu       sync.Mutex
+	owner    *running
 }
 
 func (c *coordinatorTransport) Call(ctx context.Context, session, method string, params any) ([]byte, error) {
@@ -76,7 +78,7 @@ func connectCoordinatedBrowser(endpoint string) (*rod.Browser, *coordinatorTrans
 	}
 	socket := &orderedSocket{WebSocketable: ws}
 	client := cdp.New().Start(socket)
-	transport := &coordinatorTransport{CDPClient: client, socket: socket}
+	transport := &coordinatorTransport{CDPClient: client, socket: socket, endpoint: endpoint}
 	b := rod.New().NoDefaultDevice().Client(transport)
 	if err := b.Connect(); err != nil {
 		_ = ws.Close()
@@ -100,9 +102,16 @@ type orderedReply struct {
 // wire before that resume.
 type orderedSocket struct {
 	cdp.WebSocketable
+	writeMu sync.Mutex
 	next    atomic.Int64
 	waiting atomic.Int64
 	pending sync.Map // int -> chan orderedReply
+}
+
+func (w *orderedSocket) Send(data []byte) error {
+	w.writeMu.Lock()
+	defer w.writeMu.Unlock()
+	return w.WebSocketable.Send(data)
 }
 
 func (w *orderedSocket) send(session, method string, params any) func(context.Context) ([]byte, error) {
@@ -113,6 +122,10 @@ func (w *orderedSocket) send(session, method string, params any) func(context.Co
 	data, err := json.Marshal(cdp.Request{ID: id, SessionID: session, Method: method, Params: params})
 	if err == nil {
 		err = w.Send(data)
+	}
+	if err != nil {
+		w.forget(id)
+		return func(context.Context) ([]byte, error) { return nil, err }
 	}
 	return func(ctx context.Context) ([]byte, error) {
 		defer w.forget(id)
@@ -148,6 +161,10 @@ func (w *orderedSocket) Read() ([]byte, error) {
 			return nil, err
 		}
 		if w.waiting.Load() == 0 {
+			return data, nil
+		}
+		// Skip full JSON unmarshaling of huge event frames (e.g. multi-MB console payloads).
+		if !bytes.Contains(data, []byte(`"id"`)) {
 			return data, nil
 		}
 		var res cdp.Response

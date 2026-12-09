@@ -129,9 +129,6 @@ test("Collections and Activity load 1,000 rows through opaque HTTP cursors and k
   await expect(
     page.locator(".timeline-item").filter({ hasText: "Activity row 150" }).locator(".badge"),
   ).toHaveText("succeeded");
-  await page.getByRole("button", { name: "Needs attention", exact: true }).click();
-  await expect(page.getByText("Activity row 150", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "All activity", exact: true }).click();
   operations.unshift({
     ...operations[0],
     id: "live-operation",
@@ -140,4 +137,11 @@ test("Collections and Activity load 1,000 rows through opaque HTTP cursors and k
   });
   await expect(page.locator(".timeline-item")).toHaveCount(1001);
   await expect(page.locator(".timeline-item").first()).toContainText("New live activity");
+  // Ticket 15: "Needs attention" links to the Attention inbox instead of filtering in place.
+  await page.getByRole("button", { name: "Needs attention", exact: true }).click();
+  await expect(page.getByTitle("Attention", { exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.getByText("Activity row 150", { exact: true })).toHaveCount(0);
 });

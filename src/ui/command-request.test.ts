@@ -42,7 +42,7 @@ test("a definite invalid_action response lets an identical action dispatch again
       type: "proposal.create",
       sessionId: "session",
       title: "Click target",
-      action: { type: "click" },
+      action: { type: "click", selector: "#missing" },
       verification: {},
     } as const;
     await assert.rejects(send(action), /Choose a target/);

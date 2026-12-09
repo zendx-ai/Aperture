@@ -40,17 +40,17 @@ func TestCommandSpecsAreConsistent(t *testing.T) {
 				t.Errorf("%s requires %q but does not accept it", kind, field)
 			}
 		}
-		if spec.Scope == "" {
-			t.Errorf("%s declares no scope", kind)
+		if !spec.Authority.Valid() {
+			t.Errorf("%s declares no valid authority", kind)
 		}
 	}
 }
 
 func TestCommandContractFacts(t *testing.T) {
 	var leased, idempotent []string
-	counts := map[Scope]int{}
+	counts := map[Authority]int{}
 	for kind := range commandSpecs {
-		counts[CommandScope(kind)]++
+		counts[CommandAuthority(kind)]++
 		if CommandAccepts(kind, "lease") {
 			leased = append(leased, kind)
 		}
@@ -60,18 +60,18 @@ func TestCommandContractFacts(t *testing.T) {
 	}
 	slices.Sort(leased)
 	slices.Sort(idempotent)
-	wantLeased := []string{"proposal.create", "session.act", "session.attention", "session.extract", "session.pacing", "session.release", "session.stop", "session.bind", "task.preview"}
+	wantLeased := []string{"proposal.create", "session.act", "session.attention", "session.batch", "session.bind", "session.evaluate", "session.extract", "session.pacing", "session.release", "session.stop", "task.preview", "profile.open"}
 	slices.Sort(wantLeased)
 	if !slices.Equal(leased, wantLeased) {
 		t.Errorf("lease-bearing commands changed: %v", leased)
 	}
-	if len(idempotent) != 14 {
+	if len(idempotent) != 20 {
 		t.Errorf("requestId-bearing commands changed: %v", idempotent)
 	}
-	if counts[ScopeRead] != 11 || counts[ScopeRun] != 23 || counts[ScopeAdmin] != 18 {
+	if counts[AuthorityRead] != 15 || counts[AuthorityRun] != 25 || counts[AuthorityAdmin] != 12 || counts[AuthorityHuman] != 12 {
 		t.Errorf("scope classification changed: %v", counts)
 	}
-	if CommandScope("not.a.command") != ScopeAdmin || CommandAccepts("not.a.command", "lease") {
-		t.Error("unknown commands must require admin and accept nothing")
+	if CommandAuthority("not.a.command").Valid() || CommandAccepts("not.a.command", "lease") {
+		t.Error("unknown commands must have no valid authority and accept nothing")
 	}
 }

@@ -122,7 +122,7 @@ func TestUncodedRuntimeFailureReturnsInternalError(t *testing.T) {
 
 type readFailureBrowser struct{ *outcomeBrowser }
 
-func (b *readFailureBrowser) Observe(context.Context, string, string) (domain.Observation, error) {
+func (b *readFailureBrowser) Observe(context.Context, string, string, ...domain.ObserveOptions) (domain.Observation, error) {
 	return domain.Observation{}, b.failure
 }
 func (b *readFailureBrowser) Screenshot(context.Context, string) ([]byte, error) {

@@ -10,48 +10,64 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/google/uuid"
 	"math"
-	"os/exec"
 	"runtime"
-	"strconv"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type running struct {
-	windowMu          sync.Mutex
-	launched          bool
-	humanWindow       bool
-	input             domain.RuntimeLaunch
-	browser           *rod.Browser
-	launcher          *launcher.Launcher
-	version           string
-	pages             map[string]*pageState
-	active            string
-	metrics           domain.SessionMetrics
-	lastMemory        time.Time
-	recorder          *recorder
-	recorded          []domain.RuntimeArtifact
-	ownerSaved        bool
-	identity          *nativeIdentity
-	browserContextID  proto.BrowserBrowserContextID
-	stopping          bool
-	targets           map[proto.TargetTargetID]*coordinatedTarget
-	targetSessions    map[proto.TargetSessionID]*coordinatedTarget
-	classifications   map[proto.TargetTargetID]bool
-	identityReady     chan struct{}
-	bootstrapReady    chan struct{}
-	bootstrapTarget   proto.TargetTargetID
-	coordinatorCancel context.CancelFunc
-	sendCDP           func(session, method string, params any) func(context.Context) ([]byte, error)
-	coverage          domain.IdentityCoverage
-	display           domain.DisplayConfiguration
-	geometries        map[proto.TargetTargetID]domain.SessionGeometry
-	authAttempts      map[authRequest]bool
-	terminateOnce     sync.Once
-	runOrigins        map[string]bool
-	enginePolicy      nativeProfilePolicy
-	mu                sync.Mutex
+	executionMu            sync.Mutex
+	executionContexts      map[executionKey]*proto.RuntimeExecutionContextDescription
+	executionChanged       chan struct{}
+	runtimeEnableMu        sync.Mutex
+	runtimeEnabled         bool
+	runtimeEnabledReason   domain.RuntimeEnabledReason
+	diagnosticConsoleDrops atomic.Int64
+	diagnosticNetworkDrops atomic.Int64
+	diagnosticMu           sync.Mutex
+	diagnostics            *sessionDiagnostics
+	runtime                *Runtime
+	dialogMu               sync.Mutex
+	dialogPolicy           domain.DialogPolicy
+	dialogs                map[string]*pendingDialog
+	dialogOrder            []string
+	dialogSignal           chan struct{}
+	dialogHistory          []domain.DialogEvent
+	windowMu               sync.Mutex
+	launched               bool
+	humanWindow            bool
+	input                  domain.RuntimeLaunch
+	browser                *rod.Browser
+	cdpEndpoint            string
+	launcher               *launcher.Launcher
+	version                string
+	pages                  map[string]*pageState
+	active                 string
+	metrics                domain.SessionMetrics
+	lastMemory             time.Time
+	recorder               *recorder
+	recorded               []domain.RuntimeArtifact
+	ownerSaved             bool
+	identity               *nativeIdentity
+	browserContextID       proto.BrowserBrowserContextID
+	stopping               bool
+	targets                map[proto.TargetTargetID]*coordinatedTarget
+	targetSessions         map[proto.TargetSessionID]*coordinatedTarget
+	classifications        map[proto.TargetTargetID]bool
+	identityReady          chan struct{}
+	bootstrapReady         chan struct{}
+	bootstrapTarget        proto.TargetTargetID
+	coordinatorCancel      context.CancelFunc
+	sendCDP                func(session, method string, params any) func(context.Context) ([]byte, error)
+	coverage               domain.IdentityCoverage
+	display                domain.DisplayConfiguration
+	geometries             map[proto.TargetTargetID]domain.SessionGeometry
+	authAttempts           map[authRequest]bool
+	terminateOnce          sync.Once
+	runOrigins             map[string]bool
+	enginePolicy           nativeProfilePolicy
+	mu                     sync.Mutex
 }
 
 func (s *running) current(id string) (*pageState, error) {
@@ -75,23 +91,13 @@ func (s *running) addPage(p *rod.Page) *pageState {
 			return v
 		}
 	}
-	state := &pageState{id: uuid.NewString(), page: p, revision: 1, refs: map[string]*rod.Element{}}
+	state := &pageState{id: uuid.NewString(), page: p, owner: s, revision: 1}
 
 	s.pages[state.id] = state
 	if s.active == "" {
 		s.active = state.id
 	}
 	s.mu.Unlock()
-	waitPage := p.EachEvent(func(e *proto.PageFrameNavigated) {
-		if e.Frame.ParentID == "" {
-			state.navigated()
-		}
-	}, func(e *proto.NetworkRequestWillBeSent) { s.mu.Lock(); s.metrics.Requests++; s.mu.Unlock() }, func(e *proto.NetworkLoadingFailed) { s.mu.Lock(); s.metrics.FailedRequests++; s.mu.Unlock() }, func(e *proto.NetworkLoadingFinished) {
-		s.mu.Lock()
-		s.metrics.ResponseBytes += int64(e.EncodedDataLength)
-		s.mu.Unlock()
-	})
-	go waitPage()
 	return state
 }
 
@@ -108,8 +114,8 @@ func (s *running) syncPages(ctx context.Context) error {
 	seen := map[proto.TargetTargetID]bool{}
 	for _, target := range targets {
 		// An empty URL is a navigation that has not committed. Track the page;
-		// scoped Runs wait for its commit in verifyScope.
-		if target.URL != "" {
+		// scoped Runs wait for its commit in verifyScope. People are not scope-checked.
+		if target.URL != "" && !domain.IsHumanInput(ctx) {
 			if err := s.allowsURL(target.URL); err != nil {
 				return err
 			}
@@ -163,8 +169,9 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 	s.mu.Lock()
 	s.launched = true
 	activePage := s.pages[s.active]
+	dialogOpen := len(s.dialogs) > 0
 	s.mu.Unlock()
-	if activePage != nil {
+	if activePage != nil && !dialogOpen {
 		s.correctGeometry(ctx, activePage.page)
 	}
 	s.mu.Lock()
@@ -176,6 +183,7 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 	metrics := s.metrics
 	recording := s.recorder != nil && s.recorder.active.Load()
 	coverage := s.coverage
+	runtimeEnabled, runtimeReason := s.runtimeEnabled, s.runtimeEnabledReason
 	coverage.Gaps = append([]domain.IdentityGap{}, s.coverage.Gaps...)
 	var geometry *domain.SessionGeometry
 	if p := s.pages[active]; p != nil {
@@ -221,7 +229,7 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 	if e = checkContext(ctx); e != nil {
 		return domain.RuntimeSessionInfo{}, e
 	}
-	return domain.RuntimeSessionInfo{Identity: coverage, Geometry: geometry, Version: s.version, EngineFamily: s.enginePolicy.Family, Qualification: s.enginePolicy.qualification(), KeychainMode: s.enginePolicy.KeychainMode, Pages: pages, ActivePageID: pageID, Metrics: metrics, Recording: recording}, nil
+	return domain.RuntimeSessionInfo{RuntimeEnabled: runtimeEnabled, RuntimeEnabledReason: runtimeReason, Identity: coverage, Geometry: geometry, Version: s.version, EngineFamily: s.enginePolicy.Family, Qualification: s.enginePolicy.qualification(), KeychainMode: s.enginePolicy.KeychainMode, Pages: pages, ActivePageID: pageID, Metrics: metrics, Recording: recording}, nil
 }
 
 func nativeMemory(ctx context.Context, b *rod.Browser) *float64 {
@@ -234,27 +242,17 @@ func nativeMemory(ctx context.Context, b *rod.Browser) *float64 {
 	if e != nil {
 		return nil
 	}
-	pids := []string{}
+	pids := []int{}
 	for _, process := range info.ProcessInfo {
 		if process.ID > 1 {
-			pids = append(pids, strconv.Itoa(process.ID))
+			pids = append(pids, process.ID)
 		}
 	}
 	if len(pids) == 0 {
 		return nil
 	}
-	out, e := exec.CommandContext(ctx, "ps", "-o", "rss=", "-p", strings.Join(pids, ",")).Output()
-	if e != nil {
-		return nil
-	}
-	n := 0.0
-	for _, value := range strings.Fields(string(out)) {
-		parsed, err := strconv.ParseFloat(value, 64)
-		if err == nil {
-			n += parsed
-		}
-	}
-	if n <= 0 {
+	n, ok := processResidentKB(ctx, pids)
+	if !ok || n <= 0 {
 		return nil
 	}
 	v := math.Round(n/1024*100) / 100

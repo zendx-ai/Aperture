@@ -76,16 +76,26 @@ func (b *cumulativeDetailBrowser) Act(ctx context.Context, sid string, a domain.
 	}
 	return nil
 }
-func (b *cumulativeDetailBrowser) Observe(ctx context.Context, sid, page string) (domain.Observation, error) {
+func (b *cumulativeDetailBrowser) Observe(ctx context.Context, sid, page string, options ...domain.ObserveOptions) (domain.Observation, error) {
 	b.mu.Lock()
 	u := b.detailURL
 	b.mu.Unlock()
-	o, err := b.fakeBrowser.Observe(ctx, sid, page)
+	o, err := b.fakeBrowser.Observe(ctx, sid, page, options...)
 	if u != "" {
 		o.URL = u
 		o.PageID = "detail"
 	}
 	return o, err
+}
+func (b *cumulativeDetailBrowser) PageInfo(ctx context.Context, sid, page string) (domain.PageInfo, error) {
+	b.mu.Lock()
+	u := b.detailURL
+	b.mu.Unlock()
+	info, err := b.fakeBrowser.PageInfo(ctx, sid, page)
+	if u != "" {
+		info.ID, info.URL = "detail", u
+	}
+	return info, err
 }
 func (b *cumulativeDetailBrowser) CapturePage(ctx context.Context, sid string, in domain.PageCaptureInput) (domain.PageCapture, error) {
 	b.mu.Lock()

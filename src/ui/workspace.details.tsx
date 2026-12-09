@@ -36,6 +36,19 @@ export function DetailsPanel({
               )}
               {session?.keychainMode && <Row label="Keychain">{session.keychainMode}</Row>}
               {session?.display && <Row label="Display">{session.display}</Row>}
+              {session && (
+                <Row label="Runtime discovery">
+                  {session.runtimeEnabled ? "Enabled" : "Disabled"}
+                  {session.runtimeEnabled && (
+                    <small>
+                      {session.runtimeEnabledReason === "console_capture"
+                        ? "Console capture"
+                        : "Page-world evaluation"}
+                      . Websites may detect this until the session stops.
+                    </small>
+                  )}
+                </Row>
+              )}
               {session?.identity && (
                 <Row label="Context identity">
                   {session.identity.coverage}
