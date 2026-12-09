@@ -276,7 +276,11 @@ func (w *Workspace) ExternalTicket(ctx context.Context, ticket string, consume b
 			return ExternalCDPAccess{}, asError(e)
 		}
 	} else {
-		proxy, e := w.proxy(s.ProfileID)
+		prof, err := w.profile(s.ProfileID)
+		if err != nil {
+			return ExternalCDPAccess{}, err
+		}
+		_, proxy, e := w.resolveRuntimeProxy(prof)
 		if e != nil {
 			return ExternalCDPAccess{}, e
 		}

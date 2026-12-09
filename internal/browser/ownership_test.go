@@ -477,7 +477,7 @@ func TestNativePrelaunchFailureStopsWithoutDocker(t *testing.T) {
 	defer r.Close()
 	id := uuid.NewString()
 	_, e := r.Launch(context.Background(), sessionLaunch(root, id, domain.Profile{Engine: "chromium"}, func(in *domain.RuntimeLaunch) {
-		in.Proxy = &domain.ProxyConfig{Server: "ftp://invalid.example"}
+		in.Proxy = &domain.RuntimeProxy{Server: "ftp://invalid.example"}
 		in.Display = domain.DisplayWindow
 	}))
 	var coded *Error

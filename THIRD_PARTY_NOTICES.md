@@ -14,7 +14,11 @@ This local draft has not been publicly distributed, signed or sold. Exact engine
 
 ## Go networking and text packages
 
-Website rules use `golang.org/x/net` for IDNA normalization and public-suffix data, with `golang.org/x/text` Unicode support. `go.mod` and `go.sum` pin their versions. Their shared upstream license is reproduced below.
+Website rules use `golang.org/x/net` for IDNA normalization and public-suffix data, with `golang.org/x/text` Unicode and CLDR likely-subtag support (`golang.org/x/text/language`). `go.mod` and `go.sum` pin their versions. Their shared upstream license is reproduced below.
+
+## Timezone region table (`internal/tzdata/zone1970.tab`)
+
+`internal/tzdata/zone1970.tab` is vendored from IANA Time Zone Database (`tzdb` 2025b via macOS system Python `pytz/zoneinfo/zone1970.tab`), which is explicitly placed in the public domain by its upstream maintainers.
 
 ```text
 Copyright 2009 The Go Authors.

@@ -1,4 +1,21 @@
 export type * from "./wave2.types";
+export type * from "./wave3.types";
+import type {
+  ArtifactOwner,
+  BulkOperation,
+  CookieExportResult,
+  CookieImportResult,
+  GeolocationPolicy,
+  Group,
+  IdentityProvenance,
+  IdentityReport,
+  ItemOutcome,
+  Proxy,
+  ProxyPage,
+  RetentionSettings,
+  Route,
+  Template,
+} from "./wave3.types";
 import type {
   ResumeNote,
   ExternalAttachment,
@@ -72,6 +89,10 @@ export interface InputPacing {
 }
 export type ControlState = "agent" | "human" | "attention" | "external";
 
+export interface Viewport {
+  width: number;
+  height: number;
+}
 export interface Profile {
   id: string;
   name: string;
@@ -82,10 +103,16 @@ export interface Profile {
   disposable?: boolean;
   locale: string;
   timezone: string;
-  viewport: { width: number; height: number };
+  viewport: Viewport;
   seed: number;
   interaction: InteractionMode;
-  proxy: { server: string; hasUsername: boolean; hasPassword: boolean } | null;
+  proxyId: string | null;
+  groupId: string | null;
+  trashedAt: string | null;
+  purging: boolean;
+  strictProxy: boolean;
+  geolocation?: GeolocationPolicy;
+  identitySources?: IdentityProvenance;
   startUrl: string;
   allowUnattendedWrites: boolean;
   createdAt: string;
@@ -107,6 +134,10 @@ export interface SessionMetrics {
   failedRequests: number;
   actions: number;
 }
+export interface IdentityCoverage {
+  coverage: "complete" | "partial";
+  gaps: { context: string; field: string; reason: string; at: string }[];
+}
 export interface Session extends EngineIdentity {
   runtimeEnabled: boolean;
   runtimeEnabledReason?: "console_capture" | "page_evaluation";
@@ -119,10 +150,11 @@ export interface Session extends EngineIdentity {
   resumeNotes?: ResumeNote[];
   external?: ExternalControl;
   display: DisplayMode;
-  identity: {
-    coverage: "complete" | "partial";
-    gaps: { context: string; field: string; reason: string; at: string }[];
-  };
+  purpose?: "interactive" | "run" | "maintenance";
+  proxyId?: string;
+  proxyRevision?: number;
+  route?: Route;
+  identity: IdentityCoverage;
   geometry?: SessionGeometry;
   id: string;
   profileId: string;
@@ -250,8 +282,10 @@ export interface Artifact {
     | "observation"
     | "checkpoint"
     | "cookie-export"
+    | "cookie-rollback"
     | "portable-archive";
   profileId: string | null;
+  owner?: ArtifactOwner;
   mimeType: string;
   bytes: number;
   createdAt: string;
@@ -286,8 +320,13 @@ export interface WorkspaceSettings {
   defaultInteraction: InteractionMode;
   idleTimeoutMinutes: number;
   inputRules: InputRule[];
+  echoUrl?: string;
+  echoIpField?: string;
+  echoCountryField?: string;
+  retention?: RetentionSettings;
 }
 export interface WorkspaceState {
+  workspaceId?: string;
   reconciliationCount: number;
   reconciliations: Reconciliation[];
   attention?: AttentionSummary;
@@ -295,9 +334,15 @@ export interface WorkspaceState {
   runs: RunSummary[];
   taskCount: number;
   runCount: number;
+  proxyCount: number;
+  proxiesTruncated?: boolean;
   tasksOmitted: number;
   runsOmitted: number;
   unresolvedRunCount: number;
+  proxies: Proxy[];
+  groups: Group[];
+  templates: Template[];
+  bulkOperations: BulkOperation[];
   profiles: Profile[];
   sessions: Session[];
   collections: CollectionSummary[];
@@ -318,6 +363,20 @@ export interface BatchResult {
   total: number;
 }
 
+export interface RotationOutcome {
+  method: string;
+  dispatched: boolean;
+  statusCode?: number;
+  routesMarkedStale: number;
+  error?: string;
+}
+
+export interface IdentitySuggestions {
+  country: string;
+  timezones: string[];
+  locale?: string;
+}
+
 export interface CommandData extends TaskCommandData {
   recoveryNotices?: string[];
   image?: { data: string; mimeType: "image/jpeg"; width: number; height: number };
@@ -331,6 +390,21 @@ export interface CommandData extends TaskCommandData {
   attachment?: ExternalAttachment;
   resumeNotes?: ResumeNote[];
   profile?: Profile;
+  profiles?: Profile[];
+  proxy?: Proxy;
+  proxies?: ProxyPage;
+  pasteOutcomes?: ItemOutcome[];
+  importOutcomes?: ItemOutcome[];
+  rotation?: RotationOutcome;
+  suggestions?: IdentitySuggestions;
+  group?: Group;
+  groups?: Group[];
+  template?: Template;
+  templates?: Template[];
+  bulk?: BulkOperation;
+  cookieExport?: CookieExportResult;
+  cookieImport?: CookieImportResult;
+  identity?: IdentityReport;
   session?: Session;
   observation?: Observation;
   batch?: BatchResult;

@@ -79,7 +79,7 @@ func Open(path string) (*Store, error) {
 	}
 	if fresh {
 		err = st.Transaction(func(tx *Tx) error {
-			_, e := tx.tx.Exec(schema + operationSchema + "; PRAGMA user_version=4;")
+			_, e := tx.tx.Exec(schema + operationSchema + wave3Schema + "; PRAGMA user_version=5;")
 			return e
 		})
 	} else {

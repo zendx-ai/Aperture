@@ -3,23 +3,30 @@ import { sessionTime as time } from "./session-status";
 import { useClient } from "./client";
 import { Row, bytes } from "./common";
 import { Copy, Hand, RotateCw, Settings2, Trash2 } from "lucide-react";
-import type { Profile } from "../shared/types";
+import type { Profile, Proxy } from "../shared/types";
 import { pacingLabel } from "./website-rules";
 import { qualificationName } from "./engine-capabilities";
+import { WhatSitesSeePanel } from "./identity";
+import { ProfileTransferSection } from "./transfer";
 import type { Selection } from "./workspace.types";
 
 export function DetailsPanel({
   selection,
+  proxies = [],
   onEdit,
   onDelete,
   onSelectProfile,
 }: {
   selection: Selection;
+  proxies?: Proxy[];
   onEdit: (profile: Profile) => void;
   onDelete: (profile: Profile) => void;
   onSelectProfile: (id: string) => void;
 }) {
   const { profile, session, engine, live, engineVersion, reserved } = selection;
+  const linkedProxy = profile?.proxyId
+    ? proxies.find((item) => item.id === profile.proxyId)
+    : undefined;
   const { execute, pendingTarget } = useClient();
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   return (
@@ -105,19 +112,59 @@ export function DetailsPanel({
                   <Row label="Storage">
                     {profile.disposable ? "Quick session" : "Saved profile"}
                   </Row>
-                  <Row label="Locale">{profile.locale}</Row>
-                  <Row label="Timezone">{profile.timezone}</Row>
+                  <Row label="Locale">
+                    {profile.locale}
+                    {profile.identitySources?.locale &&
+                      profile.identitySources.locale !== "unknown" && (
+                        <small>Source: {profile.identitySources.locale}</small>
+                      )}
+                  </Row>
+                  <Row label="Timezone">
+                    {profile.timezone}
+                    {profile.identitySources?.timezone &&
+                      profile.identitySources.timezone !== "unknown" && (
+                        <small>Source: {profile.identitySources.timezone}</small>
+                      )}
+                  </Row>
                   <Row label="Proxy">
-                    {profile.proxy ? (
+                    {linkedProxy ? (
                       <>
-                        <span>{profile.proxy.server}</span>
-                        {profile.proxy.hasPassword && (
-                          <small>Authenticated · password hidden</small>
+                        <span>
+                          {linkedProxy.scheme}://{linkedProxy.host}:{linkedProxy.port} (rev{" "}
+                          {linkedProxy.revision})
+                        </span>
+                        {linkedProxy.hasPassword && <small>Authenticated · password hidden</small>}
+                        {profile.strictProxy && (
+                          <small>
+                            Strict country lock:{" "}
+                            {linkedProxy.acceptedProxyCountry?.revision === linkedProxy.revision
+                              ? linkedProxy.acceptedProxyCountry.country
+                              : "unaccepted on current revision"}
+                          </small>
                         )}
                       </>
+                    ) : profile.proxyId ? (
+                      profile.proxyId
                     ) : (
                       "Direct connection"
                     )}
+                  </Row>
+                  {session?.route && (
+                    <Row label="Observed route">
+                      {session.route.exitIp || "Unknown IP"}
+                      {session.route.country ? ` · ${session.route.country}` : ""}
+                      <small>
+                        {session.route.stale ? "Stale after IP rotation · " : "Verified "}
+                        {time(session.route.checkedAt)}
+                      </small>
+                    </Row>
+                  )}
+                  <Row label="Geolocation">
+                    {profile.geolocation?.mode === "manual"
+                      ? `Manual (${profile.geolocation.latitude}, ${profile.geolocation.longitude})`
+                      : linkedProxy || profile.geolocation?.mode === "deny"
+                        ? "Denied"
+                        : "Browser default"}
                   </Row>
                   <Row label="Input default">{pacingLabel(profile.interaction)}</Row>
                   {profile.engine !== "chromium" && (
@@ -222,7 +269,7 @@ export function DetailsPanel({
               onClick={() => onDelete(profile)}
             >
               <Trash2 size={14} />
-              Delete profile
+              Move to Trash
             </button>
           </div>
           {reserved && (
@@ -232,6 +279,8 @@ export function DetailsPanel({
           )}
         </div>
       )}
+      {profile && <WhatSitesSeePanel profile={profile} live={live} session={session} />}
+      {profile && <ProfileTransferSection profile={profile} reserved={reserved} busy={busy} />}
       {live && session && (
         <div className="inspector-section">
           <h3>Manual handoff</h3>

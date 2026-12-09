@@ -16,7 +16,14 @@ import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { EnginePolicy } from "./engine.policy";
 import { NotificationSettings } from "./settings.notifications";
 
-type SettingsField = "maxSessions" | "defaultEngine" | "defaultInteraction" | "idleTimeoutMinutes";
+type SettingsField =
+  | "maxSessions"
+  | "defaultEngine"
+  | "defaultInteraction"
+  | "idleTimeoutMinutes"
+  | "echoUrl"
+  | "echoIpField"
+  | "echoCountryField";
 type DirtySettings = Partial<Record<SettingsField, number>>;
 
 export function SettingsPage({ state }: { state: WorkspaceState }) {
@@ -32,6 +39,9 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
   const defaultEngine = draft.defaultEngine ?? state.settings.defaultEngine;
   const interaction = draft.defaultInteraction ?? state.settings.defaultInteraction;
   const idle = draft.idleTimeoutMinutes ?? state.settings.idleTimeoutMinutes;
+  const echoUrl = draft.echoUrl ?? state.settings.echoUrl ?? "";
+  const echoIpField = draft.echoIpField ?? state.settings.echoIpField ?? "ip";
+  const echoCountryField = draft.echoCountryField ?? state.settings.echoCountryField ?? "loc";
   function update<K extends SettingsField>(field: K, value: WorkspaceSettings[K]) {
     edits.current[field] = (edits.current[field] ?? 0) + 1;
     setDraft((current) => ({ ...current, [field]: value }));
@@ -138,6 +148,49 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
               Set to 0 to keep idle agent sessions open. Human control and attention remain open
               until stopped. Resource measurements are shown per session in the browser inspector.
             </p>
+          </div>
+        </section>
+        <section className="settings-section">
+          <div className="settings-description">
+            <h3>Proxy check endpoint</h3>
+            <p>
+              One request through a proxy measures observed exit IP and country. Default uses
+              Cloudflare trace (`ip` and `loc`); JSON endpoints use the configured field names.
+            </p>
+          </div>
+          <div className="settings-controls">
+            <label className="field">
+              Echo check URL
+              <input
+                type="url"
+                value={echoUrl}
+                onChange={(event) => update("echoUrl", event.target.value)}
+                placeholder="https://www.cloudflare.com/cdn-cgi/trace"
+                spellCheck={false}
+              />
+            </label>
+            <div className="form-grid">
+              <label className="field">
+                IP field name
+                <input
+                  value={echoIpField}
+                  maxLength={100}
+                  onChange={(event) => update("echoIpField", event.target.value)}
+                  placeholder="ip"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="field">
+                Country field name
+                <input
+                  value={echoCountryField}
+                  maxLength={100}
+                  onChange={(event) => update("echoCountryField", event.target.value)}
+                  placeholder="loc"
+                  spellCheck={false}
+                />
+              </label>
+            </div>
           </div>
         </section>
         <div className="settings-save">

@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Camera, Download, FileText, Film, FolderOpen, Search, X } from "lucide-react";
+import { Camera, Download, FileText, Film, FolderOpen, Search, Trash2, X } from "lucide-react";
 import type { Artifact, WorkspaceState } from "../shared/types";
+import { useClient } from "./client";
 import { bytes } from "./common";
-import { date, Empty, profileName } from "./library.common";
+import { date, Empty, profileName, ProfileStatusBadge } from "./library.common";
 
 function artifactFormat(artifact: Artifact) {
   const mimeType = artifact.mimeType.toLowerCase().split(";", 1)[0];
@@ -32,9 +33,11 @@ export function ArtifactsPage({
   state: WorkspaceState;
   onBrowse: () => void;
 }) {
+  const { execute, pendingTarget } = useClient();
   const [search, setSearch] = useState("");
   const [selectedArtifact, setSelectedArtifact] = useState<Artifact | null>(null);
   const [artifactFilter, setArtifactFilter] = useState("all");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const artifacts = state.artifacts
     .filter(
       (item) =>
@@ -117,7 +120,10 @@ export function ArtifactsPage({
                       </span>
                     </div>
                   </td>
-                  <td>{profileName(state, artifact.profileId)}</td>
+                  <td>
+                    {profileName(state, artifact.profileId)}{" "}
+                    <ProfileStatusBadge state={state} profileId={artifact.profileId} />
+                  </td>
                   <td>
                     <time dateTime={artifact.createdAt}>{date(artifact.createdAt)}</time>
                   </td>
@@ -144,6 +150,40 @@ export function ArtifactsPage({
                       >
                         <Download size={16} />
                       </a>
+                      {(!artifact.owner ||
+                        artifact.owner.kind === "session" ||
+                        artifact.owner.kind === "profile") &&
+                        (confirmDeleteId === artifact.id ? (
+                          <button
+                            type="button"
+                            className="button small danger"
+                            disabled={pendingTarget({ artifactId: artifact.id })}
+                            onClick={async () => {
+                              if (
+                                await execute(
+                                  { type: "artifact.delete", artifactId: artifact.id },
+                                  { success: "Artifact deleted." },
+                                )
+                              ) {
+                                setConfirmDeleteId(null);
+                                if (selectedArtifact?.id === artifact.id) setSelectedArtifact(null);
+                              }
+                            }}
+                          >
+                            Confirm delete
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={`Delete ${artifact.name}`}
+                            title="Delete artifact"
+                            disabled={pendingTarget({ artifactId: artifact.id })}
+                            onClick={() => setConfirmDeleteId(artifact.id)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        ))}
                     </div>
                   </td>
                 </tr>

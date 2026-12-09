@@ -207,7 +207,7 @@ func TestFingerprintAuthenticatedProxy(t *testing.T) {
 
 	id := uuid.NewString()
 	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "fingerprint", Seed: 3000, Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: target.URL}, func(in *domain.RuntimeLaunch) {
-		in.Proxy = &domain.ProxyConfig{Server: proxy.URL, Username: "worker-user", Password: "worker-secret"}
+		in.Proxy = &domain.RuntimeProxy{Server: proxy.URL, Username: "worker-user", Password: "worker-secret"}
 	})
 	if e != nil {
 		t.Fatal(e)

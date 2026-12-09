@@ -1,13 +1,23 @@
+import type { Blocker } from "../shared/types.js";
+
 export class ApiError extends Error {
   readonly code?: string;
   readonly definiteResponse: boolean;
   readonly operationId?: string;
+  readonly blockers?: Blocker[];
 
-  constructor(message: string, code?: string, definiteResponse = false, operationId?: string) {
+  constructor(
+    message: string,
+    code?: string,
+    definiteResponse = false,
+    operationId?: string,
+    blockers?: Blocker[],
+  ) {
     super(message);
     this.code = code;
     this.definiteResponse = definiteResponse;
     this.operationId = operationId;
+    this.blockers = blockers;
     this.name = "ApiError";
   }
 }
@@ -54,6 +64,9 @@ export async function requestJson<T>(
         data.error?.code,
         data.error?.code !== "request_in_progress",
         data.error?.operationId,
+        Array.isArray(data.error?.details?.blockers)
+          ? (data.error.details.blockers as Blocker[])
+          : undefined,
       );
     }
     return data as T;

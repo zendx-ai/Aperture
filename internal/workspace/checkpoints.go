@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"aperture/internal/domain"
+	"aperture/internal/store"
 )
 
 type savedFile struct {
@@ -21,10 +22,44 @@ type savedFile struct {
 	Bytes  int64  `json:"bytes"`
 	SHA256 string `json:"sha256"`
 }
+type legacyCheckpointProfile struct {
+	ID                    string                 `json:"id"`
+	Name                  string                 `json:"name"`
+	Notes                 string                 `json:"notes"`
+	Tags                  []string               `json:"tags"`
+	Color                 string                 `json:"color"`
+	Engine                domain.EngineKind      `json:"engine"`
+	Disposable            bool                   `json:"disposable,omitempty"`
+	Locale                string                 `json:"locale"`
+	Timezone              string                 `json:"timezone"`
+	Viewport              domain.Viewport        `json:"viewport"`
+	Seed                  int                    `json:"seed"`
+	Interaction           domain.InteractionMode `json:"interaction"`
+	Proxy                 *domain.PublicProxy    `json:"proxy"`
+	StartURL              string                 `json:"startUrl"`
+	AllowUnattendedWrites bool                   `json:"allowUnattendedWrites"`
+	CreatedAt             string                 `json:"createdAt"`
+	UpdatedAt             string                 `json:"updatedAt"`
+	LastUsedAt            *string                `json:"lastUsedAt"`
+}
+type legacyCheckpointManifest struct {
+	Format         string                  `json:"format"`
+	Version        int                     `json:"version"`
+	Profile        legacyCheckpointProfile `json:"profile"`
+	EncryptedProxy *string                 `json:"encryptedProxy"`
+	CreatedAt      string                  `json:"createdAt"`
+	Platform       string                  `json:"platform"`
+	Architecture   string                  `json:"architecture"`
+	EngineVersion  *string                 `json:"engineVersion"`
+	Coverage       []string                `json:"coverage"`
+	Exclusions     []string                `json:"exclusions"`
+	Files          []savedFile             `json:"files"`
+}
 type checkpointManifest struct {
 	Format         string         `json:"format"`
 	Version        int            `json:"version"`
 	Profile        domain.Profile `json:"profile"`
+	Proxy          *domain.Proxy  `json:"proxy,omitempty"`
 	EncryptedProxy *string        `json:"encryptedProxy"`
 	CreatedAt      string         `json:"createdAt"`
 	Platform       string         `json:"platform"`
@@ -178,7 +213,16 @@ func (w *Workspace) checkpoint(ctx context.Context, profileID string) (*domain.C
 	release := w.reserveProfile(profileID)
 	w.lifecycleMu.Unlock()
 	defer release()
-	profile, _ := w.profile(profileID)
+	profile, err := w.profile(profileID)
+	if err != nil {
+		return nil, err
+	}
+	if profile.Purging {
+		return nil, fail("profile_purging", "Profile is being permanently deleted.", 409)
+	}
+	if profile.TrashedAt != nil {
+		return nil, fail("profile_trashed", "Restore this trashed profile before saving a checkpoint.", 409)
+	}
 	sessions, _ := w.sessions()
 	if err := w.stopCrashedSessions(ctx, sessions, profileID); err != nil {
 		return nil, err
@@ -202,13 +246,26 @@ func (w *Workspace) checkpoint(ctx context.Context, profileID string) (*domain.C
 	if err != nil || !sameFiles(entries, copied) {
 		return nil, fail("checkpoint_failed", "Checkpoint could not be verified. The original profile was preserved.", 409)
 	}
-	secret, err := w.store.Secret("profile", profileID)
-	if err != nil {
-		return nil, err
+	var proxyMeta *domain.Proxy
+	var secret string
+	if profile.ProxyID != nil && *profile.ProxyID != "" {
+		proxyDoc, ps, err := w.readProxySecret(*profile.ProxyID)
+		if err != nil {
+			return nil, err
+		}
+		if ps.Server == "" {
+			ps.Server = proxyDoc.String()
+		}
+		sealed, err := w.seal(ps)
+		if err != nil {
+			return nil, err
+		}
+		proxyMeta = &proxyDoc
+		secret = sealed
 	}
 	coverage := []string{"Profile identity and proxy configuration (proxy secret encrypted with this workspace key)", "Files in the stopped browser user-data directory; SHA-256 per file", "Cookies and origin storage present in those files; website acceptance is not guaranteed"}
 	exclusions := []string{"Live JavaScript heap and in-flight requests", "Transient Chromium Singleton locks and DevTools port file", "OS keychain, hardware-bound credentials and cross-OS login portability", "External extension files and downloaded files outside the profile directory"}
-	manifest := checkpointManifest{Format: "aperture-checkpoint", Version: 1, Profile: profile, CreatedAt: now(), Platform: runtime.GOOS, Architecture: runtime.GOARCH, Coverage: coverage, Exclusions: exclusions, Files: entries}
+	manifest := checkpointManifest{Format: "aperture-checkpoint", Version: 2, Profile: profile, Proxy: proxyMeta, CreatedAt: now(), Platform: runtime.GOOS, Architecture: runtime.GOARCH, Coverage: coverage, Exclusions: exclusions, Files: entries}
 	if secret != "" {
 		manifest.EncryptedProxy = &secret
 	}
@@ -265,40 +322,107 @@ func (w *Workspace) restore(id, name string, nameProvided bool) (*domain.Profile
 	if err != nil || hash(raw) != record.Integrity {
 		return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
 	}
-	var manifest checkpointManifest
-	if err = json.Unmarshal(raw, &manifest); err != nil || manifest.Format != "aperture-checkpoint" || manifest.Version != 1 {
+	var header struct {
+		Format         string      `json:"format"`
+		Version        int         `json:"version"`
+		EncryptedProxy *string     `json:"encryptedProxy"`
+		Files          []savedFile `json:"files"`
+	}
+	if err = json.Unmarshal(raw, &header); err != nil || header.Format != "aperture-checkpoint" || (header.Version != 1 && header.Version != 2) {
 		return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
 	}
 	actual, err := listFiles(filepath.Join(source, "profile"))
-	if err != nil || !sameFiles(manifest.Files, actual) {
+	if err != nil || !sameFiles(header.Files, actual) {
 		return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
 	}
-	if !nameProvided {
-		name = suffixedName(manifest.Profile.Name, " restored")
+	var p domain.Profile
+	var v2ProxyMeta *domain.Proxy
+	if header.Version == 1 {
+		var legacy legacyCheckpointManifest
+		if err = json.Unmarshal(raw, &legacy); err != nil {
+			return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
+		}
+		p = domain.Profile{
+			Name:        legacy.Profile.Name,
+			Notes:       legacy.Profile.Notes,
+			Tags:        legacy.Profile.Tags,
+			Color:       legacy.Profile.Color,
+			Engine:      legacy.Profile.Engine,
+			Locale:      legacy.Profile.Locale,
+			Timezone:    legacy.Profile.Timezone,
+			Viewport:    legacy.Profile.Viewport,
+			Seed:        legacy.Profile.Seed,
+			Interaction: legacy.Profile.Interaction,
+			StartURL:    legacy.Profile.StartURL,
+		}
+	} else {
+		var manifest checkpointManifest
+		if err = json.Unmarshal(raw, &manifest); err != nil {
+			return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
+		}
+		p = manifest.Profile
+		v2ProxyMeta = manifest.Proxy
 	}
-	p := manifest.Profile
+	if p.Tags == nil {
+		p.Tags = []string{}
+	}
+	if !nameProvided {
+		name = suffixedName(p.Name, " restored")
+	}
 	p.ID = newID()
 	p.Name = strings.TrimSpace(name)
 	p.Disposable = false
 	p.AllowUnattendedWrites = false
+	p.TrashedAt = nil
+	p.Purging = false
 	p.CreatedAt = now()
 	p.UpdatedAt = p.CreatedAt
 	p.LastUsedAt = nil
-	var proxy *domain.ProxyConfig
-	if manifest.EncryptedProxy != nil {
-		proxy = &domain.ProxyConfig{}
-		if w.unseal(*manifest.EncryptedProxy, proxy) != nil {
-			return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
-		}
-		proxy, err = normalizeProxy(proxy)
-		if err != nil {
-			return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
+	if p.GroupID != nil && *p.GroupID != "" {
+		if _, err := get[domain.Group](w.store, "group", *p.GroupID, "Group not found."); err != nil {
+			p.GroupID = nil
 		}
 	}
-	if proxy != nil {
-		p.Proxy = &domain.PublicProxy{Server: proxy.Server, HasUsername: proxy.Username != "", HasPassword: proxy.Password != ""}
+	var ep domain.ProxyEndpoint
+	var user, pass, changeURL, proxyName string
+	var v2ProxySpec bool
+	var reuseExisting bool
+	if header.EncryptedProxy != nil {
+		var legacyCfg domain.ProxyConfig
+		var ps domain.ProxySecret
+		if w.unseal(*header.EncryptedProxy, &ps) != nil {
+			return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
+		}
+		if err = w.unseal(*header.EncryptedProxy, &legacyCfg); err != nil {
+			return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
+		}
+		server := ps.Server
+		if server == "" {
+			server = legacyCfg.Server
+		}
+		user = ps.Username
+		if user == "" {
+			user = legacyCfg.Username
+		}
+		pass = ps.Password
+		if pass == "" {
+			pass = legacyCfg.Password
+		}
+		changeURL = ps.ChangeIPURL
+		parsed, parseErr := domain.ParseProxyServer(server)
+		if parseErr != nil {
+			return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
+		}
+		ep = parsed
+		if err := validateProxyCredentialPair(ep.Scheme, user, pass); err != nil {
+			return nil, fail("invalid_proxy", err.Error(), 400)
+		}
+		if err := p.Engine.AcceptsProxy(ep.Scheme, user != "" || pass != ""); err != nil {
+			return nil, fail("proxy_unsupported", err.Error(), 400)
+		}
+		v2ProxySpec = header.Version == 2 && v2ProxyMeta != nil && v2ProxyMeta.ID != ""
 	} else {
-		p.Proxy = nil
+		p.ProxyID = nil
 	}
 	if validateProfile(p) != nil {
 		return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
@@ -306,25 +430,93 @@ func (w *Workspace) restore(id, name string, nameProvided bool) (*domain.Profile
 	tmp := filepath.Join(w.dataDir, "profiles", "."+p.ID+".restore")
 	dest := filepath.Join(w.dataDir, "profiles", p.ID)
 	defer os.RemoveAll(tmp)
-	if err = copySaved(filepath.Join(source, "profile"), tmp, manifest.Files); err != nil {
+	if err = copySaved(filepath.Join(source, "profile"), tmp, header.Files); err != nil {
 		return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
 	}
 	copied, err := listFiles(tmp)
-	if err != nil || !sameFiles(copied, manifest.Files) {
+	if err != nil || !sameFiles(copied, header.Files) {
 		return nil, fail("checkpoint_corrupt", "Checkpoint could not be restored or verified. Existing profiles and checkpoints were preserved.", 409)
 	}
-	if err = os.Rename(tmp, dest); err != nil {
-		return nil, err
+
+	// Revalidate group and reused proxy revision atomically under locks right before publishing.
+	w.lifecycleMu.Lock()
+	var proxyMuUnlock func()
+	if header.EncryptedProxy != nil && v2ProxySpec {
+		pm := w.proxyLock(v2ProxyMeta.ID)
+		pm.Lock()
+		proxyMuUnlock = pm.Unlock
 	}
-	secret := ""
-	if proxy != nil {
-		secret, err = w.seal(proxy)
-		if err != nil {
-			os.RemoveAll(dest)
-			return nil, err
+	unlockAll := func() {
+		if proxyMuUnlock != nil {
+			proxyMuUnlock()
+		}
+		w.lifecycleMu.Unlock()
+	}
+
+	if p.GroupID != nil && *p.GroupID != "" {
+		if _, err := get[domain.Group](w.store, "group", *p.GroupID, "Group not found."); err != nil {
+			p.GroupID = nil
 		}
 	}
-	if err = w.store.Set("profile", p.ID, p, &secret); err != nil {
+	var createProxy *domain.Proxy
+	var createProxySecret string
+	if header.EncryptedProxy != nil {
+		if v2ProxySpec {
+			if existing, _, readErr := w.readProxySecret(v2ProxyMeta.ID); readErr == nil && existing.Revision == v2ProxyMeta.Revision && existing.ProxyEndpoint.Canonical() == ep.Canonical() {
+				p.ProxyID = new(existing.ID)
+				reuseExisting = true
+			}
+		}
+		if !reuseExisting {
+			newProxyID := newID()
+			if v2ProxyMeta != nil && v2ProxyMeta.Name != "" {
+				proxyName = v2ProxyMeta.Name
+			} else {
+				proxyName = suffixedName(ep.Host, " proxy")
+			}
+			ts := now()
+			createProxy = &domain.Proxy{
+				ID:             newProxyID,
+				ProxyEndpoint:  ep,
+				Name:           proxyName,
+				HasUsername:    user != "",
+				HasPassword:    pass != "",
+				ChangeIPURLSet: changeURL != "",
+				Tags:           []string{},
+				Revision:       1,
+				CreatedAt:      ts,
+				UpdatedAt:      ts,
+			}
+			newSec := domain.ProxySecret{
+				V:           2,
+				Username:    user,
+				Password:    pass,
+				ChangeIPURL: changeURL,
+				DupKey:      w.dupKeyFor(ep, user),
+			}
+			createProxySecret, err = w.sealWithAD(newSec, "proxy:"+newProxyID)
+			if err != nil {
+				unlockAll()
+				return nil, err
+			}
+			p.ProxyID = &newProxyID
+		}
+	}
+
+	if err = os.Rename(tmp, dest); err != nil {
+		unlockAll()
+		return nil, err
+	}
+	err = w.store.Transaction(func(tx *store.Tx) error {
+		if createProxy != nil {
+			if e := tx.Set("proxy", createProxy.ID, *createProxy, &createProxySecret); e != nil {
+				return e
+			}
+		}
+		return tx.Set("profile", p.ID, p, new(""))
+	})
+	unlockAll()
+	if err != nil {
 		os.RemoveAll(dest)
 		return nil, err
 	}

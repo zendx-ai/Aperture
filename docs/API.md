@@ -263,6 +263,36 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `attention.list` | `read` | None | None | Stable paged inbox; viewer-specific actions; exact unresolved total |
 | `outcome.reconcile` | `human` | None | None | Uncertain target, current expected revision, reason and request ID; separate human record; never replays input |
 | `profile.create/update: allowUnattendedWrites=true` | `human` | None | None | Human required independently of profile mutation scope |
+| `profile.update: strictProxy=false` | `human` | None | None | Disabling strict proxy verification on an existing profile requires a person |
+| `proxy.list` | `read` | None | None | Paged workspace proxies without secrets |
+| `proxy.check` | `run` | None | None | Single echo request pinned to revision |
+| `proxy.create` | `admin` | None | None | Sealed secret storage; HMAC `requestId` fingerprint |
+| `proxy.update` | `admin` | None | None | Connection edits refused while in use; `proxy_credentials_required` on server change |
+| `proxy.delete` | `admin` | None | None | Refused with `proxy_in_use` blockers when referenced |
+| `proxy.paste` | `admin` | None | None | Bounded 1–1,000 lines; HMAC `requestId` fingerprint |
+| `proxy.rotate` | `admin` | None | None | Direct rotation request; refused while sessions run |
+| `proxy.acceptCountry` | `human` | None | None | Human acceptance of observed strict country for current revision |
+| `group.create` | `admin` | None | None | Creates workspace profile group |
+| `group.update` | `admin` | None | None | Updates profile group |
+| `group.delete` | `admin` | None | None | Atomic reference clearing on profiles and templates |
+| `profile.bulk` | `admin` | Per-item rules (`start`/`stop` require `human`) | None | Bounded concurrency; request replay conflicts return `request_conflict`; rechecks item state and credential revocation |
+| `bulk.get` | `read` | None | None | Redacted bulk status and per-item outcomes |
+| `template.create` | `admin` | None | None | Allowlisted settings only; excludes secrets and acceptances |
+| `template.update` | `admin` | None | None | Allowlisted template update |
+| `template.delete` | `admin` | None | None | Template removal |
+| `template.instantiate` | `admin` | None | None | Idempotent 1–100 profile instantiation; unattended writes false |
+| `profile.trash` | `admin` | None | None | Inactive profile; reversible Trash |
+| `profile.restore` | `admin` | None | None | Restores name/ID; atomically clears unattended writes |
+| `profile.purge` | `admin` | None | None | Recoverable deletion after blocker checks |
+| `task.delete` | `admin` | None | None | Archived Tasks with terminal non-accepted Runs only |
+| `run.delete` | `admin` | None | None | Terminal non-accepted Runs without pending cleanup |
+| `run.unaccept` | `human` | None | None | Clears matching Task acceptedRunId |
+| `checkpoint.delete` | `admin` | None | None | Removes checkpoint record and directory |
+| `artifact.delete` | `admin` | None | None | Standalone `session` or `profile` artifacts only |
+| `cookie.export` | `admin` | None | None | Maintenance session on stopped profile |
+| `cookie.import` | `admin` | None | None | Maintenance session on stopped profile |
+| `profile.importCsv` | `admin` | None | None | Bounded CSV import; HMAC `requestId` fingerprint |
+| `profile.identity` | `read` | Respects external control | Respects session scope | Observed/configured traits and local extension inventory |
 | `run.resume: attentionId / unresolved attention` | `human` | Run ownership and epoch | Run scope | Human resolution; ordinary agent resume remains run |
 | `session.resume: to=agent / note` | `human` | Previous agent ownership interrupted by attention | None | Generation + 1, no lease; stable notes delivered by recover; omitted to defaults to human |
 | `session.act: navigate` | `run` | Current control | Page / Run scope | Normal action checks |
@@ -290,9 +320,11 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `GET /api/state` | `read` | None | None | Public summaries, no control secrets |
 | `GET /api/sessions/:id/preview.jpg` | `read` | None | Existing session scope | Current image; valid session ID |
 | `GET /api/artifacts/:id/file: ordinary output` | `read` | None | None | Stored screenshot, recording, json, csv, markdown, run-result, download or observation kind |
-| `GET /api/artifacts/:id/file: private payload` | `admin` | None | None | Stored checkpoint, cookie-export or portable-archive kind |
+| `GET /api/artifacts/:id/file: private payload` | `admin` | None | None | Stored checkpoint, cookie-export, cookie-rollback or portable-archive kind |
 | `GET /api/artifacts/:id/file: unknown kind` | Denied | None | None | Fail closed before opening a file |
 | `POST /api/uploads` | `run` | None | None | Bounded private staging; use requires control |
+| `POST /api/archives/:id` | `admin` (`human` with credentials) | None | None | Streaming `APSTRM01` STREAM ZIP export binding manifest SHA-256 hash (`includeProxyCredentials` requires human; aborts on stream error) |
+| `POST /api/archives` | `admin` | None | None | Streaming multipart encrypted archive import (2 GiB limit, 8–1024 byte passphrase; resets `strictProxy`, excludes host engine policy, verifies cookies before publishing) |
 | `GET /api/connection` | `human` | None | None | UI cookie |
 | `GET /api/connection/tokens` | `human` | None | None | UI cookie |
 | `POST /api/connection/tokens` | `human` | None | None | UI cookie; name and token scope validated |

@@ -52,7 +52,7 @@ func TestTaskReplayReturnsFirstLookupErrorAndMissingDocuments(t *testing.T) {
 			}
 			defer db.Close()
 			if missing == "profile-decode" {
-				_, err = db.Exec(`UPDATE documents SET data='{' WHERE kind=? AND id=?`, kind, id)
+				_, err = db.Exec(`UPDATE documents SET data='{"name":true}' WHERE kind=? AND id=?`, kind, id)
 			} else {
 				_, err = db.Exec(`DELETE FROM documents WHERE kind=? AND id=?`, kind, id)
 			}

@@ -177,13 +177,13 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 	d.Collection, d.Added, d.Duplicates = &summary, &added, &duplicates
 	return d, nil
 }
-func (w *Workspace) saveArtifact(name, kind string, profileID *string, mime string, data []byte) (*domain.Artifact, error) {
+func (w *Workspace) saveArtifact(name, kind string, profileID *string, owner *domain.ArtifactOwner, mime string, data []byte) (*domain.Artifact, error) {
 	id := newID()
 	path := filepath.Join(w.dataDir, "artifacts", id)
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		return nil, err
 	}
-	a := domain.Artifact{ID: id, Name: filepath.Base(name), Kind: kind, ProfileID: profileID, MIMEType: mime, Bytes: int64(len(data)), CreatedAt: now()}
+	a := domain.Artifact{ID: id, Name: filepath.Base(name), Kind: kind, ProfileID: profileID, Owner: owner, MIMEType: mime, Bytes: int64(len(data)), CreatedAt: now()}
 	if err := w.store.Transaction(func(tx *store.Tx) error {
 		if err := tx.Set("artifact", id, a, nil); err != nil {
 			return err
@@ -216,7 +216,7 @@ func (w *Workspace) runtimeArtifact(source domain.RuntimeArtifact, profileID str
 		return nil, fail("invalid_artifact", "The browser artifact is not a file.", 500)
 	}
 	os.Chmod(path, 0600)
-	a := domain.Artifact{ID: newID(), Name: filepath.Base(source.Name), Kind: "recording", SkippedFrames: source.SkippedFrames, ProfileID: &profileID, MIMEType: source.MIMEType, Bytes: info.Size(), CreatedAt: now()}
+	a := domain.Artifact{ID: newID(), Name: filepath.Base(source.Name), Kind: "recording", SkippedFrames: source.SkippedFrames, ProfileID: &profileID, Owner: &domain.ArtifactOwner{Kind: "profile", ID: profileID}, MIMEType: source.MIMEType, Bytes: info.Size(), CreatedAt: now()}
 	if e = w.store.Transaction(func(tx *store.Tx) error {
 		if err := tx.Set("artifact", a.ID, a, nil); err != nil {
 			return err
@@ -319,7 +319,7 @@ func (w *Workspace) exportCollection(collectionID, format string) (*domain.Artif
 	if len([]rune(name)) > 80 {
 		name = string([]rune(name)[:80])
 	}
-	return w.saveArtifact(name+"."+ext, format, &c.ProfileID, mime, []byte(content))
+	return w.saveArtifact(name+"."+ext, format, &c.ProfileID, &domain.ArtifactOwner{Kind: "collection", ID: c.ID}, mime, []byte(content))
 }
 
 func summarizeCollection(c domain.Collection) domain.CollectionSummary {

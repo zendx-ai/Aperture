@@ -108,7 +108,7 @@ async function gather() {
 		const id = "webrtc-preferences"
 		r, _, err := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Interaction: "instant", StartURL: "about:blank"}, func(in *domain.RuntimeLaunch) {
 			if proxied {
-				in.Proxy = &domain.ProxyConfig{Server: proxy.URL}
+				in.Proxy = &domain.RuntimeProxy{Server: proxy.URL}
 			}
 		})
 		if err != nil {

@@ -23,6 +23,7 @@ import (
 )
 
 type waitingBrowser struct {
+	domain.UnimplementedWave3Runtime
 	entered chan struct{}
 	once    sync.Once
 }

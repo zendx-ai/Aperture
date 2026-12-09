@@ -203,7 +203,7 @@ func externalFixture(t *testing.T, options ...externalFixtureOptions) (*Server, 
 	p := domain.Principal{Kind: "agent", ID: "test-client", CredentialID: "default"}
 	startCommand := domain.Command{Type: "session.quick"}
 	if configuration.authenticatedProxy {
-		created, e := w.Execute(context.Background(), domain.Command{Type: "profile.create", Input: json.RawMessage(`{"name":"Authenticated proxy","proxy":{"server":"http://127.0.0.1:8888","username":"fixture-user","password":"fixture-secret"}}`)}, p)
+		created, e := w.Execute(context.Background(), domain.Command{Type: "profile.create", Input: json.RawMessage(`{"name":"Authenticated proxy","proxyLine":"http://fixture-user:fixture-secret@127.0.0.1:8888"}`)}, p)
 		if e != nil {
 			t.Fatal(e)
 		}

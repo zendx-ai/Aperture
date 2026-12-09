@@ -2,6 +2,14 @@
 // live in internal/workspace; keep the wire shapes aligned through E2E tests.
 import type { DisplayMode, EngineKind, InputMode, InputRule } from "./types.js";
 import type { TaskCommand } from "./task.types";
+import type {
+  BulkInput,
+  GeolocationPolicy,
+  GroupInput,
+  IdentityProvenance,
+  ProxyInput,
+  TemplateInput,
+} from "./wave3.types";
 
 import type {
   Locator,
@@ -43,7 +51,12 @@ export interface ProfileInput {
   viewport?: { width: number; height: number };
   seed?: number;
   interaction?: "instant" | "natural";
-  proxy?: { server: string; username?: string; password?: string } | null;
+  proxyId?: string | null;
+  proxyLine?: string | null;
+  groupId?: string | null;
+  strictProxy?: boolean;
+  geolocation?: GeolocationPolicy | null;
+  identitySources?: IdentityProvenance | null;
   startUrl?: string;
   allowUnattendedWrites?: boolean;
 }
@@ -221,6 +234,62 @@ export type Command = (
         inputRules?: InputRule[];
         // Rejects the update with settings_conflict if the saved rules changed.
         expectedInputRules?: InputRule[];
+        echoUrl?: string | null;
+        echoIpField?: string | null;
+        echoCountryField?: string | null;
       };
     }
+  | { type: "proxy.list"; cursor?: string; limit?: number }
+  | { type: "proxy.check" | "proxy.delete"; proxyId: string }
+  | {
+      type: "proxy.rotate";
+      proxyId: string;
+      input?: { method?: "GET" | "POST" };
+      requestId: string;
+    }
+  | { type: "proxy.create"; input: ProxyInput; requestId: string }
+  | { type: "proxy.update"; proxyId: string; input: ProxyInput }
+  | {
+      type: "proxy.paste";
+      input: { lines: string[]; duplicates?: "skip" | "create" };
+      requestId: string;
+    }
+  | {
+      type: "proxy.acceptCountry";
+      proxyId: string;
+      input: { revision: number; country: string };
+    }
+  | { type: "group.create"; input: GroupInput }
+  | { type: "group.update"; groupId: string; input: GroupInput }
+  | { type: "group.delete"; groupId: string }
+  | { type: "profile.bulk"; input: BulkInput; requestId: string }
+  | { type: "bulk.get"; operationId: string }
+  | { type: "template.create"; input: TemplateInput }
+  | { type: "template.update"; templateId: string; input: TemplateInput }
+  | { type: "template.delete"; templateId: string }
+  | {
+      type: "template.instantiate";
+      templateId: string;
+      input: { count: number };
+      requestId: string;
+    }
+  | { type: "profile.trash" | "profile.restore"; profileId: string }
+  | { type: "profile.purge"; profileId: string; requestId: string }
+  | { type: "task.delete"; taskId: string }
+  | { type: "run.delete" | "run.unaccept"; runId: string }
+  | { type: "checkpoint.delete"; checkpointId: string }
+  | { type: "artifact.delete"; artifactId: string }
+  | { type: "cookie.export"; profileId: string; format: "json" | "netscape" }
+  | {
+      type: "cookie.import";
+      profileId: string;
+      input: { format: "json" | "netscape"; mode: "merge" | "replace"; fileId: string };
+      requestId: string;
+    }
+  | {
+      type: "profile.importCsv";
+      input: { fileId: string; duplicates?: "reuse" | "create" | "error" };
+      requestId: string;
+    }
+  | { type: "profile.identity"; profileId: string }
 ) & { omitState?: boolean };

@@ -56,6 +56,7 @@ type requestError struct {
 	operationID string
 	fingerprint string
 	batch       *domain.BatchResult
+	blockers    []domain.Blocker
 }
 
 type transportError struct{}
@@ -87,6 +88,9 @@ func (e *requestError) Error() string {
 	}
 	if e.batch != nil {
 		message += fmt.Sprintf(" Completed %d of %d actions.", e.batch.Completed, e.batch.Total)
+	}
+	if len(e.blockers) > 0 {
+		message += fmt.Sprintf(" (%d blockers)", len(e.blockers))
 	}
 	return message
 }
@@ -166,6 +170,9 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 				Code        string `json:"code"`
 				Message     string `json:"message"`
 				OperationID string `json:"operationId"`
+				Details     *struct {
+					Blockers []domain.Blocker `json:"blockers"`
+				} `json:"details"`
 			} `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&problem)
@@ -178,7 +185,11 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 		if problem.Error.Message == "" {
 			problem.Error.Message = "request failed"
 		}
-		return &requestError{status: response.StatusCode, code: problem.Error.Code, message: problem.Error.Message, operationID: problem.Error.OperationID, fingerprint: credentialFingerprint(token), batch: problem.Data.Batch}
+		var blockers []domain.Blocker
+		if problem.Error.Details != nil {
+			blockers = problem.Error.Details.Blockers
+		}
+		return &requestError{status: response.StatusCode, code: problem.Error.Code, message: problem.Error.Message, operationID: problem.Error.OperationID, fingerprint: credentialFingerprint(token), batch: problem.Data.Batch, blockers: blockers}
 	}
 	if err := json.NewDecoder(bufio.NewReaderSize(response.Body, 64<<10)).Decode(out); err != nil {
 		var networkError net.Error

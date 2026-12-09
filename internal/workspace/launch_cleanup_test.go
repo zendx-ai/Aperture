@@ -48,14 +48,14 @@ func TestStartFailureBeforeLaunchLeavesNoCleanupDebt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Stranded", "proxy": map[string]any{"server": "http://proxy.example.test:8080"}})}, human).Data.Profile
+	profile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Stranded", "proxyLine": "http://proxy.example.test:8080"})}, human).Data.Profile
 	w.Close()
 	// Damage the sealed proxy so start fails before Runtime.Launch is called.
 	db, err := sql.Open("sqlite", filepath.Join(dir, "workspace.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("UPDATE documents SET secret='damaged' WHERE kind='profile' AND id=?", profile.ID); err != nil {
+	if _, err = db.Exec("UPDATE documents SET secret='damaged' WHERE kind='proxy' AND id=?", *profile.ProxyID); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

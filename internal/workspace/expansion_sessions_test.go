@@ -129,7 +129,8 @@ func TestCleanLaunchFailuresSettleAndSurviveRestart(t *testing.T) {
 	retryBrowser.stopFailure = false
 	run(t, w, domain.Command{Type: "session.stop", SessionID: id}, human)
 
-	run(t, w, domain.Command{Type: "profile.delete", ProfileID: p.ID}, human)
+	run(t, w, domain.Command{Type: "profile.trash", ProfileID: p.ID}, human)
+	run(t, w, domain.Command{Type: "profile.purge", ProfileID: p.ID, RequestID: "purge-stopped"}, human)
 	w.Close()
 	w, e = workspace.New(dir, b)
 	if e != nil {

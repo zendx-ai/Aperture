@@ -100,6 +100,35 @@ var commandSpecs = map[string]CommandSpec{
 	"profile.open":         {Fields: "profileId url requestId lease", Required: "profileId url requestId", Authority: AuthorityRun},
 	"attention.list":       {Fields: "cursor limit", Authority: AuthorityRead},
 	"outcome.reconcile":    {Fields: "kind id sessionId members outcome reason expectedRevision requestId", Required: "kind outcome reason requestId", Authority: AuthorityHuman},
+	"proxy.list":           {Fields: "cursor limit", Authority: AuthorityRead},
+	"proxy.check":          {Fields: "proxyId", Required: "proxyId", Authority: AuthorityRun},
+	"proxy.create":         {Fields: "input requestId", Required: "input requestId", Authority: AuthorityAdmin},
+	"proxy.update":         {Fields: "proxyId input", Required: "proxyId input", Authority: AuthorityAdmin},
+	"proxy.delete":         {Fields: "proxyId", Required: "proxyId", Authority: AuthorityAdmin},
+	"proxy.paste":          {Fields: "input requestId", Required: "input requestId", Authority: AuthorityAdmin},
+	"proxy.rotate":         {Fields: "proxyId input requestId", Required: "proxyId requestId", Authority: AuthorityAdmin},
+	"proxy.acceptCountry":  {Fields: "proxyId input", Required: "proxyId input", Authority: AuthorityHuman},
+	"group.create":         {Fields: "input", Required: "input", Authority: AuthorityAdmin},
+	"group.update":         {Fields: "groupId input", Required: "groupId input", Authority: AuthorityAdmin},
+	"group.delete":         {Fields: "groupId", Required: "groupId", Authority: AuthorityAdmin},
+	"profile.bulk":         {Fields: "input requestId", Required: "input requestId", Authority: AuthorityAdmin},
+	"bulk.get":             {Fields: "operationId", Required: "operationId", Authority: AuthorityRead},
+	"template.create":      {Fields: "input", Required: "input", Authority: AuthorityAdmin},
+	"template.update":      {Fields: "templateId input", Required: "templateId input", Authority: AuthorityAdmin},
+	"template.delete":      {Fields: "templateId", Required: "templateId", Authority: AuthorityAdmin},
+	"template.instantiate": {Fields: "templateId input requestId", Required: "templateId input requestId", Authority: AuthorityAdmin},
+	"profile.trash":        {Fields: "profileId", Required: "profileId", Authority: AuthorityAdmin},
+	"profile.restore":      {Fields: "profileId", Required: "profileId", Authority: AuthorityAdmin},
+	"profile.purge":        {Fields: "profileId requestId", Required: "profileId requestId", Authority: AuthorityAdmin},
+	"task.delete":          {Fields: "taskId", Required: "taskId", Authority: AuthorityAdmin},
+	"run.delete":           {Fields: "runId", Required: "runId", Authority: AuthorityAdmin},
+	"run.unaccept":         {Fields: "runId", Required: "runId", Authority: AuthorityHuman},
+	"checkpoint.delete":    {Fields: "checkpointId", Required: "checkpointId", Authority: AuthorityAdmin},
+	"artifact.delete":      {Fields: "artifactId", Required: "artifactId", Authority: AuthorityAdmin},
+	"cookie.export":        {Fields: "profileId format", Required: "profileId format", Authority: AuthorityAdmin},
+	"cookie.import":        {Fields: "profileId input requestId", Required: "profileId input requestId", Authority: AuthorityAdmin},
+	"profile.importCsv":    {Fields: "input requestId", Required: "input requestId", Authority: AuthorityAdmin},
+	"profile.identity":     {Fields: "profileId", Required: "profileId", Authority: AuthorityRead},
 }
 
 // CommandAccepts reports whether the command type accepts the named field.
@@ -123,7 +152,7 @@ func ArtifactAuthority(kind string) Authority {
 	switch kind {
 	case "screenshot", "recording", "json", "csv", "markdown", "run-result", "download", "observation":
 		return AuthorityRead
-	case "checkpoint", "cookie-export", "portable-archive":
+	case "checkpoint", "cookie-export", "cookie-rollback", "portable-archive":
 		return AuthorityAdmin
 	default:
 		return ""
@@ -206,6 +235,9 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("display must be window or background when reopening")
 	}
 	if err := validateWave2Command(Command(value), fields); err != nil {
+		return err
+	}
+	if err := validateWave3Command(Command(value), fields); err != nil {
 		return err
 	}
 	*c = Command(value)

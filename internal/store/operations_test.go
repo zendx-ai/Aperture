@@ -56,7 +56,7 @@ func TestV4MigratesOperationsWithVerifiedBackup(t *testing.T) {
 		t.Fatalf("backup count %d: %v", count, err)
 	}
 	prior.Close()
-	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
 		t.Fatalf("version %d: %v", version, err)
 	}
 	if err = db.QueryRow("SELECT count(*) FROM documents WHERE kind='operation'").Scan(&count); err != nil || count != 0 {

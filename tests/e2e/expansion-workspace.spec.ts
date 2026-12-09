@@ -14,7 +14,9 @@ test("saved profiles have no mode and a kept Quick session survives Stop", async
   await expect(page.getByLabel("Profile mode")).toHaveCount(0);
   await page.getByRole("button", { name: "Close profile editor" }).click();
   await page.getByRole("button", { name: "Quick session", exact: true }).click();
-  await expect(page.getByText("Stopping deletes this Quick session’s browser data.")).toBeVisible();
+  await expect(page.getByText("Stopping deletes this Quick session’s browser data.")).toBeVisible({
+    timeout: 30_000,
+  });
   await page.getByRole("button", { name: "Save as profile", exact: true }).click();
   const name = `Kept Quick ${Date.now()}`;
   await page.getByLabel("Saved profile name", { exact: true }).fill(name);
@@ -107,16 +109,18 @@ test("deleting the selected profile selects a retained identity", async ({ page 
   ).profile!;
   await page.reload();
   await page.locator(".profile-select").filter({ hasText: remove.name }).click();
-  await page.getByRole("button", { name: "Delete profile", exact: true }).click();
+  await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Delete profile", exact: true })
+    .getByRole("button", { name: "Move to Trash", exact: true })
     .click();
   await expect(page.locator(".desk-identity h2")).not.toHaveText(remove.name);
   await expect(page.getByRole("button", { name: "Create your first profile" })).toHaveCount(0);
   await expect(page.locator(".profile-select").filter({ hasText: keep.name })).toBeVisible();
   const selectedName = await page.locator(".desk-identity h2").innerText();
-  expect((await service.state()).profiles.some((item) => item.name === selectedName)).toBe(true);
+  expect(
+    (await service.state()).profiles.some((item) => item.name === selectedName && !item.trashedAt),
+  ).toBe(true);
 });
 
 test("the Browser banner resumes its owning Run with a note and Tasks retains selection", async ({

@@ -73,8 +73,19 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	if err := domain.ValidateCommand(c); err != nil {
 		problem := fail("validation_error", "Command settings are invalid: "+err.Error(), 400)
 		var field interface{ FieldPathValue() string }
-		if errors.As(err, &field) {
-			problem.Details = &domain.ValidationDetails{Field: field.FieldPathValue()}
+		var blockers interface{ BlockersValue() []domain.Blocker }
+		var details domain.ValidationDetails
+		var hasDetails bool
+		if errors.As(err, &field) && field.FieldPathValue() != "" {
+			details.Field = field.FieldPathValue()
+			hasDetails = true
+		}
+		if errors.As(err, &blockers) && len(blockers.BlockersValue()) > 0 {
+			details.Blockers = blockers.BlockersValue()
+			hasDetails = true
+		}
+		if hasDetails {
+			problem.Details = &details
 		}
 		return domain.CommandData{}, problem
 	}
@@ -103,7 +114,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "profile.create":
 		var input domain.ProfileInput
 		if err = strict(c.Input, &input); err == nil {
-			data.Profile, err = w.createProfile(input, p)
+			data.Profile, err = w.createProfileFromRaw(input, c.Input, p)
 		}
 	case "profile.update":
 		var input domain.ProfileInput
@@ -117,7 +128,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "profile.open":
 		data, err = w.openProfile(ctx, c, p)
 	case "profile.delete":
-		err = w.deleteProfile(c.ProfileID, false)
+		data.Profile, err = w.trashProfile(ctx, c.ProfileID)
 	case "session.start":
 		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
 	case "session.quick":
@@ -229,7 +240,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 				}
 			}
 			if err == nil {
-				data.Artifact, err = w.saveArtifact("screenshot.png", "screenshot", new(s.ProfileID), "image/png", bytes)
+				data.Artifact, err = w.saveArtifact("screenshot.png", "screenshot", new(s.ProfileID), &domain.ArtifactOwner{Kind: "profile", ID: s.ProfileID}, "image/png", bytes)
 			}
 		}
 	case "session.record":
@@ -255,12 +266,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "collection.export":
 		data.Artifact, err = w.exportCollection(c.CollectionID, c.Format)
 	case "collection.delete":
-		w.collectionMu.Lock()
-		_, err = w.collection(c.CollectionID)
-		if err == nil {
-			err = w.store.Remove("collection", c.CollectionID)
-		}
-		w.collectionMu.Unlock()
+		err = w.deleteCollection(c.CollectionID)
 	case "checkpoint.create":
 		data.Checkpoint, err = w.checkpoint(ctx, c.ProfileID)
 	case "checkpoint.restore":
@@ -274,6 +280,64 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 				err = w.updateSettings(input)
 			}
 		}
+	case "proxy.list":
+		data.Proxies, err = w.listProxies(c)
+	case "proxy.check":
+		data, err = w.checkProxy(ctx, c.ProxyID)
+	case "proxy.create":
+		data, err = w.createProxy(c, p)
+	case "proxy.update":
+		data.Proxy, err = w.updateProxy(c.ProxyID, c.Input)
+	case "proxy.delete":
+		err = w.deleteProxy(c.ProxyID)
+	case "proxy.paste":
+		data, err = w.pasteProxies(c, p)
+	case "proxy.rotate":
+		data, err = w.rotateProxy(ctx, c, p)
+	case "proxy.acceptCountry":
+		data.Proxy, err = w.acceptProxyCountry(c.ProxyID, c.Input, p)
+	case "group.create":
+		data.Group, err = w.createGroup(c.Input)
+	case "group.update":
+		data.Group, err = w.updateGroup(c.GroupID, c.Input)
+	case "group.delete":
+		err = w.deleteGroup(c.GroupID)
+	case "profile.bulk":
+		data, err = w.startBulkProfileOp(c, p)
+	case "bulk.get":
+		data.Bulk, err = w.getBulk(c.OperationID)
+	case "template.create":
+		data.Template, err = w.createTemplate(c.Input)
+	case "template.update":
+		data.Template, err = w.updateTemplate(c.TemplateID, c.Input)
+	case "template.delete":
+		err = w.deleteTemplate(c.TemplateID)
+	case "template.instantiate":
+		data, err = w.instantiateTemplate(c, p)
+	case "profile.trash":
+		data.Profile, err = w.trashProfile(ctx, c.ProfileID)
+	case "profile.restore":
+		data.Profile, err = w.restoreProfile(c.ProfileID)
+	case "profile.purge":
+		data, err = w.purgeProfile(ctx, c, p)
+	case "task.delete":
+		err = w.deleteTask(c.TaskID)
+	case "run.delete":
+		err = w.deleteRun(c.RunID)
+	case "run.unaccept":
+		data.Run, err = w.unacceptRun(c.RunID)
+	case "checkpoint.delete":
+		err = w.deleteCheckpoint(c.CheckpointID)
+	case "artifact.delete":
+		err = w.deleteArtifact(c.ArtifactID)
+	case "cookie.export":
+		data.CookieExport, err = w.exportCookies(ctx, c.ProfileID, c.Format, p)
+	case "cookie.import":
+		data.CookieImport, err = w.importCookies(ctx, c, p)
+	case "profile.importCsv":
+		data, err = w.importProfilesCSV(c, p)
+	case "profile.identity":
+		data.Identity, err = w.profileIdentity(ctx, c.ProfileID, p)
 	default:
 		err = fail("unsupported_command", "This command is not implemented.", 400)
 	}
@@ -287,6 +351,7 @@ func (w *Workspace) observeArtifactRegistrar(sessionID string) func(*domain.Arti
 			return err
 		}
 		a.ProfileID = new(session.ProfileID)
+		a.Owner = &domain.ArtifactOwner{Kind: "profile", ID: session.ProfileID}
 		path := filepath.Join(w.dataDir, "artifacts", a.ID)
 		return w.store.Transaction(func(tx *store.Tx) error {
 			if err := tx.Set("artifact", a.ID, *a, nil); err != nil {
@@ -415,6 +480,54 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 				return fail("validation_error", "Workspace settings are invalid.", 400)
 			}
 			s.IdleTimeoutMinutes = n
+		case "echoUrl":
+			if string(raw) == "null" {
+				s.EchoURL = ""
+				continue
+			}
+			var v string
+			if json.Unmarshal(raw, &v) != nil {
+				return fail("validation_error", "Workspace settings are invalid.", 400)
+			}
+			v = strings.TrimSpace(v)
+			if v == "" {
+				s.EchoURL = ""
+				continue
+			}
+			cleaned, urlErr := validateChangeIPURL(v)
+			if urlErr != nil {
+				return urlErr
+			}
+			s.EchoURL = cleaned
+		case "echoIpField":
+			if string(raw) == "null" {
+				s.EchoIPField = ""
+				continue
+			}
+			var v string
+			if json.Unmarshal(raw, &v) != nil || len(strings.TrimSpace(v)) > 100 {
+				return fail("validation_error", "Workspace settings are invalid.", 400)
+			}
+			s.EchoIPField = strings.TrimSpace(v)
+		case "echoCountryField":
+			if string(raw) == "null" {
+				s.EchoCountryField = ""
+				continue
+			}
+			var v string
+			if json.Unmarshal(raw, &v) != nil || len(strings.TrimSpace(v)) > 100 {
+				return fail("validation_error", "Workspace settings are invalid.", 400)
+			}
+			s.EchoCountryField = strings.TrimSpace(v)
+		case "retention":
+			var r domain.RetentionSettings
+			if err := strict(raw, &r); err != nil {
+				return fail("validation_error", "Retention settings are invalid.", 400)
+			}
+			if r.OperationsDays < 1 || r.OperationsDays > 3650 || r.RunsDays < 1 || r.RunsDays > 3650 || r.ArtifactsDays < 1 || r.ArtifactsDays > 3650 {
+				return fail("validation_error", "Retention days must be between 1 and 3650.", 400)
+			}
+			s.Retention = r
 		default:
 			return fail("validation_error", "Workspace settings are invalid.", 400)
 		}

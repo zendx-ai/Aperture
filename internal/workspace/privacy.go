@@ -9,12 +9,20 @@ import (
 // Copy nested values before redaction so private state retains its original data.
 func publicProfile(p domain.Profile) domain.Profile {
 	p.StartURL = domain.PublicURL(p.StartURL)
-	if p.Proxy != nil {
-		proxy := *p.Proxy
-		proxy.Server = domain.PublicURL(proxy.Server)
-		p.Proxy = &proxy
+	return p
+}
+func publicProxy(p domain.Proxy) domain.Proxy {
+	p.Tags = slices.Clone(p.Tags)
+	if p.Tags == nil {
+		p.Tags = []string{}
 	}
 	return p
+}
+func publicBulkOperation(b domain.BulkOperation) domain.BulkOperation {
+	b.PrincipalID = ""
+	b.ProfileIDs = slices.Clone(b.ProfileIDs)
+	b.Items = slices.Clone(b.Items)
+	return b
 }
 func publicSession(s domain.Session) domain.Session {
 	s.CredentialID = ""
@@ -50,6 +58,12 @@ func publicState(s domain.WorkspaceState) domain.WorkspaceState {
 	for i := range s.Profiles {
 		s.Profiles[i] = publicProfile(s.Profiles[i])
 	}
+	for i := range s.Proxies {
+		s.Proxies[i] = publicProxy(s.Proxies[i])
+	}
+	for i := range s.BulkOperations {
+		s.BulkOperations[i] = publicBulkOperation(s.BulkOperations[i])
+	}
 	for i := range s.Sessions {
 		s.Sessions[i] = publicSession(s.Sessions[i])
 	}
@@ -71,6 +85,30 @@ func (w *Workspace) publicData(d domain.CommandData) domain.CommandData {
 	if d.Profile != nil {
 		v := publicProfile(*d.Profile)
 		d.Profile = &v
+	}
+	if len(d.Profiles) > 0 {
+		out := make([]domain.Profile, len(d.Profiles))
+		for i, p := range d.Profiles {
+			out[i] = publicProfile(p)
+		}
+		d.Profiles = out
+	}
+	if d.Proxy != nil {
+		v := publicProxy(*d.Proxy)
+		d.Proxy = &v
+	}
+	if d.Proxies != nil {
+		v := *d.Proxies
+		items := make([]domain.Proxy, len(v.Items))
+		for i, item := range v.Items {
+			items[i] = publicProxy(item)
+		}
+		v.Items = items
+		d.Proxies = &v
+	}
+	if d.Bulk != nil {
+		v := publicBulkOperation(*d.Bulk)
+		d.Bulk = &v
 	}
 	if d.Session != nil {
 		v := publicSession(*d.Session)

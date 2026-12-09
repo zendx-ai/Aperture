@@ -195,7 +195,7 @@ func TestCommandValidationRejectsIrrelevantFieldsAndNullInput(t *testing.T) {
 		{Type: "profile.create", Input: raw(map[string]any{"name": "invalid"}), SessionID: "ignored"},
 		{Type: "settings.update", Input: raw(nil)},
 		{Type: "settings.update", Input: raw(map[string]any{"idleTimeoutMinutes": nil})},
-		{Type: "profile.create", Input: raw(map[string]any{"name": "bad null", "proxy": map[string]any{"server": "http://proxy.test:8080", "password": nil}})},
+		{Type: "profile.create", Input: raw(map[string]any{"name": "bad null", "proxyLine": "http://proxy.test:8080", "color": nil})},
 		{Type: "profile.update", ProfileID: "missing", Input: raw(nil)},
 	}
 	for _, command := range cases {

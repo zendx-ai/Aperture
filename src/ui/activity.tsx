@@ -2,7 +2,7 @@ import { ChevronDown, Clock3 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
 import { query, useClient } from "./client";
 import { Row } from "./common";
-import { color, date, Empty, profileName } from "./library.common";
+import { color, date, Empty, profileName, ProfileStatusBadge } from "./library.common";
 import { usePagedCommand } from "./use-paged-command";
 import { ProposalCard } from "./proposal";
 
@@ -101,7 +101,9 @@ export function ActivityPage({
                       <span className="timeline-copy">
                         <strong>{operation.summary}</strong>
                         <small>
-                          {profileName(state, operation.profileId)} · {operation.actor}
+                          {profileName(state, operation.profileId)}{" "}
+                          <ProfileStatusBadge state={state} profileId={operation.profileId} /> ·{" "}
+                          {operation.actor}
                         </small>
                       </span>
                       <span className={`badge ${color(operation.status)}`}>{operation.status}</span>

@@ -95,6 +95,15 @@ Set `APERTURE_NATIVE_EXPORT` to the verified export directory first. The standar
 - [Clearcote pre.23 release](https://github.com/clearcotelabs/clearcote-browser/releases/tag/v0.1.0-pre.23).
 - [Chromium macOS build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/mac_build_instructions.md).
 
+## Native loopback proxy credential relay
+
+For native engines (`chromium`, `native-fingerprint`), sessions with an authenticated proxy start a per-session HTTP-facing loopback relay bound to `127.0.0.1:<ephemeralPort>` instead of intercepting page requests via `Fetch.authRequired`. Chrome receives `--proxy-server=http://127.0.0.1:<port>` with `--proxy-bypass-list=<-loopback>`, sends all traffic (pages, popups, workers, WebSockets) through the relay, and the relay stops when the session stops, fails, or closes. As recorded in [ADR 0006](adr/0006-native-proxy-credential-relay.md), other processes running under the same OS user can reach that loopback listener while the session runs.
+
+- Supported upstream schemes: `http`, `https` (TLS-verified against trusted CAs, HTTP/1.1 ALPN), and `socks5` (with RFC 1929 credentials and remote DNS ATYP `0x03`).
+- Supported proxy authentication: `Basic`, `Digest` (`SHA-256`, `SHA-256-sess`, `MD5`, `MD5-sess`, omitted algorithm, `qop=auth` and legacy no-`qop`) with bounded challenge retries.
+- Deliberate reduction from native Chrome: `NTLM`, `Negotiate`, `Digest` `userhash=true`, and unsupported algorithms (such as `SHA-512-256`) are rejected with `proxy_auth_unsupported` rather than delegating ambient OS or Kerberos credentials. Upstream `407` responses are never forwarded back to Chrome.
+- The Linux worker continues using per-target `Fetch.authRequired` and rejects authenticated `socks5://` proxies with `proxy_unsupported`.
+
 ## Review-branch documentation boundary
 
 The integrated primary documentation check passes. The isolated repair branch inherits 28 documentation-link/contract failures from base `7a6d720`, involving separately developed pacing/control files and a review record outside that commit. A clean archive of that base reproduces the same 28 failures; this repair introduces none. Those unrelated files were not pulled into the scoped repair commit.
@@ -114,3 +123,11 @@ Background focus and rendering, native Show activation and geometry after Show r
 The wave 1 headless run of `internal/browser` passed except six tests. Ticket 07's "Qualification fixes (wave 1)" records their causes and fixes. Five passed targeted headless reruns; `TestCancelledFirstPageSetupRetriesOnFreshInspection` was removed because the coordinator now owns page setup. This supersedes the "written, not run" status above for headless behavior. `TestWorkerCrossSiteIframeKeepsTopPage` still needs the worker batch, and visible-window behavior still needs the approved visible batch.
 
 `TestProfileIdentityOnFirstScriptInEveryContext` now passes with service-worker identity, so sessions no longer carry a standing service-worker qualification gap. A service-worker gap records only an actual configuration or verification failure. Worker overrides are written while the worker is paused and their replies are collected after resume, so a paused service worker no longer delays its start by waiting for replies it cannot send. The headless screen now matches the host's logical size, DPR and work area; see the screen-info description above.
+
+## What sites see panel boundary (`profile.identity`)
+
+- `profile.identity` reports a factual inventory of browser signals alongside their provenance (`observed`, `configured`, or `unknown`), observation timestamp, frame/target context, and session coverage (`coverage` + `gaps`).
+- On live sessions, values are read from `chrome://version` startup metadata and an isolated world on the active top frame without enabling persistent `Runtime` discovery, enforcing `allowedOrigins` scope and refusing externally attached CDP sessions (`externally_controlled`). On stopped profiles, fields are explicitly labeled `configured, not observed`.
+- `webrtc.mode` reflects the profile's configured preference (`disable_non_proxied_udp` when proxied) separately from any live WebRTC leak test (`leakObserved`); it does not guarantee network-level WebRTC leak immunity across arbitrary sites.
+- Installed extensions are inventoried read-only from `Default/Preferences` / `Secure Preferences` and active `<id>/<version>/manifest.json` manifests (ignoring unreferenced leftover version directories). This is local software inventory only: sites do not enumerate this list directly, even though extensions can modify page behavior.
+- The panel intentionally provides no fraud score or "undetectability" verdict. Passing `profile.identity` checks establishes factual runtime consistency on controlled fixtures, not universal anti-bot acceptance or platform account safety.

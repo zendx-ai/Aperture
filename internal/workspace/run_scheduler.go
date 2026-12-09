@@ -5,6 +5,7 @@ import (
 	"aperture/internal/store"
 	"context"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -82,17 +83,43 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 	if e != nil {
 		return d, e
 	}
+	if profile.Purging {
+		return d, fail("profile_purging", "Profile is being permanently deleted.", 409)
+	}
+	if profile.TrashedAt != nil {
+		return d, fail("profile_trashed", "Restore this trashed profile before starting a Run.", 409)
+	}
 	w.mu.Lock()
 	reserved := w.profileLocks[profile.ID]
 	w.mu.Unlock()
 	if reserved {
 		return d, fail("profile_busy", "Stop this profile before changing, copying, deleting, or checkpointing it.", 409)
 	}
-	profileDigest, e := w.profileExecutionDigest(profile)
-	if e != nil {
-		return d, e
+	var proxyMu *sync.Mutex
+	if profile.ProxyID != nil && *profile.ProxyID != "" {
+		proxyMu = w.proxyLock(*profile.ProxyID)
+		proxyMu.Lock()
 	}
-	r := domain.Run{ArchivedSource: archivedSource, ProfileDigest: profileDigest, ID: newID(), TaskID: task.ID, TaskRevision: task.Revision, Name: task.Name, Config: task.Config, ConfigDigest: hash(canonicalJSON(task.Config)), PrincipalID: p.ID, CredentialID: p.CredentialID, Status: "queued", Epoch: 1, CreatedAt: now(), SessionHistory: []string{}, Identity: domain.RunIdentity{ProfileID: profile.ID, Engine: profile.Engine, Location: "local", Locale: profile.Locale, Timezone: profile.Timezone, Viewport: profile.Viewport, Seed: profile.Seed}, Progress: domain.RunProgress{Stage: "queued"}, Clocks: domain.RunClocks{AuthorizationExpiresAt: time.Now().Add(time.Duration(task.Config.Limits.AuthorizationSeconds) * time.Second).UTC().Format(time.RFC3339Nano)}, Result: domain.RunResult{Completeness: "unknown", ArtifactIDs: []string{}, Issues: []string{}}, RepeatOfRunID: repeat}
+	var proxyID string
+	var proxyRevision int
+	var resolvedProxy *domain.Proxy
+	var profileDigest string
+	var digestErr error
+	resolvedProxy, _, digestErr = w.resolveRuntimeProxy(profile)
+	if digestErr == nil && resolvedProxy != nil {
+		proxyID = resolvedProxy.ID
+		proxyRevision = resolvedProxy.Revision
+	}
+	if digestErr == nil {
+		profileDigest, digestErr = w.profileExecutionDigestWithSnapshot(profile, 2, resolvedProxy, nil)
+	}
+	if proxyMu != nil {
+		proxyMu.Unlock()
+	}
+	if digestErr != nil {
+		return d, digestErr
+	}
+	r := domain.Run{ArchivedSource: archivedSource, ProfileDigest: profileDigest, DigestVersion: 2, ID: newID(), TaskID: task.ID, TaskRevision: task.Revision, Name: task.Name, Config: task.Config, ConfigDigest: hash(canonicalJSON(task.Config)), PrincipalID: p.ID, CredentialID: p.CredentialID, Status: "queued", Epoch: 1, CreatedAt: now(), SessionHistory: []string{}, Identity: domain.RunIdentity{ProfileID: profile.ID, ProxyID: proxyID, ProxyRevision: proxyRevision, Engine: profile.Engine, Location: "local", Locale: profile.Locale, Timezone: profile.Timezone, Viewport: profile.Viewport, Seed: profile.Seed}, Progress: domain.RunProgress{Stage: "queued"}, Clocks: domain.RunClocks{AuthorizationExpiresAt: time.Now().Add(time.Duration(task.Config.Limits.AuthorizationSeconds) * time.Second).UTC().Format(time.RFC3339Nano)}, Result: domain.RunResult{Completeness: "unknown", ArtifactIDs: []string{}, Issues: []string{}}, RepeatOfRunID: repeat}
 	e = w.store.Transaction(func(tx *store.Tx) error {
 		if e := tx.Set("run", r.ID, r, nil); e != nil {
 			return e
@@ -100,7 +127,7 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 		if e := tx.AddRunEvent(runEvent(r, "queued", "Run saved and queued.")); e != nil {
 			return e
 		}
-		return saveTaskRequest(tx, c, p, taskRequest{RunID: r.ID})
+		return w.saveTaskRequestLocked(tx, c, p, taskRequest{RunID: r.ID})
 	})
 	d.Run = &r
 	return d, e

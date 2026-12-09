@@ -180,7 +180,7 @@ func (w *Workspace) bindValue(ctx context.Context, sid string, lease *domain.Lea
 			return e
 		}
 		if requestID != "" {
-			return saveTaskRequest(tx, c, p, taskRequest{Binding: receipt})
+			return w.saveTaskRequestLocked(tx, c, p, taskRequest{Binding: receipt})
 		}
 		return nil
 	})

@@ -31,7 +31,7 @@ func TestSpawnQueriesHostDisplayOnlyForHeadlessNative(t *testing.T) {
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
-				_, err := r.spawn(ctx, domain.RuntimeLaunch{SessionID: "fixture", DataDir: filepath.Join(root, "profile"), Display: display, Profile: domain.Profile{Engine: engine}}, nativeProfilePolicy{Family: string(engine), Executable: executable}, launchIntent{})
+				_, err := r.spawn(ctx, domain.RuntimeLaunch{SessionID: "fixture", DataDir: filepath.Join(root, "profile"), Display: display, Profile: domain.Profile{Engine: engine}}, nativeProfilePolicy{Family: string(engine), Executable: executable}, launchIntent{}, "")
 				var coded *Error
 				if !errors.As(err, &coded) || coded.Code != "ENGINE_LAUNCH_FAILED" {
 					t.Fatalf("synthetic executable did not reach its immediate-exit boundary: %v", err)

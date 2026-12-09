@@ -173,5 +173,10 @@ func (w *Workspace) recover(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	if err := w.resumePendingPurges(ctx); err != nil {
+		return err
+	}
+	w.sweepPendingDeletes()
+	w.sweepPendingArchiveStages()
+	return w.recoverInterruptedBulkOps()
 }

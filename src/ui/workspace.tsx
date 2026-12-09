@@ -115,6 +115,7 @@ export function Workspace({
         details={
           <DetailsPanel
             selection={selection}
+            proxies={state.proxies}
             onEdit={onEdit}
             onDelete={onDelete}
             onSelectProfile={onSelectProfile}

@@ -26,6 +26,8 @@ type DetailAction =
   | { type: "repeat"; runId: string; selection: symbol }
   | { type: "cursor"; cursor?: string; selection: symbol }
   | { type: "accepted"; runId: string; selection: symbol }
+  | { type: "unaccepted"; selection: symbol }
+  | { type: "runDeleted"; runId: string; selection: symbol }
   | { type: "error"; message: string; selection: symbol }
   | { type: "clearError" };
 
@@ -96,6 +98,22 @@ export function detailReducer(detail: Detail, action: DetailAction): Detail {
     case "accepted":
       return detail.kind === "task" || (detail.kind === "editor" && detail.task)
         ? { ...detail, task: { ...detail.task, acceptedRunId: action.runId } }
+        : detail;
+    case "unaccepted":
+      return detail.kind === "task" || (detail.kind === "editor" && detail.task)
+        ? { ...detail, task: { ...detail.task, acceptedRunId: undefined } }
+        : detail;
+    case "runDeleted":
+      return detail.kind === "task" || (detail.kind === "editor" && detail.task)
+        ? {
+            ...detail,
+            runId: detail.runId === action.runId ? null : detail.runId,
+            task: {
+              ...detail.task,
+              acceptedRunId:
+                detail.task.acceptedRunId === action.runId ? undefined : detail.task.acceptedRunId,
+            },
+          }
         : detail;
     case "error":
       return { ...detail, error: action.message };

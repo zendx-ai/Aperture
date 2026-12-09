@@ -13,6 +13,7 @@ type nativeIdentity struct {
 	ua            string
 	metadata      *proto.EmulationUserAgentMetadata
 	probeTargetID proto.TargetTargetID
+	capturedAt    string
 }
 
 func (s *running) probeNativeIdentity(parent context.Context) (*nativeIdentity, error) {
@@ -53,7 +54,7 @@ func (s *running) probeNativeIdentity(parent context.Context) (*nativeIdentity, 
 	if err = value.Value.Unmarshal(&identity); err != nil || identity.UA == "" {
 		return nil, failure("ENGINE_LAUNCH_FAILED", "The browser identity could not be read before locale setup.")
 	}
-	return &nativeIdentity{identity.UA, identity.Metadata, created.TargetID}, nil
+	return &nativeIdentity{identity.UA, identity.Metadata, created.TargetID, now()}, nil
 }
 func configurePage(client proto.Client, in domain.RuntimeLaunch, identity *nativeIdentity, kind proto.TargetTargetInfoType) error {
 	if in.Profile.Engine == "fingerprint" && kind == "page" {
@@ -67,7 +68,7 @@ func configurePage(client proto.Client, in domain.RuntimeLaunch, identity *nativ
 	if err := (proto.EmulationSetUserAgentOverride{UserAgent: identity.ua, AcceptLanguage: in.Profile.Locale, UserAgentMetadata: identity.metadata}).Call(client); err != nil {
 		return err
 	}
-	if in.Proxy != nil && (in.Proxy.Username != "" || in.Proxy.Password != "") {
+	if !in.Profile.Engine.IsNative() && in.Proxy != nil && (in.Proxy.Username != "" || in.Proxy.Password != "") {
 		if err := (proto.FetchEnable{HandleAuthRequests: true}).Call(client); err != nil {
 			return failure("PROXY_ERROR", "Proxy authentication could not be installed before traffic.")
 		}

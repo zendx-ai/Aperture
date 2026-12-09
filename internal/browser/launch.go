@@ -2,6 +2,7 @@ package browser
 
 import (
 	"aperture/internal/domain"
+	"aperture/internal/proxyrelay"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,19 +20,16 @@ import (
 	"time"
 )
 
-func validateProxy(p *domain.ProxyConfig) error {
+func validateProxy(engine domain.EngineKind, p *domain.RuntimeProxy) error {
 	if p == nil {
 		return nil
 	}
-	u, e := url.Parse(p.Server)
-	if e != nil || u.Hostname() == "" {
+	ep, e := domain.ParseProxyServer(p.Server)
+	if e != nil {
 		return failure("PROXY_ERROR", "Proxy server must include http://, https://, or socks5:// and a valid host.")
 	}
-	if u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5" || u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
-		return failure("PROXY_ERROR", "Use a supported proxy URL; supply credentials separately.")
-	}
-	if u.Scheme == "socks5" && (p.Username != "" || p.Password != "") {
-		return failure("PROXY_UNSUPPORTED", "Authenticated SOCKS5 requires the credential relay. Use an unauthenticated proxy or HTTP proxy.")
+	if err := engine.AcceptsProxy(ep.Scheme, p.Username != "" || p.Password != ""); err != nil {
+		return failure("PROXY_UNSUPPORTED", err.Error())
 	}
 	return nil
 }
@@ -79,11 +77,32 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	}
 	// Engine selection must inspect the user's prior state before launch
 	// preparation creates Default/Preferences in a fresh profile.
-	if err = prepareWebRTCPreferences(in.DataDir, in.Proxy != nil); err != nil {
-		return domain.RuntimeSessionInfo{}, err
+	if in.Purpose != domain.LaunchMaintenance {
+		if err = prepareProfilePreferences(in.DataDir, in.Proxy != nil, effectiveGeolocationPolicy(in)); err != nil {
+			return domain.RuntimeSessionInfo{}, err
+		}
+	}
+	var relay *proxyrelay.Relay
+	if in.Profile.Engine.IsNative() && in.Proxy != nil && (in.Proxy.Username != "" || in.Proxy.Password != "") {
+		ep, parseErr := domain.ParseProxyServer(in.Proxy.Server)
+		if parseErr != nil {
+			return domain.RuntimeSessionInfo{}, failure("PROXY_ERROR", "Proxy server is invalid.")
+		}
+		startedRelay, relayErr := proxyrelay.Start(proxyrelay.Upstream{
+			Endpoint: ep,
+			Username: in.Proxy.Username,
+			Password: in.Proxy.Password,
+		})
+		if relayErr != nil {
+			return domain.RuntimeSessionInfo{}, failure("PROXY_ERROR", "Local credential relay failed to start.")
+		}
+		relay = startedRelay
 	}
 	intent, err := r.beginLaunch(in.SessionID, string(in.Profile.Engine), in.DataDir, policy.Executable, in.UploadDir)
 	if err != nil {
+		if relay != nil {
+			_ = relay.Close()
+		}
 		return domain.RuntimeSessionInfo{}, err
 	}
 	ready := false
@@ -92,12 +111,22 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 			cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			_, _ = r.Stop(cleanup, in.SessionID)
+			if relay != nil {
+				_ = relay.Close()
+			}
 		}
 	}()
-	s, err := r.spawn(ctx, in, policy, intent)
+	proxyURL := ""
+	if relay != nil {
+		proxyURL = relay.Addr()
+	} else if in.Proxy != nil {
+		proxyURL = in.Proxy.Server
+	}
+	s, err := r.spawn(ctx, in, policy, intent, proxyURL)
 	if err != nil {
 		return domain.RuntimeSessionInfo{}, err
 	}
+	s.proxyRelay = relay
 	if err = s.prepare(ctx); err != nil {
 		s.mu.Lock()
 		coverage := s.coverage
@@ -133,6 +162,9 @@ func (r *Runtime) admitLaunch(in domain.RuntimeLaunch) (domain.RuntimeLaunch, er
 	if in.Display == "" {
 		in.Display = domain.DisplayWindow
 	}
+	if in.Purpose == domain.LaunchMaintenance && in.Profile.Engine.SupportsDisplay(domain.DisplayHeadless) {
+		in.Display = domain.DisplayHeadless
+	}
 	// Qualification runs set this so no browser window appears on the
 	// operator's desktop (decision 37); the worker's Xvfb window stays inside its container.
 	if os.Getenv("APERTURE_TEST_DISPLAY") == "headless" && in.Profile.Engine.SupportsDisplay(domain.DisplayHeadless) {
@@ -147,7 +179,7 @@ func (r *Runtime) admitLaunch(in domain.RuntimeLaunch) (domain.RuntimeLaunch, er
 	} else {
 		in.Profile.Timezone = "UTC"
 	}
-	if e := validateProxy(in.Proxy); e != nil {
+	if e := validateProxy(in.Profile.Engine, in.Proxy); e != nil {
 		return in, e
 	}
 	if !in.Display.Valid() || !in.Profile.Engine.SupportsDisplay(in.Display) {
@@ -201,7 +233,14 @@ func preferenceFailure(dataDir, message string, cause error, repair bool) error 
 	return err
 }
 
-func prepareWebRTCPreferences(dataDir string, proxied bool) error {
+func effectiveGeolocationPolicy(in domain.RuntimeLaunch) *domain.GeolocationPolicy {
+	if in.Geolocation != nil {
+		return in.Geolocation
+	}
+	return in.Profile.Geolocation
+}
+
+func prepareProfilePreferences(dataDir string, proxied bool, geo *domain.GeolocationPolicy) error {
 	path := filepath.Join(dataDir, "Default", "Preferences")
 	prefs := map[string]json.RawMessage{}
 	data, err := os.ReadFile(path)
@@ -240,6 +279,38 @@ func prepareWebRTCPreferences(dataDir string, proxied bool) error {
 			return preferenceFailure(dataDir, "Browser WebRTC preferences could not be encoded.", err, false)
 		}
 	}
+
+	geoMode := "auto"
+	if geo != nil && geo.Mode == "manual" && geo.Latitude != nil && geo.Longitude != nil {
+		geoMode = "manual"
+	} else if proxied || (geo != nil && geo.Mode == "deny") {
+		geoMode = "deny"
+	}
+	if geoMode != "auto" || prefs["profile"] != nil {
+		prof := map[string]json.RawMessage{}
+		if rawProf := prefs["profile"]; rawProf != nil {
+			if e := json.Unmarshal(rawProf, &prof); e != nil || prof == nil {
+				return preferenceFailure(dataDir, "Browser profile preferences must be a JSON object. Repair Default/Preferences before retrying.", errors.New("profile preferences invalid"), true)
+			}
+		}
+		defs := map[string]json.RawMessage{}
+		if rawDefs := prof["default_content_setting_values"]; rawDefs != nil {
+			if e := json.Unmarshal(rawDefs, &defs); e != nil || defs == nil {
+				defs = map[string]json.RawMessage{}
+			}
+		}
+		switch geoMode {
+		case "deny", "manual":
+			// Default-deny before Chrome starts; manual grants live only after coordinator override succeeds.
+			defs["geolocation"] = json.RawMessage("2")
+		default:
+			delete(defs, "geolocation")
+		}
+		if len(defs) > 0 || prof["default_content_setting_values"] != nil {
+			prof["default_content_setting_values"], _ = json.Marshal(defs)
+		}
+		prefs["profile"], _ = json.Marshal(prof)
+	}
 	if err = privateJSON(path, prefs); err != nil {
 		return preferenceFailure(dataDir, "Browser preferences could not be saved. Check the profile directory permissions.", err, false)
 	}
@@ -254,7 +325,7 @@ func (r *Runtime) noteExit(id string, l *launcher.Launcher) {
 	}
 }
 
-func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nativeProfilePolicy, intent launchIntent) (*running, error) {
+func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nativeProfilePolicy, intent launchIntent, proxyServerURL string) (*running, error) {
 	var b *rod.Browser
 	var l *launcher.Launcher
 	var err error
@@ -270,7 +341,7 @@ func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nat
 	if in.Profile.Engine == "fingerprint" {
 		b, transport, err = launchWorker(ctx, in, func() { r.markNoResources(in.SessionID, false) })
 	} else {
-		l = nativeLauncher(ctx, policy, in, display)
+		l = nativeLauncher(ctx, policy, in, display, proxyServerURL)
 		l.Set("aperture-launch-id", intent.Nonce)
 		var addr string
 		addr, err = l.Launch()
@@ -373,6 +444,9 @@ func (s *running) prepare(ctx context.Context) error {
 			}
 		}
 	}
+	if in.Purpose == domain.LaunchMaintenance {
+		return nil
+	}
 	if e = s.syncPages(ctx); e != nil {
 		var coded *Error
 		if errors.As(e, &coded) {
@@ -433,7 +507,7 @@ func (s *running) prepare(ctx context.Context) error {
 
 // Start from an empty switch map. Rod's automation preset disables browser
 // protections and substitutes the macOS keychain; it is not our launch policy.
-func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.RuntimeLaunch, hostDisplay domain.DisplayConfiguration) *launcher.Launcher {
+func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.RuntimeLaunch, hostDisplay domain.DisplayConfiguration, proxyServerURL string) *launcher.Launcher {
 	l := launcher.New().Context(ctx)
 	l.Flags = map[flags.Flag][]string{}
 	display := in.Display
@@ -459,8 +533,8 @@ func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.R
 	if in.Profile.Locale != "" {
 		l.Set("lang", in.Profile.Locale).Set("accept-lang", in.Profile.Locale)
 	}
-	if in.Proxy != nil {
-		l.Proxy(in.Proxy.Server).Set("proxy-bypass-list", "<-loopback>")
+	if proxyServerURL != "" {
+		l.Proxy(proxyServerURL).Set("proxy-bypass-list", "<-loopback>")
 	}
 	if policy.Family == "native-fingerprint" {
 		l.Set("aperture-canvas-text-seed", strconv.Itoa(in.Profile.Seed))

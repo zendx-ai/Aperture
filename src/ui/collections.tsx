@@ -104,6 +104,11 @@ export function CollectionsPage({
             key={selectedCollection.id}
             collection={selectedCollection}
             profileName={profileName(state, selectedCollection.profileId)}
+            profileStatus={(() => {
+              if (!selectedCollection.profileId) return null;
+              const owner = state.profiles.find((p) => p.id === selectedCollection.profileId);
+              return !owner ? "deleted" : owner.trashedAt ? "trashed" : null;
+            })()}
             onDeleted={() => setSelectedCollectionId(null)}
           />
         )}
@@ -114,10 +119,12 @@ export function CollectionsPage({
 function CollectionDetail({
   collection,
   profileName,
+  profileStatus,
   onDeleted,
 }: {
   collection: CollectionSummary;
   profileName: string;
+  profileStatus: "trashed" | "deleted" | null;
   onDeleted: () => void;
 }) {
   const { execute, pendingTarget } = useClient();
@@ -167,8 +174,12 @@ function CollectionDetail({
         <div>
           <h2>{collection.name}</h2>
           <p>
-            {profileName} <span className="subtle-divider">·</span> Updated{" "}
-            {date(collection.updatedAt)}
+            {profileName}{" "}
+            {profileStatus === "trashed" && <span className="status-chip warning">In Trash</span>}
+            {profileStatus === "deleted" && (
+              <span className="status-chip">Deleted profile</span>
+            )}{" "}
+            <span className="subtle-divider">·</span> Updated {date(collection.updatedAt)}
           </p>
         </div>
         <div className="button-row">

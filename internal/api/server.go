@@ -404,6 +404,21 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			return
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
+	case path == "/api/archives" && r.Method == http.MethodPost:
+		if !requireAuthority(w, r, principal, domain.AuthorityAdmin) {
+			return
+		}
+		s.importArchive(w, r, principal)
+	case strings.HasPrefix(path, "/api/archives/") && r.Method == http.MethodPost:
+		id := strings.TrimPrefix(path, "/api/archives/")
+		if !validPathID(id) {
+			writeError(w, 404, "NOT_FOUND", "No such profile.", "")
+			return
+		}
+		if !requireAuthority(w, r, principal, domain.AuthorityAdmin) {
+			return
+		}
+		s.exportArchive(w, r, id, principal)
 	case path == "/api/connection" && r.Method == http.MethodGet:
 		if principal.Kind != "human" {
 			writeError(w, 403, "HUMAN_REQUIRED", "Connection setup is available in the local application.", "")
@@ -442,6 +457,119 @@ func validPathID(id string) bool {
 }
 
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
+
+type archiveWorkspace interface {
+	PrepareArchiveWriter(context.Context, string, string, bool, domain.Principal) (func(io.Writer) error, error)
+	ImportArchiveFile(context.Context, string, string, domain.Principal) (*domain.Profile, *domain.Proxy, error)
+}
+
+func (s *Server) exportArchive(w http.ResponseWriter, r *http.Request, profileID string, principal domain.Principal) {
+	aw, ok := s.workspace.(archiveWorkspace)
+	if !ok {
+		writeWorkspaceError(w, domain.ErrNotImplemented)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	var input struct {
+		Passphrase              string `json:"passphrase"`
+		IncludeProxyCredentials bool   `json:"includeProxyCredentials,omitempty"`
+	}
+	if err := domain.DecodeStrict(r.Body, &input); err != nil {
+		writeError(w, 400, "INVALID_REQUEST", "Provide a JSON passphrase request.", "")
+		return
+	}
+	writeArchive, err := aw.PrepareArchiveWriter(r.Context(), profileID, input.Passphrase, input.IncludeProxyCredentials, principal)
+	if err != nil {
+		writeWorkspaceError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape("profile-"+profileID+".aperture.zip"))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if err := writeArchive(w); err != nil {
+		log.Printf("archive export stream failed: %s", redact(err.Error()))
+		panic(http.ErrAbortHandler)
+	}
+}
+
+func (s *Server) importArchive(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
+	aw, ok := s.workspace.(archiveWorkspace)
+	if !ok {
+		writeWorkspaceError(w, domain.ErrNotImplemented)
+		return
+	}
+	const maxArchiveBytes int64 = 2 << 30
+	r.Body = http.MaxBytesReader(w, r.Body, maxArchiveBytes+(64<<10))
+	reader, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, 400, "INVALID_ARCHIVE", "Upload a multipart archive file.", "")
+		return
+	}
+	uploadDir := filepath.Join(s.options.DataDir, "uploads")
+	if err := os.MkdirAll(uploadDir, 0700); err != nil {
+		writeWorkspaceError(w, err)
+		return
+	}
+	tempPath := filepath.Join(uploadDir, ".archive-import-"+uuid.NewString())
+	defer func() { _ = os.Remove(tempPath) }()
+
+	var passphrase string
+	var hasFile bool
+	for {
+		part, e := reader.NextPart()
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			writeError(w, 400, "INVALID_ARCHIVE", "Could not read multipart archive stream.", "")
+			return
+		}
+		switch part.FormName() {
+		case "passphrase":
+			raw, readErr := io.ReadAll(io.LimitReader(part, 1024+1))
+			_ = part.Close()
+			if readErr != nil || len(raw) < 8 || len(raw) > 1024 {
+				writeError(w, 400, "INVALID_ARCHIVE", "Archive passphrase must be 8 to 1024 bytes.", "")
+				return
+			}
+			passphrase = string(raw)
+		case "file", "archive":
+			if hasFile {
+				_ = part.Close()
+				writeError(w, 400, "INVALID_ARCHIVE", "Upload a single archive file.", "")
+				return
+			}
+			out, createErr := os.OpenFile(tempPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if createErr != nil {
+				_ = part.Close()
+				writeWorkspaceError(w, createErr)
+				return
+			}
+			n, copyErr := io.Copy(out, io.LimitReader(part, maxArchiveBytes+1))
+			closeErr := out.Close()
+			_ = part.Close()
+			if copyErr != nil || closeErr != nil || n > maxArchiveBytes {
+				writeError(w, 413, "ARCHIVE_TOO_LARGE", "Archive must be at most 2 GiB.", "")
+				return
+			}
+			hasFile = true
+		default:
+			_, _ = io.Copy(io.Discard, io.LimitReader(part, 64<<10))
+			_ = part.Close()
+		}
+	}
+	if !hasFile {
+		writeError(w, 400, "INVALID_ARCHIVE", "Choose an archive file to import.", "")
+		return
+	}
+	profile, proxy, err := aw.ImportArchiveFile(r.Context(), tempPath, passphrase, principal)
+	if err != nil {
+		writeWorkspaceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"profile": profile, "proxy": proxy}})
+}
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, uploads.MaxBytes+4096)
@@ -570,9 +698,17 @@ func writeWorkspaceError(w http.ResponseWriter, err error) {
 		status = 500
 	}
 	inner := map[string]any{"code": code, "message": message}
+	details := map[string]any{}
 	var field interface{ FieldPathValue() string }
 	if errors.As(err, &field) && field.FieldPathValue() != "" {
-		inner["details"] = map[string]string{"field": field.FieldPathValue()}
+		details["field"] = field.FieldPathValue()
+	}
+	var withBlockers interface{ BlockersValue() []domain.Blocker }
+	if errors.As(err, &withBlockers) && len(withBlockers.BlockersValue()) > 0 {
+		details["blockers"] = withBlockers.BlockersValue()
+	}
+	if len(details) > 0 {
+		inner["details"] = details
 	}
 	var withOperation interface{ OperationIDValue() string }
 	if errors.As(err, &withOperation) && withOperation.OperationIDValue() != "" {

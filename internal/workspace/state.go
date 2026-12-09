@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 )
 
@@ -94,10 +95,51 @@ func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (doma
 			applyLiveSession(s, info)
 		}
 	}
-	var state domain.WorkspaceState
+	state := domain.WorkspaceState{WorkspaceID: w.workspaceID}
 	if err = w.store.List("profile", &state.Profiles); err != nil {
 		return state, err
 	}
+	if state.Profiles == nil {
+		state.Profiles = []domain.Profile{}
+	}
+	if err = w.store.List("proxy", &state.Proxies); err != nil {
+		return state, err
+	}
+	if state.Proxies == nil {
+		state.Proxies = []domain.Proxy{}
+	}
+	sort.Slice(state.Proxies, func(i, j int) bool {
+		if state.Proxies[i].CreatedAt != state.Proxies[j].CreatedAt {
+			return state.Proxies[i].CreatedAt > state.Proxies[j].CreatedAt
+		}
+		return state.Proxies[i].ID > state.Proxies[j].ID
+	})
+	state.ProxyCount = len(state.Proxies)
+	if len(state.Proxies) > 500 {
+		state.Proxies = state.Proxies[:500]
+		state.ProxiesTruncated = true
+	}
+	if err = w.store.List("group", &state.Groups); err != nil {
+		return state, err
+	}
+	if state.Groups == nil {
+		state.Groups = []domain.Group{}
+	}
+	if err = w.store.List("template", &state.Templates); err != nil {
+		return state, err
+	}
+	if state.Templates == nil {
+		state.Templates = []domain.Template{}
+	}
+	if err = w.store.List("bulk", &state.BulkOperations); err != nil {
+		return state, err
+	}
+	if state.BulkOperations == nil {
+		state.BulkOperations = []domain.BulkOperation{}
+	}
+	state.BulkOperations = limitSettled(state.BulkOperations, 50, func(b domain.BulkOperation) bool {
+		return b.Status == "running" || b.Status == "pending"
+	})
 	state.Sessions = limitSettled(sessions, 100, func(s domain.Session) bool {
 		return reserved(s) || s.Status == "crashed"
 	})

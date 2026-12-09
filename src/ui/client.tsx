@@ -37,7 +37,9 @@ type QueryCommand = Extract<
       | "collection.records"
       | "operation.list"
       | "attention.list"
-      | "session.observe";
+      | "session.observe"
+      | "bulk.get"
+      | "profile.identity";
   }
 >;
 export async function query(command: QueryCommand, signal?: AbortSignal) {
@@ -63,11 +65,14 @@ export type Notify = (message: string, kind?: "success" | "error") => void;
 export type View =
   | "attention"
   | "browser"
+  | "proxies"
+  | "templates"
   | "tasks"
   | "collections"
   | "operations"
   | "artifacts"
   | "checkpoints"
+  | "trash"
   | "connections"
   | "settings";
 
@@ -143,12 +148,17 @@ function commandList() {
 
 export type PendingTarget = {
   profileId?: string;
+  proxyId?: string;
+  groupId?: string;
+  templateId?: string;
   sessionId?: string;
   taskId?: string;
   runId?: string;
   collectionId?: string;
   proposalId?: string;
   checkpointId?: string;
+  artifactId?: string;
+  operationId?: string;
   settings?: boolean;
   newProfile?: boolean;
 };
@@ -167,12 +177,17 @@ function targets(command: CommandDraft, state: WorkspaceState | null): PendingTa
       "profileId" in command
         ? command.profileId
         : state?.sessions.find((item) => item.id === sessionId)?.profileId,
+    proxyId: "proxyId" in command ? command.proxyId : undefined,
+    groupId: "groupId" in command ? command.groupId : undefined,
+    templateId: "templateId" in command ? command.templateId : undefined,
     sessionId,
     taskId: "taskId" in command ? command.taskId : run?.taskId,
     runId: "runId" in command ? command.runId : undefined,
     collectionId: "collectionId" in command ? command.collectionId : undefined,
     proposalId: "proposalId" in command ? command.proposalId : undefined,
     checkpointId: "checkpointId" in command ? command.checkpointId : undefined,
+    artifactId: "artifactId" in command ? command.artifactId : undefined,
+    operationId: "operationId" in command ? command.operationId : undefined,
     settings: command.type === "settings.update" || undefined,
     newProfile: command.type === "profile.create" || undefined,
   };

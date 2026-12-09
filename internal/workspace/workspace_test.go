@@ -21,6 +21,7 @@ import (
 )
 
 type fakeBrowser struct {
+	domain.UnimplementedWave3Runtime
 	mu          sync.Mutex
 	actions     []domain.BrowserAction
 	records     []domain.ResearchRecord
@@ -133,10 +134,10 @@ func TestProfileLeaseAndEncryptedRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 	password := "secret-value-789"
-	r := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "研究账号", "proxy": map[string]any{"server": "http://proxy.test:8080", "username": "private-user", "password": password}})}, human)
+	r := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "研究账号", "proxyLine": "http://private-user:" + password + "@proxy.test:8080"})}, human)
 	profile := r.Data.Profile
-	if profile == nil || profile.Proxy == nil || !profile.Proxy.HasPassword {
-		t.Fatal("missing redacted proxy")
+	if profile == nil || profile.ProxyID == nil || *profile.ProxyID == "" || len(r.State.Proxies) != 1 || !r.State.Proxies[0].HasPassword {
+		t.Fatalf("missing redacted proxy: profile=%+v proxies=%+v", profile, r.State.Proxies)
 	}
 	b, _ := json.Marshal(r.State)
 	if strings.Contains(string(b), password) {
@@ -372,7 +373,7 @@ func TestReadsLegacySQLiteAndProxyKeyLayout(t *testing.T) {
 		t.Fatal(e)
 	}
 	profileID := "11111111-1111-4111-8111-111111111111"
-	profile := domain.Profile{ID: profileID, Name: "Legacy profile", Notes: "", Tags: []string{}, Color: "#4f8a70", Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1365, Height: 900}, Seed: 123, Interaction: "natural", Proxy: &domain.PublicProxy{Server: "http://proxy.test:8080", HasPassword: true}, StartURL: "about:blank", CreatedAt: "2026-10-01T00:00:00.000Z", UpdatedAt: "2026-10-01T00:00:00.000Z"}
+	profile := map[string]any{"id": profileID, "name": "Legacy profile", "notes": "", "tags": []string{}, "color": "#4f8a70", "engine": "chromium", "locale": "en-US", "timezone": "UTC", "viewport": domain.Viewport{Width: 1365, Height: 900}, "seed": 123, "interaction": "natural", "proxy": map[string]any{"server": "http://proxy.test:8080", "hasPassword": true}, "startUrl": "about:blank", "createdAt": "2026-10-01T00:00:00.000Z", "updatedAt": "2026-10-01T00:00:00.000Z"}
 	body, _ := json.Marshal(profile)
 	plain := []byte(`{"server":"http://proxy.test:8080","password":"legacy-secret"}`)
 	block, e := aes.NewCipher(secretKey)

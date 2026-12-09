@@ -100,6 +100,25 @@ func (w *Workspace) RevokeCredential(ctx context.Context, credentialID string) e
 			return fail("revocation_pending", "Credential revoked; an interrupted action is still draining.", 503)
 		}
 	}
+	var bulkDone []chan struct{}
+	w.mu.Lock()
+	for _, bw := range w.bulkWorkers {
+		if bw.credentialID == credentialID {
+			bw.revoked.Store(true)
+			bw.cancel()
+			bulkDone = append(bulkDone, bw.done)
+		}
+	}
+	w.mu.Unlock()
+	for _, ch := range bulkDone {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+			return fail("revocation_pending", "Credential revoked; a bulk operation is still draining.", 503)
+		}
+	}
 	return nil
 }
 func (w *Workspace) Diagnostics(ctx context.Context) (domain.WorkspaceDiagnostics, error) {

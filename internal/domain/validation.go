@@ -2,7 +2,8 @@ package domain
 
 type ValidationError struct{ Field, Message string }
 type ValidationDetails struct {
-	Field string `json:"field"`
+	Field    string    `json:"field,omitempty"`
+	Blockers []Blocker `json:"blockers,omitempty"`
 }
 
 func (e *ValidationError) Error() string          { return e.Message }

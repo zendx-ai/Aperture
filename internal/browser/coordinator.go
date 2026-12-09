@@ -419,7 +419,54 @@ func (s *running) configureIdentity(c targetSession, kind proto.TargetTargetInfo
 	if s.input.Profile.Locale != "" {
 		_ = (proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale}).Call(c)
 	}
+	if err := s.configureGeolocation(c); err != nil {
+		return err
+	}
 	return configurePage(c, s.input, s.identity, kind)
+}
+
+func (s *running) configureGeolocation(c targetSession) error {
+	geo := effectiveGeolocationPolicy(s.input)
+	mode := "auto"
+	if geo != nil && geo.Mode == "manual" && geo.Latitude != nil && geo.Longitude != nil {
+		mode = "manual"
+	} else if s.input.Proxy != nil || (geo != nil && geo.Mode == "deny") {
+		mode = "deny"
+	}
+	switch mode {
+	case "deny":
+		if err := (proto.BrowserSetPermission{
+			Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
+			Setting:    proto.BrowserPermissionSettingDenied,
+		}).Call(c); err != nil {
+			return &identityError{err, "geolocation", "permission_failed"}
+		}
+	case "manual":
+		lat := *geo.Latitude
+		lon := *geo.Longitude
+		acc := 100.0
+		if geo.Accuracy != nil && *geo.Accuracy > 0 {
+			acc = *geo.Accuracy
+		}
+		if err := (proto.EmulationSetGeolocationOverride{
+			Latitude:  &lat,
+			Longitude: &lon,
+			Accuracy:  &acc,
+		}).Call(c); err != nil {
+			_ = (proto.BrowserSetPermission{
+				Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
+				Setting:    proto.BrowserPermissionSettingDenied,
+			}).Call(c)
+			return &identityError{err, "geolocation", "override_failed"}
+		}
+		if err := (proto.BrowserSetPermission{
+			Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
+			Setting:    proto.BrowserPermissionSettingGranted,
+		}).Call(c); err != nil {
+			return &identityError{err, "geolocation", "permission_failed"}
+		}
+	}
+	return nil
 }
 
 // sendWorkerIdentity writes a worker's overrides ahead of its resume and
@@ -453,7 +500,7 @@ func (s *running) verifyIdentity(c targetSession, kind proto.TargetTargetInfoTyp
 	c.ctx = check
 	r, err := (proto.RuntimeEvaluate{Expression: `JSON.stringify({timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:Intl.DateTimeFormat().resolvedOptions().locale,expectedLocale:new Intl.DateTimeFormat(` + localeArgument(s.input.Profile.Locale) + `).resolvedOptions().locale})`, ReturnByValue: true}).Call(c)
 	var effective struct{ Timezone, Locale, ExpectedLocale string }
-	if err == nil && r.ExceptionDetails == nil {
+	if err == nil && r != nil && r.ExceptionDetails == nil && r.Result != nil {
 		err = json.Unmarshal([]byte(r.Result.Value.Str()), &effective)
 	} else if err == nil {
 		err = errors.New("identity verification failed")
@@ -613,7 +660,7 @@ func (s *running) answerProxyChallenge(parent context.Context, session proto.Tar
 	response := &proto.FetchAuthChallengeResponse{Response: proto.FetchAuthChallengeResponseResponseDefault}
 	if e.AuthChallenge == nil {
 		response.Response = proto.FetchAuthChallengeResponseResponseCancelAuth
-	} else if e.AuthChallenge.Source == proto.FetchAuthChallengeSourceProxy {
+	} else if e.AuthChallenge.Source == proto.FetchAuthChallengeSourceProxy && !s.input.Profile.Engine.IsNative() {
 		response.Response = proto.FetchAuthChallengeResponseResponseCancelAuth
 		key := authRequest{session, e.RequestID}
 		s.mu.Lock()

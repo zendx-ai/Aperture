@@ -49,7 +49,20 @@ export function Empty({
 
 export function profileName(state: WorkspaceState, id: string | null) {
   return (
-    state.profiles.find((item) => item.id === id)?.name ||
-    (id ? `Profile ${id.slice(0, 8)}` : "Workspace")
+    state.profiles.find((item) => item.id === id)?.name || (id ? "Deleted profile" : "Workspace")
   );
+}
+
+export function ProfileStatusBadge({
+  state,
+  profileId,
+}: {
+  state: WorkspaceState;
+  profileId: string | null | undefined;
+}) {
+  if (!profileId) return null;
+  const profile = state.profiles.find((item) => item.id === profileId);
+  if (!profile) return <span className="status-chip">Deleted profile</span>;
+  if (profile.trashedAt) return <span className="status-chip warning">In Trash</span>;
+  return null;
 }

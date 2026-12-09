@@ -59,6 +59,7 @@ func markDispatch(ctx context.Context) {
 }
 
 type Runtime struct {
+	domain.UnimplementedWave3Runtime
 	downloadsMu       sync.Mutex
 	downloads         map[string]*trackedDownload
 	hostDisplay       func(context.Context) domain.DisplayConfiguration
@@ -93,7 +94,7 @@ func New(dataDir string) *Runtime {
 
 var _ domain.BrowserRuntime = (*Runtime)(nil)
 
-func scrub(err error, p *domain.ProxyConfig) string {
+func scrub(err error, p *domain.RuntimeProxy) string {
 	if err == nil {
 		return ""
 	}
@@ -184,7 +185,7 @@ func checkContext(ctx context.Context) error {
 	return nil
 }
 
-func wrapAction(err error, p *domain.ProxyConfig) error {
+func wrapAction(err error, p *domain.RuntimeProxy) error {
 	if err == nil {
 		return nil
 	}

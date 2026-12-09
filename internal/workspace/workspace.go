@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -18,9 +19,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 
@@ -45,6 +46,12 @@ type Error struct {
 
 func (e *Error) LeaseValue() *domain.Lease       { return e.Lease }
 func (e *Error) BatchValue() *domain.BatchResult { return e.Batch }
+func (e *Error) BlockersValue() []domain.Blocker {
+	if e.Details == nil {
+		return nil
+	}
+	return e.Details.Blockers
+}
 
 func (e *Error) CopyURLValue() string     { return e.URL }
 func (e *Error) CanStartValue() bool      { return e.CanStart }
@@ -57,6 +64,11 @@ func (e *Error) FieldPathValue() string {
 		return ""
 	}
 	return e.Details.Field
+}
+
+func hasErrorCode(err error, code string) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == code
 }
 func fail(code, message string, status int) *Error {
 	return &Error{Code: code, Message: message, StatusCode: status}
@@ -137,7 +149,10 @@ func asError(err error) *Error {
 		code := strings.ToLower(coded.CodeValue())
 		if runtimeErrorCode.MatchString(code) {
 			status := 400
-			if policy, ok := runtimeErrorPolicies[code]; ok {
+			var withStatus interface{ StatusValue() int }
+			if errors.As(err, &withStatus) && withStatus.StatusValue() >= 400 {
+				status = withStatus.StatusValue()
+			} else if policy, ok := runtimeErrorPolicies[code]; ok {
 				status = policy.status
 			}
 			message := coded.MessageValue()
@@ -147,7 +162,12 @@ func asError(err error) *Error {
 					message = safe
 				}
 			}
-			return fail(code, message, status)
+			problem := fail(code, message, status)
+			var withBlockers interface{ BlockersValue() []domain.Blocker }
+			if errors.As(err, &withBlockers) && len(withBlockers.BlockersValue()) > 0 {
+				problem.Details = &domain.ValidationDetails{Blockers: withBlockers.BlockersValue()}
+			}
+			return problem
 		}
 	}
 	log.Printf("workspace error: %s", domain.RedactText(err.Error()))
@@ -192,7 +212,18 @@ func confirmedClean(s domain.Session) bool {
 	return s.Status == "crashed" && !s.CleanupPending && s.StoppedAt != nil
 }
 func defaults() domain.WorkspaceSettings {
-	return domain.WorkspaceSettings{DownloadMaxBytes: domain.DownloadMaxBytes, MaxSessions: 3, DefaultEngine: "chromium", DefaultInteraction: "instant", IdleTimeoutMinutes: 15, InputRules: []domain.InputRule{}}
+	return domain.WorkspaceSettings{
+		DownloadMaxBytes:   domain.DownloadMaxBytes,
+		MaxSessions:        3,
+		DefaultEngine:      "chromium",
+		DefaultInteraction: "instant",
+		IdleTimeoutMinutes: 15,
+		InputRules:         []domain.InputRule{},
+		EchoURL:            "https://www.cloudflare.com/cdn-cgi/trace",
+		EchoIPField:        "ip",
+		EchoCountryField:   "loc",
+		Retention:          domain.DefaultRetentionSettings(),
+	}
 }
 
 // Optional scheduling barriers are installed only by the regression harness.
@@ -235,11 +266,20 @@ func (h *authorityScheduling) atExportStage() {
 // -> mu. runMu guards worker clocks/maps and serializes Run documents and task
 // request replay/commit. Takeover releases controlMu before acquiring runMu;
 // browser work and file streaming must not hold runMu.
+type bulkWorker struct {
+	credentialID string
+	cancel       context.CancelFunc
+	revoked      atomic.Bool
+	done         chan struct{}
+}
+
 type Workspace struct {
 	authorityScheduling *authorityScheduling
 	repliesMu           sync.Mutex
 	runMu               sync.Mutex
 	runWorkers          map[string]*runWorker
+	bulkWorkers         map[string]*bulkWorker
+	workspaceID         string
 	dataDir             string
 	runtime             domain.BrowserRuntime
 	untrackUploads      func()
@@ -258,6 +298,10 @@ type Workspace struct {
 	closeOnce           sync.Once
 	closeErr            error
 	sessionLocks        map[string]*sync.Mutex
+	proxyLocks          map[string]*sync.Mutex
+	proxyBusy           map[string]chan struct{}
+	rotationDial        func(context.Context, string, string) (net.Conn, error)
+	legacyProxyMismatch map[string]bool
 	inputs              map[string]context.CancelFunc
 	actAttempts         map[string]bool
 	batchObs            map[string]domain.Observation
@@ -317,11 +361,24 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 		}
 		return nil, err
 	}
-	w := &Workspace{dataDir: abs, runtime: runtime, store: st, key: key, sessionLocks: map[string]*sync.Mutex{}, inputs: map[string]context.CancelFunc{}, actAttempts: map[string]bool{}, profileLocks: map[string]bool{}, stopping: map[string]chan struct{}{}, activity: map[string]time.Time{}}
+	w := &Workspace{dataDir: abs, runtime: runtime, store: st, key: key, sessionLocks: map[string]*sync.Mutex{}, proxyLocks: map[string]*sync.Mutex{}, proxyBusy: map[string]chan struct{}{}, legacyProxyMismatch: map[string]bool{}, inputs: map[string]context.CancelFunc{}, actAttempts: map[string]bool{}, profileLocks: map[string]bool{}, stopping: map[string]chan struct{}{}, activity: map[string]time.Time{}, bulkWorkers: map[string]*bulkWorker{}}
+	var wsID string
+	if ok, getErr := st.Get("workspace-meta", "id", &wsID); getErr != nil {
+		st.Close()
+		return nil, getErr
+	} else if !ok || wsID == "" {
+		wsID = newID()
+		if err = st.Set("workspace-meta", "id", wsID, nil); err != nil {
+			st.Close()
+			return nil, err
+		}
+	}
+	w.workspaceID = wsID
 	if err = w.verifyWorkspaceKey(); err != nil {
 		st.Close()
 		return nil, err
 	}
+	w.verifyLegacyProxies()
 	if err = w.expireSensitiveReplies(time.Now()); err != nil {
 		st.Close()
 		return nil, err
@@ -403,6 +460,9 @@ func (w *Workspace) Close() error {
 		for _, cancel := range w.inputs {
 			cancel()
 		}
+		for _, bw := range w.bulkWorkers {
+			bw.cancel()
+		}
 		w.mu.Unlock()
 		if w.idleDone != nil {
 			<-w.idleDone
@@ -449,6 +509,16 @@ func (w *Workspace) lock(id string) *sync.Mutex {
 	}
 	return m
 }
+func (w *Workspace) proxyLock(id string) *sync.Mutex {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	m := w.proxyLocks[id]
+	if m == nil {
+		m = &sync.Mutex{}
+		w.proxyLocks[id] = m
+	}
+	return m
+}
 func (w *Workspace) setInput(id string, cancel context.CancelFunc) {
 	w.mu.Lock()
 	w.inputs[id] = cancel
@@ -470,6 +540,24 @@ func (w *Workspace) settings() (domain.WorkspaceSettings, error) {
 	}
 	if settings.DownloadMaxBytes == 0 {
 		settings.DownloadMaxBytes = domain.DownloadMaxBytes
+	}
+	if settings.EchoURL == "" {
+		settings.EchoURL = "https://www.cloudflare.com/cdn-cgi/trace"
+	}
+	if settings.EchoIPField == "" {
+		settings.EchoIPField = "ip"
+	}
+	if settings.EchoCountryField == "" {
+		settings.EchoCountryField = "loc"
+	}
+	if settings.Retention.OperationsDays <= 0 {
+		settings.Retention.OperationsDays = domain.DefaultRetentionSettings().OperationsDays
+	}
+	if settings.Retention.RunsDays <= 0 {
+		settings.Retention.RunsDays = domain.DefaultRetentionSettings().RunsDays
+	}
+	if settings.Retention.ArtifactsDays <= 0 {
+		settings.Retention.ArtifactsDays = domain.DefaultRetentionSettings().ArtifactsDays
 	}
 	return settings, nil
 }
@@ -552,6 +640,9 @@ func (w *Workspace) running(id string) (domain.Session, error) {
 	if err != nil {
 		return s, err
 	}
+	if s.Purpose == domain.LaunchMaintenance {
+		return s, fail("maintenance_session", "This session is reserved for internal maintenance.", 409)
+	}
 	if s.Status != "running" || s.CleanupPending {
 		return s, fail("session_not_running", "The browser session is not running.", 409)
 	}
@@ -597,7 +688,18 @@ func (w *Workspace) aead() (cipher.AEAD, error) {
 	}
 	return cipher.NewGCM(block)
 }
+func (w *Workspace) hmacHex(data []byte) string {
+	mac := hmac.New(sha256.New, w.key)
+	_, _ = mac.Write(data)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+func (w *Workspace) dupKeyFor(ep domain.ProxyEndpoint, username string) string {
+	return w.hmacHex([]byte(ep.Canonical() + "\x00" + username))
+}
 func (w *Workspace) seal(v any) (string, error) {
+	return w.sealWithAD(v, "")
+}
+func (w *Workspace) sealWithAD(v any, ad string) (string, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return "", err
@@ -608,13 +710,20 @@ func (w *Workspace) seal(v any) (string, error) {
 	}
 	iv := make([]byte, 12)
 	rand.Read(iv)
-	sealed := g.Seal(nil, iv, raw, nil)
+	var aad []byte
+	if ad != "" {
+		aad = []byte(ad)
+	}
+	sealed := g.Seal(nil, iv, raw, aad)
 	tag := sealed[len(sealed)-16:]
 	ciphertext := sealed[:len(sealed)-16]
 	out := append(append(append([]byte{}, iv...), tag...), ciphertext...)
 	return base64.StdEncoding.EncodeToString(out), nil
 }
 func (w *Workspace) unseal(s string, out any) error {
+	return w.unsealWithAD(s, "", out)
+}
+func (w *Workspace) unsealWithAD(s, ad string, out any) error {
 	raw, err := base64.StdEncoding.DecodeString(s)
 	if err != nil || len(raw) < 28 {
 		return errors.New("invalid encrypted value")
@@ -624,22 +733,106 @@ func (w *Workspace) unseal(s string, out any) error {
 		return err
 	}
 	ct := append(append([]byte{}, raw[28:]...), raw[12:28]...)
-	plain, err := g.Open(nil, raw[:12], ct, nil)
+	var aad []byte
+	if ad != "" {
+		aad = []byte(ad)
+	}
+	plain, err := g.Open(nil, raw[:12], ct, aad)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(plain, out)
 }
-func (w *Workspace) proxy(id string) (*domain.ProxyConfig, error) {
-	s, err := w.store.Secret("profile", id)
-	if err != nil || s == "" {
-		return nil, err
+func (w *Workspace) verifyLegacyProxies() {
+	var proxies []domain.Proxy
+	if err := w.store.List("proxy", &proxies); err != nil {
+		return
 	}
-	var p domain.ProxyConfig
-	if err = w.unseal(s, &p); err != nil {
-		return nil, err
+	for _, p := range proxies {
+		if !p.Legacy {
+			continue
+		}
+		sec, err := w.store.Secret("proxy", p.ID)
+		if err != nil || sec == "" {
+			w.mu.Lock()
+			w.legacyProxyMismatch[p.ID] = true
+			w.mu.Unlock()
+			continue
+		}
+		var ps domain.ProxySecret
+		if err = w.unsealProxySecret(p.ID, sec, &ps); err != nil {
+			w.mu.Lock()
+			w.legacyProxyMismatch[p.ID] = true
+			w.mu.Unlock()
+			continue
+		}
+		if ps.Server != "" {
+			ep, parseErr := domain.ParseProxyServer(ps.Server)
+			if parseErr != nil || ep.Canonical() != p.ProxyEndpoint.Canonical() {
+				w.mu.Lock()
+				w.legacyProxyMismatch[p.ID] = true
+				w.mu.Unlock()
+			}
+		}
 	}
-	return &p, nil
+}
+func (w *Workspace) unsealProxySecret(proxyID, s string, out *domain.ProxySecret) error {
+	if w.unsealWithAD(s, "proxy:"+proxyID, out) == nil {
+		return nil
+	}
+	return w.unseal(s, out)
+}
+func (w *Workspace) readProxySecret(proxyID string) (domain.Proxy, domain.ProxySecret, error) {
+	proxy, err := get[domain.Proxy](w.store, "proxy", proxyID, "Proxy not found.")
+	if err != nil {
+		return domain.Proxy{}, domain.ProxySecret{}, err
+	}
+	w.mu.Lock()
+	mismatch := w.legacyProxyMismatch[proxyID]
+	w.mu.Unlock()
+	if mismatch {
+		return domain.Proxy{}, domain.ProxySecret{}, fail("invalid_proxy", "Migrated proxy metadata does not match its sealed configuration. Update or delete this proxy before using it.", 409)
+	}
+	s, err := w.store.Secret("proxy", proxyID)
+	if err != nil {
+		return domain.Proxy{}, domain.ProxySecret{}, err
+	}
+	if s == "" {
+		return domain.Proxy{}, domain.ProxySecret{}, fail("invalid_proxy", "Proxy credentials payload is missing; update or reassign the proxy before use.", 409)
+	}
+	var ps domain.ProxySecret
+	if err = w.unsealProxySecret(proxyID, s, &ps); err != nil {
+		return domain.Proxy{}, domain.ProxySecret{}, err
+	}
+	if ps.Server != "" {
+		ep, parseErr := domain.ParseProxyServer(ps.Server)
+		if parseErr != nil || ep.Canonical() != proxy.ProxyEndpoint.Canonical() {
+			return domain.Proxy{}, domain.ProxySecret{}, fail("invalid_proxy", "Migrated proxy metadata does not match its sealed configuration. Update or delete this proxy before using it.", 409)
+		}
+	}
+	return proxy, ps, nil
+}
+func (w *Workspace) resolveRuntimeProxy(p domain.Profile) (*domain.Proxy, *domain.RuntimeProxy, error) {
+	if p.ProxyID == nil || *p.ProxyID == "" {
+		return nil, nil, nil
+	}
+	proxy, ps, err := w.readProxySecret(*p.ProxyID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = p.Engine.AcceptsProxy(proxy.Scheme, ps.Username != "" || ps.Password != ""); err != nil {
+		return nil, nil, err
+	}
+	return &proxy, &domain.RuntimeProxy{
+		ID:       proxy.ID,
+		Revision: proxy.Revision,
+		Scheme:   proxy.Scheme,
+		Host:     proxy.Host,
+		Port:     proxy.Port,
+		Server:   proxy.String(),
+		Username: ps.Username,
+		Password: ps.Password,
+	}, nil
 }
 func validURL(v string) error {
 	u, err := url.Parse(v)
@@ -649,67 +842,6 @@ func validURL(v string) error {
 	return nil
 }
 
-var proxyURLScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
-
-func normalizeProxy(p *domain.ProxyConfig) (*domain.ProxyConfig, error) {
-	if p == nil || p.Server == "" {
-		return nil, nil
-	}
-	if textLength(p.Server) > 2000 || textLength(p.Username) > 500 || textLength(p.Password) > 2000 {
-		return nil, fail("invalid_proxy", "Proxy settings exceed the supported limits.", 400)
-	}
-	server := strings.TrimSpace(p.Server)
-	if !proxyURLScheme.MatchString(server) {
-		var userForm, hostForm string
-		if at := strings.LastIndex(server, "@"); at >= 0 && validProxyHostPort(server[at+1:]) {
-			if user, password, ok := strings.Cut(server[:at], ":"); ok {
-				userForm = url.UserPassword(user, password).String() + "@" + server[at+1:]
-			}
-		}
-		parts := strings.SplitN(server, ":", 4)
-		if len(parts) == 4 && validProxyHostPort(parts[0]+":"+parts[1]) {
-			hostForm = url.UserPassword(parts[2], parts[3]).String() + "@" + parts[0] + ":" + parts[1]
-		}
-		switch {
-		case userForm != "" && hostForm != "":
-			return nil, fail("validation_error", "Proxy line is ambiguous. Use the URL form scheme://user:pass@host:port.", 400)
-		case userForm != "":
-			server = userForm
-		case hostForm != "":
-			server = hostForm
-		case !validProxyHostPort(server):
-			return nil, fail("validation_error", "Use a proxy URL or a proxy line with a valid host and port.", 400)
-		}
-		server = "http://" + server
-	}
-
-	u, err := url.Parse(server)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5") || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fail("invalid_proxy", "Use an HTTP, HTTPS, or SOCKS5 proxy host and port.", 400)
-	}
-	v := *p
-	if u.User != nil {
-		username := u.User.Username()
-		password, _ := u.User.Password()
-		if username != "" && v.Username != "" || password != "" && v.Password != "" {
-			return nil, fail("validation_error", "Proxy credentials conflict with the server field. Provide them once.", 400)
-		}
-		if username != "" {
-			v.Username = username
-		}
-		if password != "" {
-			v.Password = password
-		}
-	}
-	if u.Scheme == "socks5" && (v.Username != "" || v.Password != "") {
-		return nil, fail("proxy_unsupported", "Authenticated SOCKS5 requires the credential relay. Use an unauthenticated proxy or HTTP proxy.", 400)
-	}
-	if textLength(v.Username) > 500 || textLength(v.Password) > 2000 {
-		return nil, fail("invalid_proxy", "Proxy settings exceed the supported limits.", 400)
-	}
-	v.Server = u.Scheme + "://" + u.Host
-	return &v, nil
-}
 func strict(raw json.RawMessage, out any) error {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return fail("validation_error", "Command input is required.", 400)
@@ -718,11 +850,28 @@ func strict(raw json.RawMessage, out any) error {
 	if err := json.Unmarshal(raw, &shape); err != nil {
 		return fail("validation_error", "Command settings are invalid.", 400)
 	}
-	_, allowProxy := out.(*domain.ProfileInput)
+	allowedNullPath := func(path string) bool {
+		switch out.(type) {
+		case *domain.ProfileInput:
+			return path == "proxyId" || path == "proxyLine" || path == "groupId" || path == "geolocation" || path == "identitySources"
+		case *domain.ProxyInput:
+			return path == "line" || path == "server" || path == "changeIpUrl" || path == "username" || path == "password"
+		case *domain.TemplateInput:
+			return path == "settings.groupId" || path == "settings.geolocation"
+		case *domain.TemplateSettings:
+			return path == "groupId" || path == "geolocation"
+		case *domain.BulkInput:
+			return path == "params.groupId"
+		case *map[string]json.RawMessage:
+			return path == "echoUrl" || path == "echoIpField" || path == "echoCountryField"
+		default:
+			return false
+		}
+	}
 	var validNulls func(any, string) bool
 	validNulls = func(value any, path string) bool {
 		if value == nil {
-			return allowProxy && path == "proxy"
+			return allowedNullPath(path)
 		}
 		switch v := value.(type) {
 		case map[string]any:
@@ -812,20 +961,6 @@ func (w *Workspace) ArtifactFile(id string) (path, name, mime string, err error)
 }
 func equalHash(a, b string) bool {
 	return len(a) == len(b) && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
-
-func validProxyHostPort(value string) bool {
-	host, port, err := net.SplitHostPort(value)
-	if err != nil || host == "" || strings.ContainsAny(host, "@/?# \t\r\n") {
-		return false
-	}
-	for _, r := range port {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	n, err := strconv.Atoi(port)
-	return err == nil && n > 0 && n <= 65535
 }
 
 func (w *Workspace) ArtifactAuthority(id string) (domain.Authority, error) {

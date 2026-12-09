@@ -112,7 +112,7 @@ test("pacing is temporary, website preferences persist, and control changes rest
     const unchanged = state.profiles.find((profile) => profile.id === profileId)!;
     expect(unchanged.interaction).toBe("instant");
     expect(unchanged.seed).toBe(original.seed);
-    expect(unchanged.proxy).toEqual(original.proxy);
+    expect(unchanged.proxyId).toEqual(original.proxyId);
     expect(unchanged.engine).toBe(original.engine);
     expect(state.sessions.find((session) => session.id === sessionId)?.status).toBe("running");
     expect(errors).toEqual([]);

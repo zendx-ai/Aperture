@@ -30,6 +30,23 @@ func (t *Tx) AddRunPage(runID string, page int, value any) error {
 	_, e = t.tx.Exec("INSERT INTO run_pages(run_id,page_sequence,data) VALUES(?,?,?)", runID, page, string(b))
 	return e
 }
+func (t *Tx) RemoveRunData(runID string) error {
+	for _, stmt := range []struct {
+		q string
+		v any
+	}{
+		{"DELETE FROM run_records WHERE run_id=?", runID},
+		{"DELETE FROM run_events WHERE run_id=?", runID},
+		{"DELETE FROM run_pages WHERE run_id=?", runID},
+		{"DELETE FROM documents WHERE kind='run-export' AND instr(id, ':') > 1 AND substr(id, 1, instr(id, ':') - 1)=?", runID},
+		{"DELETE FROM documents WHERE kind='run-export-intent' AND json_extract(data,'$.runId')=?", runID},
+	} {
+		if _, e := t.tx.Exec(stmt.q, stmt.v); e != nil {
+			return e
+		}
+	}
+	return nil
+}
 func (s *Store) RunRecord(runID, recordID string) (*domain.CapturedRecord, error) {
 	var data string
 	e := s.reads.QueryRow("SELECT data FROM run_records WHERE run_id=? AND record_id=?", runID, recordID).Scan(&data)

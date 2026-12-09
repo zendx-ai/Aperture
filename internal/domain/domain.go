@@ -148,39 +148,50 @@ type Viewport struct {
 	Height int `json:"height"`
 }
 type Profile struct {
-	ID                    string          `json:"id"`
-	Name                  string          `json:"name"`
-	Notes                 string          `json:"notes"`
-	Tags                  []string        `json:"tags"`
-	Color                 string          `json:"color"`
-	Engine                EngineKind      `json:"engine"`
-	Disposable            bool            `json:"disposable,omitempty"`
-	Locale                string          `json:"locale"`
-	Timezone              string          `json:"timezone"`
-	Viewport              Viewport        `json:"viewport"`
-	Seed                  int             `json:"seed"`
-	Interaction           InteractionMode `json:"interaction"`
-	Proxy                 *PublicProxy    `json:"proxy"`
-	StartURL              string          `json:"startUrl"`
-	AllowUnattendedWrites bool            `json:"allowUnattendedWrites"`
-	CreatedAt             string          `json:"createdAt"`
-	UpdatedAt             string          `json:"updatedAt"`
-	LastUsedAt            *string         `json:"lastUsedAt"`
+	ID                    string              `json:"id"`
+	Name                  string              `json:"name"`
+	Notes                 string              `json:"notes"`
+	Tags                  []string            `json:"tags"`
+	Color                 string              `json:"color"`
+	Engine                EngineKind          `json:"engine"`
+	Disposable            bool                `json:"disposable,omitempty"`
+	Locale                string              `json:"locale"`
+	Timezone              string              `json:"timezone"`
+	Viewport              Viewport            `json:"viewport"`
+	Seed                  int                 `json:"seed"`
+	Interaction           InteractionMode     `json:"interaction"`
+	ProxyID               *string             `json:"proxyId"`
+	GroupID               *string             `json:"groupId"`
+	TrashedAt             *string             `json:"trashedAt"`
+	Purging               bool                `json:"purging"`
+	StrictProxy           bool                `json:"strictProxy"`
+	Geolocation           *GeolocationPolicy  `json:"geolocation,omitempty"`
+	IdentitySources       *IdentityProvenance `json:"identitySources,omitempty"`
+	StartURL              string              `json:"startUrl"`
+	AllowUnattendedWrites bool                `json:"allowUnattendedWrites"`
+	CreatedAt             string              `json:"createdAt"`
+	UpdatedAt             string              `json:"updatedAt"`
+	LastUsedAt            *string             `json:"lastUsedAt"`
 }
 type ProfileInput struct {
-	Name                  *string          `json:"name,omitempty"`
-	Notes                 *string          `json:"notes,omitempty"`
-	Tags                  []string         `json:"tags,omitempty"`
-	Color                 *string          `json:"color,omitempty"`
-	Engine                *EngineKind      `json:"engine,omitempty"`
-	Locale                *string          `json:"locale,omitempty"`
-	Timezone              *string          `json:"timezone,omitempty"`
-	Viewport              *Viewport        `json:"viewport,omitempty"`
-	Seed                  *int             `json:"seed,omitempty"`
-	Interaction           *InteractionMode `json:"interaction,omitempty"`
-	Proxy                 *ProxyConfig     `json:"proxy,omitempty"`
-	StartURL              *string          `json:"startUrl,omitempty"`
-	AllowUnattendedWrites *bool            `json:"allowUnattendedWrites,omitempty"`
+	Name                  *string             `json:"name,omitempty"`
+	Notes                 *string             `json:"notes,omitempty"`
+	Tags                  []string            `json:"tags,omitempty"`
+	Color                 *string             `json:"color,omitempty"`
+	Engine                *EngineKind         `json:"engine,omitempty"`
+	Locale                *string             `json:"locale,omitempty"`
+	Timezone              *string             `json:"timezone,omitempty"`
+	Viewport              *Viewport           `json:"viewport,omitempty"`
+	Seed                  *int                `json:"seed,omitempty"`
+	Interaction           *InteractionMode    `json:"interaction,omitempty"`
+	ProxyID               *string             `json:"proxyId,omitempty"`
+	ProxyLine             *string             `json:"proxyLine,omitempty"`
+	GroupID               *string             `json:"groupId,omitempty"`
+	StrictProxy           *bool               `json:"strictProxy,omitempty"`
+	Geolocation           *GeolocationPolicy  `json:"geolocation,omitempty"`
+	IdentitySources       *IdentityProvenance `json:"identitySources,omitempty"`
+	StartURL              *string             `json:"startUrl,omitempty"`
+	AllowUnattendedWrites *bool               `json:"allowUnattendedWrites,omitempty"`
 }
 type PageInfo struct {
 	Revision int    `json:"revision,omitempty"`
@@ -209,6 +220,10 @@ type Session struct {
 	External             *ExternalControl     `json:"external,omitempty"`
 
 	Display         DisplayMode      `json:"display"`
+	Purpose         LaunchPurpose    `json:"purpose,omitempty"`
+	ProxyID         string           `json:"proxyId,omitempty"`
+	ProxyRevision   int              `json:"proxyRevision,omitempty"`
+	Route           *Route           `json:"route,omitempty"`
 	Identity        IdentityCoverage `json:"identity"`
 	Geometry        *SessionGeometry `json:"geometry,omitempty"`
 	EngineFamily    string           `json:"engineFamily,omitempty"`
@@ -442,16 +457,21 @@ type Operation struct {
 	CreatedAt       string                 `json:"createdAt"`
 	CompletedAt     *string                `json:"completedAt"`
 }
+type ArtifactOwner struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
 type Artifact struct {
-	SkippedFrames int     `json:"skippedFrames,omitempty"`
-	SHA256        string  `json:"sha256,omitempty"`
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Kind          string  `json:"kind"`
-	ProfileID     *string `json:"profileId"`
-	MIMEType      string  `json:"mimeType"`
-	Bytes         int64   `json:"bytes"`
-	CreatedAt     string  `json:"createdAt"`
+	SkippedFrames int            `json:"skippedFrames,omitempty"`
+	SHA256        string         `json:"sha256,omitempty"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Kind          string         `json:"kind"`
+	ProfileID     *string        `json:"profileId"`
+	Owner         *ArtifactOwner `json:"owner,omitempty"`
+	MIMEType      string         `json:"mimeType"`
+	Bytes         int64          `json:"bytes"`
+	CreatedAt     string         `json:"createdAt"`
 }
 type Checkpoint struct {
 	ID          string     `json:"id"`
@@ -478,14 +498,19 @@ type EngineStatus struct {
 	Capabilities  []string      `json:"capabilities"`
 }
 type WorkspaceSettings struct {
-	DownloadMaxBytes   int64           `json:"downloadMaxBytes"`
-	MaxSessions        int             `json:"maxSessions"`
-	DefaultEngine      EngineKind      `json:"defaultEngine"`
-	DefaultInteraction InteractionMode `json:"defaultInteraction"`
-	IdleTimeoutMinutes int             `json:"idleTimeoutMinutes"`
-	InputRules         []InputRule     `json:"inputRules"`
+	DownloadMaxBytes   int64             `json:"downloadMaxBytes"`
+	MaxSessions        int               `json:"maxSessions"`
+	DefaultEngine      EngineKind        `json:"defaultEngine"`
+	DefaultInteraction InteractionMode   `json:"defaultInteraction"`
+	IdleTimeoutMinutes int               `json:"idleTimeoutMinutes"`
+	InputRules         []InputRule       `json:"inputRules"`
+	EchoURL            string            `json:"echoUrl,omitempty"`
+	EchoIPField        string            `json:"echoIpField,omitempty"`
+	EchoCountryField   string            `json:"echoCountryField,omitempty"`
+	Retention          RetentionSettings `json:"retention"`
 }
 type WorkspaceState struct {
+	WorkspaceID         string                        `json:"workspaceId,omitempty"`
 	ReconciliationCount int                           `json:"reconciliationCount"`
 	Reconciliations     []Reconciliation              `json:"reconciliations"`
 	Attention           *AttentionSummary             `json:"attention,omitempty"`
@@ -493,12 +518,18 @@ type WorkspaceState struct {
 	OperationsOmitted   int                           `json:"operationsOmitted"`
 	TaskCount           int                           `json:"taskCount"`
 	RunCount            int                           `json:"runCount"`
+	ProxyCount          int                           `json:"proxyCount"`
+	ProxiesTruncated    bool                          `json:"proxiesTruncated,omitempty"`
 	TasksOmitted        int                           `json:"tasksOmitted"`
 	RunsOmitted         int                           `json:"runsOmitted"`
 	UnresolvedRunCount  int                           `json:"unresolvedRunCount"`
 	ProfileEngines      map[string]EngineAvailability `json:"profileEngines,omitempty"`
 	Tasks               []TaskSummary                 `json:"tasks"`
 	Runs                []RunSummary                  `json:"runs"`
+	Proxies             []Proxy                       `json:"proxies"`
+	Groups              []Group                       `json:"groups"`
+	Templates           []Template                    `json:"templates"`
+	BulkOperations      []BulkOperation               `json:"bulkOperations"`
 	Profiles            []Profile                     `json:"profiles"`
 	Sessions            []Session                     `json:"sessions"`
 	Collections         []CollectionSummary           `json:"collections"`
@@ -539,6 +570,21 @@ type CommandData struct {
 	Binding           *BindingReceipt       `json:"binding,omitempty"`
 	TaskDefaults      *TaskDefaults         `json:"taskDefaults,omitempty"`
 	Profile           *Profile              `json:"profile,omitempty"`
+	Profiles          []Profile             `json:"profiles,omitempty"`
+	Proxy             *Proxy                `json:"proxy,omitempty"`
+	Proxies           *ProxyPage            `json:"proxies,omitempty"`
+	PasteOutcomes     []ItemOutcome         `json:"pasteOutcomes,omitempty"`
+	ImportOutcomes    []ItemOutcome         `json:"importOutcomes,omitempty"`
+	Rotation          *RotationOutcome      `json:"rotation,omitempty"`
+	Suggestions       *IdentitySuggestions  `json:"suggestions,omitempty"`
+	Group             *Group                `json:"group,omitempty"`
+	Groups            []Group               `json:"groups,omitempty"`
+	Template          *Template             `json:"template,omitempty"`
+	Templates         []Template            `json:"templates,omitempty"`
+	Bulk              *BulkOperation        `json:"bulk,omitempty"`
+	CookieExport      *CookieExportResult   `json:"cookieExport,omitempty"`
+	CookieImport      *CookieImportResult   `json:"cookieImport,omitempty"`
+	Identity          *IdentityReport       `json:"identity,omitempty"`
 	Session           *Session              `json:"session,omitempty"`
 	Lease             *Lease                `json:"lease,omitempty"`
 	Observation       *Observation          `json:"observation,omitempty"`
@@ -583,6 +629,11 @@ type Command struct {
 	Display      DisplayMode     `json:"display,omitempty"`
 	TaskID       string          `json:"taskId,omitempty"`
 	RunID        string          `json:"runId,omitempty"`
+	ProxyID      string          `json:"proxyId,omitempty"`
+	GroupID      string          `json:"groupId,omitempty"`
+	TemplateID   string          `json:"templateId,omitempty"`
+	OperationID  string          `json:"operationId,omitempty"`
+	ArtifactID   string          `json:"artifactId,omitempty"`
 	Type         string          `json:"type"`
 	Input        json.RawMessage `json:"input,omitempty"`
 	ProfileID    string          `json:"profileId,omitempty"`
@@ -623,10 +674,12 @@ type RuntimeLaunch struct {
 	OnDialogEvent     func(DialogEvent) error               `json:"-"`
 	RegisterDownload  func(Download, RuntimeArtifact) error `json:"-"`
 	Display           DisplayMode                           `json:"display"`
+	Purpose           LaunchPurpose                         `json:"purpose,omitempty"`
+	Geolocation       *GeolocationPolicy                    `json:"geolocation,omitempty"`
 	AllowedOrigins    []string                              `json:"allowedOrigins,omitempty"`
 	SessionID         string                                `json:"sessionId"`
 	Profile           Profile                               `json:"profile"`
-	Proxy             *ProxyConfig                          `json:"proxy"`
+	Proxy             *RuntimeProxy                         `json:"-"`
 	DataDir           string                                `json:"dataDir"`
 	ArtifactDir       string                                `json:"artifactDir"`
 	UploadDir         string                                `json:"uploadDir"`
@@ -681,6 +734,8 @@ type BrowserRuntime interface {
 	// ProfileEngines receives native Canvas profile IDs mapped to their private directories.
 	ProfileEngines(context.Context, map[string]string) (map[string]EngineAvailability, error)
 	ConfigureProfileEngine(context.Context, string, ProfileEnginePolicy) error
+	MaintenanceRuntime
+	ProfileInspectionRuntime
 	Close() error
 }
 

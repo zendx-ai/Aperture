@@ -4,9 +4,6 @@ import (
 	"aperture/internal/domain"
 	"aperture/internal/store"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"net/url"
 	"slices"
@@ -134,8 +131,12 @@ func (rn *runner) attachSession() *runStop {
 		}
 	}
 	if rn.session == nil {
+		digestVer := rn.r.DigestVersion
+		if digestVer == 0 {
+			digestVer = 1
+		}
 		var data domain.CommandData
-		data, e = rn.w.startScoped(rn.ctx, rn.r.Config.ProfileID, rn.controller, domain.DisplayWindow, rn.r.Config.InputMode, rn.r.Config.AllowedOrigins, rn.r.ProfileDigest)
+		data, e = rn.w.startScoped(rn.ctx, rn.r.Config.ProfileID, rn.controller, domain.DisplayWindow, rn.r.Config.InputMode, rn.r.Config.AllowedOrigins, rn.r.ProfileDigest, sessionStartOptions{DigestVersion: digestVer})
 		rn.session, rn.lease = data.Session, data.Lease
 		if e != nil && rn.session != nil {
 			rn.w.runMu.Lock()
@@ -514,13 +515,64 @@ func expectedSourceAt(config domain.TaskConfig, raw, expected string) bool {
 }
 
 func (w *Workspace) profileExecutionDigest(p domain.Profile) (string, error) {
-	proxy, e := w.proxy(p.ID)
-	if e != nil {
-		return "", e
+	return w.profileExecutionDigestVersion(p, 2)
+}
+
+func (w *Workspace) profileExecutionDigestVersion(p domain.Profile, version int) (string, error) {
+	if p.ProxyID == nil || *p.ProxyID == "" {
+		return w.profileExecutionDigestWithSnapshot(p, version, nil, nil)
 	}
-	digest := hmac.New(sha256.New, w.key)
-	_, _ = digest.Write(canonicalJSON(map[string]any{"engine": p.Engine, "locale": p.Locale, "timezone": p.Timezone, "viewport": p.Viewport, "seed": p.Seed, "proxy": proxy}))
-	return hex.EncodeToString(digest.Sum(nil)), nil
+	proxy, ps, err := w.readProxySecret(*p.ProxyID)
+	if err != nil {
+		return "", err
+	}
+	return w.profileExecutionDigestWithSnapshot(p, version, &proxy, &ps)
+}
+
+func (w *Workspace) profileExecutionDigestWithSnapshot(p domain.Profile, version int, proxy *domain.Proxy, secret *domain.ProxySecret) (string, error) {
+	switch {
+	case version == 0 || version == 1:
+		var legacyProxy *domain.ProxyConfig
+		if p.ProxyID != nil && *p.ProxyID != "" {
+			if proxy == nil || secret == nil || !proxy.Legacy || proxy.Revision != 1 || secret.Server == "" {
+				return "", fail("profile_changed", "Profile identity or connection changed after this Run was queued. Repeat with the reviewed profile.", 409)
+			}
+			expectedLegacyID := "proxy-legacy-" + p.ID
+			if proxy.ID != expectedLegacyID && !(len(expectedLegacyID) > 120 && strings.HasPrefix(proxy.ID, "p5-")) {
+				return "", fail("profile_changed", "Profile identity or connection changed after this Run was queued. Repeat with the reviewed profile.", 409)
+			}
+			legacyProxy = &domain.ProxyConfig{
+				Server:   secret.Server,
+				Username: secret.Username,
+				Password: secret.Password,
+			}
+		}
+		return w.hmacHex(canonicalJSON(map[string]any{
+			"engine":   p.Engine,
+			"locale":   p.Locale,
+			"timezone": p.Timezone,
+			"viewport": p.Viewport,
+			"seed":     p.Seed,
+			"proxy":    legacyProxy,
+		})), nil
+	case version == 2:
+		ident := domain.ProfileExecutionIdentity{
+			Engine:      p.Engine,
+			Locale:      p.Locale,
+			Timezone:    p.Timezone,
+			Viewport:    p.Viewport,
+			Seed:        p.Seed,
+			Geolocation: p.Geolocation,
+			StrictProxy: p.StrictProxy,
+		}
+		if p.ProxyID != nil && *p.ProxyID != "" && proxy != nil {
+			ident.ProxyID = proxy.ID
+			ident.ProxyRevision = proxy.Revision
+		}
+		return w.hmacHex(canonicalJSON(ident)), nil
+	default:
+		return "", fail("profile_changed", "Run digest version is unsupported. Repeat the Run with the reviewed profile.", 409)
+	}
 }
 
 func statefulPagination(spec domain.PaginationSpec) bool {

@@ -320,6 +320,9 @@ func (w *Workspace) grantLocked(id string, p domain.Principal, lease *domain.Lea
 	if !ok {
 		return 0, fail("session_not_found", "Session not found.", 404)
 	}
+	if s.Purpose == domain.LaunchMaintenance {
+		return 0, fail("maintenance_session", "This session is reserved for internal maintenance.", 409)
+	}
 	if s.Status != "running" || s.CleanupPending {
 		return 0, fail("session_not_running", "The browser session is not running.", 409)
 	}
@@ -354,6 +357,9 @@ func (w *Workspace) grantLocked(id string, p domain.Principal, lease *domain.Lea
 }
 
 func recoverEligible(s domain.Session, p domain.Principal) error {
+	if s.Purpose == domain.LaunchMaintenance {
+		return fail("maintenance_session", "This session is reserved for internal maintenance.", 409)
+	}
 	if s.Status != "running" || s.CleanupPending {
 		return fail("session_not_running", "Recovery requires a running session without pending cleanup.", 409)
 	}

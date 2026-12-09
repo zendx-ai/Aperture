@@ -2,8 +2,9 @@ import { OpenInProfile } from "./open-in-profile";
 import { useCommand, query } from "./client";
 import { download, PageButtons, moveTab, errorMessage, usePoll } from "./common";
 import { useCallback, useState } from "react";
-import { ArrowUpRight, Download, Pause, Play, RefreshCw, Square } from "lucide-react";
+import { ArrowUpRight, Download, Pause, Play, RefreshCw, Square, Trash2 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
+import { ProfileStatusBadge } from "./library.common";
 import type {
   CapturedRecord,
   Page,
@@ -40,6 +41,8 @@ export function TaskRun({
   onRepeat,
   baselineRunId,
   onAccepted,
+  onUnaccepted,
+  onDeleted,
 }: {
   active?: boolean;
   runId: string;
@@ -48,6 +51,8 @@ export function TaskRun({
   onRepeat: (run: Run) => void;
   baselineRunId?: string;
   onAccepted: (runId: string) => void;
+  onUnaccepted?: () => void;
+  onDeleted?: (runId: string) => void;
 }) {
   const [run, setRun] = useState<Run | null>(null);
   const [records, setRecords] = useState<RecordPage | null>(null);
@@ -63,6 +68,7 @@ export function TaskRun({
   } = useCommand((command) => "runId" in command && command.runId === runId);
   const [note, setNote] = useState("");
   const [partial, setPartial] = useState(false);
+  const [confirmDeleteRun, setConfirmDeleteRun] = useState(false);
   const [tab, setTab] = useState<"records" | "events" | "compare">("records");
   const [recordCursor, setRecordCursor] = useState<string | undefined>();
   const [eventCursor, setEventCursor] = useState<string | undefined>();
@@ -406,7 +412,20 @@ export function TaskRun({
             </p>
             {terminal &&
               (baselineRunId === run.id ? (
-                <p>Accepted as the current baseline.</p>
+                <div className="button-row">
+                  <span>Accepted as the current baseline.</span>
+                  <button
+                    type="button"
+                    className="button small secondary"
+                    disabled={busy}
+                    onClick={async () => {
+                      const result = await runCommand({ type: "run.unaccept", runId });
+                      if (result?.data.run) onUnaccepted?.();
+                    }}
+                  >
+                    Unaccept baseline
+                  </button>
+                </div>
               ) : (
                 <>
                   {run.result.completeness !== "complete-within-scope" && (
@@ -419,25 +438,64 @@ export function TaskRun({
                       I reviewed the limitations and accept this partial result.
                     </label>
                   )}
-                  <button
-                    className="button secondary"
-                    disabled={
-                      busy || (run.result.completeness !== "complete-within-scope" && !partial)
-                    }
-                    onClick={async () => {
-                      const result = await mutate({
-                        type: "run.accept",
-                        runId,
-                        input: {
-                          expectedResultRevision: run.result.revision,
-                          acknowledgePartial: partial,
-                        },
-                      });
-                      if (result?.data.run) onAccepted(result.data.run.id);
-                    }}
-                  >
-                    Accept as baseline
-                  </button>
+                  <div className="button-row">
+                    <button
+                      className="button secondary"
+                      disabled={
+                        busy || (run.result.completeness !== "complete-within-scope" && !partial)
+                      }
+                      onClick={async () => {
+                        const result = await mutate({
+                          type: "run.accept",
+                          runId,
+                          input: {
+                            expectedResultRevision: run.result.revision,
+                            acknowledgePartial: partial,
+                          },
+                        });
+                        if (result?.data.run) onAccepted(result.data.run.id);
+                      }}
+                    >
+                      Accept as baseline
+                    </button>
+                    {!confirmDeleteRun ? (
+                      <button
+                        type="button"
+                        className="button quiet"
+                        disabled={busy || run.cleanupPending}
+                        onClick={() => setConfirmDeleteRun(true)}
+                      >
+                        <Trash2 size={14} /> Delete run
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="button small secondary"
+                          onClick={() => setConfirmDeleteRun(false)}
+                        >
+                          Keep run
+                        </button>
+                        <button
+                          type="button"
+                          className="button small danger"
+                          disabled={busy}
+                          onClick={async () => {
+                            const result = await runCommand(
+                              { type: "run.delete", runId },
+                              { success: "Run deleted." },
+                            );
+                            if (result) {
+                              setConfirmDeleteRun(false);
+                              onDeleted?.(runId);
+                            }
+                          }}
+                        >
+                          Confirm delete run
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </>
               ))}
             <div className="task-actions">
@@ -484,8 +542,9 @@ export function TaskRun({
             <p>
               Profile{" "}
               {state.profiles.find((profile) => profile.id === run.config.profileId)?.name ??
-                run.config.profileId}{" "}
-              · {run.identity.engine || "Engine pending"} {run.identity.engineVersion} ·{" "}
+                "Deleted profile"}{" "}
+              <ProfileStatusBadge state={state} profileId={run.config.profileId} /> ·{" "}
+              {run.identity.engine || "Engine pending"} {run.identity.engineVersion} ·{" "}
               {run.identity.locale} · {run.identity.timezone}
             </p>
             <p className="task-hint">Run ID: {run.id}</p>

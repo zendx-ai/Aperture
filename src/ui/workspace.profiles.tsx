@@ -1,11 +1,69 @@
-import { sessionTime as time } from "./session-status";
-import { controlLabel } from "./session-status";
+import { sessionTime as time, controlLabel } from "./session-status";
 import { useClient } from "./client";
 import { occupied } from "./common";
-import { useState } from "react";
-import { ChevronRight, Globe2, LockKeyhole, LoaderCircle, Play, Plus, Search } from "lucide-react";
-import type { Profile, WorkspaceState } from "../shared/types";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ChevronRight,
+  FolderPlus,
+  Globe2,
+  LoaderCircle,
+  LockKeyhole,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import type { Group, Profile, WorkspaceState } from "../shared/types";
 import { resolveProfileEngine } from "./profile-engine";
+import { BulkToolbar } from "./bulk";
+import { WorkspaceImportDrawer } from "./transfer";
+
+type SortKey = "name" | "lastUsedAt" | "createdAt" | "status";
+
+interface ProfileViewPrefs {
+  filter: string;
+  groupFilter: string;
+  tagFilter: string;
+  sort: SortKey;
+  showColumns: boolean;
+}
+
+const DEFAULT_PREFS: ProfileViewPrefs = {
+  filter: "all",
+  groupFilter: "all",
+  tagFilter: "all",
+  sort: "name",
+  showColumns: false,
+};
+
+function prefsStorageKey(state: WorkspaceState) {
+  const scope = state.workspaceId || window.location.host || "workspace";
+  return `aperture.profile-view.v2.${scope}`;
+}
+
+function loadViewPrefs(key: string): ProfileViewPrefs {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<ProfileViewPrefs>;
+    return {
+      filter: typeof parsed.filter === "string" ? parsed.filter : "all",
+      groupFilter: typeof parsed.groupFilter === "string" ? parsed.groupFilter : "all",
+      tagFilter: typeof parsed.tagFilter === "string" ? parsed.tagFilter : "all",
+      sort:
+        parsed.sort === "lastUsedAt" || parsed.sort === "createdAt" || parsed.sort === "status"
+          ? parsed.sort
+          : "name",
+      showColumns: Boolean(parsed.showColumns),
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
 
 export function ProfilePane({
   state,
@@ -24,37 +82,286 @@ export function ProfilePane({
   onCreate: () => void;
   onStart: (profile: Profile) => Promise<void>;
 }) {
-  const { pendingTarget, pendingFor, stillWorkingTarget } = useClient();
+  const { execute, pendingTarget, pendingFor, stillWorkingTarget } = useClient();
+  const storageKey = prefsStorageKey(state);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("all");
-  const filteredProfiles = state.profiles.filter((item) => {
-    const matches = [item.name, item.notes, ...item.tags]
-      .join(" ")
-      .toLowerCase()
-      .includes(search.toLowerCase());
-    const running = state.sessions.some(
-      (current) => current.profileId === item.id && occupied(current),
-    );
-    return (
-      matches && (filter === "all" || (filter === "running" ? running : item.engine === filter))
-    );
-  });
+  const [prefs, setPrefs] = useState<ProfileViewPrefs>(() => loadViewPrefs(storageKey));
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupColor, setNewGroupColor] = useState("#4f8a70");
+  const [editingGroup, setEditingGroup] = useState<Group | null>(null);
+  const [editGroupName, setEditGroupName] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(prefs));
+    } catch {
+      // Storage quota or privacy mode is non-fatal.
+    }
+  }, [storageKey, prefs]);
+
+  const activeProfiles = useMemo(
+    () => state.profiles.filter((item) => !item.trashedAt),
+    [state.profiles],
+  );
+
+  // Drop selected IDs that are no longer active (e.g., moved to Trash).
+  const activeIdSet = useMemo(() => new Set(activeProfiles.map((p) => p.id)), [activeProfiles]);
+  const validSelectedIds = useMemo(
+    () => selectedIds.filter((id) => activeIdSet.has(id)),
+    [selectedIds, activeIdSet],
+  );
+
+  const allTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const p of activeProfiles) {
+      for (const t of p.tags) tags.add(t);
+    }
+    return [...tags].sort((a, b) => a.localeCompare(b));
+  }, [activeProfiles]);
+
+  const filteredProfiles = useMemo(() => {
+    const query = search.toLowerCase();
+    const list = activeProfiles.filter((item) => {
+      const matchesSearch = [item.name, item.notes, ...item.tags]
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+      if (!matchesSearch) return false;
+      const running = state.sessions.some(
+        (current) => current.profileId === item.id && occupied(current),
+      );
+      if (prefs.filter === "running" && !running) return false;
+      if (prefs.filter !== "all" && prefs.filter !== "running" && item.engine !== prefs.filter)
+        return false;
+      if (prefs.groupFilter === "ungrouped" && item.groupId) return false;
+      if (
+        prefs.groupFilter !== "all" &&
+        prefs.groupFilter !== "ungrouped" &&
+        item.groupId !== prefs.groupFilter
+      )
+        return false;
+      if (prefs.tagFilter !== "all" && !item.tags.includes(prefs.tagFilter)) return false;
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (prefs.sort === "lastUsedAt") {
+        return (
+          (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? "") || a.name.localeCompare(b.name)
+        );
+      }
+      if (prefs.sort === "createdAt") {
+        return b.createdAt.localeCompare(a.createdAt) || a.name.localeCompare(b.name);
+      }
+      if (prefs.sort === "status") {
+        const aRun = state.sessions.some((s) => s.profileId === a.id && occupied(s)) ? 1 : 0;
+        const bRun = state.sessions.some((s) => s.profileId === b.id && occupied(s)) ? 1 : 0;
+        return bRun - aRun || a.name.localeCompare(b.name);
+      }
+      return a.name.localeCompare(b.name);
+    });
+  }, [activeProfiles, state.sessions, search, prefs]);
+
   const orphanSessions = state.sessions.filter(
     (item) =>
       occupied(item) && !state.profiles.some((candidate) => candidate.id === item.profileId),
   );
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
+
   return (
     <section className="profile-pane" aria-label="Profiles">
       <div className="pane-heading">
         <h2>
-          Profiles <span className="count">{state.profiles.length}</span>
+          Profiles <span className="count">{activeProfiles.length}</span>
         </h2>
-        <button className="icon-button" aria-label="Create profile" onClick={onCreate}>
-          <Plus size={17} />
-        </button>
+        <div className="button-row">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Import archive or CSV"
+            aria-expanded={importOpen}
+            title="Import encrypted archive or CSV"
+            onClick={() => {
+              setImportOpen((open) => !open);
+              setGroupsOpen(false);
+            }}
+          >
+            <Upload size={15} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Manage groups"
+            aria-expanded={groupsOpen}
+            title="Manage groups"
+            onClick={() => {
+              setGroupsOpen((open) => !open);
+              setImportOpen(false);
+            }}
+          >
+            <FolderPlus size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Profile view columns"
+            aria-pressed={prefs.showColumns}
+            title="Toggle metadata columns"
+            onClick={() => setPrefs((prev) => ({ ...prev, showColumns: !prev.showColumns }))}
+          >
+            <SlidersHorizontal size={15} />
+          </button>
+          <button className="icon-button" aria-label="Create profile" onClick={onCreate}>
+            <Plus size={17} />
+          </button>
+        </div>
       </div>
+
+      {importOpen && (
+        <WorkspaceImportDrawer
+          onClose={() => setImportOpen(false)}
+          onSelectProfile={onSelectProfile}
+        />
+      )}
+
+      {groupsOpen && (
+        <section className="group-drawer" aria-label="Profile groups">
+          <div className="group-drawer-head">
+            <strong>Groups</strong>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Close groups"
+              onClick={() => setGroupsOpen(false)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+          <form
+            className="group-create-row"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newGroupName.trim()) return;
+              const res = await execute(
+                {
+                  type: "group.create",
+                  input: { name: newGroupName.trim(), color: newGroupColor },
+                },
+                { success: "Group created." },
+              );
+              if (res?.data.group) setNewGroupName("");
+            }}
+          >
+            <input
+              aria-label="New group name"
+              placeholder="New group…"
+              maxLength={60}
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+            />
+            <input
+              type="color"
+              aria-label="New group color"
+              value={newGroupColor}
+              onChange={(e) => setNewGroupColor(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="button small secondary"
+              disabled={!newGroupName.trim()}
+            >
+              Add
+            </button>
+          </form>
+          {state.groups.length > 0 && (
+            <ul className="group-list">
+              {state.groups.map((g) => (
+                <li key={g.id} className="group-item">
+                  {editingGroup?.id === g.id ? (
+                    <form
+                      className="group-edit-form"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!editGroupName.trim()) return;
+                        const res = await execute(
+                          {
+                            type: "group.update",
+                            groupId: g.id,
+                            input: { name: editGroupName.trim() },
+                          },
+                          { success: "Group updated." },
+                        );
+                        if (res?.data.group) setEditingGroup(null);
+                      }}
+                    >
+                      <input
+                        aria-label={`Edit name for ${g.name}`}
+                        value={editGroupName}
+                        maxLength={60}
+                        onChange={(e) => setEditGroupName(e.target.value)}
+                      />
+                      <button type="submit" className="button small primary">
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="button small quiet"
+                        onClick={() => setEditingGroup(null)}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <span className="group-label">
+                        <span className="group-swatch" style={{ background: g.color }} />
+                        {g.name}
+                      </span>
+                      <div className="button-row">
+                        <button
+                          type="button"
+                          className="icon-button"
+                          aria-label={`Rename ${g.name}`}
+                          onClick={() => {
+                            setEditingGroup(g);
+                            setEditGroupName(g.name);
+                          }}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-button"
+                          aria-label={`Delete group ${g.name}`}
+                          onClick={() =>
+                            void execute(
+                              { type: "group.delete", groupId: g.id },
+                              { success: `Removed group ${g.name}.` },
+                            )
+                          }
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       <label className="search-field">
         <Search size={15} />
         <input
@@ -64,20 +371,108 @@ export function ProfilePane({
           onChange={(event) => setSearch(event.target.value)}
         />
       </label>
+
       <div className="profile-filter">
         <select
           aria-label="Filter profiles"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
+          value={prefs.filter}
+          onChange={(event) => setPrefs((prev) => ({ ...prev, filter: event.target.value }))}
         >
-          <option value="all">All profiles</option>
+          <option value="all">All engines</option>
           <option value="running">In use</option>
           <option value="chromium">Native Chromium</option>
           <option value="fingerprint">Fingerprint engine</option>
           <option value="native-fingerprint">Native Canvas privacy</option>
         </select>
+        <select
+          aria-label="Sort profiles"
+          value={prefs.sort}
+          onChange={(event) =>
+            setPrefs((prev) => ({ ...prev, sort: event.target.value as SortKey }))
+          }
+        >
+          <option value="name">Sort: Name</option>
+          <option value="lastUsedAt">Sort: Last used</option>
+          <option value="createdAt">Sort: Created</option>
+          <option value="status">Sort: In use</option>
+        </select>
         <span>{filteredProfiles.length} shown</span>
       </div>
+
+      {(state.groups.length > 0 || allTags.length > 0) && (
+        <div className="profile-filter secondary-filter">
+          {state.groups.length > 0 && (
+            <select
+              aria-label="Filter by group"
+              value={prefs.groupFilter}
+              onChange={(e) => setPrefs((prev) => ({ ...prev, groupFilter: e.target.value }))}
+            >
+              <option value="all">All groups</option>
+              <option value="ungrouped">Ungrouped</option>
+              {state.groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {allTags.length > 0 && (
+            <select
+              aria-label="Filter by tag"
+              value={prefs.tagFilter}
+              onChange={(e) => setPrefs((prev) => ({ ...prev, tagFilter: e.target.value }))}
+            >
+              <option value="all">All tags</option>
+              {allTags.map((tag) => (
+                <option key={tag} value={tag}>
+                  #{tag}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+
+      {filteredProfiles.length > 0 && (
+        <div className="bulk-select-strip">
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => {
+              const allVisibleSelected =
+                filteredProfiles.length > 0 &&
+                filteredProfiles.every((p) => validSelectedIds.includes(p.id));
+              if (allVisibleSelected) {
+                setSelectedIds((prev) =>
+                  prev.filter((id) => !filteredProfiles.some((p) => p.id === id)),
+                );
+              } else {
+                setSelectedIds((prev) => [
+                  ...new Set([...prev, ...filteredProfiles.map((p) => p.id)]),
+                ]);
+              }
+            }}
+          >
+            {filteredProfiles.length > 0 &&
+            filteredProfiles.every((p) => validSelectedIds.includes(p.id))
+              ? "Deselect visible"
+              : "Select visible"}
+          </button>
+          {validSelectedIds.length > 0 && (
+            <span className="muted tabular">{validSelectedIds.length} selected</span>
+          )}
+        </div>
+      )}
+
+      {validSelectedIds.length > 0 && (
+        <BulkToolbar
+          state={state}
+          selectedIds={validSelectedIds}
+          onClearSelection={() => setSelectedIds([])}
+          onSelectProfileIds={(ids) => setSelectedIds(ids)}
+        />
+      )}
+
       <div className="profile-list">
         {filteredProfiles.map((item) => {
           const runningSession = state.sessions.find(
@@ -86,11 +481,21 @@ export function ProfilePane({
           const settledSession = state.sessions
             .filter((current) => current.profileId === item.id)
             .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+          const group = item.groupId ? state.groups.find((g) => g.id === item.groupId) : undefined;
+          const proxy = item.proxyId ? state.proxies.find((p) => p.id === item.proxyId) : undefined;
+          const isChecked = validSelectedIds.includes(item.id);
           return (
             <div
               key={item.id}
               className={`profile-row ${selectedProfileId === item.id ? "selected" : ""}`}
             >
+              <input
+                type="checkbox"
+                className="profile-check"
+                aria-label={`Select ${item.name}`}
+                checked={isChecked}
+                onChange={() => toggleSelect(item.id)}
+              />
               <button
                 className="profile-select"
                 onClick={() => onSelectProfile(item.id)}
@@ -116,10 +521,15 @@ export function ProfilePane({
                   {settledSession?.failureReason && !runningSession && (
                     <small className="empty-error">{settledSession.failureReason}</small>
                   )}
-                  {item.tags.length > 0 && (
+                  {(group || item.tags.length > 0 || prefs.showColumns) && (
                     <span className="profile-tags">
+                      {group ? `${group.name} · ` : ""}
                       {item.tags.slice(0, 2).join(" · ")}
                       {item.tags.length > 2 ? ` +${item.tags.length - 2}` : ""}
+                      {prefs.showColumns && proxy ? ` · ${proxy.name}` : ""}
+                      {prefs.showColumns && item.lastUsedAt
+                        ? ` · Used ${time(item.lastUsedAt)}`
+                        : ""}
                     </span>
                   )}
                 </span>
@@ -167,13 +577,13 @@ export function ProfilePane({
         {!filteredProfiles.length && (
           <div className="list-empty">
             <Globe2 size={24} />
-            <p>{state.profiles.length ? "No matching profiles" : "Your identities start here"}</p>
+            <p>{activeProfiles.length ? "No matching profiles" : "Your identities start here"}</p>
             <span>
-              {state.profiles.length
+              {activeProfiles.length
                 ? "Try another name or filter."
                 : "Save a profile to keep its configuration and website state together."}
             </span>
-            {!state.profiles.length && (
+            {!activeProfiles.length && (
               <button className="text-button" onClick={onCreate}>
                 Create a profile <Plus size={13} />
               </button>

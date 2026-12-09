@@ -105,6 +105,7 @@ func (w *Workspace) exportRun(ctx context.Context, c domain.Command, p domain.Pr
 	artifact.Name = "run-" + r.ID + "." + c.Format
 	artifact.Kind = "run-result"
 	artifact.ProfileID = &r.Config.ProfileID
+	artifact.Owner = &domain.ArtifactOwner{Kind: "run", ID: r.ID}
 	artifact.MIMEType = mime
 	artifact.CreatedAt = now()
 	r, _, e = w.updateRunLocked(r.ID, atEpoch(r.Epoch, r.Status), func(r *domain.Run) error {
@@ -117,7 +118,7 @@ func (w *Workspace) exportRun(ctx context.Context, c domain.Command, p domain.Pr
 		if e := tx.Set("run-export", cacheKey, artifact.ID, nil); e != nil {
 			return e
 		}
-		return saveTaskRequest(tx, c, p, taskRequest{RunID: r.ID, ArtifactID: artifact.ID})
+		return w.saveTaskRequestLocked(tx, c, p, taskRequest{RunID: r.ID, ArtifactID: artifact.ID})
 	})
 	if e != nil {
 		return d, e
@@ -186,7 +187,9 @@ func (w *Workspace) cachedRunExportLocked(c domain.Command, p domain.Principal, 
 		if ok, e := w.store.Get("artifact", cached, &a); e != nil {
 			return d, true, e
 		} else if ok {
-			e = w.store.Transaction(func(tx *store.Tx) error { return saveTaskRequest(tx, c, p, taskRequest{RunID: r.ID, ArtifactID: a.ID}) })
+			e = w.store.Transaction(func(tx *store.Tx) error {
+				return w.saveTaskRequestLocked(tx, c, p, taskRequest{RunID: r.ID, ArtifactID: a.ID})
+			})
 			d.Artifact = &a
 			d.Run = &r
 			return d, true, e

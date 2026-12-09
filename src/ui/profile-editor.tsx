@@ -1,21 +1,27 @@
 import { PendingLabel } from "./pending-label";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
 import { Globe2, LockKeyhole, X } from "lucide-react";
 import type {
   EngineKind,
   EngineStatus,
+  GeolocationPolicy,
+  IdentityProvenance,
+  IdentitySuggestions,
   InteractionMode,
   Profile,
   ProfileInput,
   ProfileEngineStatus,
+  Proxy,
   WorkspaceSettings,
 } from "../shared/types";
 import { COMMAND_LIMITS as limits, PROFILE_NAME_MAX_LENGTH } from "../shared/limits";
+import { ClientContext } from "./client";
 import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { resolveProfileEngine } from "./profile-engine";
 
 interface Props {
   profile: Profile | null;
+  proxies?: Proxy[];
   engines: EngineStatus[];
   profileEngines?: Record<string, ProfileEngineStatus>;
   settings: Pick<WorkspaceSettings, "defaultEngine" | "defaultInteraction">;
@@ -26,8 +32,16 @@ interface Props {
 
 type ProxyCredentials = "keep" | "replace" | "clear";
 
+function formatProxyServer(proxy: Proxy | undefined): string {
+  if (!proxy) return "";
+  const host =
+    proxy.host.includes(":") && !proxy.host.startsWith("[") ? `[${proxy.host}]` : proxy.host;
+  return `${proxy.scheme}://${host}:${proxy.port}`;
+}
+
 export function ProfileEditor({
   profile,
+  proxies = [],
   engines,
   profileEngines,
   settings,
@@ -35,14 +49,45 @@ export function ProfileEditor({
   onClose,
   onSave,
 }: Props) {
+  const client = useContext(ClientContext);
+  const groups = client?.state?.groups ?? [];
   const dialog = useRef<HTMLDialogElement>(null);
+  const currentProxy = profile?.proxyId
+    ? proxies.find((item) => item.id === profile.proxyId)
+    : undefined;
+  const currentProxyServer = formatProxyServer(currentProxy);
   const [name, setName] = useState(profile?.name ?? "");
   const [notes, setNotes] = useState(profile?.notes ?? "");
   const [tags, setTags] = useState(profile?.tags.join(", ") ?? "");
+  const [groupId, setGroupId] = useState<string>(profile?.groupId ?? "");
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [templateName, setTemplateName] = useState(profile ? `${profile.name} template` : "");
+  const [savingTemplate, setSavingTemplate] = useState(false);
   const [engine, setEngine] = useState<EngineKind>(profile?.engine ?? settings.defaultEngine);
   const [locale, setLocale] = useState(profile?.locale ?? "en-US");
   const [timezone, setTimezone] = useState(
     profile?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
+  const [localeSource, setLocaleSource] = useState<"proxy" | "manual" | "unknown">(
+    profile?.identitySources?.locale ?? (profile ? "unknown" : "manual"),
+  );
+  const [timezoneSource, setTimezoneSource] = useState<"proxy" | "manual" | "unknown">(
+    profile?.identitySources?.timezone ?? (profile ? "unknown" : "manual"),
+  );
+  const [suggestions, setSuggestions] = useState<IdentitySuggestions | null>(null);
+  const [suggestedZonePick, setSuggestedZonePick] = useState("");
+  const [strictProxy, setStrictProxy] = useState(profile?.strictProxy ?? false);
+  const [geoMode, setGeoMode] = useState<"auto" | "deny" | "manual">(
+    profile?.geolocation?.mode ?? "auto",
+  );
+  const [geoLat, setGeoLat] = useState(
+    profile?.geolocation?.latitude !== undefined ? String(profile.geolocation.latitude) : "",
+  );
+  const [geoLon, setGeoLon] = useState(
+    profile?.geolocation?.longitude !== undefined ? String(profile.geolocation.longitude) : "",
+  );
+  const [geoAcc, setGeoAcc] = useState(
+    profile?.geolocation?.accuracy !== undefined ? String(profile.geolocation.accuracy) : "100",
   );
   const [width, setWidth] = useState(profile?.viewport.width ?? 1440);
   const [height, setHeight] = useState(profile?.viewport.height ?? 900);
@@ -52,10 +97,16 @@ export function ProfileEditor({
   );
   const [startUrl, setStartUrl] = useState(profile?.startUrl ?? "about:blank");
   const [writes, setWrites] = useState(profile?.allowUnattendedWrites ?? false);
-  const [proxyEnabled, setProxyEnabled] = useState(!!profile?.proxy);
-  const [proxyServer, setProxyServer] = useState(profile?.proxy?.server ?? "");
+  const [proxyEnabled, setProxyEnabled] = useState(!!profile?.proxyId);
+  const [selectedProxyId, setSelectedProxyId] = useState<string>(profile?.proxyId ?? "__new__");
+  const activeProxy =
+    selectedProxyId && selectedProxyId !== "__new__"
+      ? proxies.find((item) => item.id === selectedProxyId)
+      : undefined;
+  const activeProxyServer = formatProxyServer(activeProxy);
+  const [proxyServer, setProxyServer] = useState(currentProxyServer);
   const [proxyCredentials, setProxyCredentials] = useState<ProxyCredentials>(
-    profile?.proxy ? "keep" : "clear",
+    profile?.proxyId ? "keep" : "clear",
   );
   const [proxyUsername, setProxyUsername] = useState("");
   const [proxyPassword, setProxyPassword] = useState("");
@@ -68,7 +119,10 @@ export function ProfileEditor({
   const creationBlocked = !profile && !selectedEngine?.available;
   const unavailableNotice =
     "Choose an available engine or install the selected engine before creating this profile.";
-  const proxyServerChanged = !!profile?.proxy && proxyServer.trim() !== profile.proxy.server;
+  const proxyServerChanged =
+    selectedProxyId === "__new__"
+      ? !!proxyServer.trim()
+      : !!activeProxy && proxyServer.trim() !== activeProxyServer;
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -104,7 +158,45 @@ export function ProfileEditor({
       setValidation("Enter both a proxy username and password.");
       return;
     }
+    let geolocation: GeolocationPolicy | null = null;
+    if (geoMode === "manual") {
+      const latitude = Number(geoLat);
+      const longitude = Number(geoLon);
+      const accuracy = geoAcc.trim() ? Number(geoAcc) : undefined;
+      if (
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        latitude < -90 ||
+        latitude > 90 ||
+        longitude < -180 ||
+        longitude > 180
+      ) {
+        setValidation("Manual geolocation requires valid latitude and longitude.");
+        return;
+      }
+      if (
+        accuracy !== undefined &&
+        (!Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 100000)
+      ) {
+        setValidation("Geolocation accuracy must be between 1 and 100000 meters.");
+        return;
+      }
+      geolocation = {
+        mode: "manual",
+        latitude,
+        longitude,
+        ...(accuracy !== undefined ? { accuracy } : {}),
+      };
+    } else if (geoMode === "deny") {
+      geolocation = { mode: "deny" };
+    } else if (profile?.geolocation) {
+      geolocation = { mode: "auto" };
+    }
     setValidation("");
+    const identitySources: IdentityProvenance = {
+      locale: localeSource,
+      timezone: timezoneSource,
+    };
     const input: ProfileInput = {
       name: name.trim(),
       notes,
@@ -124,22 +216,42 @@ export function ProfileEditor({
       interaction,
       startUrl: startUrl.trim() || "about:blank",
       allowUnattendedWrites: writes,
+      identitySources,
     };
-    if (
-      !profile ||
-      proxyEnabled !== !!profile.proxy ||
-      (proxyEnabled && (proxyServerChanged || proxyCredentials !== "keep"))
-    )
-      input.proxy = proxyEnabled
-        ? {
-            server: proxyServer.trim(),
-            ...(proxyCredentials === "replace"
-              ? { username: proxyUsername.trim(), password: proxyPassword }
-              : proxyCredentials === "clear"
-                ? { username: "", password: "" }
-                : {}),
-          }
-        : null;
+    if (!profile || (profile.groupId ?? "") !== groupId) {
+      input.groupId = groupId || null;
+    }
+    if (!profile || strictProxy !== profile.strictProxy) {
+      input.strictProxy = strictProxy;
+    }
+    if (geolocation !== null) {
+      input.geolocation = geolocation;
+    } else if (profile?.geolocation) {
+      input.geolocation = null;
+    }
+    if (!proxyEnabled) {
+      if (profile?.proxyId) input.proxyId = null;
+    } else if (
+      selectedProxyId !== "__new__" &&
+      activeProxy &&
+      !proxyServerChanged &&
+      proxyCredentials === (activeProxy.hasUsername || activeProxy.hasPassword ? "keep" : "clear")
+    ) {
+      if (!profile || profile.proxyId !== selectedProxyId) {
+        input.proxyId = selectedProxyId;
+      }
+    } else {
+      if (proxyCredentials === "replace") {
+        const rawServer = proxyServer.trim();
+        const schemeMatch = rawServer.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(.*)$/);
+        const creds = `${encodeURIComponent(proxyUsername.trim())}:${encodeURIComponent(proxyPassword)}@`;
+        input.proxyLine = schemeMatch
+          ? `${schemeMatch[1]}${creds}${schemeMatch[2]}`
+          : `http://${creds}${rawServer}`;
+      } else {
+        input.proxyLine = proxyServer.trim();
+      }
+    }
     await onSave(input);
   }
 
@@ -261,6 +373,21 @@ export function ProfileEditor({
                 Used when no website rule or current-control override applies.
               </span>
             </label>
+            <label className="field">
+              Group
+              <select
+                aria-label="Group"
+                value={groupId}
+                onChange={(event) => setGroupId(event.target.value)}
+              >
+                <option value="">Ungrouped</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           <details className="form-details">
             <summary>Identity &amp; display</summary>
@@ -272,24 +399,83 @@ export function ProfileEditor({
                     minLength={2}
                     maxLength={limits.localeLength}
                     value={locale}
-                    onChange={(event) => setLocale(event.target.value)}
+                    onChange={(event) => {
+                      setLocale(event.target.value);
+                      setLocaleSource("manual");
+                    }}
                     placeholder="en-US"
                     spellCheck={false}
                     required
                   />
+                  <span className="field-help">Source: {localeSource}</span>
                 </label>
                 <label className="field">
                   Timezone
                   <input
                     maxLength={limits.timezoneLength}
                     value={timezone}
-                    onChange={(event) => setTimezone(event.target.value)}
+                    onChange={(event) => {
+                      setTimezone(event.target.value);
+                      setTimezoneSource("manual");
+                    }}
                     placeholder="Asia/Singapore"
                     spellCheck={false}
                     required
                   />
+                  <span className="field-help">Source: {timezoneSource}</span>
                 </label>
               </div>
+              <label className="field">
+                Geolocation policy
+                <select
+                  value={geoMode}
+                  onChange={(event) => setGeoMode(event.target.value as "auto" | "deny" | "manual")}
+                >
+                  <option value="auto">
+                    {proxyEnabled ? "Default deny (proxied profile)" : "Browser default"}
+                  </option>
+                  <option value="deny">Always deny geolocation</option>
+                  <option value="manual">Manual coordinates</option>
+                </select>
+              </label>
+              {geoMode === "manual" && (
+                <div className="form-grid">
+                  <label className="field">
+                    Latitude
+                    <input
+                      type="number"
+                      step="any"
+                      min={-90}
+                      max={90}
+                      value={geoLat}
+                      onChange={(e) => setGeoLat(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    Longitude
+                    <input
+                      type="number"
+                      step="any"
+                      min={-180}
+                      max={180}
+                      value={geoLon}
+                      onChange={(e) => setGeoLon(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    Accuracy (m)
+                    <input
+                      type="number"
+                      min={1}
+                      max={100000}
+                      value={geoAcc}
+                      onChange={(e) => setGeoAcc(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
               <div className="form-grid">
                 <label className="field">
                   Viewport width
@@ -350,11 +536,39 @@ export function ProfileEditor({
               {proxyEnabled && (
                 <>
                   <label className="field">
+                    Saved proxy
+                    <select
+                      value={selectedProxyId}
+                      onChange={(event) => {
+                        const nextId = event.target.value;
+                        setSelectedProxyId(nextId);
+                        if (nextId === "__new__") {
+                          setProxyServer("");
+                          setProxyCredentials("clear");
+                          return;
+                        }
+                        const picked = proxies.find((item) => item.id === nextId);
+                        setProxyServer(formatProxyServer(picked));
+                        setProxyCredentials(
+                          picked && (picked.hasUsername || picked.hasPassword) ? "keep" : "clear",
+                        );
+                      }}
+                    >
+                      {proxies.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name} · {formatProxyServer(item)}
+                          {item.hasPassword || item.hasUsername ? " · Auth" : ""}
+                        </option>
+                      ))}
+                      <option value="__new__">Create from proxy line…</option>
+                    </select>
+                  </label>
+                  <label className="field">
                     Proxy server
                     <input
                       value={proxyServer}
                       onChange={(event) => setProxyServer(event.target.value)}
-                      placeholder="http://proxy.example:8080"
+                      placeholder="http://proxy.example:8080 or user:pass@host:port"
                       required={proxyEnabled}
                       spellCheck={false}
                     />
@@ -369,7 +583,9 @@ export function ProfileEditor({
                           setProxyCredentials(value);
                       }}
                     >
-                      {profile?.proxy && <option value="keep">Keep saved credentials</option>}
+                      {activeProxy && (activeProxy.hasUsername || activeProxy.hasPassword) && (
+                        <option value="keep">Keep saved credentials</option>
+                      )}
                       <option value="replace">Replace credentials</option>
                       <option value="clear">Use no credentials</option>
                     </select>
@@ -400,21 +616,120 @@ export function ProfileEditor({
                   <div className="field-help">
                     <LockKeyhole size={12} />
                     <span>
-                      {profile?.proxy?.hasUsername
+                      {(activeProxy ?? currentProxy)?.hasUsername
                         ? "A username is saved securely."
                         : "No username is saved."}
                     </span>
                     <span>
-                      {profile?.proxy?.hasPassword
+                      {(activeProxy ?? currentProxy)?.hasPassword
                         ? "A password is saved securely."
                         : "No password is saved."}
                     </span>
                     <span>
-                      {proxyServerChanged && proxyCredentials === "keep"
+                      {selectedProxyId !== "__new__" &&
+                      proxyServerChanged &&
+                      proxyCredentials === "keep"
                         ? " Saved credentials cannot be sent to a different proxy server."
                         : ""}
                     </span>
                   </div>
+                  <label className="checkbox-field align-start">
+                    <input
+                      type="checkbox"
+                      checked={strictProxy}
+                      onChange={(event) => setStrictProxy(event.target.checked)}
+                    />
+                    <span>
+                      Strict proxy country verification
+                      <small>
+                        Verify exit country at every launch against the accepted country on the
+                        proxy’s current revision.
+                      </small>
+                    </span>
+                  </label>
+                  {selectedProxyId !== "__new__" && activeProxy && client && (
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        onClick={() => {
+                          void client
+                            .execute({ type: "proxy.check", proxyId: activeProxy.id })
+                            .then((res) => {
+                              const sug = res?.data.suggestions ?? null;
+                              setSuggestions(sug);
+                              if (sug?.timezones.length) {
+                                setSuggestedZonePick(sug.timezones[0]);
+                              }
+                            });
+                        }}
+                      >
+                        Check proxy &amp; load identity suggestions
+                      </button>
+                    </div>
+                  )}
+                  {suggestions && (
+                    <div className="engine-note" role="status">
+                      <div>
+                        <strong>Suggested for {suggestions.country}</strong>
+                        <div className="button-row">
+                          {suggestions.timezones.length === 1 && (
+                            <button
+                              type="button"
+                              className="button secondary small"
+                              onClick={() => {
+                                setTimezone(suggestions.timezones[0]);
+                                setTimezoneSource("proxy");
+                              }}
+                            >
+                              Use timezone {suggestions.timezones[0]}
+                            </button>
+                          )}
+                          {suggestions.timezones.length > 1 && (
+                            <>
+                              <select
+                                aria-label="Suggested timezone"
+                                value={suggestedZonePick}
+                                onChange={(e) => setSuggestedZonePick(e.target.value)}
+                              >
+                                {suggestions.timezones.map((tz) => (
+                                  <option key={tz} value={tz}>
+                                    {tz}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                className="button secondary small"
+                                onClick={() => {
+                                  if (suggestedZonePick) {
+                                    setTimezone(suggestedZonePick);
+                                    setTimezoneSource("proxy");
+                                  }
+                                }}
+                              >
+                                Apply timezone
+                              </button>
+                            </>
+                          )}
+                          {suggestions.locale && (
+                            <button
+                              type="button"
+                              className="button secondary small"
+                              onClick={() => {
+                                if (suggestions.locale) {
+                                  setLocale(suggestions.locale);
+                                  setLocaleSource("proxy");
+                                }
+                              }}
+                            >
+                              Use locale {suggestions.locale}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -450,7 +765,60 @@ export function ProfileEditor({
         </div>
         <footer className="dialog-footer">
           <span>Website state stays with this profile.</span>
-          <div className="button-row">
+          <div className="button-row wrap">
+            {profile && client && !saveTemplateOpen && (
+              <button
+                type="button"
+                className="button quiet"
+                disabled={busy}
+                onClick={() => {
+                  setTemplateName(`${name.trim() || profile.name} template`);
+                  setSaveTemplateOpen(true);
+                }}
+              >
+                Save as template
+              </button>
+            )}
+            {profile && client && saveTemplateOpen && (
+              <div className="button-row">
+                <input
+                  aria-label="Template name"
+                  placeholder="Template name"
+                  maxLength={100}
+                  value={templateName}
+                  onChange={(e) => setTemplateName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="button small secondary"
+                  onClick={() => setSaveTemplateOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="button small primary"
+                  disabled={savingTemplate || !templateName.trim()}
+                  onClick={async () => {
+                    setSavingTemplate(true);
+                    try {
+                      const res = await client.execute(
+                        {
+                          type: "template.create",
+                          input: { name: templateName.trim(), fromProfileId: profile.id },
+                        },
+                        { success: `Saved template ${templateName.trim()}.` },
+                      );
+                      if (res?.data.template) setSaveTemplateOpen(false);
+                    } finally {
+                      setSavingTemplate(false);
+                    }
+                  }}
+                >
+                  Save template
+                </button>
+              </div>
+            )}
             <button type="button" className="button secondary" onClick={onClose}>
               Cancel
             </button>

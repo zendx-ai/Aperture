@@ -21,6 +21,7 @@ type pageState struct {
 	nodeCounter     uint64
 	observationMu   sync.Mutex
 	mu              sync.Mutex
+	locatorAttached bool
 	eventsCancel    context.CancelFunc
 	cursor          point
 }
@@ -42,6 +43,7 @@ func (p *pageState) clearRefs() {
 	clear(p.nodes)
 	clear(p.nodeRefs)
 	clear(p.baselines)
+	p.locatorAttached = false
 	if p.eventsCancel != nil {
 		p.eventsCancel()
 		p.eventsCancel = nil

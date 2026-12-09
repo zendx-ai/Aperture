@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"aperture/internal/domain"
@@ -101,6 +103,8 @@ type sessionStartOptions struct {
 	ConsoleCapture bool
 	Dialogs        domain.DialogPolicy
 	OpenStartURL   bool
+	DigestVersion  int
+	Purpose        domain.LaunchPurpose
 }
 
 func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.Principal, display domain.DisplayMode, inputMode domain.InputMode, origins []string, expectedProfileDigest string, options ...sessionStartOptions) (domain.CommandData, error) {
@@ -112,11 +116,86 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		startOptions = options[0]
 	}
 	var data domain.CommandData
-	w.lifecycleMu.Lock()
-	profile, err := w.profile(profileID)
-	if err != nil {
-		w.lifecycleMu.Unlock()
-		return data, err
+	var profile domain.Profile
+	var err error
+	var proxyMu *sync.Mutex
+	var proxyLocked bool
+	unlockProxy := func() {
+		if proxyLocked && proxyMu != nil {
+			proxyMu.Unlock()
+			proxyLocked = false
+		}
+	}
+	for {
+		w.lifecycleMu.Lock()
+		profile, err = w.profile(profileID)
+		if err != nil {
+			w.lifecycleMu.Unlock()
+			return data, err
+		}
+		if profile.Purging {
+			w.lifecycleMu.Unlock()
+			return data, fail("profile_purging", "Profile is being permanently deleted.", 409)
+		}
+		if profile.TrashedAt != nil {
+			w.lifecycleMu.Unlock()
+			return data, fail("profile_trashed", "Restore this trashed profile before starting a session.", 409)
+		}
+		if profile.ProxyID != nil && *profile.ProxyID != "" {
+			w.mu.Lock()
+			busyCh := w.proxyBusy[*profile.ProxyID]
+			w.mu.Unlock()
+			if busyCh != nil {
+				w.lifecycleMu.Unlock()
+				select {
+				case <-busyCh:
+					continue
+				case <-ctx.Done():
+					return data, asError(ctx.Err())
+				}
+			}
+			proxyMu = w.proxyLock(*profile.ProxyID)
+			proxyMu.Lock()
+			proxyLocked = true
+		}
+		break
+	}
+	var resolvedProxyEntity *domain.Proxy
+	var resolvedRuntimeProxy *domain.RuntimeProxy
+	var resolvedProxySecret domain.ProxySecret
+	if profile.ProxyID != nil && *profile.ProxyID != "" {
+		var pDoc domain.Proxy
+		var pSec domain.ProxySecret
+		if err = func() error {
+			var e error
+			pDoc, pSec, e = w.readProxySecret(*profile.ProxyID)
+			return e
+		}(); err != nil {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, err
+		}
+		if accErr := profile.Engine.AcceptsProxy(pDoc.Scheme, pSec.Username != "" || pSec.Password != ""); accErr != nil {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			var coded *domain.CodedError
+			if errors.As(accErr, &coded) {
+				return data, fail(coded.Code, coded.Message, coded.Status)
+			}
+			return data, fail("proxy_unsupported", accErr.Error(), 400)
+		}
+		resolvedProxyEntity = &pDoc
+		resolvedProxySecret = pSec
+		resolvedRuntimeProxy = &domain.RuntimeProxy{
+			ID:       pDoc.ID,
+			Revision: pDoc.Revision,
+			Scheme:   pDoc.Scheme,
+			Host:     pDoc.Host,
+			Port:     pDoc.Port,
+			Server:   pDoc.String(),
+			Username: pSec.Username,
+			Password: pSec.Password,
+		}
 	}
 	if startOptions.OpenStartURL && len(origins) > 0 && profile.StartURL != "" && profile.StartURL != "about:blank" {
 		origin, originErr := domain.CanonicalOrigin(profile.StartURL)
@@ -130,6 +209,7 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 			op := w.operation("", domain.Session{ProfileID: profileID}, p, "session.start", cause.Message, "failed")
 			op.CompletedAt = new(now())
 			err = w.store.Set("operation", op.ID, op, nil)
+			unlockProxy()
 			w.lifecycleMu.Unlock()
 			if err != nil {
 				return data, err
@@ -138,12 +218,14 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		}
 	}
 	if expectedProfileDigest != "" {
-		digest, e := w.profileExecutionDigest(profile)
+		digest, e := w.profileExecutionDigestWithSnapshot(profile, startOptions.DigestVersion, resolvedProxyEntity, &resolvedProxySecret)
 		if e != nil {
+			unlockProxy()
 			w.lifecycleMu.Unlock()
 			return data, e
 		}
 		if digest != expectedProfileDigest {
+			unlockProxy()
 			w.lifecycleMu.Unlock()
 			return data, fail("profile_changed", "Profile identity or connection changed after this Run was queued. Repeat with the reviewed profile.", 409)
 		}
@@ -161,6 +243,10 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		}
 	}
 	if err != nil {
+		if startOptions.Purpose == domain.LaunchMaintenance && hasErrorCode(err, "profile_busy") {
+			err = fail("profile_running", "Stop this profile's active session before performing maintenance.", 409)
+		}
+		unlockProxy()
 		w.lifecycleMu.Unlock()
 		return data, err
 	}
@@ -173,13 +259,125 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		}
 	}
 	if count >= settings.MaxSessions {
+		unlockProxy()
 		w.lifecycleMu.Unlock()
 		return data, fail("capacity_exceeded", "Stop a session before starting another.", 409)
+	}
+	var strictRoute *domain.Route
+	if profile.StrictProxy && startOptions.Purpose != domain.LaunchMaintenance {
+		if resolvedProxyEntity == nil {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, fail("strict_check_failed", "Strict proxy mode requires an assigned proxy.", 409)
+		}
+		acc := resolvedProxyEntity.AcceptedProxyCountry
+		if acc == nil || acc.Revision != resolvedProxyEntity.Revision || !isValidISO2Country(acc.Country) {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, fail("strict_check_failed", "Accept the observed proxy exit country on the current revision before starting in strict mode.", 409)
+		}
+		snapProxyID := resolvedProxyEntity.ID
+		snapRev := resolvedProxyEntity.Revision
+		snapEP := resolvedProxyEntity.ProxyEndpoint
+		snapPS := resolvedProxySecret
+		expectedCountry := acc.Country
+
+		releaseProfile := w.reserveProfile(profileID)
+		unlockProxy()
+		w.lifecycleMu.Unlock()
+
+		doneBusy, busyErr := w.acquireProxyBusy(ctx, snapProxyID)
+		if busyErr != nil {
+			releaseProfile()
+			return data, busyErr
+		}
+		check := w.performProxyCheck(ctx, snapRev, snapEP, snapPS, settings)
+
+		w.lifecycleMu.Lock()
+		proxyMu = w.proxyLock(snapProxyID)
+		proxyMu.Lock()
+		proxyLocked = true
+		curProxy, curSec, readErr := w.readProxySecret(snapProxyID)
+		_, _, _ = w.saveProxyCheckAndRoutesLocked(snapProxyID, snapRev, check)
+		doneBusy()
+		releaseProfile()
+
+		curProfile, profErr := w.profile(profileID)
+		if profErr != nil || readErr != nil || curProfile.ProxyID == nil || *curProfile.ProxyID != snapProxyID || curProxy.Revision != snapRev || curProxy.AcceptedProxyCountry == nil || curProxy.AcceptedProxyCountry.Revision != snapRev || curProxy.AcceptedProxyCountry.Country != expectedCountry {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, fail("strict_check_failed", "Proxy configuration or country acceptance changed during strict launch verification.", 409)
+		}
+		allSessions, _ := w.sessions()
+		activeCount := 0
+		for _, s := range allSessions {
+			if reserved(s) {
+				activeCount++
+			}
+		}
+		if activeCount >= settings.MaxSessions {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, fail("capacity_exceeded", "Stop a session before starting another.", 409)
+		}
+		profile = curProfile
+		resolvedProxyEntity = &curProxy
+		resolvedProxySecret = curSec
+		resolvedRuntimeProxy = &domain.RuntimeProxy{
+			ID:       curProxy.ID,
+			Revision: curProxy.Revision,
+			Scheme:   curProxy.Scheme,
+			Host:     curProxy.Host,
+			Port:     curProxy.Port,
+			Server:   curProxy.String(),
+			Username: curSec.Username,
+			Password: curSec.Password,
+		}
+		if check.Error != "" {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, fail("strict_check_failed", "Strict proxy check failed: "+check.Error, 409)
+		}
+		if check.Country == "" || check.Country != expectedCountry {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, fail("strict_check_failed", "Strict proxy country mismatch: expected "+expectedCountry+", got "+check.Country+".", 409)
+		}
+		strictRoute = &domain.Route{
+			ProxyID:   snapProxyID,
+			Revision:  snapRev,
+			ExitIP:    check.ExitIP,
+			Country:   check.Country,
+			CheckedAt: check.CheckedAt,
+			Stale:     false,
+		}
+		if !reopening {
+			if err = w.inactive(profileID); err != nil {
+				unlockProxy()
+				w.lifecycleMu.Unlock()
+				return data, err
+			}
+		}
 	}
 	token := make([]byte, 32)
 	rand.Read(token)
 	leaseToken := base64.RawURLEncoding.EncodeToString(token)
 	session := domain.Session{CredentialID: p.CredentialID, ID: newID(), ProfileID: profileID, Engine: profile.Engine, Status: "starting", Control: p.Kind, Owner: new(p.ID), Generation: 1, Pages: []domain.PageInfo{}, StartedAt: now(), Metrics: defaultMetrics()}
+	if startOptions.Purpose != "" {
+		session.Purpose = startOptions.Purpose
+	}
+	if startOptions.Purpose == domain.LaunchMaintenance {
+		session.Control = "maintenance"
+		session.Owner = nil
+		session.CredentialID = ""
+	}
+	if resolvedRuntimeProxy != nil {
+		session.ProxyID = resolvedRuntimeProxy.ID
+		session.ProxyRevision = resolvedRuntimeProxy.Revision
+	}
+	if strictRoute != nil {
+		session.Route = strictRoute
+	}
 	session.ConsoleCapture = startOptions.ConsoleCapture
 	session.InputMode = inputMode
 	session.Dialogs = domain.DialogAuto
@@ -191,18 +389,25 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 	session.Identity = domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}
 	lease := &domain.Lease{SessionID: session.ID, Owner: p.ID, Generation: 1, Token: leaseToken}
 	h := ""
-	if p.Kind == "agent" {
+	if startOptions.Purpose != domain.LaunchMaintenance && p.Kind == "agent" {
 		h = hash([]byte(leaseToken))
 	}
 	if err = w.saveSession(session, &h); err != nil {
+		unlockProxy()
 		w.lifecycleMu.Unlock()
 		if strings.Contains(err.Error(), "UNIQUE") {
+			if startOptions.Purpose == domain.LaunchMaintenance {
+				return data, fail("profile_running", "Stop this profile's active session before performing maintenance.", 409)
+			}
 			return data, fail("profile_busy", "Stop this profile before opening another session.", 409)
 		}
 		return data, err
 	}
 	data.Session = &session
-	data.Lease = lease
+	if startOptions.Purpose != domain.LaunchMaintenance {
+		data.Lease = lease
+	}
+	unlockProxy()
 	w.lifecycleMu.Unlock()
 	m := w.lock(session.ID)
 	m.Lock()
@@ -228,18 +433,23 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 	}
 	// Launch validates the selected engine. Discovering optional engines must
 	// never delay or reject a native session.
-	proxy, e := w.proxy(profileID)
-	if e != nil {
-		return data, w.launchFailure(ctx, session.ID, false, e)
+	diagSecrets := []string{leaseToken}
+	if resolvedRuntimeProxy != nil {
+		diagSecrets = append(diagSecrets, resolvedRuntimeProxy.Username, resolvedRuntimeProxy.Password)
 	}
 	launchProfile := profile
 	sessionID := session.ID
-	if len(origins) > 0 && !startOptions.OpenStartURL {
+	if (len(origins) > 0 || startOptions.Purpose == domain.LaunchMaintenance) && !startOptions.OpenStartURL {
 		launchProfile.StartURL = "about:blank"
 	}
-	info, e := w.runtime.Launch(ctx, domain.RuntimeLaunch{ConsoleCapture: session.ConsoleCapture, DiagnosticSecrets: []string{leaseToken}, DownloadMaxBytes: settings.DownloadMaxBytes, RegisterDownload: func(d domain.Download, a domain.RuntimeArtifact) error {
+	var geoCopy *domain.GeolocationPolicy
+	if profile.Geolocation != nil {
+		g := *profile.Geolocation
+		geoCopy = &g
+	}
+	info, e := w.runtime.Launch(ctx, domain.RuntimeLaunch{ConsoleCapture: session.ConsoleCapture, DiagnosticSecrets: diagSecrets, DownloadMaxBytes: settings.DownloadMaxBytes, RegisterDownload: func(d domain.Download, a domain.RuntimeArtifact) error {
 		return w.registerDownload(sessionID, profileID, d, a)
-	}, Controller: p.Kind, Run: p.Kind == "agent" && p.CredentialID == p.ID && strings.HasPrefix(p.ID, "run:"), Dialogs: session.Dialogs, OnDialog: func(d domain.Dialog) error { return w.dialogAttention(sessionID, d) }, OnDialogError: func() error { return w.dialogFailure(sessionID) }, OnScopeViolation: func() error { return w.startupScopeAttention(sessionID) }, OnDialogClosed: func(closed string, next *domain.Dialog) error { return w.dialogClosed(sessionID, closed, next) }, OnDialogEvent: func(e domain.DialogEvent) error { return w.recordDialogEvidence(sessionID, e.At, nil, &e) }, AllowedOrigins: origins, SessionID: sessionID, Profile: launchProfile, Proxy: proxy, DataDir: filepath.Join(w.dataDir, "profiles", profileID), Display: display, ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads")})
+	}, Controller: p.Kind, Run: p.Kind == "agent" && p.CredentialID == p.ID && strings.HasPrefix(p.ID, "run:"), Purpose: startOptions.Purpose, Geolocation: geoCopy, Dialogs: session.Dialogs, OnDialog: func(d domain.Dialog) error { return w.dialogAttention(sessionID, d) }, OnDialogError: func() error { return w.dialogFailure(sessionID) }, OnScopeViolation: func() error { return w.startupScopeAttention(sessionID) }, OnDialogClosed: func(closed string, next *domain.Dialog) error { return w.dialogClosed(sessionID, closed, next) }, OnDialogEvent: func(e domain.DialogEvent) error { return w.recordDialogEvidence(sessionID, e.At, nil, &e) }, AllowedOrigins: origins, SessionID: sessionID, Profile: launchProfile, Proxy: resolvedRuntimeProxy, DataDir: filepath.Join(w.dataDir, "profiles", profileID), Display: display, ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads")})
 	if e != nil {
 		if info.Identity.Coverage != "" || info.Version != "" {
 			if _, err = w.updateSession(session.ID, nil, func(s *domain.Session) {
@@ -366,6 +576,10 @@ func (w *Workspace) stopWithLifetime(ctx context.Context, id string, p *domain.P
 		}
 	}
 	if p != nil {
+		if s.Purpose == domain.LaunchMaintenance {
+			w.controlMu.Unlock()
+			return nil, fail("maintenance_session", "This session is reserved for internal maintenance.", 409)
+		}
 		if err = w.stopGrantLocked(s, *p, lease); err != nil {
 			w.controlMu.Unlock()
 			return nil, err

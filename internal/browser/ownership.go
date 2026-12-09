@@ -61,6 +61,7 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 	}
 	s.stopping = true
 	rec := s.recorder
+	relay := s.proxyRelay
 	s.mu.Unlock()
 	r.stopDownloads(ctx, s)
 	if rec != nil {
@@ -114,6 +115,12 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 	}
 	if s.coordinatorCancel != nil {
 		s.coordinatorCancel()
+	}
+	if relay != nil {
+		_ = relay.Close()
+		s.mu.Lock()
+		s.proxyRelay = nil
+		s.mu.Unlock()
 	}
 	_ = os.RemoveAll(downloadDirectory(s.input))
 	r.downloadsMu.Lock()
@@ -468,6 +475,49 @@ func enumeratePSProcesses(ctx context.Context) ([]processCommand, error) {
 		procs = append(procs, processCommand{pid: pid, command: strings.Join(fields[1:], " ")})
 	}
 	return procs, nil
+}
+
+func (r *Runtime) ConfirmProfileProcessesAbsent(ctx context.Context, dataDir string) error {
+	if dataDir == "" {
+		return failure("CLEANUP_UNCONFIRMED", "Profile directory path is required before confirming process exit.")
+	}
+	absDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return failure("CLEANUP_UNCONFIRMED", "The private profile path could not be resolved; preserve it.")
+	}
+	deadline := time.Now()
+	if !shimmedPS() {
+		deadline = deadline.Add(2 * time.Second)
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		procs, err := enumerateProcessCommands(checkCtx)
+		cancel()
+		if err != nil {
+			return failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
+		}
+		found := false
+		for _, proc := range procs {
+			if hasProfileArgument(proc.command, absDir) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return failure("CLEANUP_UNCONFIRMED", "A browser using this profile remains; preserve the profile and retry.")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func (r *Runtime) confirmProfileProcessesAbsent(profiles map[string]bool) error {

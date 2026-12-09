@@ -1,11 +1,11 @@
 import { PendingLabel } from "./pending-label";
 import { useState, type FormEvent } from "react";
-import { Plus, RotateCw, ShieldCheck } from "lucide-react";
+import { Plus, RotateCw, ShieldCheck, Trash2 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
 import { PROFILE_NAME_MAX_LENGTH } from "../shared/limits";
 import { useClient } from "./client";
 import { bytes, occupied } from "./common";
-import { date } from "./library.common";
+import { date, ProfileStatusBadge } from "./library.common";
 
 function defaultRestoreName(name: string) {
   const suffix = " restored";
@@ -28,6 +28,7 @@ export function CheckpointsPage({
   const [checkpointProfileId, setCheckpointProfileId] = useState("");
   const [restoreId, setRestoreId] = useState<string | null>(null);
   const [restoreName, setRestoreName] = useState("");
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   const checkpointProfileReserved = (id: string) =>
     state.sessions.some((session) => session.profileId === id && occupied(session));
   async function saveCheckpoint(event: FormEvent) {
@@ -60,7 +61,7 @@ export function CheckpointsPage({
           >
             <option value="">Choose a saved profile</option>
             {state.profiles
-              .filter((profile) => !profile.disposable)
+              .filter((profile) => !profile.disposable && !profile.trashedAt)
               .map((profile) => (
                 <option
                   key={profile.id}
@@ -106,25 +107,74 @@ export function CheckpointsPage({
               <article className="checkpoint-row" key={checkpoint.id}>
                 <div className="checkpoint-title">
                   <div>
-                    <h3>{checkpoint.profileName}</h3>
+                    <h3>
+                      {checkpoint.profileName}{" "}
+                      <ProfileStatusBadge state={state} profileId={checkpoint.profileId} />
+                    </h3>
                     <p>
                       {date(checkpoint.createdAt)} · {bytes(checkpoint.bytes)} ·{" "}
                       {state.engines.find((engine) => engine.id === checkpoint.engine)?.name ??
                         checkpoint.engine}
                     </p>
                   </div>
-                  <button
-                    className="button secondary small"
-                    disabled={pendingTarget({ checkpointId: checkpoint.id })}
-                    onClick={() => {
-                      setRestoreId(restoreId === checkpoint.id ? null : checkpoint.id);
-                      setRestoreName(defaultRestoreName(checkpoint.profileName));
-                    }}
-                  >
-                    <RotateCw size={13} />
-                    Restore as new profile
-                  </button>
+                  <div className="button-row">
+                    <button
+                      className="button secondary small"
+                      disabled={pendingTarget({ checkpointId: checkpoint.id })}
+                      onClick={() => {
+                        setRestoreId(restoreId === checkpoint.id ? null : checkpoint.id);
+                        setRestoreName(defaultRestoreName(checkpoint.profileName));
+                        setDeleteId(null);
+                      }}
+                    >
+                      <RotateCw size={13} />
+                      Restore as new profile
+                    </button>
+                    <button
+                      className="button quiet small"
+                      aria-label={`Delete checkpoint ${checkpoint.id}`}
+                      disabled={pendingTarget({ checkpointId: checkpoint.id })}
+                      onClick={() => {
+                        setDeleteId(deleteId === checkpoint.id ? null : checkpoint.id);
+                        setRestoreId(null);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      Delete
+                    </button>
+                  </div>
                 </div>
+                {deleteId === checkpoint.id && (
+                  <div className="inline-confirmation">
+                    <span>Delete this checkpoint archive permanently?</span>
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        className="button small secondary"
+                        onClick={() => setDeleteId(null)}
+                      >
+                        Keep
+                      </button>
+                      <button
+                        type="button"
+                        className="button small danger"
+                        disabled={pendingTarget({ checkpointId: checkpoint.id })}
+                        onClick={async () => {
+                          if (
+                            await execute(
+                              { type: "checkpoint.delete", checkpointId: checkpoint.id },
+                              { success: "Checkpoint deleted." },
+                            )
+                          ) {
+                            setDeleteId(null);
+                          }
+                        }}
+                      >
+                        Confirm delete checkpoint
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="checkpoint-coverage">
                   <div>
                     <h4>Included</h4>

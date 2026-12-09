@@ -20,13 +20,11 @@ func TestProxyCredentialsAreRedactedAndRequireAnExplicitServerChangeChoice(t *te
 	defer w.Close()
 
 	created := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{
-		"name": "Private proxy",
-		"proxy": map[string]any{
-			"server": "http://proxy-one.test:8080", "username": "saved-user", "password": "saved-password",
-		},
+		"name":      "Private proxy",
+		"proxyLine": "http://saved-user:saved-password@proxy-one.test:8080",
 	})}, human).Data.Profile
-	if created == nil || created.Proxy == nil || !created.Proxy.HasUsername || !created.Proxy.HasPassword {
-		t.Fatalf("public profile did not report saved credentials: %+v", created)
+	if created == nil || created.ProxyID == nil {
+		t.Fatalf("profile did not reference saved proxy: %+v", created)
 	}
 	publicJSON, err := json.Marshal(created)
 	if err != nil {
@@ -37,10 +35,10 @@ func TestProxyCredentialsAreRedactedAndRequireAnExplicitServerChangeChoice(t *te
 	}
 
 	kept := run(t, w, domain.Command{Type: "profile.update", ProfileID: created.ID, Input: raw(map[string]any{
-		"proxy": map[string]any{"server": "http://proxy-one.test:8080"},
+		"name": "Kept proxy",
 	})}, human).Data.Profile
-	if kept == nil || kept.Proxy == nil || !kept.Proxy.HasUsername || !kept.Proxy.HasPassword {
-		t.Fatalf("same-server update did not keep credentials: %+v", kept)
+	if kept == nil || kept.ProxyID == nil || *kept.ProxyID != *created.ProxyID {
+		t.Fatalf("unrelated profile update did not keep proxyId: %+v", kept)
 	}
 	started := run(t, w, domain.Command{Type: "session.start", ProfileID: created.ID}, human).Data.Session
 	if len(browser.launches) != 1 || browser.launches[0].Proxy == nil || browser.launches[0].Proxy.Username != "saved-user" || browser.launches[0].Proxy.Password != "saved-password" {
@@ -48,47 +46,45 @@ func TestProxyCredentialsAreRedactedAndRequireAnExplicitServerChangeChoice(t *te
 	}
 	run(t, w, domain.Command{Type: "session.stop", SessionID: started.ID}, human)
 
-	_, err = w.Execute(context.Background(), domain.Command{Type: "profile.update", ProfileID: created.ID, Input: raw(map[string]any{
-		"proxy": map[string]any{"server": "http://proxy-two.test:8080"},
-	})}, human)
-	if code(err) != "proxy_credentials_required" {
-		t.Fatalf("server change without a credential choice returned %v", err)
-	}
-	state, err := w.State(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.Profiles[0].Proxy == nil || state.Profiles[0].Proxy.Server != "http://proxy-one.test:8080" {
-		t.Fatalf("rejected server change mutated the profile: %+v", state.Profiles[0].Proxy)
-	}
-
 	cleared := run(t, w, domain.Command{Type: "profile.update", ProfileID: created.ID, Input: raw(map[string]any{
-		"proxy": map[string]any{
-			"server": "http://proxy-two.test:8080", "username": "", "password": "",
-		},
+		"proxyId": nil,
 	})}, human).Data.Profile
-	if cleared == nil || cleared.Proxy == nil || cleared.Proxy.HasUsername || cleared.Proxy.HasPassword {
-		t.Fatalf("explicit no-credentials choice was not saved: %+v", cleared)
+	if cleared == nil || cleared.ProxyID != nil {
+		t.Fatalf("explicit proxyId clear failed: %+v", cleared)
 	}
 	started = run(t, w, domain.Command{Type: "session.start", ProfileID: created.ID}, human).Data.Session
-	if len(browser.launches) != 2 || browser.launches[1].Proxy == nil || browser.launches[1].Proxy.Username != "" || browser.launches[1].Proxy.Password != "" {
-		t.Fatalf("runtime received credentials after explicit clear: %+v", browser.launches)
+	if len(browser.launches) != 2 || browser.launches[1].Proxy != nil {
+		t.Fatalf("runtime received proxy after explicit clear: %+v", browser.launches)
 	}
 	run(t, w, domain.Command{Type: "session.stop", SessionID: started.ID}, human)
 
 	replaced := run(t, w, domain.Command{Type: "profile.update", ProfileID: created.ID, Input: raw(map[string]any{
-		"proxy": map[string]any{
-			"server": "http://proxy-three.test:8080", "username": "next-user", "password": "next-password",
-		},
+		"proxyLine": "http://next-user:next-password@proxy-three.test:8080",
 	})}, human).Data.Profile
-	if replaced == nil || replaced.Proxy == nil || !replaced.Proxy.HasUsername || !replaced.Proxy.HasPassword {
-		t.Fatalf("replacement credentials were not saved: %+v", replaced)
+	if replaced == nil || replaced.ProxyID == nil || *replaced.ProxyID == *created.ProxyID {
+		t.Fatalf("replacement proxy was not linked: %+v", replaced)
 	}
 	started = run(t, w, domain.Command{Type: "session.start", ProfileID: created.ID}, human).Data.Session
 	if len(browser.launches) != 3 || browser.launches[2].Proxy == nil || browser.launches[2].Proxy.Username != "next-user" || browser.launches[2].Proxy.Password != "next-password" {
 		t.Fatalf("runtime did not receive replacement credentials: %+v", browser.launches)
 	}
 	run(t, w, domain.Command{Type: "session.stop", SessionID: started.ID}, human)
+
+	if _, err = w.Execute(context.Background(), domain.Command{
+		Type:    "proxy.update",
+		ProxyID: *replaced.ProxyID,
+		Input:   raw(map[string]any{"scheme": "https"}),
+	}, human); code(err) != "proxy_credentials_required" {
+		t.Fatalf("endpoint scheme change without credential decision returned %v", err)
+	}
+	clearedProxy := run(t, w, domain.Command{
+		Type:    "proxy.update",
+		ProxyID: *replaced.ProxyID,
+		Input:   raw(map[string]any{"scheme": "https", "clearCredentials": true}),
+	}, human).Data.Proxy
+	if clearedProxy == nil || clearedProxy.Scheme != "https" || clearedProxy.Revision != 2 || clearedProxy.HasUsername || clearedProxy.HasPassword {
+		t.Fatalf("proxy.update did not clear credentials and bump revision: %+v", clearedProxy)
+	}
 }
 
 func TestWebsiteRulePreconditionRejectsAStaleReplacement(t *testing.T) {

@@ -105,6 +105,12 @@ func (w *Workspace) validateTaskConfig(c *domain.TaskConfig) error {
 	if p.Disposable {
 		return fail("persistent_profile_required", "Tasks require a saved persistent profile.", 400)
 	}
+	if p.Purging {
+		return fail("profile_purging", "Profile is being permanently deleted.", 409)
+	}
+	if p.TrashedAt != nil {
+		return fail("profile_trashed", "Restore this trashed profile before using it in a Task.", 409)
+	}
 	if c.Source.ExpectedPathPrefix != "" && (!strings.HasPrefix(c.Source.ExpectedPathPrefix, "/") || len(c.Source.ExpectedPathPrefix) > 4000) {
 		return bad("source.expectedPathPrefix")
 	}
@@ -297,16 +303,32 @@ type taskSaveInput struct {
 	Config           domain.TaskConfig `json:"config"`
 }
 type taskRequest struct {
-	ProfileID    string                 `json:"profileId,omitempty"`
-	CheckpointID string                 `json:"checkpointId,omitempty"`
-	TaskID       string                 `json:"taskId,omitempty"`
-	RunID        string                 `json:"runId,omitempty"`
-	ArtifactID   string                 `json:"artifactId,omitempty"`
-	Binding      *domain.BindingReceipt `json:"binding,omitempty"`
+	ProfileID       string                      `json:"profileId,omitempty"`
+	ProxyID         string                      `json:"proxyId,omitempty"`
+	InstantiatedIDs []string                    `json:"instantiatedIds,omitempty"`
+	BulkID          string                      `json:"bulkId,omitempty"`
+	ProfilePurged   bool                        `json:"profilePurged,omitempty"`
+	CheckpointID    string                      `json:"checkpointId,omitempty"`
+	TaskID          string                      `json:"taskId,omitempty"`
+	RunID           string                      `json:"runId,omitempty"`
+	ArtifactID      string                      `json:"artifactId,omitempty"`
+	Binding         *domain.BindingReceipt      `json:"binding,omitempty"`
+	PasteOutcomes   []domain.ItemOutcome        `json:"pasteOutcomes,omitempty"`
+	ImportOutcomes  []domain.ItemOutcome        `json:"importOutcomes,omitempty"`
+	Added           *int                        `json:"added,omitempty"`
+	Duplicates      *int                        `json:"duplicates,omitempty"`
+	CookieImport    *domain.CookieImportResult  `json:"cookieImport,omitempty"`
+	Rotation        *domain.RotationOutcome     `json:"rotation,omitempty"`
+	Suggestions     *domain.IdentitySuggestions `json:"suggestions,omitempty"`
 }
 
 func requestKey(c domain.Command, p domain.Principal) string {
 	return "task:" + hash([]byte(p.CredentialID+"\x00"+p.Kind+"\x00"+p.ID)) + ":" + c.RequestID
+}
+func (w *Workspace) requestFingerprint(c domain.Command) string {
+	cc := c
+	cc.Lease = nil
+	return "v2:" + w.hmacHex(canonicalJSON(cc))
 }
 func (w *Workspace) taskRetry(c domain.Command, p domain.Principal) (*taskRequest, error) {
 	if c.RequestID == "" {
@@ -318,26 +340,49 @@ func (w *Workspace) taskRetry(c domain.Command, p domain.Principal) (*taskReques
 	}
 	cc := c
 	cc.Lease = nil
-	if old != hash(canonicalJSON(cc)) {
+	matched := old == w.requestFingerprint(cc) || (!strings.HasPrefix(old, "v2:") && old == hash(canonicalJSON(cc)))
+	if !matched {
 		return nil, fail("idempotency_conflict", "Reuse the request ID only with the identical command.", 409)
 	}
 	var r taskRequest
 	e = json.Unmarshal(raw, &r)
 	return &r, e
 }
-func saveTaskRequest(tx *store.Tx, c domain.Command, p domain.Principal, r taskRequest) error {
-	cc := c
-	cc.Lease = nil
-	return tx.SaveRequest(requestKey(c, p), hash(canonicalJSON(cc)), r)
+func (w *Workspace) saveTaskRequestLocked(tx *store.Tx, c domain.Command, p domain.Principal, r taskRequest) error {
+	return tx.SaveRequest(requestKey(c, p), w.requestFingerprint(c), r)
 }
 func (w *Workspace) taskRequestResult(r taskRequest) (domain.CommandData, error) {
 	var d domain.CommandData
-	if r.ProfileID != "" {
+	if r.ProfileID != "" && !r.ProfilePurged {
 		v, e := w.profile(r.ProfileID)
 		if e != nil {
 			return d, e
 		}
 		d.Profile = &v
+	}
+	if len(r.InstantiatedIDs) > 0 {
+		out := make([]domain.Profile, 0, len(r.InstantiatedIDs))
+		for _, pid := range r.InstantiatedIDs {
+			if p, e := w.profile(pid); e == nil {
+				out = append(out, p)
+			}
+		}
+		d.Profiles = out
+	}
+	if r.BulkID != "" {
+		v, e := w.getBulk(r.BulkID)
+		if e != nil {
+			return d, e
+		}
+		d.Bulk = v
+		d.OperationID = v.ID
+	}
+	if r.ProxyID != "" {
+		v, e := get[domain.Proxy](w.store, "proxy", r.ProxyID, "Proxy not found.")
+		if e != nil {
+			return d, e
+		}
+		d.Proxy = new(publicProxy(v))
 	}
 	if r.CheckpointID != "" {
 		v, e := get[domain.Checkpoint](w.store, "checkpoint", r.CheckpointID, "Checkpoint not found.")
@@ -378,6 +423,26 @@ func (w *Workspace) taskRequestResult(r taskRequest) (domain.CommandData, error)
 			receipt.Coverage = *op.Detail
 		}
 		d.Binding = &receipt
+	}
+	if len(r.PasteOutcomes) > 0 {
+		d.PasteOutcomes = r.PasteOutcomes
+	}
+	if len(r.ImportOutcomes) > 0 {
+		d.ImportOutcomes = r.ImportOutcomes
+	}
+	d.Added = r.Added
+	d.Duplicates = r.Duplicates
+	if r.CookieImport != nil {
+		ci := *r.CookieImport
+		d.CookieImport = &ci
+	}
+	if r.Rotation != nil {
+		rot := *r.Rotation
+		d.Rotation = &rot
+	}
+	if r.Suggestions != nil {
+		sug := *r.Suggestions
+		d.Suggestions = &sug
 	}
 	return d, nil
 }
@@ -472,7 +537,7 @@ func (w *Workspace) archiveTaskLocked(c domain.Command, p domain.Principal) (dom
 		if e := tx.Set("task-revision", t.ID+":"+fmtInt(t.Revision), t, nil); e != nil {
 			return e
 		}
-		return saveTaskRequest(tx, c, p, taskRequest{TaskID: t.ID})
+		return w.saveTaskRequestLocked(tx, c, p, taskRequest{TaskID: t.ID})
 	})
 	d.Task = &t
 	return d, e
@@ -557,7 +622,7 @@ func (w *Workspace) saveTaskLocked(c domain.Command, p domain.Principal) (domain
 			if e := tx.Set("task-revision", t.ID+":"+fmtInt(t.Revision), t, nil); e != nil {
 				return e
 			}
-			return saveTaskRequest(tx, c, p, taskRequest{TaskID: t.ID})
+			return w.saveTaskRequestLocked(tx, c, p, taskRequest{TaskID: t.ID})
 		})
 	})
 	d.Task = &t

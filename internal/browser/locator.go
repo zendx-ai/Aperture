@@ -41,15 +41,26 @@ type locatedNode struct {
 
 func (p *pageState) attachLocator(s *running) {
 	p.mu.Lock()
-	if p.documents != nil {
+	if p.locatorAttached {
 		p.mu.Unlock()
 		return
 	}
-	p.documents = map[proto.PageFrameID]frameDocument{}
-	p.pageEnabled = map[proto.TargetSessionID]bool{}
-	p.nodes = map[string]nodeReference{}
-	p.nodeRefs = map[nodeKey]string{}
-	p.baselines = map[string]observationBaseline{}
+	p.locatorAttached = true
+	if p.documents == nil {
+		p.documents = map[proto.PageFrameID]frameDocument{}
+	}
+	if p.pageEnabled == nil {
+		p.pageEnabled = map[proto.TargetSessionID]bool{}
+	}
+	if p.nodes == nil {
+		p.nodes = map[string]nodeReference{}
+	}
+	if p.nodeRefs == nil {
+		p.nodeRefs = map[nodeKey]string{}
+	}
+	if p.baselines == nil {
+		p.baselines = map[string]observationBaseline{}
+	}
 	listening, cancel := s.browser.WithCancel()
 	p.eventsCancel = cancel
 	events := listening.Event()
@@ -339,6 +350,9 @@ func (p *pageState) documentTree(ctx context.Context, frame proto.PageFrameID, p
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.documents == nil {
+		p.documents = map[proto.PageFrameID]frameDocument{}
+	}
 	doc, exists := p.documents[frame]
 	if exists && (doc.session != client.id || doc.backend != desc.Node.BackendNodeID || doc.origin != effective) {
 		p.invalidateFrameLocked(frame)

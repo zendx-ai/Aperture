@@ -195,6 +195,8 @@ type RunIdentity struct {
 	Qualification string     `json:"qualification,omitempty"`
 	KeychainMode  string     `json:"keychainMode,omitempty"`
 	ProfileID     string     `json:"profileId"`
+	ProxyID       string     `json:"proxyId,omitempty"`
+	ProxyRevision int        `json:"proxyRevision,omitempty"`
 	Engine        EngineKind `json:"engine"`
 	EngineVersion string     `json:"engineVersion"`
 	Location      string     `json:"location"`
@@ -226,6 +228,7 @@ func (s RunStatus) Stopping() bool  { return s == RunPausing || s == RunCancelli
 
 type Run struct {
 	ProfileDigest  string        `json:"profileDigest,omitempty"`
+	DigestVersion  int           `json:"digestVersion,omitempty"`
 	SuspendedAt    string        `json:"suspendedAt,omitempty"`
 	CredentialID   string        `json:"credentialId,omitempty"`
 	ID             string        `json:"id"`

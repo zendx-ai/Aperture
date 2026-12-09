@@ -239,7 +239,7 @@ func TestExistingWorkspaceMissingOrWrongKeyFailsClosedAndCanRecover(t *testing.T
 	if e != nil {
 		t.Fatal(e)
 	}
-	run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Private", "proxy": map[string]any{"server": "http://proxy.test:8080", "password": "private-value"}})}, human)
+	run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Private", "proxyLine": "http://:private-value@proxy.test:8080"})}, human)
 	if e = w.Close(); e != nil {
 		t.Fatal(e)
 	}
@@ -624,7 +624,7 @@ func TestQueuedRunIgnoresProfileRenameAndProxyCiphertextNonce(t *testing.T) {
 	run(t, w, domain.Command{Type: "settings.update", Input: raw(map[string]any{"maxSessions": 1})}, human)
 	busyProfile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Busy"})}, human).Data.Profile
 	busy := run(t, w, domain.Command{Type: "session.start", ProfileID: busyProfile.ID}, human).Data.Session
-	profile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Portal", "proxy": map[string]any{"server": "http://proxy.test:8080", "password": "private-value"}})}, human).Data.Profile
+	profile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Portal", "proxyLine": "http://:private-value@proxy.test:8080"})}, human).Data.Profile
 	task := run(t, w, domain.Command{Type: "task.save", RequestID: "save", Input: raw(map[string]any{"name": "Stable identity", "config": taskConfig(profile.ID)})}, human).Data.Task
 	r := run(t, w, domain.Command{Type: "run.start", TaskID: task.ID, RequestID: "start"}, human).Data.Run
 	run(t, w, domain.Command{Type: "profile.update", ProfileID: profile.ID, Input: raw(map[string]any{"name": "Renamed portal"})}, human)

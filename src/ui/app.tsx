@@ -20,11 +20,14 @@ import {
   CircleHelp,
   Clock3,
   FolderOpen,
+  Globe2,
+  Layers,
   Layers3,
   Monitor,
   Plug,
   Plus,
   Settings2,
+  Trash2,
   X,
   AlertCircle,
   RotateCw,
@@ -33,6 +36,9 @@ import {
 import type { Profile } from "../shared/types";
 import { Workspace } from "./workspace";
 import { ProfileEditor } from "./profile-editor";
+import { ProxiesPage } from "./proxies";
+import { TemplatesPage } from "./templates";
+import { TrashPage } from "./trash";
 import { CollectionsPage } from "./collections";
 import { ActivityPage } from "./activity";
 import { ArtifactsPage } from "./artifacts";
@@ -46,6 +52,7 @@ import "./styles.css";
 type PageContext = ComponentProps<typeof Workspace> & {
   onBrowse: () => void;
   onAttention: () => void;
+  onOpenView: (view: View) => void;
   attentionFocusId: string | null;
   onAttentionFocusHandled: () => void;
 };
@@ -79,6 +86,35 @@ const navigation: Record<
     icon: Monitor,
     description: "Your identities. Your browser work.",
     render: (app) => <Workspace {...app} />,
+  },
+  proxies: {
+    label: "Proxies",
+    icon: Globe2,
+    description: "Manage shared proxy endpoints, revisions, and profile links.",
+    render: (app) => (
+      <ProxiesPage
+        state={app.state}
+        onSelectProfile={(id) => {
+          app.onSelectProfile(id);
+          app.onBrowse();
+        }}
+      />
+    ),
+  },
+  templates: {
+    label: "Templates",
+    icon: Layers,
+    description: "Save reusable browser blueprints and instantiate up to 100 clean profiles.",
+    render: (app) => (
+      <TemplatesPage
+        state={app.state}
+        onBrowse={app.onBrowse}
+        onSelectProfile={(id) => {
+          app.onSelectProfile(id);
+          app.onBrowse();
+        }}
+      />
+    ),
   },
   tasks: {
     label: "Tasks",
@@ -117,6 +153,22 @@ const navigation: Record<
     description: "Saved state with an explicit restore contract.",
     render: (app) => <CheckpointsPage state={app.state} onSelectProfile={app.onSelectProfile} />,
   },
+  trash: {
+    label: "Trash",
+    icon: Trash2,
+    description: "Recover moved profiles or resolve dependent items before permanent deletion.",
+    render: (app) => (
+      <TrashPage
+        state={app.state}
+        onBrowse={app.onBrowse}
+        onOpenView={app.onOpenView}
+        onSelectProfile={(id) => {
+          app.onSelectProfile(id);
+          app.onBrowse();
+        }}
+      />
+    ),
+  },
   connections: {
     label: "Connections",
     icon: Plug,
@@ -139,11 +191,13 @@ function NavButton({
   view,
   onSelect,
   attentionCount,
+  trashCount,
 }: {
   id: View;
   view: View;
   onSelect: (id: View) => void;
   attentionCount: number;
+  trashCount: number;
 }) {
   const { label, icon: Icon } = navigation[id];
   return (
@@ -158,6 +212,11 @@ function NavButton({
       {id === "attention" && attentionCount > 0 && (
         <span className="nav-count" aria-label={`${attentionCount} need attention`}>
           {attentionCount}
+        </span>
+      )}
+      {id === "trash" && trashCount > 0 && (
+        <span className="nav-count" aria-label={`${trashCount} in Trash`}>
+          {trashCount}
         </span>
       )}
     </button>
@@ -240,12 +299,13 @@ function App() {
 
   useEffect(() => {
     if (!state) return;
-    const retainedProfile = state.profiles.some((profile) => profile.id === selectedProfileId);
+    const activeProfiles = state.profiles.filter((profile) => !profile.trashedAt);
+    const retainedProfile = activeProfiles.some((profile) => profile.id === selectedProfileId);
     const retainedSession = state.sessions.some(
       (session) => session.profileId === selectedProfileId && occupied(session),
     );
     if (!retainedProfile && !retainedSession) {
-      setSelectedProfileId(state.profiles[0]?.id ?? null);
+      setSelectedProfileId(activeProfiles[0]?.id ?? null);
       setSelectedSessionId(null);
     } else if (
       selectedSessionId &&
@@ -316,6 +376,7 @@ function App() {
     }
   }
 
+  const trashCount = state?.profiles.filter((profile) => !!profile.trashedAt).length ?? 0;
   const activeSessions = state?.sessions.filter(occupied) ?? [];
   const attentionCount = state?.attention?.count ?? 0;
   const selectedRetained =
@@ -359,6 +420,7 @@ function App() {
                   view={view}
                   onSelect={setView}
                   attentionCount={attentionCount}
+                  trashCount={trashCount}
                 />
               ))}
           </nav>
@@ -372,6 +434,7 @@ function App() {
                   view={view}
                   onSelect={setView}
                   attentionCount={attentionCount}
+                  trashCount={trashCount}
                 />
               ))}
             <button
@@ -519,6 +582,7 @@ function App() {
                     onManageRules: () => setView("settings"),
                     onBrowse: () => setView("browser"),
                     onAttention: () => setView("attention"),
+                    onOpenView: setView,
                     attentionFocusId,
                     onAttentionFocusHandled,
                   })}
@@ -529,6 +593,7 @@ function App() {
         {profileEditor && state && (
           <ProfileEditor
             profile={profileEditor === "new" ? null : profileEditor}
+            proxies={state.proxies}
             engines={state.engines}
             profileEngines={state.profileEngines}
             settings={state.settings}
@@ -562,8 +627,11 @@ function App() {
           onCancel={() => setDeleteProfile(null)}
           onClose={() => setDeleteProfile(null)}
         >
-          <h2 id="delete-profile-title">Delete {deleteProfile?.name}?</h2>
-          <p>This removes the saved profile. Stop its running session before deleting it.</p>
+          <h2 id="delete-profile-title">Move {deleteProfile?.name} to Trash?</h2>
+          <p>
+            Moves this profile to Trash so it can be restored or deleted permanently. Stop any
+            running session first.
+          </p>
           <div className="dialog-actions">
             <button className="button secondary" onClick={() => setDeleteProfile(null)}>
               Keep profile
@@ -576,13 +644,13 @@ function App() {
                   deleteProfile &&
                   (await execute(
                     { type: "profile.delete", profileId: deleteProfile.id },
-                    { success: "Profile deleted." },
+                    { success: "Profile moved to Trash." },
                   ))
                 )
                   setDeleteProfile(null);
               }}
             >
-              Delete profile
+              Move to Trash
             </button>
           </div>
         </dialog>

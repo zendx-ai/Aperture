@@ -44,7 +44,7 @@ func launchPreferences(t *testing.T, r *browser.Runtime, profile string, proxied
 	t.Helper()
 	in := domain.RuntimeLaunch{SessionID: uuid.NewString(), DataDir: profile, ArtifactDir: filepath.Join(profile, "artifacts"), UploadDir: filepath.Join(profile, "uploads"), Display: domain.DisplayHeadless, Profile: domain.Profile{Engine: "chromium", Timezone: "UTC", Locale: "en-US", Viewport: domain.Viewport{Width: 1280, Height: 720}}}
 	if proxied {
-		in.Proxy = &domain.ProxyConfig{Server: "http://127.0.0.1:8888"}
+		in.Proxy = &domain.RuntimeProxy{Server: "http://127.0.0.1:8888"}
 	}
 	_, err := r.Launch(context.Background(), in)
 	var coded interface{ CodeValue() string }

@@ -32,8 +32,8 @@ Every command requires `type` and optionally accepts `omitState?: boolean`. Supp
 | Command | Fields in addition to `type` | Conditions and returned data |
 | --- | --- | --- |
 | `profile.keep` | `profileId`, `name`, `requestId` | Admin. Save a Quick session as a persistent profile before Stop. |
-| `profile.create` | `input: ProfileInput` | Requires `input.name`; returns `profile`. Only a human can set `allowUnattendedWrites: true`. |
-| `profile.update` | `profileId`, `input: partial ProfileInput` | Profile must be inactive. Returns `profile`. Any change to unattended-write policy is human-only. |
+| `profile.create` | `input: ProfileInput` | Requires `input.name`; returns `profile`. Supports `proxyId` or `proxyLine` (not both), `groupId`, `strictProxy` and `geolocation`. Only a human can set `allowUnattendedWrites: true`. |
+| `profile.update` | `profileId`, `input: partial ProfileInput` | Profile must be inactive. Returns `profile`. Changing unattended-write policy or disabling `strictProxy` is human-only. |
 | `profile.duplicate` | `profileId` | Inactive profile; copies configuration into a new `profile` with a new seed and unattended writes disabled. Website state is not copied. |
 | `profile.delete` | `profileId` | Inactive profile; completes old crashed-browser cleanup before deleting its profile directory and record. Returns empty `data`. |
 | `profile.enginePolicy` | `profileId`, `input: {family: "regular" or "testing", keychain: "system" or "legacy-mock", acknowledged: true}`, `requestId` | Human-only, stopped persistent native profile. Creates a checkpoint before explicitly recording browser/keychain compatibility. Saved logins are not automatically converted. Returns `profile` and recovery evidence. |
@@ -64,7 +64,7 @@ Every command requires `type` and optionally accepts `omitState?: boolean`. Supp
 | `collection.delete` | `collectionId` | Deletes the collection record. Previously saved export artifacts remain. Returns empty `data`. |
 | `checkpoint.create` | `profileId` | Inactive profile and completed browser cleanup required. Returns `checkpoint` with file-integrity, coverage and exclusion metadata. Stop saved profiles before checkpointing; stopping a quick session removes its profile. |
 | `checkpoint.restore` | `checkpointId`, optional `name: string` | Verifies the saved manifest and files, then creates a new persistent `profile` with unattended writes disabled. Omitting the name keeps the original default with a " restored" suffix. A supplied name must be nonblank and at most 100 units; invalid names return `validation_error` naming `name` over Execute and HTTP. |
-| `settings.update` | `input: SettingsInput` | Human-only; applies the specified workspace settings. Returns empty `data`; HTTP `state.settings` contains the result. |
+| `settings.update` | `input: SettingsInput` | Human-only; updates workspace settings (engine, input, echo, timeout, capacity, retention). Scheduled retention pruning is enforced separately in Wave 4; HTTP `state.settings` contains the result. |
 
 ## Wave 2 commands
 
@@ -83,6 +83,42 @@ Authority is checked before dispatch. `requestId` is required wherever listed wi
 | `profile.open` | `profileId`, `url`, `requestId`, `lease?` | Run. HTTP(S) only. Atomically acquires an unowned running session or validates human control/current agent lease; checks allowed origins. Returns `session`, `operationId` and a privately replayable agent `lease` when applicable. Same request ID never opens a second tab. |
 | `attention.list` | `cursor?`, `limit?` | Read. Returns `attention: {items, nextCursor, total}`, newest first. Default limit 100, maximum 500. Stable IDs and links identify the owning transition; actions reflect the caller's authority. Linked uncertain operation/proposal evidence forms one item. |
 | `outcome.reconcile` | `kind: "operation"`, `"proposal"` or `"run"`, `id`, `outcome`, `reason`, `expectedRevision`, `requestId`; grouped form: `kind: "evaluations"`, `sessionId`, `members: [{id, expectedRevision}]`, `outcome`, `reason`, `requestId` | Human-only. Outcomes `applied`, `not_applied`, `partial`, `unresolved`; use the item's positive `revision`. A trimmed reason of 1–2000 text units is required. Returns a separate `reconciliation` with actor, time and target links. Stale evidence returns `revision_conflict`; changed replay returns `request_conflict`. Grouped reconciliation checks every listed member and commits per-operation records plus replay atomically; stale members reject the batch, and new/unlisted operations stay unresolved. Returns `reconciliation.records` for groups. Preserves original evidence and Run completeness. |
+
+## Wave 3 commands (contract)
+
+Commands below declare the Wave 3 proxy, group, bulk, template, deletion, transfer and identity contract. Unimplemented handlers return `501 not_implemented` until their ticket lands.
+
+| Command | Fields besides `type` | Authority and contract |
+| --- | --- | --- |
+| `proxy.list` | `cursor?`, `limit?` | Read. Returns paged `proxies: {items, nextCursor, total}` (limit 1–500). |
+| `proxy.check` | `proxyId` | Run. Sends one observed echo check through the shared transport pinned to the current revision. |
+| `proxy.create` | `input: ProxyInput`, `requestId` | Admin. Parses endpoint/credentials with `ParseProxyLine`, seals secrets, returns `proxy`. |
+| `proxy.update` | `proxyId`, `input: ProxyInput` | Admin. Refuses connection edits while reserved sessions use the proxy; bumps revision and clears `lastCheck`/`acceptedProxyCountry` on connection/credential changes; enforces `proxy_credentials_required` when changing endpoint while credentials exist. |
+| `proxy.delete` | `proxyId` | Admin. Refuses with `proxy_in_use` blockers when referenced by any live/trashed profile or nonterminal Run. |
+| `proxy.paste` | `input: {lines, duplicates?}`, `requestId` | Admin. Parses 1–1,000 proxy lines (`skip` default or `create`), returning redacted `pasteOutcomes`. |
+| `proxy.rotate` | `proxyId`, `input?`, `requestId` | Admin. Calls sealed rotation URL directly (`method?: "GET" \| "POST"`, 15s, no redirects or retries, loopback/private targets rejected), refuses while sessions run, marks prior routes stale, runs a follow-up echo check, and returns separate `rotation` and `proxy` results. |
+| `proxy.acceptCountry` | `proxyId`, `input: {revision, country}` | Human-only. Records `acceptedProxyCountry` when a successful proxy check on the matching revision observed that assigned ISO country. |
+| `group.create` | `input: {name, color?, order?}` | Admin. Creates a workspace profile group with server-allocated ID. |
+| `group.update` | `groupId`, `input: {name?, color?, order?}` | Admin. Updates a profile group. |
+| `group.delete` | `groupId` | Admin. Deletes a group and clears `groupId` on referencing profiles and templates in one transaction. |
+| `profile.bulk` | `input: {action, profileIds, params?}`, `requestId` | Admin (`start`/`stop` actions require `human`). Runs bounded concurrent per-item `addTags`, `removeTags`, `setGroup`, `assignProxies`, `start`, `stop`, `trash`, `cookieExport` or `cookieImport` over 1–200 unique profiles, checking item state and credential revocation (`request_conflict` on changed payload replay). |
+| `bulk.get` | `operationId` | Read. Returns `bulk` operation status, counts and per-item redacted outcomes. |
+| `template.create` | `input: {name, fromProfileId? \| settings?}` | Admin. Saves allowlisted reusable settings (engine, viewport, locale, timezone, interaction, startUrl, groupId, tags, geolocation, strictProxy), excluding profile secrets, notes, seeds and strict-country acceptances. |
+| `template.update` | `templateId`, `input: TemplateInput` | Admin. Updates an allowlisted template. |
+| `template.delete` | `templateId` | Admin. Deletes a template. |
+| `template.instantiate` | `templateId`, `input: {count}`, `requestId` | Admin. Creates 1–100 numbered profiles with fresh seeds and `allowUnattendedWrites: false` idempotently. |
+| `profile.trash` | `profileId` | Admin. Moves an inactive profile to Trash (`trashedAt`). |
+| `profile.restore` | `profileId` | Admin. Restores a trashed profile (`trashedAt: null`) and atomically clears `allowUnattendedWrites`. |
+| `profile.purge` | `profileId`, `requestId` | Admin. Permanently deletes a trashed profile once all nonterminal Runs, unresolved items and dependents are resolved/deleted. |
+| `task.delete` | `taskId` | Admin. Deletes an archived Task whose Runs are all terminal without an `acceptedRunId`, cascading terminal Runs/artifacts and releasing source bindings. |
+| `run.delete` | `runId` | Admin. Deletes a terminal Run (not `acceptedRunId`, no pending cleanup), its records/events/pages and owned artifacts. |
+| `run.unaccept` | `runId` | Human-only. Clears a Task's `acceptedRunId` when matching the named Run. |
+| `checkpoint.delete` | `checkpointId` | Admin. Deletes a checkpoint record and its saved files. |
+| `artifact.delete` | `artifactId` | Admin. Deletes a standalone `session` or `profile` artifact and its private file. |
+| `cookie.export` | `profileId`, `format: "json" \| "netscape"` | Admin. Exports cookies from a stopped profile via headless maintenance session. |
+| `cookie.import` | `profileId`, `input: {format, mode, fileId}`, `requestId` | Admin. Imports cookies (`merge` or rollback-protected `replace`) via headless maintenance session. |
+| `profile.importCsv` | `input: {fileId, duplicates?}`, `requestId` | Admin. Imports profiles with optional proxy lines under `error` (default), `create` or `reuse`. |
+| `profile.identity` | `profileId` | Read. Returns typed observed/configured identity traits and read-only local extension inventory. |
 
 `GET /api/whoami` accepts any agent token and returns `{credentialId, name, scope, client, clientNote}`. `client` is a caller-supplied label. A UI cookie has no agent credential and receives `TOKEN_REQUIRED`.
 

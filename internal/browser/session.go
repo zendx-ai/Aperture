@@ -2,6 +2,7 @@ package browser
 
 import (
 	"aperture/internal/domain"
+	"aperture/internal/proxyrelay"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -49,6 +50,7 @@ type running struct {
 	recorder               *recorder
 	recorded               []domain.RuntimeArtifact
 	ownerSaved             bool
+	proxyRelay             *proxyrelay.Relay
 	identity               *nativeIdentity
 	browserContextID       proto.BrowserBrowserContextID
 	stopping               bool
@@ -91,7 +93,17 @@ func (s *running) addPage(p *rod.Page) *pageState {
 			return v
 		}
 	}
-	state := &pageState{id: uuid.NewString(), page: p, owner: s, revision: 1}
+	state := &pageState{
+		id:          uuid.NewString(),
+		page:        p,
+		owner:       s,
+		revision:    1,
+		documents:   map[proto.PageFrameID]frameDocument{},
+		pageEnabled: map[proto.TargetSessionID]bool{},
+		nodes:       map[string]nodeReference{},
+		nodeRefs:    map[nodeKey]string{},
+		baselines:   map[string]observationBaseline{},
+	}
 
 	s.pages[state.id] = state
 	if s.active == "" {

@@ -349,6 +349,9 @@ func toolError(err error) (*mcp.CallToolResult, any, error) {
 		if reqErr.batch != nil {
 			problem["batch"] = reqErr.batch
 		}
+		if len(reqErr.blockers) > 0 {
+			problem["blockers"] = reqErr.blockers
+		}
 	}
 	var recovered *resumeNotesError
 	if errors.As(err, &recovered) {

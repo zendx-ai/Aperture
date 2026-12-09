@@ -60,7 +60,7 @@ func TestProxyLineFormatsAndSaveRejections(t *testing.T) {
 	}
 	defer w.Close()
 	for _, server := range []string{"http://user:pass@proxy.test:8080", "user:pass@proxy.test:8080", "proxy.test:8080:user:pass"} {
-		p := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "proxy", "proxy": map[string]any{"server": server}})}, human).Data.Profile
+		p := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "proxy", "proxyLine": server})}, human).Data.Profile
 		q := run(t, w, domain.Command{Type: "session.start", ProfileID: p.ID}, human)
 		got := b.launches[len(b.launches)-1].Proxy
 		if got.Server != "http://proxy.test:8080" || got.Username != "user" || got.Password != "pass" {
@@ -72,14 +72,16 @@ func TestProxyLineFormatsAndSaveRejections(t *testing.T) {
 		}
 		run(t, w, domain.Command{Type: "session.stop", SessionID: q.Data.Session.ID}, human)
 	}
-	for _, proxy := range []map[string]any{{"server": "socks5://user:pass@proxy.test:1080"}, {"server": "http://user:pass@proxy.test:8080", "username": "other"}} {
-		_, e = w.Execute(context.Background(), domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "bad", "proxy": proxy})}, human)
-		want := "validation_error"
-		if proxy["server"] == "socks5://user:pass@proxy.test:1080" {
-			want = "proxy_unsupported"
-		}
-		if code(e) != want {
-			t.Fatalf("save code %s: %v", want, e)
+	for _, tc := range []struct {
+		input map[string]any
+		want  string
+	}{
+		{map[string]any{"name": "bad", "engine": "fingerprint", "proxyLine": "socks5://user:pass@proxy.test:1080"}, "proxy_unsupported"},
+		{map[string]any{"name": "bad", "proxyId": "x", "proxyLine": "http://user:pass@proxy.test:8080"}, "validation_error"},
+	} {
+		_, e = w.Execute(context.Background(), domain.Command{Type: "profile.create", Input: raw(tc.input)}, human)
+		if code(e) != tc.want {
+			t.Fatalf("save code %s: %v", tc.want, e)
 		}
 	}
 	p := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "used"})}, human).Data.Profile
@@ -219,7 +221,7 @@ func TestProxyLinesWithCredentialDelimiters(t *testing.T) {
 	}
 	defer w.Close()
 	for _, line := range []string{"proxy.test:8080:user:abc@evil.example", "proxy.test:8080:user:abc:def@evil.example", "user:abc:def@proxy.test:8080", "proxy.test:8080:user:abc://evil.example"} {
-		p := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Proxy", "proxy": map[string]any{"server": line}})}, human).Data.Profile
+		p := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Proxy", "proxyLine": line})}, human).Data.Profile
 		session := run(t, w, domain.Command{Type: "session.start", ProfileID: p.ID}, human).Data.Session
 		got := b.launches[len(b.launches)-1].Proxy
 		password := map[string]string{"proxy.test:8080:user:abc@evil.example": "abc@evil.example", "proxy.test:8080:user:abc:def@evil.example": "abc:def@evil.example", "user:abc:def@proxy.test:8080": "abc:def", "proxy.test:8080:user:abc://evil.example": "abc://evil.example"}[line]
@@ -229,7 +231,7 @@ func TestProxyLinesWithCredentialDelimiters(t *testing.T) {
 		run(t, w, domain.Command{Type: "session.stop", SessionID: session.ID}, human)
 	}
 	for _, line := range []string{"proxy.test:8080:user:abc@other.test:9000", "proxy.test:0:user:pass", "user:pass@proxy.test:65536", "proxy.test:noport:user:pass", "user:pass@proxy.test"} {
-		_, e = w.Execute(context.Background(), domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Invalid", "proxy": map[string]any{"server": line}})}, human)
+		_, e = w.Execute(context.Background(), domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Invalid", "proxyLine": line})}, human)
 		if code(e) != "validation_error" {
 			t.Fatalf("ambiguous or invalid line %q accepted: %v", line, e)
 		}
@@ -242,7 +244,7 @@ func TestProxyLinesWithCredentialDelimiters(t *testing.T) {
 func TestLegacyAuthenticatedSOCKSLaunchUsesSaveCode(t *testing.T) {
 	runtime := browser.New(t.TempDir())
 	defer runtime.Close()
-	_, err := runtime.Launch(context.Background(), domain.RuntimeLaunch{SessionID: "unsupported", Profile: domain.Profile{Engine: "fingerprint"}, Proxy: &domain.ProxyConfig{Server: "socks5://proxy.test:1080", Username: "user", Password: "pass"}})
+	_, err := runtime.Launch(context.Background(), domain.RuntimeLaunch{SessionID: "unsupported", Profile: domain.Profile{Engine: "fingerprint"}, Proxy: &domain.RuntimeProxy{Server: "socks5://proxy.test:1080", Username: "user", Password: "pass"}})
 	var coded interface{ CodeValue() string }
 	if !errors.As(err, &coded) || strings.ToLower(coded.CodeValue()) != "proxy_unsupported" {
 		t.Fatalf("launch code differs from save: %v", err)

@@ -221,7 +221,7 @@ func TestNativeAuthenticatedProxyNoDirectFallback(t *testing.T) {
 	defer cancel()
 	id := uuid.NewString()
 	r, _, e := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 800, Height: 600}, StartURL: target.URL}, func(in *domain.RuntimeLaunch) {
-		in.Proxy = &domain.ProxyConfig{Server: proxy.URL, Username: "test-user", Password: "test-secret"}
+		in.Proxy = &domain.RuntimeProxy{Server: proxy.URL, Username: "test-user", Password: "test-secret"}
 	})
 	if e != nil {
 		t.Fatal(e)

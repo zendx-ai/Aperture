@@ -1,9 +1,10 @@
 import { useCommand, query as taskQuery } from "./client";
 import { PageButtons, errorMessage, usePoll } from "./common";
 import { useCallback, useEffect, useReducer, useState } from "react";
-import { Archive, ChevronLeft, Pencil, Play, Plus, Search } from "lucide-react";
+import { Archive, ChevronLeft, Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
 import type { Page, RunSummary, TaskSummary, TaskDefaults } from "../shared/task.types";
+import { ProfileStatusBadge } from "./library.common";
 import { TaskEditor, newTaskConfig } from "./task.editor";
 import { TaskRun, statusLabel } from "./task.run";
 import { detailReducer, emptyDetail } from "./task.detail";
@@ -42,7 +43,9 @@ export function Tasks({
     setError,
   } = useCommand(
     (command) =>
-      ((command.type === "task.archive" || command.type === "run.start") &&
+      ((command.type === "task.archive" ||
+        command.type === "task.delete" ||
+        command.type === "run.start") &&
         command.taskId === selectedId) ||
       (command.type === "profile.create" && command.input.tags?.includes("practice") === true),
   );
@@ -238,8 +241,9 @@ export function Tasks({
                   <strong>{task.name}</strong>
                   <span>
                     {state.profiles.find((profile) => profile.id === task.profileId)?.name ??
-                      "Missing profile"}{" "}
-                    · Revision {task.revision}
+                      "Deleted profile"}{" "}
+                    <ProfileStatusBadge state={state} profileId={task.profileId} /> · Revision{" "}
+                    {task.revision}
                   </span>
                   {task.archived && <small>Archived</small>}
                 </button>
@@ -319,7 +323,9 @@ export function Tasks({
             task={detail.task}
             initialConfig={detail.task ? undefined : detail.initialConfig}
             defaults={defaults}
-            profiles={state.profiles}
+            profiles={state.profiles.filter(
+              (profile) => !profile.trashedAt || profile.id === detail.task?.config.profileId,
+            )}
             sessions={state.sessions}
             onClose={() => dispatch({ type: "closeEditor", selection: detail.selection })}
             onSaved={(task) => {
@@ -352,7 +358,8 @@ export function Tasks({
             <div className="task-summary">
               <span>
                 {state.profiles.find((profile) => profile.id === selected.config.profileId)?.name ??
-                  "Missing profile"}
+                  "Deleted profile"}{" "}
+                <ProfileStatusBadge state={state} profileId={selected.config.profileId} />
               </span>
               <span>{selected.config.collection.fields.length} fields</span>
               <span>
@@ -389,6 +396,31 @@ export function Tasks({
                 <Archive size={14} />
                 {selected.archived ? "Restore task" : "Archive"}
               </button>
+              {selected.archived && (
+                <button
+                  className="button quiet destructive-text"
+                  disabled={busy}
+                  onClick={async () => {
+                    dispatch({ type: "clearError" });
+                    const result = await runCommand(
+                      { type: "task.delete", taskId: selected.id },
+                      {
+                        success: "Task deleted.",
+                        onError: (message) => {
+                          dispatch({ type: "error", message, selection: detail.selection });
+                        },
+                      },
+                    );
+                    if (result) {
+                      dispatch({ type: "empty" });
+                      refresh();
+                    }
+                  }}
+                >
+                  <Trash2 size={14} />
+                  Delete task
+                </button>
+              )}
             </div>
             <div className="task-run-picker">
               <label>
@@ -436,6 +468,14 @@ export function Tasks({
                 baselineRunId={selected.acceptedRunId}
                 onAccepted={(id) => {
                   dispatch({ type: "accepted", runId: id, selection: detail.selection });
+                  refresh();
+                }}
+                onUnaccepted={() => {
+                  dispatch({ type: "unaccepted", selection: detail.selection });
+                  refresh();
+                }}
+                onDeleted={(deletedId) => {
+                  dispatch({ type: "runDeleted", runId: deletedId, selection: detail.selection });
                   refresh();
                 }}
                 onRepeat={(run) => {

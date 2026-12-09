@@ -52,7 +52,7 @@ func (w *Workspace) registerDownload(sid, profileID string, d domain.Download, s
 		if err = os.Chmod(source.Path, 0600); err != nil {
 			return err
 		}
-		artifact = &domain.Artifact{ID: d.ArtifactID, Name: d.SuggestedName, Kind: "download", ProfileID: new(profileID), MIMEType: source.MIMEType, Bytes: d.Bytes, SHA256: d.SHA256, CreatedAt: now()}
+		artifact = &domain.Artifact{ID: d.ArtifactID, Name: d.SuggestedName, Kind: "download", ProfileID: new(profileID), Owner: &domain.ArtifactOwner{Kind: "session", ID: sid}, MIMEType: source.MIMEType, Bytes: d.Bytes, SHA256: d.SHA256, CreatedAt: now()}
 	}
 	return w.store.Transaction(func(tx *store.Tx) error {
 		if artifact != nil {

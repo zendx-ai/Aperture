@@ -247,16 +247,15 @@ test("proxy credentials stay private and settings send conflict-safe patches", a
     type: "profile.create",
     input: {
       name: profileName,
-      proxy: {
-        server: "http://proxy.test:8080",
-        username: "private-user",
-        password: "private-password",
-      },
+      proxyLine: "http://private-user:private-password@proxy.test:8080",
     },
   });
   expect(created.ok(), await created.text()).toBeTruthy();
   const createdBody = (await created.json()) as CommandResult;
-  expect(createdBody.data.profile?.proxy).toMatchObject({ hasUsername: true, hasPassword: true });
+  const createdProxy = createdBody.state?.proxies.find(
+    (item) => item.id === createdBody.data.profile?.proxyId,
+  );
+  expect(createdProxy).toMatchObject({ hasUsername: true, hasPassword: true });
   expect(JSON.stringify(createdBody)).not.toContain("private-user");
   expect(JSON.stringify(createdBody)).not.toContain("private-password");
 
@@ -284,7 +283,11 @@ test("proxy credentials stay private and settings send conflict-safe patches", a
   await page.getByRole("button", { name: "Save profile", exact: true }).click();
   const updated = await updatedResponse;
   expect(updated.ok(), await updated.text()).toBeTruthy();
-  expect(((await updated.json()) as CommandResult).data.profile?.proxy).toMatchObject({
+  const updatedBody = (await updated.json()) as CommandResult;
+  const updatedProxy = updatedBody.state?.proxies.find(
+    (item) => item.id === updatedBody.data.profile?.proxyId,
+  );
+  expect(updatedProxy).toMatchObject({
     hasUsername: false,
     hasPassword: false,
   });

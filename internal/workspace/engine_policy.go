@@ -52,7 +52,7 @@ func (w *Workspace) configureEnginePolicy(ctx context.Context, c domain.Command,
 		return d, asError(e)
 	}
 	e = w.store.Transaction(func(tx *store.Tx) error {
-		return saveTaskRequest(tx, c, p, taskRequest{ProfileID: profile.ID, CheckpointID: checkpoint.ID})
+		return w.saveTaskRequestLocked(tx, c, p, taskRequest{ProfileID: profile.ID, CheckpointID: checkpoint.ID})
 	})
 	d.Profile = &profile
 	return d, e

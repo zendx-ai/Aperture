@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -67,28 +68,138 @@ func validateProfile(p domain.Profile) error {
 	if p.Viewport.Width < 320 || p.Viewport.Width > 3840 || p.Viewport.Height < 240 || p.Viewport.Height > 2160 || p.Seed < 1 || p.Seed > 2147483647 {
 		return fail("validation_error", "Profile settings are invalid.", 400)
 	}
+	if p.Geolocation != nil {
+		if err := p.Geolocation.Validate(); err != nil {
+			return fail("validation_error", err.Error(), 400)
+		}
+	}
 	return validURL(p.StartURL)
+}
+func (w *Workspace) resolveProfileProxyInput(engine domain.EngineKind, input domain.ProfileInput, raw map[string]json.RawMessage) (proxyID *string, provided bool, createdProxy *domain.Proxy, createdSecret *string, err error) {
+	_, idSpecified := raw["proxyId"]
+	_, lineSpecified := raw["proxyLine"]
+	if raw == nil {
+		idSpecified = input.ProxyID != nil
+		lineSpecified = input.ProxyLine != nil
+	}
+	if !idSpecified && !lineSpecified {
+		return nil, false, nil, nil, nil
+	}
+	nonEmptyID := input.ProxyID != nil && strings.TrimSpace(*input.ProxyID) != ""
+	nonEmptyLine := input.ProxyLine != nil && strings.TrimSpace(*input.ProxyLine) != ""
+	if nonEmptyID && nonEmptyLine {
+		return nil, true, nil, nil, fail("validation_error", "Provide either proxyId or proxyLine, not both.", 400)
+	}
+	if lineSpecified {
+		if !nonEmptyLine {
+			return nil, true, nil, nil, nil
+		}
+		ep, user, pass, parseErr := domain.ParseProxyLine(*input.ProxyLine)
+		if parseErr != nil {
+			var coded *domain.CodedError
+			if errors.As(parseErr, &coded) {
+				return nil, true, nil, nil, fail(coded.Code, coded.Message, coded.Status)
+			}
+			return nil, true, nil, nil, fail("validation_error", parseErr.Error(), 400)
+		}
+		if accErr := engine.AcceptsProxy(ep.Scheme, user != "" || pass != ""); accErr != nil {
+			var coded *domain.CodedError
+			if errors.As(accErr, &coded) {
+				return nil, true, nil, nil, fail(coded.Code, coded.Message, coded.Status)
+			}
+			return nil, true, nil, nil, fail("proxy_unsupported", accErr.Error(), 400)
+		}
+		id := newID()
+		ts := now()
+		name := suffixedName(ep.Host, " proxy")
+		pr := domain.Proxy{
+			ID:            id,
+			ProxyEndpoint: ep,
+			Name:          name,
+			HasUsername:   user != "",
+			HasPassword:   pass != "",
+			Tags:          []string{},
+			Revision:      1,
+			CreatedAt:     ts,
+			UpdatedAt:     ts,
+		}
+		ps := domain.ProxySecret{
+			V:        2,
+			Username: user,
+			Password: pass,
+			DupKey:   w.dupKeyFor(ep, user),
+		}
+		sealed, sealErr := w.sealWithAD(ps, "proxy:"+id)
+		if sealErr != nil {
+			return nil, true, nil, nil, sealErr
+		}
+		return &id, true, &pr, &sealed, nil
+	}
+	if !nonEmptyID {
+		return nil, true, nil, nil, nil
+	}
+	targetID := strings.TrimSpace(*input.ProxyID)
+	pr, ps, readErr := w.readProxySecret(targetID)
+	if readErr != nil {
+		return nil, true, nil, nil, readErr
+	}
+	if accErr := engine.AcceptsProxy(pr.Scheme, ps.Username != "" || ps.Password != ""); accErr != nil {
+		var coded *domain.CodedError
+		if errors.As(accErr, &coded) {
+			return nil, true, nil, nil, fail(coded.Code, coded.Message, coded.Status)
+		}
+		return nil, true, nil, nil, fail("proxy_unsupported", accErr.Error(), 400)
+	}
+	return &pr.ID, true, nil, nil, nil
 }
 func (w *Workspace) createProfile(input domain.ProfileInput, principal domain.Principal) (*domain.Profile, error) {
 	return w.createProfileWithLifetime(input, principal, false)
 }
 func (w *Workspace) createProfileWithLifetime(input domain.ProfileInput, principal domain.Principal, disposable bool) (*domain.Profile, error) {
+	w.lifecycleMu.Lock()
+	defer w.lifecycleMu.Unlock()
+	return w.createProfileLocked(input, nil, principal, disposable)
+}
+func (w *Workspace) createProfileFromRaw(input domain.ProfileInput, raw []byte, principal domain.Principal) (*domain.Profile, error) {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	w.lifecycleMu.Lock()
+	defer w.lifecycleMu.Unlock()
+	return w.createProfileLocked(input, fields, principal, false)
+}
+func (w *Workspace) createProfileLocked(input domain.ProfileInput, fields map[string]json.RawMessage, principal domain.Principal, disposable bool) (*domain.Profile, error) {
 	if input.Name == nil {
 		return nil, fail("validation_error", "Profile name is required.", 400)
 	}
 	if input.AllowUnattendedWrites != nil && *input.AllowUnattendedWrites && principal.Kind != "human" {
 		return nil, fail("human_required", "Only a person can enable unattended declared writes.", 403)
 	}
-	proxy, err := normalizeProxy(input.Proxy)
-	if err != nil {
-		return nil, err
-	}
 	at := now()
 	settings, _ := w.settings()
 	p := domain.Profile{Disposable: disposable, ID: newID(), Name: strings.TrimSpace(*input.Name), Notes: "", Tags: []string{}, Color: "#4f8a70", Engine: settings.DefaultEngine, Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1365, Height: 900}, Seed: seed(), Interaction: settings.DefaultInteraction, StartURL: "about:blank", CreatedAt: at, UpdatedAt: at}
-	mergeProfile(&p, input)
-	if proxy != nil {
-		p.Proxy = &domain.PublicProxy{Server: proxy.Server, HasUsername: proxy.Username != "", HasPassword: proxy.Password != ""}
+	mergeProfile(&p, input, fields)
+	proxyID, proxySet, newProxy, newProxySecret, err := w.resolveProfileProxyInput(p.Engine, input, fields)
+	if err != nil {
+		return nil, err
+	}
+	if proxySet {
+		p.ProxyID = proxyID
+	}
+	proxyRev := 0
+	if p.ProxyID != nil && *p.ProxyID != "" {
+		if newProxy != nil && newProxy.ID == *p.ProxyID {
+			proxyRev = newProxy.Revision
+		} else if pr, _, e := w.readProxySecret(*p.ProxyID); e == nil {
+			proxyRev = pr.Revision
+		}
+	}
+	if err = mergeProfileProvenance(&p, nil, input, fields, proxyRev); err != nil {
+		return nil, err
+	}
+	if p.GroupID != nil && *p.GroupID != "" {
+		if _, err := get[domain.Group](w.store, "group", *p.GroupID, "Group not found."); err != nil {
+			return nil, err
+		}
 	}
 	p.Tags = dedup(p.Tags)
 	p.Timezone, err = domain.CanonicalTimezone(p.Timezone)
@@ -102,18 +213,15 @@ func (w *Workspace) createProfileWithLifetime(input domain.ProfileInput, princip
 	if err = os.Mkdir(path, 0700); err != nil {
 		return nil, err
 	}
-	var secret *string
-	if proxy != nil {
-		v, e := w.seal(proxy)
-		if e != nil {
-			os.RemoveAll(path)
-			return nil, e
+	err = w.store.Transaction(func(tx *store.Tx) error {
+		if newProxy != nil {
+			if e := tx.Set("proxy", newProxy.ID, *newProxy, newProxySecret); e != nil {
+				return e
+			}
 		}
-		secret = &v
-	} else {
-		secret = new("")
-	}
-	if err = w.store.Set("profile", p.ID, p, secret); err != nil {
+		return tx.Set("profile", p.ID, p, new(""))
+	})
+	if err != nil {
 		os.RemoveAll(path)
 		return nil, err
 	}
@@ -124,7 +232,7 @@ func setIf[T any](dst *T, src *T) {
 		*dst = *src
 	}
 }
-func mergeProfile(p *domain.Profile, input domain.ProfileInput) {
+func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]json.RawMessage) {
 	if input.Name != nil {
 		p.Name = strings.TrimSpace(*input.Name)
 	}
@@ -141,6 +249,22 @@ func mergeProfile(p *domain.Profile, input domain.ProfileInput) {
 	setIf(&p.Interaction, input.Interaction)
 	setIf(&p.StartURL, input.StartURL)
 	setIf(&p.AllowUnattendedWrites, input.AllowUnattendedWrites)
+	setIf(&p.StrictProxy, input.StrictProxy)
+	if _, hasGroup := raw["groupId"]; hasGroup || input.GroupID != nil {
+		if input.GroupID == nil || strings.TrimSpace(*input.GroupID) == "" {
+			p.GroupID = nil
+		} else {
+			p.GroupID = new(strings.TrimSpace(*input.GroupID))
+		}
+	}
+	if _, hasGeo := raw["geolocation"]; hasGeo || input.Geolocation != nil {
+		if input.Geolocation == nil {
+			p.Geolocation = nil
+		} else {
+			g := *input.Geolocation
+			p.Geolocation = &g
+		}
+	}
 }
 func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []byte, principal domain.Principal) (*domain.Profile, error) {
 	w.lifecycleMu.Lock()
@@ -152,49 +276,57 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 	if err != nil {
 		return nil, err
 	}
+	if p.TrashedAt != nil || p.Purging {
+		return nil, fail("profile_trashed", "Restore this trashed profile before editing it.", 409)
+	}
 	if input.AllowUnattendedWrites != nil && principal.Kind != "human" {
 		return nil, fail("human_required", "Only a person can change unattended write policy.", 403)
 	}
-	oldProxy, err := w.proxy(id)
+	if p.StrictProxy && input.StrictProxy != nil && !*input.StrictProxy && principal.Kind != "human" {
+		return nil, fail("human_required", "Only a person can disable strict proxy enforcement.", 403)
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	oldEngine := p.Engine
+	oldProxyID := p.ProxyID
+	mergeProfile(&p, input, fields)
+	proxyID, proxySet, newProxy, newProxySecret, err := w.resolveProfileProxyInput(p.Engine, input, fields)
 	if err != nil {
 		return nil, err
 	}
-	nextProxy := oldProxy
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &fields)
-	if _, specified := fields["proxy"]; specified {
-		nextProxy, err = normalizeProxy(input.Proxy)
-		if err != nil {
-			return nil, err
+	if proxySet {
+		p.ProxyID = proxyID
+	} else if p.Engine != oldEngine && p.ProxyID != nil && *p.ProxyID != "" {
+		pr, ps, readErr := w.readProxySecret(*p.ProxyID)
+		if readErr != nil {
+			return nil, readErr
 		}
-		if nextProxy != nil && oldProxy != nil {
-			var proxyFields map[string]json.RawMessage
-			_ = json.Unmarshal(fields["proxy"], &proxyFields)
-			_, usernameProvided := proxyFields["username"]
-			_, passwordProvided := proxyFields["password"]
-			if nextProxy.Server != oldProxy.Server {
-				replacement := nextProxy.Username != "" && nextProxy.Password != ""
-				noCredentials := usernameProvided && passwordProvided && nextProxy.Username == "" && nextProxy.Password == ""
-				if !replacement && !noCredentials {
-					return nil, fail("proxy_credentials_required", "Choose replacement proxy credentials or explicitly use no credentials when changing the proxy server.", 400)
-				}
-			} else {
-				if !usernameProvided && nextProxy.Username == "" {
-					nextProxy.Username = oldProxy.Username
-				}
-				if !passwordProvided && nextProxy.Password == "" {
-					nextProxy.Password = oldProxy.Password
-				}
+		if accErr := p.Engine.AcceptsProxy(pr.Scheme, ps.Username != "" || ps.Password != ""); accErr != nil {
+			var coded *domain.CodedError
+			if errors.As(accErr, &coded) {
+				return nil, fail(coded.Code, coded.Message, coded.Status)
 			}
+			return nil, fail("proxy_unsupported", accErr.Error(), 400)
 		}
 	}
-	oldEngine := p.Engine
-	if nextProxy != nil && strings.HasPrefix(nextProxy.Server, "socks5://") && (nextProxy.Username != "" || nextProxy.Password != "") {
-		return nil, fail("proxy_unsupported", "Authenticated SOCKS5 requires the credential relay. Use an unauthenticated proxy or HTTP proxy.", 400)
+	proxyRev := 0
+	if p.ProxyID != nil && *p.ProxyID != "" {
+		if newProxy != nil && newProxy.ID == *p.ProxyID {
+			proxyRev = newProxy.Revision
+		} else if pr, _, e := w.readProxySecret(*p.ProxyID); e == nil {
+			proxyRev = pr.Revision
+		}
 	}
-	mergeProfile(&p, input)
+	if err = mergeProfileProvenance(&p, oldProxyID, input, fields, proxyRev); err != nil {
+		return nil, err
+	}
 	if p.Engine != oldEngine {
 		if err = w.validateEngineChange(p); err != nil {
+			return nil, err
+		}
+	}
+	if p.GroupID != nil && *p.GroupID != "" {
+		if _, err := get[domain.Group](w.store, "group", *p.GroupID, "Group not found."); err != nil {
 			return nil, err
 		}
 	}
@@ -204,25 +336,18 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 	if err != nil {
 		return nil, fail("invalid_locale", err.Error(), 400)
 	}
-	if nextProxy != nil {
-		p.Proxy = &domain.PublicProxy{Server: nextProxy.Server, HasUsername: nextProxy.Username != "", HasPassword: nextProxy.Password != ""}
-	} else {
-		p.Proxy = nil
-	}
 	if err = validateProfile(p); err != nil {
 		return nil, err
 	}
-	var secret *string
-	if nextProxy != nil {
-		v, e := w.seal(nextProxy)
-		if e != nil {
-			return nil, e
+	err = w.store.Transaction(func(tx *store.Tx) error {
+		if newProxy != nil {
+			if e := tx.Set("proxy", newProxy.ID, *newProxy, newProxySecret); e != nil {
+				return e
+			}
 		}
-		secret = &v
-	} else {
-		secret = new("")
-	}
-	if err = w.store.Set("profile", id, p, secret); err != nil {
+		return tx.Set("profile", id, p, new(""))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &p, nil
@@ -233,7 +358,13 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 	if err := w.inactive(id); err != nil {
 		return nil, err
 	}
-	p, _ := w.profile(id)
+	p, err := w.profile(id)
+	if err != nil {
+		return nil, err
+	}
+	if p.TrashedAt != nil || p.Purging {
+		return nil, fail("profile_trashed", "Restore this trashed profile before duplicating it.", 409)
+	}
 	name := suffixedName(p.Name, " copy")
 	seedValue := seed()
 	for seedValue == p.Seed {
@@ -242,9 +373,14 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 	notes, locale, timezone, color, start := p.Notes, p.Locale, p.Timezone, p.Color, p.StartURL
 	engine, interaction := p.Engine, p.Interaction
 	disabled := false
-	proxy, _ := w.proxy(id)
-	input := domain.ProfileInput{Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, Proxy: proxy, StartURL: &start, AllowUnattendedWrites: &disabled}
-	return w.createProfile(input, principal)
+	strictProxy := p.StrictProxy
+	var geo *domain.GeolocationPolicy
+	if p.Geolocation != nil {
+		g := *p.Geolocation
+		geo = &g
+	}
+	input := domain.ProfileInput{Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
+	return w.createProfileLocked(input, nil, principal, false)
 }
 func (w *Workspace) deleteProfile(id string, disposableOnly bool) error {
 	w.runMu.Lock()
@@ -350,7 +486,7 @@ func (w *Workspace) keepProfile(c domain.Command, principal domain.Principal) (*
 		if e := tx.Set("profile", p.ID, p, nil); e != nil {
 			return e
 		}
-		return saveTaskRequest(tx, c, principal, taskRequest{ProfileID: p.ID})
+		return w.saveTaskRequestLocked(tx, c, principal, taskRequest{ProfileID: p.ID})
 	})
 	return &p, err
 }

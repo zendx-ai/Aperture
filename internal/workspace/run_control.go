@@ -53,7 +53,7 @@ func (w *Workspace) controlRun(ctx context.Context, c domain.Command, p domain.P
 		target, transient = domain.RunCancelled, domain.RunCancelling
 	}
 	if r.Status == target || r.Status == transient {
-		e = w.store.Transaction(func(tx *store.Tx) error { return saveTaskRequest(tx, c, p, taskRequest{RunID: r.ID}) })
+		e = w.store.Transaction(func(tx *store.Tx) error { return w.saveTaskRequestLocked(tx, c, p, taskRequest{RunID: r.ID}) })
 		d.Run = &r
 		w.runMu.Unlock()
 		return d, e
@@ -75,7 +75,7 @@ func (w *Workspace) controlRun(ctx context.Context, c domain.Command, p domain.P
 		if e := tx.AddRunEvent(runEvent(r, string(transient), "Stopping mediated work before acknowledging control.")); e != nil {
 			return e
 		}
-		return saveTaskRequest(tx, c, p, taskRequest{RunID: r.ID})
+		return w.saveTaskRequestLocked(tx, c, p, taskRequest{RunID: r.ID})
 	})
 	if e == nil && worker != nil {
 		worker.cancel()
@@ -239,7 +239,7 @@ func (w *Workspace) resumeRun(ctx context.Context, c domain.Command, p domain.Pr
 		if e := tx.AddRunEvent(runEvent(r, "resumed", "Explicit resume accepted; the page will be observed again.")); e != nil {
 			return e
 		}
-		return saveTaskRequest(tx, c, p, taskRequest{RunID: r.ID})
+		return w.saveTaskRequestLocked(tx, c, p, taskRequest{RunID: r.ID})
 	})
 	d.Run = &r
 	return d, e
@@ -308,7 +308,7 @@ func (w *Workspace) acceptRunLocked(c domain.Command, p domain.Principal) (domai
 		if e := tx.AddRunEvent(runEvent(r, "accepted", "A person accepted this result as the comparison baseline.")); e != nil {
 			return e
 		}
-		return saveTaskRequest(tx, c, p, taskRequest{RunID: r.ID})
+		return w.saveTaskRequestLocked(tx, c, p, taskRequest{RunID: r.ID})
 	})
 	d.Run = &r
 	return d, e

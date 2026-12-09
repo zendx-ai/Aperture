@@ -15,10 +15,14 @@ func TestNativeLauncherOmitsWebRTCFlag(t *testing.T) {
 			in := domain.RuntimeLaunch{Display: domain.DisplayWindow, DataDir: t.TempDir(), Profile: domain.Profile{Engine: domain.EngineKind(family)}}
 			if proxied {
 				name = family + "/proxy"
-				in.Proxy = &domain.ProxyConfig{Server: "http://127.0.0.1:8888"}
+				in.Proxy = &domain.RuntimeProxy{Server: "http://127.0.0.1:8888"}
 			}
 			t.Run(name, func(t *testing.T) {
-				args := nativeLauncher(context.Background(), nativeProfilePolicy{Family: family, Executable: "/unused/browser"}, in, defaultDisplay()).FormatArgs()
+				relay := ""
+				if proxied {
+					relay = "127.0.0.1:8888"
+				}
+				args := nativeLauncher(context.Background(), nativeProfilePolicy{Family: family, Executable: "/unused/browser"}, in, defaultDisplay(), relay).FormatArgs()
 				for _, arg := range args {
 					if strings.HasPrefix(arg, "--force-webrtc-ip-handling-policy") {
 						t.Fatalf("ineffective WebRTC flag remains: %q", arg)
@@ -62,7 +66,7 @@ func TestNativeLauncherUsesProvidedHostScreen(t *testing.T) {
 		for _, display := range []domain.DisplayMode{domain.DisplayWindow, domain.DisplayBackground, domain.DisplayHeadless} {
 			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
 				in := domain.RuntimeLaunch{Display: display, DataDir: t.TempDir(), Profile: domain.Profile{Engine: engine, Viewport: domain.Viewport{Width: 1280, Height: 720}}}
-				args := nativeLauncher(context.Background(), nativeProfilePolicy{Family: string(engine), Executable: "/unused/browser"}, in, host).FormatArgs()
+				args := nativeLauncher(context.Background(), nativeProfilePolicy{Family: string(engine), Executable: "/unused/browser"}, in, host, "").FormatArgs()
 				headless, screen, viewport := false, "", false
 				for _, arg := range args {
 					if strings.HasPrefix(arg, "--headless") {

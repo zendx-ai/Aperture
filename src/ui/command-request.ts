@@ -12,6 +12,7 @@ function prepareCommand(
     case "profile.enginePolicy":
     case "profile.keep":
     case "session.act":
+    case "session.batch":
     case "session.recover":
     case "session.evaluate":
     case "session.attach":
@@ -27,7 +28,15 @@ function prepareCommand(
     case "run.accept":
     case "run.export":
     case "session.bind":
-    case "proposal.create": {
+    case "proposal.create":
+    case "proxy.create":
+    case "proxy.paste":
+    case "proxy.rotate":
+    case "profile.bulk":
+    case "template.instantiate":
+    case "profile.purge":
+    case "cookie.import":
+    case "profile.importCsv": {
       const requestKey = JSON.stringify(draft);
       const requestId = requests.get(requestKey) ?? crypto.randomUUID();
       requests.set(requestKey, requestId);

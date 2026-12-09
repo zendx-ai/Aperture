@@ -280,7 +280,8 @@ func TestCoordinatorLongLivedProxyKeepsAuthenticatingNewRequests(t *testing.T) {
 		return []byte(`{}`), nil
 	}}
 	s, _ := coordinatorFixture(t, peer, "worker", "https://example.test")
-	s.input.Proxy = &domain.ProxyConfig{Username: "fixture", Password: "fixture"}
+	s.input.Profile.Engine = "fingerprint"
+	s.input.Proxy = &domain.RuntimeProxy{Username: "fixture", Password: "fixture"}
 	for i := 0; i < 4096; i++ {
 		s.authAttempts[authRequest{"session", proto.FetchRequestID(fmt.Sprint(i))}] = true
 	}
@@ -476,7 +477,8 @@ func TestCoordinatorProxySetupFailureIsNotIdentityGap(t *testing.T) {
 		return []byte(`{"success":true}`), nil
 	}}
 	s, target := coordinatorFixture(t, peer, "iframe", "https://example.test/frame")
-	s.input.Proxy = &domain.ProxyConfig{Username: "fixture", Password: "fixture"}
+	s.input.Profile.Engine = "fingerprint"
+	s.input.Proxy = &domain.RuntimeProxy{Username: "fixture", Password: "fixture"}
 	owner := &coordinatedTarget{info: &proto.TargetTargetInfo{TargetID: "top", Type: "page"}, session: "top-session", included: true}
 	s.targets["top"], s.targetSessions["top-session"] = owner, owner
 	target.parent = owner.session
