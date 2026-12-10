@@ -70,6 +70,11 @@ func (w *Workspace) propose(ctx context.Context, c domain.Command, p domain.Prin
 		if err != nil {
 			return data, err
 		}
+		if old != nil && old.PrunedAt != "" {
+			problem := fail("replay_expired", "The proposal receipt expired under workspace retention. Inspect state before retrying.", 409)
+			problem.OperationID = old.ProposalID
+			return data, problem
+		}
 		if old != nil && old.ProposalID != "" {
 			data.Proposal, err = w.proposalPointer(old.ProposalID)
 			return data, err

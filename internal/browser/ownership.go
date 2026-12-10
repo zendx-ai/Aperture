@@ -113,6 +113,13 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 		}
 		return nil, failure("CLEANUP_UNCONFIRMED", "Browser termination could not be confirmed. Ownership is retained; retry stop.")
 	}
+	s.mu.Lock()
+	sc := s.screencast
+	s.screencast = nil
+	s.mu.Unlock()
+	if sc != nil {
+		sc.close()
+	}
 	if s.coordinatorCancel != nil {
 		s.coordinatorCancel()
 	}

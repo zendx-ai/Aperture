@@ -1,7 +1,7 @@
 import { OpenInProfile } from "./open-in-profile";
-import { useCommand, query } from "./client";
-import { download, PageButtons, moveTab, errorMessage, usePoll } from "./common";
-import { useCallback, useState } from "react";
+import { useClient, useCommand, query } from "./client";
+import { download, PageButtons, moveTab, errorMessage } from "./common";
+import { useCallback, useEffect, useState } from "react";
 import { ArrowUpRight, Download, Pause, Play, RefreshCw, Square, Trash2 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
 import { ProfileStatusBadge } from "./library.common";
@@ -76,8 +76,36 @@ export function TaskRun({
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
 
-  usePoll(
-    async (signal) => {
+  const { streamHealthy, subscribeEvent } = useClient();
+  const sessionId = run?.sessionId;
+  useEffect(
+    () =>
+      subscribeEvent((event) => {
+        if (!active) return;
+        if (
+          event.type === "reset" ||
+          (event.type === "run" && event.data.runId === runId) ||
+          ((event.type === "operation" || event.type === "session") &&
+            sessionId &&
+            event.data.sessionId === sessionId) ||
+          (event.type === "state" &&
+            (event.data.command === "run.accept" ||
+              event.data.command === "run.unaccept" ||
+              event.data.command === "outcome.reconcile" ||
+              event.data.command === "proposal.approve" ||
+              event.data.command === "proposal.reject" ||
+              event.data.command === "proposal.verify"))
+        ) {
+          refresh();
+        }
+      }),
+    [active, refresh, runId, sessionId, subscribeEvent],
+  );
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void (async () => {
       try {
         const next = await query({ type: "run.get", runId }, signal);
         if (!next.data.run) throw new Error("The service returned no run.");
@@ -98,11 +126,23 @@ export function TaskRun({
       } catch (reason) {
         if (!signal.aborted) setLoadError(errorMessage(reason, "The run could not be loaded."));
       }
-    },
-    2500,
-    [runId, tab, recordCursor, eventCursor, compareCursor, refreshKey, active],
-    { enabled: active, pauseWhenHidden: true, resetOnVisible: true },
-  );
+    })();
+    return () => controller.abort();
+  }, [runId, tab, recordCursor, eventCursor, compareCursor, refreshKey, active]);
+  useEffect(() => {
+    if (!active || streamHealthy) return;
+    const id = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 2500);
+    const onVisible = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [active, refresh, streamHealthy]);
 
   async function mutate(command: CommandDraft) {
     const result = await runCommand(command);

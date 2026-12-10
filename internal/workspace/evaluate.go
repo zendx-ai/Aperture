@@ -25,6 +25,8 @@ type evaluationRequest struct {
 	OperationID string `json:"operationId"`
 	Rejection   *Error `json:"rejection,omitempty"`
 	StatusCode  int    `json:"statusCode,omitempty"`
+	PrunedAt    string `json:"prunedAt,omitempty"`
+	OutcomeCode string `json:"outcomeCode,omitempty"`
 }
 
 func (w *Workspace) evaluateCommand(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandData, error) {
@@ -64,6 +66,11 @@ func (w *Workspace) evaluateCommand(ctx context.Context, c domain.Command, p dom
 		}
 		if err := json.Unmarshal(previous, &prior); err != nil {
 			return domain.CommandData{}, err
+		}
+		if prior.PrunedAt != "" {
+			problem := fail("replay_expired", "The evaluation receipt expired under workspace retention. Inspect state before retrying.", 409)
+			problem.OperationID = prior.OperationID
+			return domain.CommandData{OperationID: prior.OperationID}, problem
 		}
 		if prior.Rejection != nil {
 			prior.Rejection.StatusCode = prior.StatusCode

@@ -259,7 +259,7 @@ func (rn *runner) openSource() *runStop {
 		}
 	}
 	if f := rn.r.Config.Source.ApplyFilter; f != nil {
-		if e = rn.act(domain.BrowserAction{Type: "click", Selector: f.Selector}); e != nil {
+		if e = rn.act(domain.BrowserAction{Type: "click", Selector: f.Selector, Frames: f.Frames, Shadow: f.Shadow}); e != nil {
 			return rn.fail(e)
 		}
 	}
@@ -378,7 +378,7 @@ func (rn *runner) collectPage() *runStop {
 		rn.startURL = capture.NextURL
 		e = rn.act(domain.BrowserAction{Type: "navigate", URL: capture.NextURL})
 	} else {
-		e = rn.act(domain.BrowserAction{Type: "click", Selector: next.Selector})
+		e = rn.act(domain.BrowserAction{Type: "click", Selector: next.Selector, Frames: next.Frames, Shadow: next.Shadow})
 	}
 	if e != nil {
 		return rn.fail(e)

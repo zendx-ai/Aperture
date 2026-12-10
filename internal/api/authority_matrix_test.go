@@ -49,6 +49,9 @@ func (matrixBrowser) Verify(context.Context, string, domain.Verification) (domai
 	return domain.VerificationResult{}, nil
 }
 func (matrixBrowser) Screenshot(context.Context, string) ([]byte, error) { return nil, nil }
+func (matrixBrowser) Pick(context.Context, string, domain.PickInput) (domain.PickResult, error) {
+	return domain.PickResult{}, nil
+}
 func (matrixBrowser) Record(context.Context, string, bool) (*domain.RuntimeArtifact, error) {
 	return nil, nil
 }
@@ -71,8 +74,8 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 	commands := map[domain.Authority][]string{
 		domain.AuthorityRead:  {`{"type":"collection.records","collectionId":"missing"}`, `{"type":"operation.list"}`, `{"type":"session.observe","sessionId":"missing"}`, `{"type":"task.defaults"}`, `{"type":"task.list"}`, `{"type":"task.get","taskId":"missing"}`, `{"type":"run.get","runId":"missing"}`, `{"type":"run.list"}`, `{"type":"run.records","runId":"missing"}`, `{"type":"run.events","runId":"missing"}`, `{"type":"run.compare","runId":"missing"}`, `{"type":"session.downloads","sessionId":"missing"}`, `{"type":"session.console","sessionId":"missing"}`, `{"type":"session.network","sessionId":"missing"}`, `{"type":"attention.list"}`, `{"type":"proxy.list"}`, `{"type":"bulk.get","operationId":"missing"}`, `{"type":"profile.identity","profileId":"missing"}`},
 		domain.AuthorityRun:   {`{"type":"session.bind","sessionId":"missing","input":{},"requestId":"bind"}`, `{"type":"session.start","profileId":"missing"}`, `{"type":"session.quick"}`, `{"type":"session.stop","sessionId":"missing"}`, `{"type":"session.acquire","sessionId":"missing","owner":"matrix"}`, `{"type":"session.pacing","sessionId":"missing","inputMode":"rules"}`, `{"type":"session.release","sessionId":"missing"}`, `{"type":"session.attention","sessionId":"missing","reason":"test"}`, `{"type":"session.act","sessionId":"missing","action":{"type":"click","selector":"button"}}`, `{"type":"session.batch","sessionId":"missing","input":{"actions":[{"type":"click","selector":"button"}]}}`, `{"type":"session.extract","sessionId":"missing","input":{}}`, `{"type":"session.screenshot","sessionId":"missing"}`, `{"type":"proposal.create","sessionId":"missing","title":"test","action":{"type":"click","selector":"button"},"verification":{}}`, `{"type":"proposal.verify","proposalId":"missing"}`, `{"type":"collection.export","collectionId":"missing","format":"json"}`, `{"type":"task.preview","sessionId":"missing"}`, `{"type":"run.start","taskId":"missing","requestId":"start"}`, `{"type":"run.repeat","runId":"missing","requestId":"repeat"}`, `{"type":"run.pause","runId":"missing","requestId":"pause"}`, `{"type":"run.cancel","runId":"missing","requestId":"cancel"}`, `{"type":"run.resume","runId":"missing","input":{},"requestId":"resume"}`, `{"type":"run.export","runId":"missing","format":"json","requestId":"export"}`, `{"type":"session.recover","sessionId":"missing","requestId":"recover"}`, `{"type":"session.evaluate","sessionId":"missing","expression":"1","world":"isolated","requestId":"evaluate"}`, `{"type":"profile.open","profileId":"missing","url":"https://example.test","requestId":"open"}`, `{"type":"proxy.check","proxyId":"missing"}`},
-		domain.AuthorityAdmin: {`{"type":"profile.keep","profileId":"missing","name":"kept","requestId":"keep"}`, `{"type":"profile.create","input":{"name":"Matrix"}}`, `{"type":"profile.update","profileId":"missing","input":{}}`, `{"type":"profile.duplicate","profileId":"missing"}`, `{"type":"profile.delete","profileId":"missing"}`, `{"type":"collection.delete","collectionId":"missing"}`, `{"type":"checkpoint.create","profileId":"missing"}`, `{"type":"checkpoint.restore","checkpointId":"missing"}`, `{"type":"task.save","input":{},"requestId":"save"}`, `{"type":"task.archive","taskId":"missing","input":{},"requestId":"archive"}`, `{"type":"session.attach","sessionId":"missing","requestId":"attach"}`, `{"type":"session.detach","sessionId":"missing"}`, `{"type":"proxy.create","input":{"line":"http://proxy.test:8080"},"requestId":"pc"}`, `{"type":"proxy.update","proxyId":"missing","input":{"name":"X"}}`, `{"type":"proxy.delete","proxyId":"missing"}`, `{"type":"proxy.paste","input":{"lines":["http://proxy.test:8080"]},"requestId":"pp"}`, `{"type":"proxy.rotate","proxyId":"missing","requestId":"pr"}`, `{"type":"group.create","input":{"name":"G"}}`, `{"type":"group.update","groupId":"missing","input":{"name":"G"}}`, `{"type":"group.delete","groupId":"missing"}`, `{"type":"profile.bulk","input":{"action":"trash","profileIds":["missing"],"params":{}},"requestId":"pb"}`, `{"type":"template.create","input":{"name":"T","settings":{}}}`, `{"type":"template.update","templateId":"missing","input":{"name":"T"}}`, `{"type":"template.delete","templateId":"missing"}`, `{"type":"template.instantiate","templateId":"missing","input":{"count":1},"requestId":"ti"}`, `{"type":"profile.trash","profileId":"missing"}`, `{"type":"profile.restore","profileId":"missing"}`, `{"type":"profile.purge","profileId":"missing","requestId":"ppg"}`, `{"type":"task.delete","taskId":"missing"}`, `{"type":"run.delete","runId":"missing"}`, `{"type":"checkpoint.delete","checkpointId":"missing"}`, `{"type":"artifact.delete","artifactId":"missing"}`, `{"type":"cookie.export","profileId":"missing","format":"json"}`, `{"type":"cookie.import","profileId":"missing","input":{"format":"json","mode":"merge","fileId":"missing"},"requestId":"ci"}`, `{"type":"profile.importCsv","input":{"fileId":"missing"},"requestId":"csv"}`},
-		domain.AuthorityHuman: {`{"type":"outcome.reconcile","kind":"evaluations","sessionId":"ended","members":[{"id":"missing","expectedRevision":1}],"outcome":"unresolved","reason":"Checked","requestId":"batch"}`, `{"type":"session.show","sessionId":"missing"}`, `{"type":"session.reopen","sessionId":"missing","display":"window"}`, `{"type":"session.takeover","sessionId":"missing"}`, `{"type":"session.resume","sessionId":"missing"}`, `{"type":"session.record","sessionId":"missing","enabled":false}`, `{"type":"profile.enginePolicy","profileId":"missing","input":{},"requestId":"policy"}`, `{"type":"proposal.approve","proposalId":"missing"}`, `{"type":"proposal.reject","proposalId":"missing"}`, `{"type":"settings.update","input":{}}`, `{"type":"run.accept","runId":"missing","input":{},"requestId":"accept"}`, `{"type":"session.dialog","sessionId":"missing","dialogId":"dialog","accept":false}`, `{"type":"outcome.reconcile","kind":"operation","id":"missing","outcome":"unresolved","reason":"Review","expectedRevision":1,"requestId":"reconcile"}`, `{"type":"proxy.acceptCountry","proxyId":"missing","input":{"revision":1,"country":"US"}}`, `{"type":"run.unaccept","runId":"missing"}`},
+		domain.AuthorityAdmin: {`{"type":"profile.keep","profileId":"missing","name":"kept","requestId":"keep"}`, `{"type":"profile.create","input":{"name":"Matrix"}}`, `{"type":"profile.update","profileId":"missing","input":{}}`, `{"type":"profile.duplicate","profileId":"missing"}`, `{"type":"profile.delete","profileId":"missing"}`, `{"type":"collection.delete","collectionId":"missing"}`, `{"type":"checkpoint.create","profileId":"missing"}`, `{"type":"checkpoint.restore","checkpointId":"missing"}`, `{"type":"retention.update","input":{"enabled":false,"operationsDays":90,"runsDays":180,"artifactsDays":90}}`, `{"type":"retention.preview"}`, `{"type":"retention.prune","previewId":"missing","requestId":"prune"}`, `{"type":"task.save","input":{},"requestId":"save"}`, `{"type":"task.archive","taskId":"missing","input":{},"requestId":"archive"}`, `{"type":"session.attach","sessionId":"missing","requestId":"attach"}`, `{"type":"session.detach","sessionId":"missing"}`, `{"type":"proxy.create","input":{"line":"http://proxy.test:8080"},"requestId":"pc"}`, `{"type":"proxy.update","proxyId":"missing","input":{"name":"X"}}`, `{"type":"proxy.delete","proxyId":"missing"}`, `{"type":"proxy.paste","input":{"lines":["http://proxy.test:8080"]},"requestId":"pp"}`, `{"type":"proxy.rotate","proxyId":"missing","requestId":"pr"}`, `{"type":"group.create","input":{"name":"G"}}`, `{"type":"group.update","groupId":"missing","input":{"name":"G"}}`, `{"type":"group.delete","groupId":"missing"}`, `{"type":"profile.bulk","input":{"action":"trash","profileIds":["missing"],"params":{}},"requestId":"pb"}`, `{"type":"template.create","input":{"name":"T","settings":{}}}`, `{"type":"template.update","templateId":"missing","input":{"name":"T"}}`, `{"type":"template.delete","templateId":"missing"}`, `{"type":"template.instantiate","templateId":"missing","input":{"count":1},"requestId":"ti"}`, `{"type":"profile.trash","profileId":"missing"}`, `{"type":"profile.restore","profileId":"missing"}`, `{"type":"profile.purge","profileId":"missing","requestId":"ppg"}`, `{"type":"task.delete","taskId":"missing"}`, `{"type":"run.delete","runId":"missing"}`, `{"type":"checkpoint.delete","checkpointId":"missing"}`, `{"type":"artifact.delete","artifactId":"missing"}`, `{"type":"cookie.export","profileId":"missing","format":"json"}`, `{"type":"cookie.import","profileId":"missing","input":{"format":"json","mode":"merge","fileId":"missing"},"requestId":"ci"}`, `{"type":"profile.importCsv","input":{"fileId":"missing"},"requestId":"csv"}`},
+		domain.AuthorityHuman: {`{"type":"outcome.reconcile","kind":"evaluations","sessionId":"ended","members":[{"id":"missing","expectedRevision":1}],"outcome":"unresolved","reason":"Checked","requestId":"batch"}`, `{"type":"session.show","sessionId":"missing"}`, `{"type":"session.reopen","sessionId":"missing","display":"window"}`, `{"type":"session.takeover","sessionId":"missing"}`, `{"type":"session.resume","sessionId":"missing"}`, `{"type":"session.record","sessionId":"missing","enabled":false}`, `{"type":"session.pick","sessionId":"missing","ref":"r1"}`, `{"type":"profile.enginePolicy","profileId":"missing","input":{},"requestId":"policy"}`, `{"type":"proposal.approve","proposalId":"missing"}`, `{"type":"proposal.reject","proposalId":"missing"}`, `{"type":"settings.update","input":{}}`, `{"type":"run.accept","runId":"missing","input":{},"requestId":"accept"}`, `{"type":"session.dialog","sessionId":"missing","dialogId":"dialog","accept":false}`, `{"type":"outcome.reconcile","kind":"operation","id":"missing","outcome":"unresolved","reason":"Review","expectedRevision":1,"requestId":"reconcile"}`, `{"type":"proxy.acceptCountry","proxyId":"missing","input":{"revision":1,"country":"US"}}`, `{"type":"run.unaccept","runId":"missing"}`},
 	}
 	type matrixCase struct {
 		name, method, path, body string
@@ -113,6 +116,8 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 		matrixCase{"bootstrap", "GET", "/api/bootstrap", "", domain.AuthorityRead},
 		matrixCase{"whoami", "GET", "/api/whoami", "", domain.AuthorityRead},
 		matrixCase{"state", "GET", "/api/state", "", domain.AuthorityRead},
+		matrixCase{"events", "GET", "/api/events", "", domain.AuthorityRead},
+		matrixCase{"screencast", "GET", "/api/sessions/missing/screencast", "", domain.AuthorityHuman},
 		matrixCase{"preview", "GET", "/api/sessions/missing/preview.jpg", "", domain.AuthorityRead},
 		matrixCase{"upload", "POST", "/api/uploads", "", domain.AuthorityRun},
 		matrixCase{"connection", "GET", "/api/connection", "", domain.AuthorityHuman},
@@ -211,7 +216,7 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 		"attention.list": 200, "outcome.reconcile": 409, "reconcile run": 409,
 		"profile.open": 404, "session.attach": 404, "session.detach": 404,
 		"clients list": 200, "clients connect": 200,
-		"operation.list": 200, "task.defaults": 200, "task.list": 200, "run.list": 200, "profile.create": 200, "settings.update": 200, "create unattended": 200, "state": 200, "connection": 200, "reveal": 200, "tokens list": 200, "tokens create": 200, "diagnostics preview": 200, "diagnostics export": 200, "external open": 200,
+		"operation.list": 200, "task.defaults": 200, "task.list": 200, "run.list": 200, "profile.create": 200, "settings.update": 200, "create unattended": 200, "state": 200, "events": 200, "screencast": 400, "connection": 200, "reveal": 200, "tokens list": 200, "tokens create": 200, "diagnostics preview": 200, "diagnostics export": 200, "external open": 200,
 		"session.bind": 400, "task.preview": 400, "task.save": 400, "profile.enginePolicy": 400, "upload": 400, "session.quick": 409,
 		"health": 200, "bootstrap": 200, "whoami": 200, "unresolved attention": 400, "tokens rotate": 200, "tokens revoke": 200,
 		"proxy.list": 200, "bulk.get": 404, "profile.identity": 404, "proxy.check": 404,
@@ -219,6 +224,7 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 		"group.create": 200, "group.update": 404, "group.delete": 404, "profile.bulk": 200,
 		"template.create": 200, "template.update": 404, "template.delete": 404, "template.instantiate": 404,
 		"profile.trash": 404, "profile.restore": 404, "profile.purge": 404,
+		"retention.update": 200, "retention.preview": 200, "retention.prune": 404,
 		"task.delete": 404, "run.delete": 404, "run.unaccept": 404, "checkpoint.delete": 404, "artifact.delete": 404,
 		"cookie.export": 404, "cookie.import": 400, "profile.importCsv": 400,
 		"archive export": 400, "archive import": 400,
@@ -237,7 +243,13 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 				if c.name == "session.acquire" && identity == "human" {
 					bodyInput = strings.ReplaceAll(bodyInput, `"matrix"`, `"local-user"`)
 				}
-				req, err := http.NewRequest(c.method, server.URL+c.path, strings.NewReader(bodyInput))
+				reqCtx := context.Background()
+				reqCancel := func() {}
+				if c.name == "events" {
+					reqCtx, reqCancel = context.WithTimeout(reqCtx, 2*time.Second)
+				}
+				defer reqCancel()
+				req, err := http.NewRequestWithContext(reqCtx, c.method, server.URL+c.path, strings.NewReader(bodyInput))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -257,7 +269,14 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 				}
 				defer response.Body.Close()
 				var body bytes.Buffer
-				body.ReadFrom(response.Body)
+				if c.name == "events" && response.StatusCode == 200 {
+					buf := make([]byte, 256)
+					n, _ := response.Body.Read(buf)
+					body.Write(buf[:n])
+					reqCancel()
+				} else {
+					body.ReadFrom(response.Body)
+				}
 				permitted := c.authority.Valid() && (identity == "human" || c.authority != domain.AuthorityHuman && ranks[identity] >= ranks[string(c.authority)])
 				if c.name == "whoami" {
 					permitted = identity != "human"

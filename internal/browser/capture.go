@@ -37,28 +37,97 @@ func (r *Runtime) Preview(ctx context.Context, id string) ([]byte, error) {
 	return r.screenshot(ctx, id, !domain.IsHumanInput(ctx), proto.PageCaptureScreenshotFormatJpeg, new(75))
 }
 
-func (r *Runtime) screenshot(ctx context.Context, id string, scoped bool, format proto.PageCaptureScreenshotFormat, quality *int) ([]byte, error) {
+func (r *Runtime) PreviewWithMeta(ctx context.Context, id string) (domain.PreviewFrame, error) {
 	s, e := r.get(id)
 	if e != nil {
-		return nil, e
+		return domain.PreviewFrame{}, e
 	}
 	if e = s.checkDialog(); e != nil {
-		return nil, e
+		return domain.PreviewFrame{}, e
 	}
-	if scoped {
+	if !domain.IsHumanInput(ctx) {
 		if e = s.verifyScope(ctx); e != nil {
-			return nil, e
+			return domain.PreviewFrame{}, e
 		}
 	}
 	p, e := s.current("")
 	if e != nil {
-		return nil, e
+		return domain.PreviewFrame{}, e
 	}
+	scoped := !domain.IsHumanInput(ctx)
+	var image []byte
+	var stableMetrics previewPageMetrics
+	stable := false
+	for attempt := 0; attempt < 2; attempt++ {
+		before, bErr := s.capturePreviewMetrics(ctx, p)
+		_, shotPage, shot, sErr := r.screenshotPage(ctx, id, scoped, proto.PageCaptureScreenshotFormatJpeg, new(75))
+		if sErr != nil {
+			return domain.PreviewFrame{}, sErr
+		}
+		image = shot
+		p = shotPage
+		after, aErr := s.capturePreviewMetrics(ctx, p)
+		if bErr == nil && aErr == nil && previewMetricsEqual(before, after) {
+			stableMetrics = after
+			stable = true
+			break
+		}
+	}
+	if !stable {
+		// Still serve the preview bytes even if page geometry shifted during capture;
+		// omitting previewFrameId ensures point picking rejects stale clicks safely.
+		return domain.PreviewFrame{Data: image, MIMEType: "image/jpeg"}, nil
+	}
+	frameID := uuid.NewString()
+	snap := previewFrameSnapshot{
+		id:        frameID,
+		pageID:    p.id,
+		docKey:    stableMetrics.docKey,
+		cssWidth:  stableMetrics.cssWidth,
+		cssHeight: stableMetrics.cssHeight,
+		scrollX:   stableMetrics.scrollX,
+		scrollY:   stableMetrics.scrollY,
+	}
+	s.recordPreviewSnapshot(snap)
+	return domain.PreviewFrame{
+		Data:           image,
+		MIMEType:       "image/jpeg",
+		PageID:         p.id,
+		DocKey:         stableMetrics.docKey,
+		PreviewFrameID: frameID,
+		CSSWidth:       stableMetrics.cssWidth,
+		CSSHeight:      stableMetrics.cssHeight,
+	}, nil
+}
+
+func (r *Runtime) screenshot(ctx context.Context, id string, scoped bool, format proto.PageCaptureScreenshotFormat, quality *int) ([]byte, error) {
+	_, _, image, e := r.screenshotPage(ctx, id, scoped, format, quality)
+	return image, e
+}
+
+func (r *Runtime) screenshotPage(ctx context.Context, id string, scoped bool, format proto.PageCaptureScreenshotFormat, quality *int) (*running, *pageState, []byte, error) {
+	s, e := r.get(id)
+	if e != nil {
+		return nil, nil, nil, e
+	}
+	if e = s.checkDialog(); e != nil {
+		return nil, nil, nil, e
+	}
+	if scoped {
+		if e = s.verifyScope(ctx); e != nil {
+			return nil, nil, nil, e
+		}
+	}
+	p, e := s.current("")
+	if e != nil {
+		return nil, nil, nil, e
+	}
+	clearPickHighlight(ctx, s, p)
 	image, e := p.page.Context(ctx).Timeout(10*time.Second).Screenshot(false, &proto.PageCaptureScreenshot{Format: format, Quality: quality})
 	if e != nil {
-		return nil, wrapAction(e, s.input.Proxy)
+		return nil, nil, nil, wrapAction(e, s.input.Proxy)
 	}
-	return image, nil
+	return s, p, image, nil
 }
 
 type recorder struct {

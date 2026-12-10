@@ -9,6 +9,7 @@ import type {
 test("Collections and Activity load 1,000 rows through opaque HTTP cursors and keep live additions", async ({
   page,
 }) => {
+  await page.route("**/api/events", (route) => route.abort());
   const records: CollectionRecord[] = Array.from({ length: 1000 }, (_, index) => ({
     id: `record-${index}`,
     text: `Research row ${index}`,

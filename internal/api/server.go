@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,11 @@ type Server struct {
 	cdpConnections map[*cdpConnection]bool
 	cdpClosing     bool
 	cdpNow         func() time.Time
+	sseMu          sync.Mutex
+	sseStreams     map[string]int
+	sseDone        chan struct{}
+	sseCloseOnce   sync.Once
+	sseHeartbeat   time.Duration
 	workspace      Workspace
 	options        Options
 	tokens         *tokenManager
@@ -96,7 +102,7 @@ func New(workspace Workspace, options Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{workspace: workspace, options: options, tokens: tokens, uiToken: uiToken, uiSecret: uiSecret, lab: lab}, nil
+	return &Server{workspace: workspace, options: options, tokens: tokens, uiToken: uiToken, uiSecret: uiSecret, lab: lab, sseStreams: map[string]int{}, sseDone: make(chan struct{})}, nil
 }
 
 // LaunchURL opens the trusted UI at endpoint. The fragment carrying the
@@ -140,6 +146,7 @@ func (s *Server) StopAccepting() error {
 
 func (s *Server) Close() error {
 	acceptErr := s.StopAccepting()
+	s.closeSSEConnections()
 	s.closeCDPConnections()
 	var shutdownErr error
 	if s.http != nil {
@@ -269,6 +276,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			return
 		}
 		writeJSON(w, 200, state)
+	case path == "/api/events" && r.Method == http.MethodGet:
+		s.eventsRoute(w, r, principal)
 	case path == "/api/command" && r.Method == http.MethodPost:
 		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 		var command domain.Command
@@ -319,6 +328,13 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			a.WSURL = wsScheme + r.Host + a.WSURL
 		}
 		writeJSON(w, 200, result)
+	case strings.HasPrefix(path, "/api/sessions/") && strings.HasSuffix(path, "/screencast") && r.Method == http.MethodGet:
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/sessions/"), "/screencast")
+		if !validPathID(id) {
+			writeError(w, 404, "NOT_FOUND", "No such session.", "")
+			return
+		}
+		s.screencastRoute(w, r, principal, id)
 	case strings.HasPrefix(path, "/api/sessions/") && strings.HasSuffix(path, "/preview.jpg") && r.Method == http.MethodGet:
 		if !requireScope(w, r, "read") {
 			return
@@ -328,16 +344,45 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			writeError(w, 404, "NOT_FOUND", "No such session.", "")
 			return
 		}
-		image, err := s.workspace.Preview(r.Context(), id, principal)
+		var frame domain.PreviewFrame
+		var err error
+		if r.URL.Query().Get("pick") == "1" && principal.Kind == "human" {
+			if metaWS, ok := s.workspace.(interface {
+				PreviewWithMeta(context.Context, string, domain.Principal) (domain.PreviewFrame, error)
+			}); ok {
+				frame, err = metaWS.PreviewWithMeta(r.Context(), id, principal)
+			}
+		}
+		if frame.Data == nil && err == nil {
+			var imageData []byte
+			imageData, err = s.workspace.Preview(r.Context(), id, principal)
+			frame = domain.PreviewFrame{Data: imageData, MIMEType: "image/jpeg"}
+		}
 		if err != nil {
 			writeWorkspaceError(w, err)
 			return
 		}
+		image := frame.Data
 		contentType := http.DetectContentType(image)
 		if !strings.HasPrefix(contentType, "image/") {
 			contentType = "image/jpeg"
 		}
 		w.Header().Set("Content-Type", contentType)
+		if frame.PageID != "" {
+			w.Header().Set("X-Aperture-Page-Id", frame.PageID)
+		}
+		if frame.DocKey != "" {
+			w.Header().Set("X-Aperture-Doc-Key", frame.DocKey)
+		}
+		if frame.PreviewFrameID != "" {
+			w.Header().Set("X-Aperture-Preview-Frame-Id", frame.PreviewFrameID)
+		}
+		if frame.CSSWidth > 0 {
+			w.Header().Set("X-Aperture-Css-Width", strconv.Itoa(frame.CSSWidth))
+		}
+		if frame.CSSHeight > 0 {
+			w.Header().Set("X-Aperture-Css-Height", strconv.Itoa(frame.CSSHeight))
+		}
 		_, _ = w.Write(image)
 	case strings.HasPrefix(path, "/api/artifacts/") && strings.HasSuffix(path, "/file") && r.Method == http.MethodGet:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/artifacts/"), "/file")

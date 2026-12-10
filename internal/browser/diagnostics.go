@@ -604,7 +604,7 @@ type queuedDiagnostic struct {
 }
 
 func (s *running) startDiagnostics(ctx context.Context) chan queuedDiagnostic {
-	queue := make(chan queuedDiagnostic, 64)
+	queue := make(chan queuedDiagnostic, 1024)
 	go func() {
 		for {
 			select {

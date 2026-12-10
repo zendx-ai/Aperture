@@ -4,6 +4,7 @@ import (
 	"aperture/internal/domain"
 	"aperture/internal/store"
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -130,6 +131,9 @@ func (w *Workspace) recover(ctx context.Context) error {
 			return err
 		}
 		if !ok {
+			if pruned, pErr := w.store.Get("pruned-operation", p.ID, new(string)); pErr == nil && pruned {
+				continue
+			}
 			return fail("operation_missing", "A proposal receipt is missing. Inspect workspace state before retrying.", 500)
 		}
 		status := ""
@@ -163,7 +167,7 @@ func (w *Workspace) recover(ctx context.Context) error {
 		return err
 	}
 	for _, o := range ops {
-		if paired[o.ID] || o.Status != "running" {
+		if paired[o.ID] || o.Status != "running" || o.Type == "retention.prune" {
 			continue
 		}
 		o.Status = "uncertain"
@@ -175,6 +179,9 @@ func (w *Workspace) recover(ctx context.Context) error {
 	}
 	if err := w.resumePendingPurges(ctx); err != nil {
 		return err
+	}
+	if err := w.resumePendingPrunes(ctx); err != nil {
+		log.Printf("pending prune recovery failed: %s", domain.RedactText(err.Error()))
 	}
 	w.sweepPendingDeletes()
 	w.sweepPendingArchiveStages()

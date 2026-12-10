@@ -1,5 +1,5 @@
-import { useCommand, query as taskQuery } from "./client";
-import { PageButtons, errorMessage, usePoll } from "./common";
+import { useClient, useCommand, query as taskQuery } from "./client";
+import { PageButtons, errorMessage } from "./common";
 import { useCallback, useEffect, useReducer, useState } from "react";
 import { Archive, ChevronLeft, Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
@@ -49,9 +49,29 @@ export function Tasks({
         command.taskId === selectedId) ||
       (command.type === "profile.create" && command.input.tags?.includes("practice") === true),
   );
+  const { streamHealthy, subscribeEvent } = useClient();
   const [reload, setReload] = useState(0);
 
   const refresh = useCallback(() => setReload((value) => value + 1), []);
+  useEffect(
+    () =>
+      subscribeEvent((event) => {
+        if (!active) return;
+        if (
+          event.type === "reset" ||
+          (event.type === "run" && (!selectedId || event.data.taskId === selectedId)) ||
+          (event.type === "state" &&
+            (event.data.command === "task.save" ||
+              event.data.command === "task.archive" ||
+              event.data.command === "task.delete" ||
+              event.data.command === "run.accept" ||
+              event.data.command === "run.unaccept"))
+        ) {
+          refresh();
+        }
+      }),
+    [active, refresh, selectedId, subscribeEvent],
+  );
   useEffect(() => {
     if (!active || (defaults && reload === 0)) return;
     const controller = new AbortController();
@@ -90,26 +110,39 @@ export function Tasks({
       clearTimeout(timer);
     };
   }, [query, taskCursor, reload, active]);
-  usePoll(
-    async (signal) => {
-      if (!selectedId) return;
-      try {
-        const result = await taskQuery(
-          { type: "run.list", input: { taskId: selectedId, cursor: runCursor } },
-          signal,
-        );
-        if (!signal.aborted && result.data.runs) {
+  useEffect(() => {
+    if (!active || !selectedId) return;
+    const controller = new AbortController();
+    void taskQuery(
+      { type: "run.list", input: { taskId: selectedId, cursor: runCursor } },
+      controller.signal,
+    )
+      .then((result) => {
+        if (!controller.signal.aborted && result.data.runs) {
           setRuns(result.data.runs);
           setRunLoadError("");
         }
-      } catch (reason) {
-        if (!signal.aborted) setRunLoadError(errorMessage(reason, "Runs could not be loaded."));
-      }
-    },
-    3000,
-    [selectedId, runCursor, reload, active],
-    { enabled: active && !!selectedId, pauseWhenHidden: true, resetOnVisible: true },
-  );
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted)
+          setRunLoadError(errorMessage(reason, "Runs could not be loaded."));
+      });
+    return () => controller.abort();
+  }, [selectedId, runCursor, reload, active]);
+  useEffect(() => {
+    if (!active || !selectedId || streamHealthy) return;
+    const id = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 3000);
+    const onVisible = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [active, refresh, selectedId, streamHealthy]);
 
   async function select(task: TaskSummary) {
     const selection = Symbol(task.id);

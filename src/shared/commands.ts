@@ -1,7 +1,8 @@
 // React's compile-time view of the Go command contract. Validation and policy
 // live in internal/workspace; keep the wire shapes aligned through E2E tests.
-import type { DisplayMode, EngineKind, InputMode, InputRule } from "./types.js";
+import type { DisplayMode, EngineKind, InputMode, InputRule, RetentionSettings } from "./types.js";
 import type { TaskCommand } from "./task.types";
+import type { PickPoint } from "./wave4.types";
 import type {
   BulkInput,
   GeolocationPolicy,
@@ -139,6 +140,17 @@ export type Command = (
       promptText?: string;
     }
   | { type: "session.downloads"; sessionId: string }
+  | {
+      type: "session.pick";
+      sessionId: string;
+      pageId?: string;
+      point?: PickPoint;
+      ref?: string;
+      within?: import("./wave4.types").TaskLocator;
+      revision?: number;
+      allowedOrigins?: string[];
+      requestId?: string;
+    }
   | {
       type: "session.evaluate";
       sessionId: string;
@@ -292,4 +304,7 @@ export type Command = (
       requestId: string;
     }
   | { type: "profile.identity"; profileId: string }
+  | { type: "retention.update"; input: RetentionSettings }
+  | { type: "retention.preview" }
+  | { type: "retention.prune"; previewId: string; requestId: string }
 ) & { omitState?: boolean };

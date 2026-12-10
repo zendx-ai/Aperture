@@ -91,7 +91,7 @@ async function session(proxy: string, rememberProfile: (id: string) => void): Pr
       locale: "zh-CN",
       viewport: { width: 1000, height: 700 },
       ...(proxy
-        ? { proxy: { server: proxy, username: "lab-user", password: "lab-password" } }
+        ? { proxyLine: `http://lab-user:lab-password@${proxy.replace(/^https?:\/\//, "")}` }
         : {}),
     },
   });

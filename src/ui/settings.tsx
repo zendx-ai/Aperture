@@ -15,6 +15,7 @@ import { Diagnostics } from "./access";
 import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { EnginePolicy } from "./engine.policy";
 import { NotificationSettings } from "./settings.notifications";
+import { RetentionSection } from "./settings.retention";
 
 type SettingsField =
   | "maxSessions"
@@ -205,6 +206,7 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
       <WebsiteRules rules={state.settings.inputRules} execute={execute} busy={busy} />
       <EnginePolicy state={state} />
       <NotificationSettings />
+      <RetentionSection state={state} />
       <Diagnostics notify={notify} />
       <section className="engine-section">
         <h2>Browser engines</h2>

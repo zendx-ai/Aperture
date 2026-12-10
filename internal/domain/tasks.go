@@ -66,14 +66,28 @@ type PageCondition struct {
 	TimeoutMS    int      `json:"timeoutMs,omitempty"`
 }
 type FilterAction struct {
+	Frames   []string       `json:"frames,omitempty"`
+	Shadow   string         `json:"shadow,omitempty"`
 	Selector string         `json:"selector"`
 	Ready    *PageCondition `json:"ready,omitempty"`
 }
-type FieldSource struct {
-	Selector  string `json:"selector,omitempty"`
-	Read      string `json:"read"`
-	Attribute string `json:"attribute,omitempty"`
+
+func (f FilterAction) Locator() TaskLocator {
+	return TaskLocator{Frames: f.Frames, Shadow: f.Shadow, Selector: f.Selector}
 }
+
+type FieldSource struct {
+	Frames    []string `json:"frames,omitempty"`
+	Shadow    string   `json:"shadow,omitempty"`
+	Selector  string   `json:"selector,omitempty"`
+	Read      string   `json:"read"`
+	Attribute string   `json:"attribute,omitempty"`
+}
+
+func (f FieldSource) Locator() TaskLocator {
+	return TaskLocator{Frames: f.Frames, Shadow: f.Shadow, Selector: f.Selector}
+}
+
 type FieldSpec struct {
 	Name      string      `json:"name"`
 	Label     string      `json:"label,omitempty"`
@@ -84,22 +98,143 @@ type FieldSpec struct {
 }
 type PaginationSpec struct {
 	Kind     string         `json:"kind"`
+	Frames   []string       `json:"frames,omitempty"`
+	Shadow   string         `json:"shadow,omitempty"`
 	Selector string         `json:"selector,omitempty"`
 	Ready    *PageCondition `json:"ready,omitempty"`
 }
+
+func (p PaginationSpec) Locator() TaskLocator {
+	return TaskLocator{Frames: p.Frames, Shadow: p.Shadow, Selector: p.Selector}
+}
+
 type DetailSpec struct {
 	Link   FieldSource    `json:"link"`
 	Fields []FieldSpec    `json:"fields"`
 	Ready  *PageCondition `json:"ready,omitempty"`
 }
 type CollectionSpec struct {
-	Rows     string         `json:"rows"`
+	Rows       string   `json:"-"`
+	RowsFrames []string `json:"-"`
+	RowsShadow string   `json:"-"`
+	rowsObject bool
+	Identity   []string       `json:"identity"`
+	Fields     []FieldSpec    `json:"fields"`
+	Next       PaginationSpec `json:"next"`
+	Detail     *DetailSpec    `json:"detail,omitempty"`
+	Empty      *PageCondition `json:"empty,omitempty"`
+}
+
+func (c CollectionSpec) RowLocator() TaskLocator {
+	return TaskLocator{Frames: c.RowsFrames, Shadow: c.RowsShadow, Selector: c.Rows}
+}
+
+func (c *CollectionSpec) NormalizeForSave() {
+	c.rowsObject = true
+}
+
+func (c *TaskConfig) NormalizeForSave() {
+	c.Collection.NormalizeForSave()
+}
+
+type collectionSpecWire struct {
+	Rows     any            `json:"rows"`
 	Identity []string       `json:"identity"`
 	Fields   []FieldSpec    `json:"fields"`
 	Next     PaginationSpec `json:"next"`
 	Detail   *DetailSpec    `json:"detail,omitempty"`
 	Empty    *PageCondition `json:"empty,omitempty"`
 }
+
+func (c CollectionSpec) MarshalJSON() ([]byte, error) {
+	var rows any = c.Rows
+	if c.rowsObject || len(c.RowsFrames) > 0 || c.RowsShadow != "" {
+		rows = c.RowLocator()
+	}
+	return json.Marshal(collectionSpecWire{
+		Rows:     rows,
+		Identity: c.Identity,
+		Fields:   c.Fields,
+		Next:     c.Next,
+		Detail:   c.Detail,
+		Empty:    c.Empty,
+	})
+}
+
+func (c *CollectionSpec) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Rows     json.RawMessage `json:"rows"`
+		Identity []string        `json:"identity"`
+		Fields   []FieldSpec     `json:"fields"`
+		Next     PaginationSpec  `json:"next"`
+		Detail   *DetailSpec     `json:"detail,omitempty"`
+		Empty    *PageCondition  `json:"empty,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	trimmed := bytes.TrimSpace(raw.Rows)
+	var rowsSelector, rowsShadow string
+	var rowsFrames []string
+	var rowsObj bool
+	if len(trimmed) > 0 {
+		if bytes.Equal(trimmed, []byte("null")) {
+			return fmt.Errorf("rows cannot be null")
+		}
+		switch trimmed[0] {
+		case '"':
+			if err := json.Unmarshal(trimmed, &rowsSelector); err != nil {
+				return err
+			}
+		case '{':
+			var loc TaskLocator
+			if err := json.Unmarshal(trimmed, &loc); err != nil {
+				return err
+			}
+			rowsSelector, rowsFrames, rowsShadow = loc.Selector, loc.Frames, loc.Shadow
+			rowsObj = true
+		default:
+			return fmt.Errorf("rows must be a CSS selector string or locator object")
+		}
+	}
+	*c = CollectionSpec{
+		Rows:       rowsSelector,
+		RowsFrames: rowsFrames,
+		RowsShadow: rowsShadow,
+		rowsObject: rowsObj,
+		Identity:   raw.Identity,
+		Fields:     raw.Fields,
+		Next:       raw.Next,
+		Detail:     raw.Detail,
+		Empty:      raw.Empty,
+	}
+	return nil
+}
+
+// ValidateStrictCollectionJSON enforces strict unknown-field checks on incoming
+// task/preview commands without breaking reads of legacy persisted Task records.
+func ValidateStrictCollectionJSON(data []byte) error {
+	var raw struct {
+		Rows     json.RawMessage `json:"rows"`
+		Identity []string        `json:"identity"`
+		Fields   []FieldSpec     `json:"fields"`
+		Next     PaginationSpec  `json:"next"`
+		Detail   *DetailSpec     `json:"detail,omitempty"`
+		Empty    *PageCondition  `json:"empty,omitempty"`
+	}
+	if err := DecodeStrict(bytes.NewReader(data), &raw); err != nil {
+		return err
+	}
+	trimmed := bytes.TrimSpace(raw.Rows)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		var loc TaskLocator
+		if err := DecodeStrict(bytes.NewReader(trimmed), &loc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type ValueRef struct {
 	Kind      string  `json:"kind"`
 	Name      string  `json:"name,omitempty"`

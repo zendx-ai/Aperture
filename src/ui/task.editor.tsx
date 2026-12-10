@@ -1,9 +1,10 @@
 import { useCommand } from "./client";
 import { download, errorMessage } from "./common";
 import { useState, type FormEvent } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+import { Crosshair, Plus, Trash2, X } from "lucide-react";
 import type { Profile, Session } from "../shared/types";
 import type {
+  CollectionRows,
   FieldSpec,
   PageCapture,
   PageCondition,
@@ -11,6 +12,23 @@ import type {
   TaskConfig,
   TaskDefaults,
 } from "../shared/task.types";
+import type { PickFieldSuggestion, PickRowSuggestion, TaskLocator } from "../shared/wave4.types";
+import { ElementPickerModal } from "./picker";
+
+function rowSelector(rows: CollectionRows): string {
+  return typeof rows === "string" ? rows : rows.selector;
+}
+
+function toTaskLocator(rows: CollectionRows): TaskLocator {
+  return typeof rows === "string" ? { selector: rows } : rows;
+}
+
+function locatorBadgeText(loc?: { frames?: string[]; shadow?: "open" }): string {
+  const parts: string[] = [];
+  if (loc?.frames?.length) parts.push(`${loc.frames.length} iframe(s)`);
+  if (loc?.shadow === "open") parts.push("open shadow");
+  return parts.join(" · ");
+}
 
 export function newTaskConfig(profileId: string, defaults: TaskDefaults): TaskConfig {
   return {
@@ -18,7 +36,7 @@ export function newTaskConfig(profileId: string, defaults: TaskDefaults): TaskCo
     profileId,
     parameters: {},
     source: { url: "" },
-    collection: { rows: "", identity: [], fields: [], next: { kind: "none" } },
+    collection: { rows: { selector: "" }, identity: [], fields: [], next: { kind: "none" } },
     limits: { ...defaults.limits },
     allowedOrigins: [],
     inputMode: "rules",
@@ -66,6 +84,14 @@ export function TaskEditor({
   );
   const [preview, setPreview] = useState<PageCapture | null>(null);
   const [previewSessionId, setPreviewSessionId] = useState("");
+  type PickTarget =
+    | { kind: "rows" }
+    | { kind: "field"; index: number }
+    | { kind: "next" }
+    | { kind: "ready" }
+    | { kind: "authAttention" }
+    | { kind: "empty" };
+  const [pickTarget, setPickTarget] = useState<PickTarget | null>(null);
   const pagination = config.collection.next;
   let previewProfileId = config.profileId;
   if (advanced !== null) {
@@ -80,6 +106,102 @@ export function TaskEditor({
   );
   const selectedPreviewSession =
     openSessions.find((session) => session.id === previewSessionId) ?? openSessions[0];
+  const humanPickSession =
+    selectedPreviewSession?.control === "human"
+      ? selectedPreviewSession
+      : openSessions.find((session) => session.control === "human");
+
+  function openPicker(target: PickTarget) {
+    if (!humanPickSession) return;
+    if (target.kind === "field" && !rowSelector(config.collection.rows).trim()) {
+      setError("Pick or enter the Row selector first before picking a field within rows.");
+      return;
+    }
+    setError("");
+    setPickTarget(target);
+  }
+
+  function applyPickedLocator(target: PickTarget, locator: TaskLocator) {
+    const cleaned: TaskLocator = {
+      selector: locator.selector,
+      ...(locator.frames?.length ? { frames: locator.frames } : {}),
+      ...(locator.shadow ? { shadow: locator.shadow } : {}),
+    };
+    if (target.kind === "rows") {
+      setCollection({ rows: cleaned });
+    } else if (target.kind === "field") {
+      const rowFrames = toTaskLocator(config.collection.rows).frames ?? [];
+      if (JSON.stringify(cleaned.frames ?? []) !== JSON.stringify(rowFrames)) {
+        setError(
+          "Field selectors run within each row; pick a field inside the row's document/frame.",
+        );
+        return;
+      }
+      const existing = config.collection.fields[target.index];
+      field(target.index, {
+        source: {
+          ...existing.source,
+          selector: cleaned.selector,
+          shadow: cleaned.shadow,
+          frames: undefined,
+        },
+      });
+    } else if (target.kind === "next" && config.collection.next.kind !== "none") {
+      setCollection({
+        next: {
+          ...config.collection.next,
+          selector: cleaned.selector,
+          frames: cleaned.frames,
+          shadow: cleaned.shadow,
+        },
+      });
+    } else if (target.kind === "ready") {
+      setSource({ ready: { ...cleaned, state: "visible" } });
+    } else if (target.kind === "authAttention") {
+      setSource({ authAttention: { ...cleaned, state: "visible" } });
+    } else if (target.kind === "empty") {
+      setCollection({ empty: { ...cleaned, state: "visible" } });
+    }
+    setPickTarget(null);
+  }
+
+  function applyRowSuggestion(row: PickRowSuggestion, chosenFields: PickFieldSuggestion[]) {
+    const cleanedRow: TaskLocator = {
+      selector: row.locator.selector,
+      ...(row.locator.frames?.length ? { frames: row.locator.frames } : {}),
+      ...(row.locator.shadow ? { shadow: row.locator.shadow } : {}),
+    };
+    const nextFields = [...config.collection.fields];
+    const usedNames = new Set(nextFields.map((f) => f.name).filter(Boolean));
+    for (const s of chosenFields) {
+      let name = s.name;
+      let n = 2;
+      while (usedNames.has(name)) {
+        name = `${s.name}_${n++}`;
+      }
+      usedNames.add(name);
+      nextFields.push({
+        name,
+        type: s.read === "attribute" && s.attribute === "href" ? "url" : "string",
+        source: {
+          selector: s.locator.selector,
+          ...(s.locator.shadow ? { shadow: s.locator.shadow } : {}),
+          read: s.read,
+          ...(s.attribute ? { attribute: s.attribute } : {}),
+        },
+        required: true,
+        normalize: "trim",
+      });
+    }
+    const nextIdentity =
+      config.collection.identity.length > 0
+        ? config.collection.identity
+        : nextFields[0]?.name
+          ? [nextFields[0].name]
+          : [];
+    setCollection({ rows: cleanedRow, fields: nextFields, identity: nextIdentity });
+    setPickTarget(null);
+  }
 
   function setCollection(patch: Partial<TaskConfig["collection"]>) {
     setConfig({ ...config, collection: { ...config.collection, ...patch } });
@@ -102,6 +224,10 @@ export function TaskEditor({
       return {
         ...config,
         allowedOrigins: config.allowedOrigins.map((origin) => origin.trim()).filter(Boolean),
+        collection: {
+          ...config.collection,
+          rows: toTaskLocator(config.collection.rows),
+        },
       };
     try {
       // Keep imported values out of the controls; the workspace validates the
@@ -266,25 +392,56 @@ export function TaskEditor({
             <div className="task-form-grid">
               <label>
                 Ready when visible <small>Optional CSS selector</small>
-                <input
-                  value={config.source.ready?.selector ?? ""}
-                  onChange={(e) =>
-                    setSource({
-                      ready: selectorCondition(e.target.value),
-                    })
-                  }
-                />
+                <div className="task-selector-row">
+                  <input
+                    value={config.source.ready?.selector ?? ""}
+                    onChange={(e) =>
+                      setSource({
+                        ready: updateConditionSelector(config.source.ready, e.target.value),
+                      })
+                    }
+                  />
+                  {humanPickSession && (
+                    <button
+                      type="button"
+                      className="button small secondary"
+                      onClick={() => openPicker({ kind: "ready" })}
+                    >
+                      <Crosshair size={13} /> Pick
+                    </button>
+                  )}
+                </div>
+                {locatorBadgeText(config.source.ready) && (
+                  <small className="muted">{locatorBadgeText(config.source.ready)}</small>
+                )}
               </label>
               <label>
                 Ask for login when visible <small>Optional CSS selector</small>
-                <input
-                  value={config.source.authAttention?.selector ?? ""}
-                  onChange={(e) =>
-                    setSource({
-                      authAttention: selectorCondition(e.target.value),
-                    })
-                  }
-                />
+                <div className="task-selector-row">
+                  <input
+                    value={config.source.authAttention?.selector ?? ""}
+                    onChange={(e) =>
+                      setSource({
+                        authAttention: updateConditionSelector(
+                          config.source.authAttention,
+                          e.target.value,
+                        ),
+                      })
+                    }
+                  />
+                  {humanPickSession && (
+                    <button
+                      type="button"
+                      className="button small secondary"
+                      onClick={() => openPicker({ kind: "authAttention" })}
+                    >
+                      <Crosshair size={13} /> Pick
+                    </button>
+                  )}
+                </div>
+                {locatorBadgeText(config.source.authAttention) && (
+                  <small className="muted">{locatorBadgeText(config.source.authAttention)}</small>
+                )}
               </label>
             </div>
           </fieldset>
@@ -292,12 +449,39 @@ export function TaskEditor({
             <legend>Records</legend>
             <label>
               Row selector
-              <input
-                required
-                value={config.collection.rows}
-                placeholder="article.result"
-                onChange={(e) => setCollection({ rows: e.target.value })}
-              />
+              <div className="task-selector-row">
+                <input
+                  required
+                  value={rowSelector(config.collection.rows)}
+                  placeholder="article.result"
+                  onChange={(e) =>
+                    setCollection({
+                      rows: {
+                        ...toTaskLocator(config.collection.rows),
+                        selector: e.target.value,
+                      },
+                    })
+                  }
+                />
+                <button
+                  type="button"
+                  className="button small secondary"
+                  disabled={!humanPickSession}
+                  title={
+                    humanPickSession
+                      ? "Pick row container from preview"
+                      : "Open a human-controlled session for this profile to pick elements"
+                  }
+                  onClick={() => openPicker({ kind: "rows" })}
+                >
+                  <Crosshair size={13} /> Pick element
+                </button>
+              </div>
+              {locatorBadgeText(toTaskLocator(config.collection.rows)) && (
+                <small className="muted">
+                  {locatorBadgeText(toTaskLocator(config.collection.rows))}
+                </small>
+              )}
             </label>
             <p className="task-hint">
               Each field is read within a row. Select stable key fields to match the same record
@@ -317,13 +501,34 @@ export function TaskEditor({
                     </label>
                     <label>
                       Selector within row
-                      <input
-                        value={value.source.selector ?? ""}
-                        placeholder="Blank reads the row itself"
-                        onChange={(e) =>
-                          field(index, { source: { ...value.source, selector: e.target.value } })
-                        }
-                      />
+                      <div className="task-selector-row">
+                        <input
+                          value={value.source.selector ?? ""}
+                          placeholder="Blank reads the row itself"
+                          onChange={(e) =>
+                            field(index, {
+                              source: {
+                                ...value.source,
+                                selector: e.target.value,
+                                shadow: e.target.value ? value.source.shadow : undefined,
+                              },
+                            })
+                          }
+                        />
+                        {humanPickSession && (
+                          <button
+                            type="button"
+                            className="button small secondary"
+                            aria-label={`Pick field ${index + 1}`}
+                            onClick={() => openPicker({ kind: "field", index })}
+                          >
+                            <Crosshair size={13} /> Pick
+                          </button>
+                        )}
+                      </div>
+                      {locatorBadgeText(value.source) && (
+                        <small className="muted">{locatorBadgeText(value.source)}</small>
+                      )}
                     </label>
                   </div>
                   <div className="task-form-grid">
@@ -452,14 +657,28 @@ export function TaskEditor({
             <label>
               Verified empty state{" "}
               <small>Optional selector shown only when the search has no results</small>
-              <input
-                value={config.collection.empty?.selector ?? ""}
-                onChange={(e) =>
-                  setCollection({
-                    empty: selectorCondition(e.target.value),
-                  })
-                }
-              />
+              <div className="task-selector-row">
+                <input
+                  value={config.collection.empty?.selector ?? ""}
+                  onChange={(e) =>
+                    setCollection({
+                      empty: updateConditionSelector(config.collection.empty, e.target.value),
+                    })
+                  }
+                />
+                {humanPickSession && (
+                  <button
+                    type="button"
+                    className="button small secondary"
+                    onClick={() => openPicker({ kind: "empty" })}
+                  >
+                    <Crosshair size={13} /> Pick
+                  </button>
+                )}
+              </div>
+              {locatorBadgeText(config.collection.empty) && (
+                <small className="muted">{locatorBadgeText(config.collection.empty)}</small>
+              )}
             </label>
           </fieldset>
           <fieldset>
@@ -491,18 +710,32 @@ export function TaskEditor({
               {pagination.kind !== "none" && (
                 <label>
                   Next control selector
-                  <input
-                    required
-                    value={pagination.selector}
-                    onChange={(e) =>
-                      setCollection({
-                        next: {
-                          ...pagination,
-                          selector: e.target.value,
-                        },
-                      })
-                    }
-                  />
+                  <div className="task-selector-row">
+                    <input
+                      required
+                      value={pagination.selector}
+                      onChange={(e) =>
+                        setCollection({
+                          next: {
+                            ...pagination,
+                            selector: e.target.value,
+                          },
+                        })
+                      }
+                    />
+                    {humanPickSession && (
+                      <button
+                        type="button"
+                        className="button small secondary"
+                        onClick={() => openPicker({ kind: "next" })}
+                      >
+                        <Crosshair size={13} /> Pick
+                      </button>
+                    )}
+                  </div>
+                  {locatorBadgeText(pagination) && (
+                    <small className="muted">{locatorBadgeText(pagination)}</small>
+                  )}
                 </label>
               )}
             </div>
@@ -647,6 +880,19 @@ export function TaskEditor({
           Cancel
         </button>
       </div>
+      {pickTarget && humanPickSession && (
+        <ElementPickerModal
+          sessionId={humanPickSession.id}
+          mode={
+            pickTarget.kind === "rows" ? "rows" : pickTarget.kind === "field" ? "field" : "element"
+          }
+          within={pickTarget.kind === "field" ? toTaskLocator(config.collection.rows) : undefined}
+          allowedOrigins={config.allowedOrigins.map((o) => o.trim()).filter(Boolean)}
+          onSelect={(locator) => applyPickedLocator(pickTarget, locator)}
+          onSelectRowWithFields={pickTarget.kind === "rows" ? applyRowSuggestion : undefined}
+          onClose={() => setPickTarget(null)}
+        />
+      )}
     </form>
   );
 }
@@ -662,6 +908,17 @@ const limitLabels: Record<keyof TaskConfig["limits"], string> = {
   maxBytes: "Maximum captured bytes",
 };
 
-function selectorCondition(selector: string): PageCondition | undefined {
-  return selector ? { selector, state: "visible" } : undefined;
+function updateConditionSelector(
+  current: PageCondition | undefined,
+  selector: string,
+): PageCondition | undefined {
+  if (!selector) return undefined;
+  return {
+    ...(current?.frames ? { frames: current.frames } : {}),
+    ...(current?.shadow ? { shadow: current.shadow } : {}),
+    selector,
+    state: current?.state ?? "visible",
+    ...(current?.textIncludes ? { textIncludes: current.textIncludes } : {}),
+    ...(current?.timeoutMs ? { timeoutMs: current.timeoutMs } : {}),
+  };
 }

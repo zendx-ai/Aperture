@@ -139,6 +139,7 @@ func (s *running) installCoordinator(ctx context.Context) error {
 						frame = e.Frame
 					}
 				}
+				var navigatedTarget proto.TargetTargetID
 				s.mu.Lock()
 				if t := s.targetSessions[message.SessionID]; t != nil && frame != nil && (frame.ParentID == "" || string(frame.ID) == string(t.info.TargetID)) {
 					t.documentEpoch++
@@ -147,8 +148,15 @@ func (s *running) installCoordinator(ctx context.Context) error {
 							p.navigated()
 						}
 					}
+					if frame.ParentID == "" {
+						navigatedTarget = t.info.TargetID
+					}
 				}
+				sc := s.screencast
 				s.mu.Unlock()
+				if sc != nil && navigatedTarget != "" {
+					sc.notifyTopNavigated(navigatedTarget)
+				}
 			case "Browser.downloadWillBegin":
 				var e proto.BrowserDownloadWillBegin
 				if message.Load(&e) && s.runtime != nil {
@@ -163,6 +171,11 @@ func (s *running) installCoordinator(ctx context.Context) error {
 				var e proto.PageJavascriptDialogOpening
 				if message.Load(&e) {
 					s.dialogOpened(listening.GetContext(), message.SessionID, &e)
+				}
+			case "Page.screencastFrame":
+				var e proto.PageScreencastFrame
+				if message.Load(&e) {
+					s.screencastFrameEvent(message.SessionID, &e)
 				}
 			case "Page.javascriptDialogClosed":
 				s.closeDialogs(message.SessionID, "")

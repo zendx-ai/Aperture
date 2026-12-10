@@ -197,7 +197,12 @@ test("stopping an unsaved Quick session clears the removed identity", async ({ p
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save as profile", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Create your first profile" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Start session", exact: true }).first(),
+  ).toBeVisible();
   const selected = await page.locator(".desk-identity h2").innerText();
-  expect((await service.state()).profiles.some((item) => item.name === selected)).toBe(true);
+  expect(
+    (await service.state()).profiles.some((item) => !item.trashedAt && item.name === selected),
+  ).toBe(true);
   await expect(page.locator(".profile-select").filter({ hasText: retained.name })).toBeVisible();
 });

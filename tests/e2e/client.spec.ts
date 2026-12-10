@@ -27,6 +27,7 @@ test("the first state response connects during StrictMode effect replay", async 
 });
 
 test("a state read started before a mutation never removes its result", async ({ page }) => {
+  await page.route("**/api/events", (route) => route.abort());
   await page.goto("/");
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30_000 });
   const held = gate();

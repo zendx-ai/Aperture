@@ -5,10 +5,11 @@ import { useClient } from "./client";
 import { errorMessage } from "./common";
 import { requestJson } from "./request";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, RotateCw, X } from "lucide-react";
+import { ArrowRight, Crosshair, RotateCw, X } from "lucide-react";
 import type { ElementReference, Observation } from "../shared/types";
 import type { Selection, Act } from "./workspace.types";
 import { InspectorEmpty } from "./workspace.inspector.empty";
+import { ElementPickerModal } from "./picker";
 
 export function InspectPanel({
   selection,
@@ -29,6 +30,9 @@ export function InspectPanel({
     "click",
   );
   const [actionSelector, setActionSelector] = useState("");
+  const [actionFrames, setActionFrames] = useState<string[] | undefined>(undefined);
+  const [actionShadow, setActionShadow] = useState<"open" | undefined>(undefined);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [actionText, setActionText] = useState("");
   const [actionKey, setActionKey] = useState("Enter");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -39,6 +43,9 @@ export function InspectPanel({
     setObservation(null);
     setTarget(null);
     setObservationStale(false);
+    setPickerOpen(false);
+    setActionFrames(undefined);
+    setActionShadow(undefined);
   }, [session?.id]);
   useEffect(() => {
     if (
@@ -71,7 +78,11 @@ export function InspectPanel({
     const locator =
       target && observation
         ? { ref: target.ref, revision: observation.revision }
-        : { selector: actionSelector };
+        : {
+            selector: actionSelector,
+            ...(actionFrames?.length ? { frames: actionFrames } : {}),
+            ...(actionShadow ? { shadow: actionShadow } : {}),
+          };
     if (actionKind === "click") await act({ type: "click", ...locator });
     else if (actionKind === "fill" || actionKind === "type")
       await act({ type: actionKind, ...locator, text: actionText });
@@ -112,10 +123,27 @@ export function InspectPanel({
       <div className="inspector-section">
         <div className="section-heading">
           <h3>Page observation</h3>
-          <button className="button small secondary" disabled={busy} onClick={() => void observe()}>
-            <RotateCw size={13} />
-            Observe
-          </button>
+          <div className="button-row">
+            {human && (
+              <button
+                type="button"
+                className="button small secondary"
+                disabled={busy}
+                onClick={() => setPickerOpen(true)}
+              >
+                <Crosshair size={13} />
+                Pick element
+              </button>
+            )}
+            <button
+              className="button small secondary"
+              disabled={busy}
+              onClick={() => void observe()}
+            >
+              <RotateCw size={13} />
+              Observe
+            </button>
+          </div>
         </div>
         <p className="muted">Capture visible page text and elements across allowed frames.</p>
         {observation && (
@@ -215,10 +243,21 @@ export function InspectPanel({
               <input
                 required
                 value={actionSelector}
-                onChange={(event) => setActionSelector(event.target.value)}
+                onChange={(event) => {
+                  setActionSelector(event.target.value);
+                  setActionFrames(undefined);
+                  setActionShadow(undefined);
+                }}
                 placeholder={actionKind === "upload" ? 'input[type="file"]' : "button, #element"}
                 spellCheck={false}
               />
+              {(actionFrames?.length || actionShadow) && (
+                <span className="field-help">
+                  {actionFrames?.length ? `${actionFrames.length} iframe step(s)` : ""}
+                  {actionFrames?.length && actionShadow ? " · " : ""}
+                  {actionShadow ? "Open shadow DOM" : ""}
+                </span>
+              )}
             </label>
           ))}
         {(actionKind === "fill" || actionKind === "type") && (
@@ -266,6 +305,19 @@ export function InspectPanel({
           <ArrowRight size={14} />
         </button>
       </form>
+      {pickerOpen && session && (
+        <ElementPickerModal
+          sessionId={session.id}
+          onSelect={(locator) => {
+            setTarget(null);
+            setActionSelector(locator.selector);
+            setActionFrames(locator.frames);
+            setActionShadow(locator.shadow);
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </>
   );
 }

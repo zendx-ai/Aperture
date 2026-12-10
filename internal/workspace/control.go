@@ -471,6 +471,9 @@ func (w *Workspace) recoverGrant(ctx context.Context, c domain.Command, p domain
 	if err := json.Unmarshal(reply, &data); err != nil {
 		return data, err
 	}
+	if data.Session != nil {
+		w.publishSession(*data.Session)
+	}
 	w.touch(c.SessionID)
 	return data, nil
 }
@@ -530,6 +533,15 @@ func (w *Workspace) changeControl(c domain.Command, p domain.Principal) (*domain
 		if err == nil && session.Control == "human" {
 			if windows, ok := w.runtime.(interface{ WindowTakenOver(string) }); ok {
 				windows.WindowTakenOver(s.ID)
+			}
+			if session.Display != domain.DisplayHeadless {
+				if shower, ok := w.runtime.(interface {
+					Show(context.Context, string) (domain.RuntimeSessionInfo, error)
+				}); ok {
+					showCtx, showCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					_, _ = shower.Show(showCtx, s.ID)
+					showCancel()
+				}
 			}
 		}
 		return session, err == nil, err

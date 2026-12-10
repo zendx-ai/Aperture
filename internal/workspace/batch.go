@@ -100,7 +100,13 @@ func (w *Workspace) executeInputOp(ctx context.Context, c domain.Command, p doma
 			return e
 		}
 		if c.RequestID != "" {
-			return tx.SaveRequest(key, h, requestRecord{SessionID: c.SessionID, OperationID: op.ID})
+			return tx.SaveRequest(key, h, requestRecord{
+				SessionID:    c.SessionID,
+				OperationID:  op.ID,
+				Command:      c.Type,
+				CredentialID: p.CredentialID,
+				Client:       p.ID,
+			})
 		}
 		return nil
 	})

@@ -33,6 +33,9 @@ func (w *Workspace) updateRunLocked(id string, fence func(domain.Run) bool, chan
 		}
 		return nil
 	})
+	if err == nil {
+		w.publishRun(r)
+	}
 	return r, err == nil, err
 }
 

@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type { Profile, WorkspaceState } from "../shared/types";
 import { QuickSave } from "./quick-save";
+import { ScreencastViewer } from "./screencast";
 import { SessionAttention } from "./session-attention";
 import { SessionDialog } from "./session-dialog";
 import { InputPacing } from "./input-pacing";
@@ -87,13 +88,14 @@ export function BrowserDesk({
   useEffect(() => {
     if (!addressDraft.current) setAddress(page?.url ?? profile?.startUrl ?? "");
   }, [page?.url, page?.id, profile?.startUrl, profile?.id]);
+  const useScreencast = live && session?.engine === "fingerprint" && human;
   useEffect(() => {
-    if (!live || session?.control === "external") return;
+    if (!live || session?.control === "external" || useScreencast) return;
     const interval = setInterval(() => {
       if (!document.hidden) setPreviewTick((value) => value + 1);
     }, 1400);
     return () => clearInterval(interval);
-  }, [live, session?.id, session?.control]);
+  }, [live, session?.id, session?.control, useScreencast]);
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const executeRef = useRef(execute);
@@ -512,47 +514,51 @@ export function BrowserDesk({
               <div
                 ref={preview}
                 className={`preview-container ${human ? "has-control" : ""}`}
-                aria-busy={!previewReady}
+                aria-busy={!useScreencast && !previewReady}
               >
-                <div
-                  className="preview-frame"
-                  style={{
-                    aspectRatio: `${session.geometry?.observed.innerWidth || profile?.viewport.width || 1440} / ${session.geometry?.observed.innerHeight || profile?.viewport.height || 900}`,
-                  }}
-                >
-                  <img
-                    className={previewError ? "preview-image is-unavailable" : "preview-image"}
-                    src={`/api/sessions/${encodeURIComponent(session.id)}/preview.jpg?t=${previewTick}`}
-                    alt={
-                      human
-                        ? `Interactive preview of ${page?.title || "browser page"}. Click to interact; use the keyboard controls below to enter text.`
-                        : `Live preview of ${page?.title || "browser page"}`
-                    }
-                    draggable={false}
-                    onLoad={() => {
-                      setPreviewReady(true);
-                      setPreviewError(false);
+                {useScreencast && session ? (
+                  <ScreencastViewer session={session} onNotify={notify} />
+                ) : (
+                  <div
+                    className="preview-frame"
+                    style={{
+                      aspectRatio: `${session.geometry?.observed.innerWidth || profile?.viewport.width || 1440} / ${session.geometry?.observed.innerHeight || profile?.viewport.height || 900}`,
                     }}
-                    onError={() => setPreviewError(true)}
-                    onClick={(event) => clickPreview(event)}
-                    onContextMenu={(event) => clickPreview(event, "right")}
-                  />
-                  {(!previewReady || previewError) && (
-                    <div className="preview-message">
-                      <Monitor size={27} />
-                      <strong>
-                        {previewError
-                          ? "Preview is temporarily unavailable"
-                          : "Opening live preview…"}
-                      </strong>
-                      <span>
-                        {previewError
-                          ? "The browser session remains listed. We’ll retry shortly."
-                          : "The page will appear here when the browser is ready."}
-                      </span>
-                    </div>
-                  )}
-                </div>
+                  >
+                    <img
+                      className={previewError ? "preview-image is-unavailable" : "preview-image"}
+                      src={`/api/sessions/${encodeURIComponent(session.id)}/preview.jpg?t=${previewTick}`}
+                      alt={
+                        human
+                          ? `Interactive preview of ${page?.title || "browser page"}. Click to interact; use the keyboard controls below to enter text.`
+                          : `Live preview of ${page?.title || "browser page"}`
+                      }
+                      draggable={false}
+                      onLoad={() => {
+                        setPreviewReady(true);
+                        setPreviewError(false);
+                      }}
+                      onError={() => setPreviewError(true)}
+                      onClick={(event) => clickPreview(event)}
+                      onContextMenu={(event) => clickPreview(event, "right")}
+                    />
+                    {(!previewReady || previewError) && (
+                      <div className="preview-message">
+                        <Monitor size={27} />
+                        <strong>
+                          {previewError
+                            ? "Preview is temporarily unavailable"
+                            : "Opening live preview…"}
+                        </strong>
+                        <span>
+                          {previewError
+                            ? "The browser session remains listed. We’ll retry shortly."
+                            : "The page will appear here when the browser is ready."}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               {human && (
                 <div className="manual-controls">

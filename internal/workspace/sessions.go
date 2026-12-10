@@ -214,6 +214,7 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 			if err != nil {
 				return data, err
 			}
+			w.publishOperation(op)
 			return data, cause
 		}
 	}
@@ -419,6 +420,7 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		if err = w.store.Set("operation", op.ID, op, nil); err != nil {
 			return data, w.launchFailure(ctx, session.ID, false, err)
 		}
+		w.publishOperation(op)
 		return data, w.launchFailure(ctx, session.ID, false, cause)
 	}
 	for _, previous := range sessions {
@@ -634,6 +636,7 @@ func (w *Workspace) stopWithLifetime(ctx context.Context, id string, p *domain.P
 			if err = w.store.Set("operation", op.ID, op, nil); err != nil {
 				return nil, err
 			}
+			w.publishOperation(op)
 		}
 	}
 	if profile, e := w.profile(s.ProfileID); !preserveProfile && e == nil && profile.Disposable {
@@ -832,6 +835,11 @@ func (w *Workspace) batchObservation(opID string) (domain.Observation, bool) {
 
 func (w *Workspace) replayAct(record requestRecord) (domain.CommandData, error) {
 	data := domain.CommandData{OperationID: record.OperationID}
+	if record.PrunedAt != "" {
+		problem := fail("replay_expired", "The operation receipt expired under workspace retention. Inspect current state before retrying.", 409)
+		problem.OperationID = record.OperationID
+		return data, problem
+	}
 	var outcome actOutcome
 	if ok, err := w.store.Get("act-outcome", record.OperationID, &outcome); err != nil {
 		return data, err
@@ -915,6 +923,7 @@ func (w *Workspace) settleAct(op domain.Operation, data domain.CommandData, stat
 		problem.OperationID = op.ID
 		return data, problem
 	}
+	w.publishOperation(op)
 	if liveErr != nil {
 		return liveData, liveErr
 	}
@@ -933,9 +942,14 @@ func (w *Workspace) actCommand(ctx context.Context, c domain.Command, p domain.P
 }
 
 type requestRecord struct {
-	ProposalID  string `json:"proposalId,omitempty"`
-	OperationID string `json:"operationId,omitempty"`
-	SessionID   string `json:"sessionId"`
+	ProposalID   string `json:"proposalId,omitempty"`
+	OperationID  string `json:"operationId,omitempty"`
+	SessionID    string `json:"sessionId"`
+	Command      string `json:"command,omitempty"`
+	CredentialID string `json:"credentialId,omitempty"`
+	Client       string `json:"client,omitempty"`
+	OutcomeCode  string `json:"outcomeCode,omitempty"`
+	PrunedAt     string `json:"prunedAt,omitempty"`
 }
 
 func (w *Workspace) previousRequest(key, h string) (*requestRecord, error) {
@@ -962,7 +976,8 @@ func (w *Workspace) operation(id string, s domain.Session, p domain.Principal, k
 	return domain.Operation{ID: id, SessionID: new(s.ID), ProfileID: new(s.ProfileID), Actor: p.ID, Type: kind, Summary: summary, Status: status, CreatedAt: now()}
 }
 func (w *Workspace) finishOperation(id, status, detail string) error {
-	return w.store.Transaction(func(tx *store.Tx) error {
+	var settled domain.Operation
+	if err := w.store.Transaction(func(tx *store.Tx) error {
 		var op domain.Operation
 		ok, err := tx.Operation(id, &op)
 		if err != nil {
@@ -974,6 +989,11 @@ func (w *Workspace) finishOperation(id, status, detail string) error {
 		op.Status = status
 		op.Detail = &detail
 		op.CompletedAt = new(now())
+		settled = op
 		return tx.Set("operation", id, op, nil)
-	})
+	}); err != nil {
+		return err
+	}
+	w.publishOperation(settled)
+	return nil
 }

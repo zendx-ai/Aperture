@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +59,7 @@ func TestCaptureResultValidationRejectsUntrustedShapeAndBoundsValues(t *testing.
 	if !field.Truncated || !capture.Truncated || !strings.Contains(strings.Join(capture.Issues, ","), "field_truncated:id") {
 		t.Fatalf("truncation evidence was lost: %+v", capture)
 	}
-	if field.Source != source {
+	if !reflect.DeepEqual(field.Source, source) {
 		t.Fatalf("page-controlled provenance survived validation: %+v", field.Source)
 	}
 }

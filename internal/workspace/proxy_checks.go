@@ -365,6 +365,11 @@ func (w *Workspace) saveProxyCheckAndRoutesLocked(proxyID string, rev int, check
 		}
 		return nil
 	})
+	if err == nil {
+		for _, s := range updatedSessions {
+			w.publishSession(s)
+		}
+	}
 	return cur, true, err
 }
 
@@ -636,6 +641,9 @@ func (w *Workspace) rotateProxy(ctx context.Context, c domain.Command, principal
 	w.lifecycleMu.Unlock()
 	if err != nil {
 		return domain.CommandData{}, err
+	}
+	for _, s := range updatedSessions {
+		w.publishSession(s)
 	}
 	return domain.CommandData{
 		Proxy:       new(publicProxy(cur)),

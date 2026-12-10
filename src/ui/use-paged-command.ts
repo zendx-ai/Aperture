@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { ClientContext } from "./client";
 import { errorMessage } from "./common";
 import { readLoadedPages, type ResourcePage } from "./paged-command";
 
@@ -17,6 +18,18 @@ export function usePagedCommand<T extends { id: string }>(
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [reload, setReload] = useState(0);
+  const client = useContext(ClientContext);
+  useEffect(() => {
+    if (!client) return;
+    return client.subscribeEvent((event) => {
+      if (event.type !== "reset") return;
+      setItems([]);
+      loaded.current = 100;
+      setLimit(100);
+      setNextCursor("");
+      setReload((value) => value + 1);
+    });
+  }, [client]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;

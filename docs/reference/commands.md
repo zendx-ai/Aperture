@@ -54,6 +54,7 @@ Every command requires `type` and optionally accepts `omitState?: boolean`. Supp
 | `session.extract` | `sessionId`, `input: ExtractInput`, `lease?: Lease` | Running session; control required. Reads its active page and returns a `collection` summary with explicit `added` and `duplicates` counts. |
 | `session.screenshot` | `sessionId`, `image?: boolean` | Running session; run authority required, no lease required. Saves current page PNG and returns `artifact`. `image: true` also returns a JPEG derived from that PNG with MIME type and dimensions; longest side at most 1568 px, quality 80, never upscaled. |
 | `session.record` | `sessionId`, `enabled: boolean` | Human-only and control required; runtime must support recording. Start returns `session`; a completed recording returns `artifact`. The completed artifact reports `skippedFrames` when later frame captures failed; earlier frames are retained. |
+| `session.pick` | `sessionId`, `pageId?`, `point: {x, y, pageId, docKey, previewFrameId}` or `ref`, `within?: TaskLocator`, `revision?`, `allowedOrigins?`, `requestId?` | Human-only with live human control. Inspects the previewed document (`DOM.getNodeForLocation` on target root frames and `elementFromPoint` in same-origin iframes/open shadow roots) or observation reference without clicking the target DOM, briefly highlights via overlay, and returns ranked CSS candidates (or row-relative candidates checked across rows when `within` is supplied), match counts, and repeating `rowSuggestions`. Accepts 1–32 canonical `allowedOrigins`; rejects stale previews (`stale_preview`) and out-of-scope origins. |
 | `proposal.create` | `sessionId`, `title`, `action: BrowserAction`, `verification: Verification`, `lease?: Lease`, `requestId?: string` | Control required. Trimmed title must be 1–200 text units. Saves `proposal`; defaults to pending human review. An agent with explicit profile permission dispatches immediately through the same checks. |
 | `proposal.approve` | `proposalId` | Human-only. Pending proposals require control of their original live session and unchanged page/document/draft. Returns `proposal`; a non-pending proposal is returned without replay. |
 | `proposal.reject` | `proposalId` | Human-only. Pending becomes rejected with a failed receipt and no dispatch; rejecting an already rejected proposal is harmless. Other states return `proposal_not_pending`. Returns `proposal`. |
@@ -64,7 +65,10 @@ Every command requires `type` and optionally accepts `omitState?: boolean`. Supp
 | `collection.delete` | `collectionId` | Deletes the collection record. Previously saved export artifacts remain. Returns empty `data`. |
 | `checkpoint.create` | `profileId` | Inactive profile and completed browser cleanup required. Returns `checkpoint` with file-integrity, coverage and exclusion metadata. Stop saved profiles before checkpointing; stopping a quick session removes its profile. |
 | `checkpoint.restore` | `checkpointId`, optional `name: string` | Verifies the saved manifest and files, then creates a new persistent `profile` with unattended writes disabled. Omitting the name keeps the original default with a " restored" suffix. A supplied name must be nonblank and at most 100 units; invalid names return `validation_error` naming `name` over Execute and HTTP. |
-| `settings.update` | `input: SettingsInput` | Human-only; updates workspace settings (engine, input, echo, timeout, capacity, retention). Scheduled retention pruning is enforced separately in Wave 4; HTTP `state.settings` contains the result. |
+| `settings.update` | `input: SettingsInput` | Human-only; updates workspace settings (engine, input, echo, timeout, capacity). Retention settings use `retention.update`; HTTP `state.settings` contains the result. |
+| `retention.update` | `input: RetentionSettings` | Admin; configures scheduled daily pruning (`enabled`, default `false`) and positive bounded `1..3650` day windows (`operationsDays`, `runsDays`, `artifactsDays`). Returns `retention`. |
+| `retention.preview` | — | Admin; scans settled operations, terminal Runs, and artifacts against retention windows without deleting anything. Returns `retentionPreview` with `previewId`, cutoff timestamp, `policyRevision`, per-kind eligible counts with oldest/newest timestamps, and protected bucket counts with reasons. |
+| `retention.prune` | `previewId`, `requestId` | Admin; deletes only items still eligible under `previewId` (even as a confirmed one-off while scheduled retention is off), enforcing `artifactsDays` precedence over Run deletion, preserving replay-prevention tombstones (`replay_expired` / `request_conflict`), skipping newly protected items, recording a durable resumable operation, and returning `retentionPrune`. |
 
 ## Wave 2 commands
 
@@ -121,6 +125,10 @@ Commands below declare the Wave 3 proxy, group, bulk, template, deletion, transf
 | `profile.identity` | `profileId` | Read. Returns typed observed/configured identity traits and read-only local extension inventory. |
 
 `GET /api/whoami` accepts any agent token and returns `{credentialId, name, scope, client, clientNote}`. `client` is a caller-supplied label. A UI cookie has no agent credential and receives `TOKEN_REQUIRED`.
+
+`GET /api/events` streams committed workspace changes over Server-Sent Events (`read` scope, `Authorization` header or UI cookie only; query-string tokens rejected). Reconnection uses `Last-Event-ID`; stale/invalid/future cursors emit `event: reset`, bounded slow-subscriber overflow closes after `reset`, and idle streams close immediately on token revocation, rotation or shutdown.
+
+`GET /api/sessions/:id/screencast` opens a single-viewer interactive WebSocket screencast (`human` UI cookie, loopback peer, and live human control required; agent/admin bearer tokens rejected with `HUMAN_REQUIRED`). `Page.startScreencast` runs on the active page while screencast frame events route through the coordinator with bounded queues, per-frame acquisition and child-frame origin checks, generation/page/document/viewport fencing (`STALE_SCREENCAST_FRAME`), serialized input through workspace locks, and automatic cleanup of held buttons, keys, and IME composition on disconnect, control loss, or navigation.
 
 ### Open a saved record in its profile
 
@@ -189,11 +197,11 @@ The configuration objects below define the complete field families. Read `task.d
 | --- | --- |
 | `source` | `url`, `expectedPathPrefix?`, `queryBindings?: {queryName: parameterName}`, `ready?`, `authAttention?`, `bindings?`, `applyFilter?` |
 | `PageCondition` | `selector`, `state`, `textIncludes?`, `timeoutMs?`; persisted conditions require selector locators rather than ephemeral refs. Ad hoc conditions can also use `ref?`, `frames?`, `shadow?` where permitted. |
-| `source.applyFilter` | `selector`, `ready?`; explicitly configured retrieval control. |
-| `collection` | `rows`, `identity: string[]`, `fields`, `next`, `detail?`, `empty?` |
+| `source.applyFilter` | `selector`, `frames?`, `shadow?`, `ready?`; explicitly configured retrieval control. |
+| `collection` | `rows` (selector string or `{selector, frames?, shadow?}` locator; saved Tasks normalize to `{selector, frames?, shadow?}`), `identity: string[]`, `fields`, `next`, `detail?`, `empty?` |
 | `FieldSpec` | `name`, `label?`, `type`, `source`, `required`, `normalize` |
-| `FieldSource` | `selector?`, `read`, `attribute?` |
-| `collection.next` | `kind`, `selector?`, `ready?`; recipe supports bounded next-link/button/load-more navigation. |
+| `FieldSource` | `selector?`, `shadow?`, `read`, `attribute?` |
+| `collection.next` | `kind`, `selector?`, `frames?`, `shadow?`, `ready?`; recipe supports bounded next-link/button/load-more navigation. |
 | `collection.detail` | `link: FieldSource`, `fields: FieldSpec[]`, `ready?`; one optional detail level. |
 | `limits` | `activeSeconds`, `stepSeconds`, `attentionSeconds`, `authorizationSeconds`, `maxPages`, `maxRecords`, `maxDetails`, `maxBytes` |
 | `FieldBinding.value` | `kind`, with kind-specific `name?`, `text?`, `runId?`, `recordId?`, `field?`, `digest?`, `fileId?`, `sizeBytes?`. A record pins its Run/record/field/content digest; a file pins staged bytes by ID/digest/size. |

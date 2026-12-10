@@ -108,6 +108,16 @@ func externalFixture(t *testing.T, options ...externalFixtureOptions) (*Server, 
 					return
 				}
 			}
+			if msg.Method == "Fixture.tabLifecycle" && discovery {
+				for _, event := range []string{
+					`{"method":"Target.targetCreated","params":{"targetInfo":{"targetId":"tab-1","browserContextId":"profile-context","type":"tab","url":""}}}`,
+					`{"method":"Target.targetDestroyed","params":{"targetId":"tab-1"}}`,
+				} {
+					if ws.Write(r.Context(), websocket.MessageText, []byte(event)) != nil {
+						return
+					}
+				}
+			}
 			if msg.Method == "Fixture.largeReply" {
 				result = map[string]string{"data": strings.Repeat("x", 17<<20)}
 			}
@@ -923,5 +933,37 @@ func TestCDPRequestedDiscoveryForwardsInitialEvents(t *testing.T) {
 	event := relayCommand(t, conn, ctx, `{"id":1,"method":"Target.setDiscoverTargets","params":{"discover":true}}`)
 	if !strings.Contains(string(event), "Target.targetCreated") {
 		t.Fatalf("initial requested discovery event lost: %s", event)
+	}
+}
+
+func TestCDPTabDiscoveryFollowsClientFilter(t *testing.T) {
+	_, _, server, a, _ := externalFixture(t)
+
+	// Puppeteer-style filter:[{}] receives tab lifecycle events including targetDestroyed.
+	connFiltered, ctxFiltered := relayConnect(t, server, a)
+	_ = relayCommand(t, connFiltered, ctxFiltered, `{"id":1,"method":"Target.setDiscoverTargets","params":{"discover":true,"filter":[{}]}}`)
+	if _, ack, err := connFiltered.Read(ctxFiltered); err != nil || !strings.Contains(string(ack), `"id":1`) {
+		t.Fatalf("discovery ack missing: %s %v", ack, err)
+	}
+	created := relayCommand(t, connFiltered, ctxFiltered, `{"id":2,"method":"Fixture.tabLifecycle"}`)
+	if !strings.Contains(string(created), `"method":"Target.targetCreated"`) || !strings.Contains(string(created), `"targetId":"tab-1"`) {
+		t.Fatalf("expected tab targetCreated for filter:[{}], got %s", created)
+	}
+	_, destroyed, err := connFiltered.Read(ctxFiltered)
+	if err != nil || !strings.Contains(string(destroyed), `"method":"Target.targetDestroyed"`) || !strings.Contains(string(destroyed), `"targetId":"tab-1"`) {
+		t.Fatalf("expected tab targetDestroyed for filter:[{}], got %s %v", destroyed, err)
+	}
+	if _, ack, err := connFiltered.Read(ctxFiltered); err != nil || !strings.Contains(string(ack), `"id":2`) {
+		t.Fatalf("fixture ack missing: %s %v", ack, err)
+	}
+	_ = connFiltered.CloseNow()
+
+	// Default filter (no filter array) keeps tab events hidden while forwarding command replies.
+	_, _, server2, a2, _ := externalFixture(t)
+	connDefault, ctxDefault := relayConnect(t, server2, a2)
+	_ = relayCommand(t, connDefault, ctxDefault, `{"id":1,"method":"Target.setDiscoverTargets","params":{"discover":true}}`)
+	reply := relayCommand(t, connDefault, ctxDefault, `{"id":2,"method":"Fixture.tabLifecycle"}`)
+	if !strings.Contains(string(reply), `"id":2`) || strings.Contains(string(reply), "tab-1") {
+		t.Fatalf("expected default discovery filter to hide tab events, got %s", reply)
 	}
 }

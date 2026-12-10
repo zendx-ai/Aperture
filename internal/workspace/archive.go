@@ -609,6 +609,9 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 		return nil, nil, err
 	}
 	published = true
+	if w.events != nil {
+		w.events.Publish("state", map[string]any{"command": "profile.importArchive", "profileId": newProfile.ID})
+	}
 	return &newProfile, newProxy, nil
 }
 

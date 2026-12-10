@@ -108,6 +108,7 @@ test("recording frame loss is visible and unknown capability IDs have distinct k
 test("an unchanged collection summary does not reread its records on state polls", async ({
   page,
 }) => {
+  await page.route("**/api/events", (route) => route.abort());
   let reads = 0;
   let updatedAt = "2026-10-10T00:00:00Z";
   await page.route("**/api/state", async (route) => {

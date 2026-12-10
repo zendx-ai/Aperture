@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -232,7 +233,7 @@ func TestRunDetailMergeAllowsOnlyConfiguredFieldsAndRegeneratesProvenance(t *tes
 			t.Fatalf("detail injected an unconfigured field: %+v", row)
 		}
 		detail := row.Fields["description"]
-		if detail.Source != config.Collection.Detail.Fields[0].Source || detail.SourceURL != row.DetailURL || detail.CapturedAt == "1900-01-01T00:00:00Z" {
+		if !reflect.DeepEqual(detail.Source, config.Collection.Detail.Fields[0].Source) || detail.SourceURL != row.DetailURL || detail.CapturedAt == "1900-01-01T00:00:00Z" {
 			t.Fatalf("detail provenance was not regenerated: %+v", detail)
 		}
 	}

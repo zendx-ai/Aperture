@@ -1,4 +1,5 @@
 import type { Locator } from "./wave2.types";
+import type { TaskLocator } from "./wave4.types";
 import type { EngineIdentity } from "./types";
 import type { InputMode } from "./types";
 import type { Lease } from "./commands";
@@ -27,6 +28,8 @@ export type PageCondition = Locator & {
   timeoutMs?: number;
 };
 export interface FieldSource {
+  frames?: string[];
+  shadow?: "open";
   selector?: string;
   read: "text" | "value" | "attribute";
   attribute?: string;
@@ -54,19 +57,26 @@ export interface SourceSpec {
   ready?: PageCondition;
   authAttention?: PageCondition;
   bindings?: FieldBinding[];
-  applyFilter?: { selector: string; ready?: PageCondition };
+  applyFilter?: { frames?: string[]; shadow?: "open"; selector: string; ready?: PageCondition };
 }
 export type PaginationSpec =
   | { kind: "none" }
-  | { kind: "next-link"; selector: string }
-  | { kind: "next-button" | "load-more"; selector: string; ready?: PageCondition };
+  | { kind: "next-link"; frames?: string[]; shadow?: "open"; selector: string }
+  | {
+      kind: "next-button" | "load-more";
+      frames?: string[];
+      shadow?: "open";
+      selector: string;
+      ready?: PageCondition;
+    };
 export interface DetailSpec {
   link: FieldSource;
   fields: FieldSpec[];
   ready?: PageCondition;
 }
+export type CollectionRows = string | TaskLocator;
 export interface CollectionSpec {
-  rows: string;
+  rows: CollectionRows;
   identity: string[];
   fields: FieldSpec[];
   next: PaginationSpec;

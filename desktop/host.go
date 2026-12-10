@@ -182,7 +182,11 @@ func Run() error {
 			})
 		}
 		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-			go pollAttention(notificationContext, service.Workspace.AttentionIDs, window.IsFocused, notificationBridge, focusChanges)
+			eventWake, stopWake := service.Workspace.SubscribeAttentionWake()
+			go func() {
+				defer stopWake()
+				pollAttention(notificationContext, service.Workspace.AttentionIDs, window.IsFocused, notificationBridge, focusChanges, eventWake)
+			}()
 		})
 	}
 	if err := app.Run(); err != nil {

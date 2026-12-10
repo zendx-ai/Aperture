@@ -120,14 +120,22 @@ func (p *attentionPoller) poll(ids []string, focused, allowed bool) error {
 	return p.send(notifications.NotificationOptions{ID: newIDs[0], Title: "Aperture needs attention", Body: body, Data: map[string]interface{}{"attentionId": newIDs[0]}, ThreadID: "aperture-attention"})
 }
 
-func pollAttention(ctx context.Context, read func(context.Context) ([]string, error), focused func() bool, bridge *NotificationBridge, focusChanges ...<-chan struct{}) {
+func pollAttention(ctx context.Context, read func(context.Context) ([]string, error), focused func() bool, bridge *NotificationBridge, wakes ...<-chan struct{}) {
 	p := attentionPoller{send: bridge.native.SendNotification}
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
 	var changes <-chan struct{}
-	if len(focusChanges) > 0 {
-		changes = focusChanges[0]
+	var eventWakes <-chan struct{}
+	if len(wakes) > 0 {
+		changes = wakes[0]
 	}
+	if len(wakes) > 1 {
+		eventWakes = wakes[1]
+	}
+	pollInterval := 2 * time.Second
+	if eventWakes != nil {
+		pollInterval = 15 * time.Second
+	}
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
 	var checked time.Time
 	allowed, active, lastFocused := false, false, focused()
 	checkPermission := true
@@ -156,8 +164,16 @@ func pollAttention(ctx context.Context, read func(context.Context) ([]string, er
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		case <-changes:
-			checkPermission = true
+		case _, ok := <-eventWakes:
+			if !ok {
+				eventWakes = nil
+			}
+		case _, ok := <-changes:
+			if !ok {
+				changes = nil
+			} else {
+				checkPermission = true
+			}
 		}
 	}
 }

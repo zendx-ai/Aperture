@@ -506,3 +506,17 @@ func (m *tokenManager) DefaultSecret() (string, bool) {
 	defer m.mu.Unlock()
 	return m.defaultSecret, m.defaultSecret != ""
 }
+
+func (m *tokenManager) IsActive(id string) bool {
+	if id == "" {
+		return true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, record := range m.registry.Tokens {
+		if record.ID == id {
+			return record.RevokedAt == ""
+		}
+	}
+	return false
+}

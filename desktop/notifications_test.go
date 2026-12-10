@@ -112,3 +112,46 @@ func TestAttentionPollingSkipsInactiveWindowAndPermission(t *testing.T) {
 		})
 	}
 }
+
+func TestAttentionPollingWakesOnChannelAndStopsOnClosedWake(t *testing.T) {
+	native := &pollingNative{allowed: true}
+	bridge := &NotificationBridge{native: native, active: true}
+	focus := make(chan struct{}, 1)
+	eventWake := make(chan struct{}, 1)
+	done := make(chan struct{})
+	reads := make(chan int, 8)
+	count := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		defer close(done)
+		pollAttention(ctx, func(context.Context) ([]string, error) {
+			count++
+			select {
+			case reads <- count:
+			default:
+			}
+			return nil, nil
+		}, func() bool { return false }, bridge, focus, eventWake)
+	}()
+
+	select {
+	case <-reads:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for initial attention poll")
+	}
+	eventWake <- struct{}{}
+	select {
+	case <-reads:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for event-wake attention poll")
+	}
+	close(eventWake) // closing wake must not busy-loop or panic
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("pollAttention did not stop cleanly")
+	}
+}

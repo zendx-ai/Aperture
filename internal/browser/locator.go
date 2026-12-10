@@ -126,6 +126,9 @@ func (p *pageState) invalidateFrameLocked(id proto.PageFrameID) {
 	doc.backend = 0
 	doc.world = 0
 	p.documents[id] = doc
+	if p.owner != nil {
+		p.owner.screencastEpoch.Add(1)
+	}
 	for ref, node := range p.nodes {
 		if node.document.frame == id {
 			delete(p.nodeRefs, nodeKey{node.document.frame, node.document.epoch, node.backend})
@@ -382,6 +385,45 @@ func (p *pageState) permitsFrame(doc frameDocument) bool {
 	return len(s.runOrigins) == 0 || s.runOrigins[doc.origin] || doc.parent == "" && doc.url == "about:blank"
 }
 
+func (p *pageState) permitsDocOrigins(doc frameDocument, origins []string) bool {
+	if !p.permitsFrame(doc) {
+		return false
+	}
+	if len(origins) == 0 {
+		return true
+	}
+	return doc.origin != "" && slices.Contains(origins, doc.origin)
+}
+
+func (p *pageState) resolveDocument(ctx context.Context, frames []string, shadow string, origins []string) (frameDocument, []int, error) {
+	doc, err := p.topDocument(ctx)
+	if err != nil {
+		return frameDocument{}, nil, err
+	}
+	enforce := !domain.IsHumanInput(ctx) || len(origins) > 0
+	if enforce && !p.permitsDocOrigins(doc, origins) {
+		return frameDocument{}, nil, failure("scope_violation", "The target page is outside allowedOrigins.")
+	}
+	counts := make([]int, 0, len(frames))
+	for i, selector := range frames {
+		matches, queryErr := p.query(ctx, doc, selector, shadow)
+		counts = append(counts, len(matches))
+		frame, frameErr := uniqueElement(matches, queryErr)
+		if frameErr != nil {
+			return frameDocument{}, counts, frameErr
+		}
+		doc, err = p.enterFrame(ctx, doc, frame, append(slices.Clone(doc.path), strconv.Itoa(i)+":"+selector))
+		_ = frame.Release()
+		if err != nil {
+			return frameDocument{}, counts, err
+		}
+		if enforce && !p.permitsDocOrigins(doc, origins) {
+			return frameDocument{}, counts, failure("frame_out_of_scope", "The target frame is outside allowedOrigins.")
+		}
+	}
+	return doc, counts, nil
+}
+
 func (p *pageState) currentDocument(ctx context.Context, doc frameDocument) (frameDocument, error) {
 	current, err := p.document(ctx, doc.frame, doc.parent, doc.path, doc.session)
 	if err != nil {
@@ -494,25 +536,7 @@ func (p *pageState) resolve(ctx context.Context, locator domain.Locator) (locate
 			element, err = p.documentObject(ctx, doc, node.backend)
 		}
 	} else {
-		doc, err = p.topDocument(ctx)
-		if err == nil && !domain.IsHumanInput(ctx) && !p.permitsFrame(doc) {
-			err = failure("scope_violation", "The target frame is outside allowedOrigins.")
-		}
-		for i, selector := range locator.Frames {
-			if err != nil {
-				break
-			}
-			frame, e := uniqueElement(p.query(ctx, doc, selector, locator.Shadow))
-			if e != nil {
-				err = e
-				break
-			}
-			doc, err = p.enterFrame(ctx, doc, frame, append(slices.Clone(doc.path), strconv.Itoa(i)+":"+selector))
-			_ = frame.Release()
-			if err == nil && !domain.IsHumanInput(ctx) && !p.permitsFrame(doc) {
-				err = failure("frame_out_of_scope", "The target frame is outside allowedOrigins.")
-			}
-		}
+		doc, _, err = p.resolveDocument(ctx, locator.Frames, locator.Shadow, nil)
 		if err == nil {
 			element, err = uniqueElement(p.query(ctx, doc, locator.Selector, locator.Shadow))
 		}

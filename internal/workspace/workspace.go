@@ -276,11 +276,16 @@ type bulkWorker struct {
 type Workspace struct {
 	authorityScheduling *authorityScheduling
 	repliesMu           sync.Mutex
+	pruneMu             sync.Mutex
+	screencastMu        sync.Mutex
+	screencastViewers   map[string]*ScreencastSession
+	clock               func() time.Time
 	runMu               sync.Mutex
 	runWorkers          map[string]*runWorker
 	bulkWorkers         map[string]*bulkWorker
 	workspaceID         string
 	dataDir             string
+	events              *eventBus
 	runtime             domain.BrowserRuntime
 	untrackUploads      func()
 	downloadMu          sync.Mutex
@@ -361,7 +366,7 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 		}
 		return nil, err
 	}
-	w := &Workspace{dataDir: abs, runtime: runtime, store: st, key: key, sessionLocks: map[string]*sync.Mutex{}, proxyLocks: map[string]*sync.Mutex{}, proxyBusy: map[string]chan struct{}{}, legacyProxyMismatch: map[string]bool{}, inputs: map[string]context.CancelFunc{}, actAttempts: map[string]bool{}, profileLocks: map[string]bool{}, stopping: map[string]chan struct{}{}, activity: map[string]time.Time{}, bulkWorkers: map[string]*bulkWorker{}}
+	w := &Workspace{dataDir: abs, events: newEventBus(), runtime: runtime, store: st, key: key, sessionLocks: map[string]*sync.Mutex{}, proxyLocks: map[string]*sync.Mutex{}, proxyBusy: map[string]chan struct{}{}, legacyProxyMismatch: map[string]bool{}, inputs: map[string]context.CancelFunc{}, actAttempts: map[string]bool{}, profileLocks: map[string]bool{}, stopping: map[string]chan struct{}{}, activity: map[string]time.Time{}, bulkWorkers: map[string]*bulkWorker{}, screencastViewers: map[string]*ScreencastSession{}}
 	var wsID string
 	if ok, getErr := st.Get("workspace-meta", "id", &wsID); getErr != nil {
 		st.Close()
@@ -443,6 +448,16 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 				if err := w.pruneDownloadRecords(); err != nil {
 					log.Print("download record cleanup failed")
 				}
+				go func() {
+					schedCtx, done, callErr := w.beginCall(idleCtx)
+					if callErr != nil {
+						return
+					}
+					defer done()
+					if err := w.runScheduledRetention(schedCtx, w.nowTime()); err != nil && !errors.Is(err, context.Canceled) {
+						log.Printf("scheduled retention failed: %s", domain.RedactText(err.Error()))
+					}
+				}()
 			}
 		}
 	}()
@@ -468,6 +483,7 @@ func (w *Workspace) Close() error {
 			<-w.idleDone
 		}
 		w.calls.Wait()
+		w.closeAllScreencasts()
 		sessions, _ := w.sessions()
 		for _, s := range sessions {
 			if reserved(s) {
@@ -480,6 +496,9 @@ func (w *Workspace) Close() error {
 		}
 		for i := range w.key {
 			w.key[i] = 0
+		}
+		if w.events != nil {
+			w.events.Close()
 		}
 		w.closeErr = errors.Join(runtimeErr, w.store.Close())
 	})
@@ -526,15 +545,7 @@ func (w *Workspace) setInput(id string, cancel context.CancelFunc) {
 }
 func (w *Workspace) clearInput(id string) { w.mu.Lock(); delete(w.inputs, id); w.mu.Unlock() }
 func (w *Workspace) touch(id string)      { w.mu.Lock(); w.activity[id] = time.Now(); w.mu.Unlock() }
-func (w *Workspace) settings() (domain.WorkspaceSettings, error) {
-	var settings domain.WorkspaceSettings
-	ok, err := w.store.Get("settings", "default", &settings)
-	if err != nil {
-		return settings, err
-	}
-	if !ok {
-		return defaults(), nil
-	}
+func normalizeWorkspaceSettings(settings domain.WorkspaceSettings) domain.WorkspaceSettings {
 	if settings.InputRules == nil {
 		settings.InputRules = []domain.InputRule{}
 	}
@@ -552,14 +563,31 @@ func (w *Workspace) settings() (domain.WorkspaceSettings, error) {
 	}
 	if settings.Retention.OperationsDays <= 0 {
 		settings.Retention.OperationsDays = domain.DefaultRetentionSettings().OperationsDays
+	} else if settings.Retention.OperationsDays > 3650 {
+		settings.Retention.OperationsDays = 3650
 	}
 	if settings.Retention.RunsDays <= 0 {
 		settings.Retention.RunsDays = domain.DefaultRetentionSettings().RunsDays
+	} else if settings.Retention.RunsDays > 3650 {
+		settings.Retention.RunsDays = 3650
 	}
 	if settings.Retention.ArtifactsDays <= 0 {
 		settings.Retention.ArtifactsDays = domain.DefaultRetentionSettings().ArtifactsDays
+	} else if settings.Retention.ArtifactsDays > 3650 {
+		settings.Retention.ArtifactsDays = 3650
 	}
-	return settings, nil
+	return settings
+}
+func (w *Workspace) settings() (domain.WorkspaceSettings, error) {
+	var settings domain.WorkspaceSettings
+	ok, err := w.store.Get("settings", "default", &settings)
+	if err != nil {
+		return settings, err
+	}
+	if !ok {
+		return defaults(), nil
+	}
+	return normalizeWorkspaceSettings(settings), nil
 }
 func (w *Workspace) sessions() ([]domain.Session, error) {
 	var v []domain.Session
@@ -613,6 +641,8 @@ func (w *Workspace) notifyControl(s domain.Session) {
 	if runtime, ok := w.runtime.(interface{ ControlChanged(string, string) }); ok {
 		runtime.ControlChanged(s.ID, s.Control)
 	}
+	w.syncScreencastControl(s)
+	w.publishSession(s)
 }
 func get[T any](s *store.Store, kind, id, message string) (T, error) {
 	var value T
@@ -902,39 +932,54 @@ func strict(raw json.RawMessage, out any) error {
 	return nil
 }
 func (w *Workspace) Preview(ctx context.Context, sessionID string, p domain.Principal) ([]byte, error) {
-	ctx, done, err := w.beginCall(ctx)
+	frame, err := w.PreviewWithMeta(ctx, sessionID, p)
 	if err != nil {
 		return nil, err
 	}
+	return frame.Data, nil
+}
+
+func (w *Workspace) PreviewWithMeta(ctx context.Context, sessionID string, p domain.Principal) (domain.PreviewFrame, error) {
+	var empty domain.PreviewFrame
+	ctx, done, err := w.beginCall(ctx)
+	if err != nil {
+		return empty, err
+	}
 	defer done()
 	if (p.Kind != "human" && p.Kind != "agent") || p.ID == "" {
-		return nil, fail("validation_error", "Authenticated principal is required.", 400)
+		return empty, fail("validation_error", "Authenticated principal is required.", 400)
 	}
 	if err := w.rejectExternalCommand(domain.Command{Type: "session.screenshot", SessionID: sessionID}); err != nil {
-		return nil, err
+		return empty, err
 	}
 	if _, err := w.running(sessionID); err != nil {
-		return nil, err
+		return empty, err
 	}
 	runtimeCtx := ctx
 	if p.Kind == "human" {
 		runtimeCtx = domain.HumanInputContext(ctx)
 	}
-	var image []byte
-	if runtime, ok := w.runtime.(interface {
+	var frame domain.PreviewFrame
+	if metaRuntime, ok := w.runtime.(domain.PreviewMetadataRuntime); ok {
+		frame, err = metaRuntime.PreviewWithMeta(runtimeCtx, sessionID)
+	} else if previewRuntime, ok := w.runtime.(interface {
 		Preview(context.Context, string) ([]byte, error)
 	}); ok {
-		image, err = runtime.Preview(runtimeCtx, sessionID)
+		var data []byte
+		data, err = previewRuntime.Preview(runtimeCtx, sessionID)
+		frame = domain.PreviewFrame{Data: data, MIMEType: "image/jpeg"}
 	} else {
-		image, err = w.runtime.Screenshot(runtimeCtx, sessionID)
+		var data []byte
+		data, err = w.runtime.Screenshot(runtimeCtx, sessionID)
+		frame = domain.PreviewFrame{Data: data, MIMEType: "image/png"}
 	}
 	if err != nil {
 		if scopeErr := w.attentionForScopeError(sessionID, err); scopeErr != nil {
-			return nil, scopeErr
+			return empty, scopeErr
 		}
-		return nil, asError(err)
+		return empty, asError(err)
 	}
-	return image, nil
+	return frame, nil
 }
 func (w *Workspace) ArtifactFile(id string) (path, name, mime string, err error) {
 	_, done, e := w.beginCall(context.Background())

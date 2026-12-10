@@ -71,6 +71,9 @@ var commandSpecs = map[string]CommandSpec{
 	"checkpoint.create":    {Fields: "profileId", Required: "profileId", Authority: AuthorityAdmin},
 	"checkpoint.restore":   {Fields: "checkpointId name", Required: "checkpointId", Authority: AuthorityAdmin},
 	"settings.update":      {Fields: "input", Required: "input", Authority: AuthorityHuman},
+	"retention.update":     {Fields: "input", Required: "input", Authority: AuthorityAdmin},
+	"retention.preview":    {Fields: "", Required: "", Authority: AuthorityAdmin},
+	"retention.prune":      {Fields: "previewId requestId", Required: "previewId requestId", Authority: AuthorityAdmin},
 	"task.defaults":        {Fields: "", Required: "", Authority: AuthorityRead},
 	"task.list":            {Fields: "input", Required: "", Authority: AuthorityRead},
 	"task.get":             {Fields: "taskId", Required: "taskId", Authority: AuthorityRead},
@@ -92,6 +95,7 @@ var commandSpecs = map[string]CommandSpec{
 	"session.recover":      {Fields: "sessionId requestId", Required: "sessionId requestId", Authority: AuthorityRun},
 	"session.dialog":       {Fields: "sessionId dialogId accept promptText", Required: "sessionId dialogId accept", Authority: AuthorityHuman},
 	"session.downloads":    {Fields: "sessionId", Required: "sessionId", Authority: AuthorityRead},
+	"session.pick":         {Fields: "sessionId pageId point ref within revision allowedOrigins requestId", Required: "sessionId", Authority: AuthorityHuman},
 	"session.evaluate":     {Fields: "sessionId pageId frame expression world timeoutMs requestId lease", Required: "sessionId expression requestId", Authority: AuthorityRun},
 	"session.console":      {Fields: "sessionId pageId cursor limit", Required: "sessionId", Authority: AuthorityRead},
 	"session.network":      {Fields: "sessionId pageId cursor limit", Required: "sessionId", Authority: AuthorityRead},
@@ -240,7 +244,11 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 	if err := validateWave3Command(Command(value), fields); err != nil {
 		return err
 	}
-	*c = Command(value)
+	v4 := Command(value)
+	if err := validateWave4Command(&v4, fields); err != nil {
+		return err
+	}
+	*c = v4
 	_, c.NameProvided = fields["name"]
 	_, c.FindProvided = fields["find"]
 	return nil

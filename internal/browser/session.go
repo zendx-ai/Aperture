@@ -70,6 +70,20 @@ type running struct {
 	runOrigins             map[string]bool
 	enginePolicy           nativeProfilePolicy
 	mu                     sync.Mutex
+	previewMu              sync.Mutex
+	previewFrames          []previewFrameSnapshot
+	screencast             *screencastState
+	screencastEpoch        atomic.Uint64
+}
+
+type previewFrameSnapshot struct {
+	id        string
+	pageID    string
+	docKey    string
+	cssWidth  int
+	cssHeight int
+	scrollX   float64
+	scrollY   float64
 }
 
 func (s *running) current(id string) (*pageState, error) {

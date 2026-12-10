@@ -130,6 +130,9 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 		return w.saveTaskRequestLocked(tx, c, p, taskRequest{RunID: r.ID})
 	})
 	d.Run = &r
+	if e == nil {
+		w.publishRun(r)
+	}
 	return d, e
 }
 

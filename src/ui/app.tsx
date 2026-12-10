@@ -377,14 +377,13 @@ function App() {
   }
 
   const trashCount = state?.profiles.filter((profile) => !!profile.trashedAt).length ?? 0;
+  const activeProfiles = state?.profiles.filter((profile) => !profile.trashedAt) ?? [];
   const activeSessions = state?.sessions.filter(occupied) ?? [];
   const attentionCount = state?.attention?.count ?? 0;
   const selectedRetained =
-    state?.profiles.some((profile) => profile.id === selectedProfileId) ||
+    activeProfiles.some((profile) => profile.id === selectedProfileId) ||
     state?.sessions.some((session) => session.profileId === selectedProfileId && occupied(session));
-  const effectiveProfileId = selectedRetained
-    ? selectedProfileId
-    : (state?.profiles[0]?.id ?? null);
+  const effectiveProfileId = selectedRetained ? selectedProfileId : (activeProfiles[0]?.id ?? null);
   const viewTitle = navigation[view].label;
 
   return (

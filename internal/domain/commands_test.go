@@ -65,10 +65,10 @@ func TestCommandContractFacts(t *testing.T) {
 	if !slices.Equal(leased, wantLeased) {
 		t.Errorf("lease-bearing commands changed: %v", leased)
 	}
-	if len(idempotent) != 28 {
+	if len(idempotent) != 30 {
 		t.Errorf("requestId-bearing commands changed: %v", idempotent)
 	}
-	if counts[AuthorityRead] != 18 || counts[AuthorityRun] != 26 || counts[AuthorityAdmin] != 35 || counts[AuthorityHuman] != 14 {
+	if counts[AuthorityRead] != 18 || counts[AuthorityRun] != 26 || counts[AuthorityAdmin] != 38 || counts[AuthorityHuman] != 15 {
 		t.Errorf("scope classification changed: %v", counts)
 	}
 	if CommandAuthority("not.a.command").Valid() || CommandAccepts("not.a.command", "lease") {

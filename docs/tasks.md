@@ -22,12 +22,14 @@ Create a persistent profile first. Sign in using its browser when the source req
 | Allowed origins | Every HTTP(S) origin the Run may navigate to. Origins include scheme, host and non-default port; they contain no path. |
 | Ready when visible | A CSS selector that shows the intended page is ready. |
 | Ask for login when visible | A selector identifying a login or access screen that needs human attention. |
-| Row selector | The repeated container for one record. |
-| Fields | Named values read within each row as visible text, input value or an attribute. A blank field selector reads the row itself. |
+| Row selector | The repeated container selector or persistent `{selector, frames?, shadow?}` locator for one record. Legacy string selectors still load and convert to `{selector}` when saved. |
+| Fields | Named values read within each row as visible text, input value or an attribute (with optional `shadow: "open"` inside the row). A blank field selector reads the row itself. |
 | Stable key | One or more fields that identify the same record across pages and repeat Runs. Missing keys and conflicting duplicates remain visible. |
 | Verified empty state | A selector proving the search returned no records. Zero rows alone is not evidence of a complete empty result. |
 | Pagination | One page, next link, next button or load more. A missing or broken control must not silently become full-site completeness. |
 | Limits | Time, pages, records, detail pages and bytes. The interface obtains defaults and maximums from the controller. Reaching a bound is reported. |
+
+**Pick element** opens a trusted screenshot overlay from a human-controlled Session for this Profile so the target page never receives clicks. Click any element on the preview image to view ranked CSS candidates (test attributes first, non-generated IDs, labels/attributes, structural paths, auto-generated IDs last), match counts, and repeating `Row container` suggestions with relative field proposals. Choosing a candidate only updates the editor draft until you save the Task; candidates with non-unique counts (`0` or multiple on a single-target field) require confirmation, and invalid multi-match iframe steps cannot be confirmed.
 
 **Preview open page** reads a running Session for this Profile. It does not navigate to the source or apply filters. Open and prepare the page from Browser before using Preview. Agents need the Session's current control grant.
 

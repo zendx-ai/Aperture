@@ -286,6 +286,7 @@ func (w *Workspace) startBulkProfileOp(c domain.Command, principal domain.Princi
 	if err != nil {
 		return domain.CommandData{}, err
 	}
+	w.publishBulk(op)
 
 	w.mu.Lock()
 	if !w.closing {
@@ -351,6 +352,8 @@ func (w *Workspace) runBulkOperation(ctx context.Context, bw *bulkWorker, opID s
 				recomputeBulkCounts(&cur)
 				if saveErr := w.store.Set("bulk", opID, cur, nil); saveErr != nil {
 					log.Printf("bulk save item %s[%d]: %s", opID, idx, domain.RedactText(saveErr.Error()))
+				} else {
+					w.publishBulk(cur)
 				}
 			}
 			w.lifecycleMu.Unlock()
@@ -384,6 +387,8 @@ func (w *Workspace) runBulkOperation(ctx context.Context, bw *bulkWorker, opID s
 			cur.UpdatedAt = now()
 			if saveErr := w.store.Set("bulk", opID, cur, nil); saveErr != nil {
 				log.Printf("bulk save cancel finalize %s: %s", opID, domain.RedactText(saveErr.Error()))
+			} else {
+				w.publishBulk(cur)
 			}
 		}
 		w.lifecycleMu.Unlock()

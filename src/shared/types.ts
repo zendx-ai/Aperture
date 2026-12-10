@@ -378,6 +378,10 @@ export interface IdentitySuggestions {
 }
 
 export interface CommandData extends TaskCommandData {
+  pick?: import("./wave4.types").PickResult;
+  retention?: RetentionSettings;
+  retentionPreview?: import("./wave4.types").RetentionPreview;
+  retentionPrune?: import("./wave4.types").RetentionPrune;
   recoveryNotices?: string[];
   image?: { data: string; mimeType: "image/jpeg"; width: number; height: number };
   evaluation?: EvaluationResult;

@@ -593,6 +593,10 @@ type CommandData struct {
 	Proposal          *Proposal             `json:"proposal,omitempty"`
 	Artifact          *Artifact             `json:"artifact,omitempty"`
 	Checkpoint        *Checkpoint           `json:"checkpoint,omitempty"`
+	Pick              *PickResult           `json:"pick,omitempty"`
+	Retention         *RetentionSettings    `json:"retention,omitempty"`
+	RetentionPreview  *RetentionPreview     `json:"retentionPreview,omitempty"`
+	RetentionPrune    *RetentionPrune       `json:"retentionPrune,omitempty"`
 }
 type CommandResult struct {
 	Data  CommandData     `json:"data"`
@@ -612,6 +616,10 @@ type Command struct {
 	Diff             *bool                 `json:"diff,omitempty"`
 	ToFile           *bool                 `json:"toFile,omitempty"`
 	AllowedOrigins   *[]string             `json:"allowedOrigins,omitempty"`
+	Point            *PickPoint            `json:"point,omitempty"`
+	Ref              string                `json:"ref,omitempty"`
+	Within           *TaskLocator          `json:"within,omitempty"`
+	Revision         *int                  `json:"revision,omitempty"`
 	DialogID         string                `json:"dialogId,omitempty"`
 	Accept           *bool                 `json:"accept,omitempty"`
 	PromptText       *string               `json:"promptText,omitempty"`
@@ -658,6 +666,7 @@ type Command struct {
 	FindProvided bool            `json:"-"`
 	NameProvided bool            `json:"-"`
 	InputMode    InputMode       `json:"inputMode,omitempty"`
+	PreviewID    string          `json:"previewId,omitempty"`
 	OmitState    bool            `json:"omitState,omitempty"`
 }
 type RuntimeLaunch struct {

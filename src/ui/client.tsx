@@ -193,21 +193,43 @@ function targets(command: CommandDraft, state: WorkspaceState | null): PendingTa
   };
 }
 
+export type WorkspaceStreamEvent = {
+  id: string;
+  type:
+    | "ready"
+    | "ping"
+    | "reset"
+    | "state"
+    | "session"
+    | "run"
+    | "operation"
+    | "attention"
+    | "bulk";
+  data: Record<string, unknown>;
+};
+
 export function useWorkspaceClient(notify: Notify) {
   useEffect(initializeBootstrap, []);
   const [state, setState] = useState<WorkspaceState | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [streamReady, setStreamReady] = useState(false);
+  const [streamHealthy, setStreamHealthy] = useState(false);
   const [commands] = useState(commandList);
   const inFlight = useSyncExternalStore(commands.subscribe, commands.snapshot);
   const revision = useRef(0);
   // Counts applied polls and settled mutations, which may supersede a command response.
   const snapshots = useRef(0);
   const refreshInFlight = useRef<Promise<void> | null>(null);
+  const refreshAgain = useRef(false);
+  const eventListeners = useRef(new Set<(event: WorkspaceStreamEvent) => void>());
   const [sendCommand] = useState(() =>
     createCommandSender("/api/command", { onStillWorking: commands.markSlow }),
   );
   const refresh = useCallback(() => {
-    if (refreshInFlight.current) return refreshInFlight.current;
+    if (refreshInFlight.current) {
+      refreshAgain.current = true;
+      return refreshInFlight.current;
+    }
     let ticket = revision.current;
     const read = () => requestJson<WorkspaceState>("/api/state", {});
     refreshInFlight.current = (async () => {
@@ -215,6 +237,7 @@ export function useWorkspaceClient(notify: Notify) {
         let next: WorkspaceState;
         do {
           ticket = revision.current;
+          refreshAgain.current = false;
           try {
             next = await read();
           } catch (error) {
@@ -224,10 +247,13 @@ export function useWorkspaceClient(notify: Notify) {
             await bootstrapInterface();
             next = await read();
           }
-        } while (ticket !== revision.current);
-        snapshots.current += 1;
-        setState(next);
-        setConnectionError(null);
+          if (ticket === revision.current) {
+            snapshots.current += 1;
+            setState(next);
+            setConnectionError(null);
+            setStreamReady(true);
+          }
+        } while (ticket !== revision.current || refreshAgain.current);
       } catch (error) {
         if (ticket === revision.current)
           setConnectionError(errorMessage(error, "The workspace could not be reached."));
@@ -238,7 +264,158 @@ export function useWorkspaceClient(notify: Notify) {
     return refreshInFlight.current;
   }, []);
 
-  usePoll(refresh, 2500, [refresh], { cadence: "interval" });
+  const subscribeEvent = useCallback((listener: (event: WorkspaceStreamEvent) => void) => {
+    eventListeners.current.add(listener);
+    return () => {
+      eventListeners.current.delete(listener);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!streamReady || typeof EventSource === "undefined") return;
+    let disposed = false;
+    let current: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    let hasConnected = false;
+    let needsResync = false;
+
+    const clearTimers = () => {
+      clearTimeout(reconnectTimer);
+      clearTimeout(heartbeatTimer);
+    };
+    const emit = (event: WorkspaceStreamEvent) => {
+      eventListeners.current.forEach((listener) => listener(event));
+    };
+    const bumpRefresh = () => {
+      revision.current += 1;
+      void refresh();
+    };
+    const resetHeartbeat = () => {
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = setTimeout(() => {
+        if (disposed) return;
+        needsResync = true;
+        setStreamHealthy(false);
+        current?.close();
+        current = null;
+        scheduleReconnect();
+      }, 25000);
+    };
+    const scheduleReconnect = () => {
+      if (disposed) return;
+      clearTimeout(reconnectTimer);
+      const delay = Math.min(1000 * 2 ** Math.min(attempt, 4), 10000);
+      attempt += 1;
+      reconnectTimer = setTimeout(() => {
+        if (!disposed) connect();
+      }, delay);
+    };
+    const parseData = (raw: string): Record<string, unknown> => {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        return typeof parsed === "object" && parsed !== null
+          ? (parsed as Record<string, unknown>)
+          : {};
+      } catch {
+        return {};
+      }
+    };
+    const connect = () => {
+      if (disposed) return;
+      clearTimers();
+      current?.close();
+      const source = new EventSource("/api/events", { withCredentials: true });
+      current = source;
+      resetHeartbeat();
+
+      source.addEventListener("ready", (ev) => {
+        if (disposed || current !== source) return;
+        attempt = 0;
+        setStreamHealthy(true);
+        resetHeartbeat();
+        const readyId = ev.lastEventId ?? "";
+        const event: WorkspaceStreamEvent = {
+          id: readyId,
+          type: "ready",
+          data: parseData(String(ev.data ?? "")),
+        };
+        emit(event);
+        if (!hasConnected) {
+          hasConnected = true;
+          bumpRefresh();
+        } else if (needsResync) {
+          needsResync = false;
+          emit({ id: readyId, type: "reset", data: { reason: "reconnect" } });
+          bumpRefresh();
+        }
+      });
+
+      source.addEventListener("ping", () => {
+        if (disposed || current !== source) return;
+        setStreamHealthy(true);
+        resetHeartbeat();
+      });
+
+      for (const kind of [
+        "reset",
+        "state",
+        "session",
+        "run",
+        "operation",
+        "attention",
+        "bulk",
+      ] as const) {
+        source.addEventListener(kind, (ev) => {
+          if (disposed || current !== source) return;
+          resetHeartbeat();
+          const event: WorkspaceStreamEvent = {
+            id: ev.lastEventId ?? "",
+            type: kind,
+            data: parseData(String(ev.data ?? "")),
+          };
+          emit(event);
+          bumpRefresh();
+        });
+      }
+
+      source.onerror = () => {
+        if (disposed || current !== source) return;
+        needsResync = true;
+        setStreamHealthy(false);
+        clearTimeout(heartbeatTimer);
+        source.close();
+        if (current === source) current = null;
+        scheduleReconnect();
+      };
+    };
+
+    const onVisible = () => {
+      if (document.hidden || disposed) return;
+      if (!current) {
+        attempt = 0;
+        connect();
+      } else {
+        bumpRefresh();
+      }
+    };
+    connect();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      disposed = true;
+      clearTimers();
+      document.removeEventListener("visibilitychange", onVisible);
+      current?.close();
+      current = null;
+      setStreamHealthy(false);
+    };
+  }, [refresh, streamReady]);
+
+  usePoll(refresh, 2500, [refresh, streamHealthy], {
+    cadence: "interval",
+    enabled: !streamHealthy,
+  });
 
   const execute = useCallback<Execute>(
     async (draft, { success, onError } = {}) => {
@@ -298,6 +475,8 @@ export function useWorkspaceClient(notify: Notify) {
     state,
     connectionError,
     refresh,
+    streamHealthy,
+    subscribeEvent,
     execute,
     notify,
     inFlight,

@@ -220,7 +220,7 @@ func (s *Server) cdpRoute(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(ctx, func() { client.CloseNow(); upstream.CloseNow() })
 	defer stop()
 	defer cancel()
-	discovery := []byte(`{"id":-5,"method":"Target.setDiscoverTargets","params":{"discover":true}}`)
+	discovery := []byte(`{"id":-5,"method":"Target.setDiscoverTargets","params":{"discover":true,"filter":[{"type":"browser","exclude":true},{}]}}`)
 	if upstream.Write(ctx, websocket.MessageText, discovery) != nil {
 		return
 	}
@@ -400,6 +400,7 @@ type cdpPolicy struct {
 	contextID          string
 	authenticatedProxy bool
 	discover           bool
+	discoverFilter     json.RawMessage
 	browserID          string
 	browserInfo        json.RawMessage
 	targets            map[string]cdpTarget
@@ -566,9 +567,14 @@ func (p *cdpPolicy) command(data []byte) ([]byte, string) {
 	}
 	if m.Method == "Target.setDiscoverTargets" {
 		p.discover = params.Discover
+		if params.Discover {
+			p.discoverFilter = append(json.RawMessage(nil), params.Filter...)
+		} else {
+			p.discoverFilter = nil
+		}
 		pending.discoverBrowser = params.Discover && targetFilterIncludes(params.Filter, "browser")
-		// Discovery stays enabled upstream even when the client stops receiving it.
-		m.Params = json.RawMessage(`{"discover":true}`)
+		// Discovery stays enabled upstream (including tab targets) even when the client stops receiving it.
+		m.Params = json.RawMessage(`{"discover":true,"filter":[{"type":"browser","exclude":true},{}]}`)
 		data, _ = json.Marshal(m)
 	}
 	p.pending[m.ID] = pending
@@ -579,6 +585,7 @@ func (p *cdpPolicy) reply(data []byte, upstream *syncedWS, ctx context.Context) 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	messages := [][]byte{}
+	var eventTargetType string
 	var m cdpMessage
 	if json.Unmarshal(data, &m) != nil {
 		return nil
@@ -692,6 +699,7 @@ func (p *cdpPolicy) reply(data []byte, upstream *syncedWS, ctx context.Context) 
 			return p.detachSession(params.SessionID, upstream, ctx, false)
 		}
 		if params.TargetInfo.TargetID != "" {
+			eventTargetType = params.TargetInfo.Type
 			target := params.TargetInfo
 			if !p.includes(target) {
 				p.excluded[target.TargetID] = true
@@ -712,7 +720,10 @@ func (p *cdpPolicy) reply(data []byte, upstream *syncedWS, ctx context.Context) 
 			}
 		}
 		if params.TargetID != "" {
-			_, known := p.targets[params.TargetID]
+			prev, known := p.targets[params.TargetID]
+			if eventTargetType == "" {
+				eventTargetType = prev.Type
+			}
 			if m.Method == "Target.targetDestroyed" {
 				delete(p.excluded, params.TargetID)
 				delete(p.targets, params.TargetID)
@@ -723,8 +734,10 @@ func (p *cdpPolicy) reply(data []byte, upstream *syncedWS, ctx context.Context) 
 			}
 		}
 	}
-	if m.ID == 0 && !p.discover && (m.Method == "Target.targetCreated" || m.Method == "Target.targetInfoChanged" || m.Method == "Target.targetDestroyed") {
-		return messages
+	if m.ID == 0 && (m.Method == "Target.targetCreated" || m.Method == "Target.targetInfoChanged" || m.Method == "Target.targetDestroyed") {
+		if !p.discover || (eventTargetType != "" && !targetFilterIncludes(p.discoverFilter, eventTargetType)) {
+			return messages
+		}
 	}
 	if m.SessionID != "" {
 		if _, ok := p.sessions[m.SessionID]; !ok {

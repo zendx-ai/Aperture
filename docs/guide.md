@@ -41,9 +41,11 @@ Under **Details → What sites see**, inspect browser/engine identity, User-Agen
 
 In **Settings → Local capacity**, set **Maximum sessions** and the agent **Idle timeout**. Zero disables idle expiry. Human control and attention remain open until stopped. Inspect session memory, traffic, requests, failures, and action counts in **Details**. These measurements do not establish task correctness.
 
+In **Settings → Retention**, keep scheduled daily pruning disabled by default or configure positive `1..3650` day windows for settled operations (`90` days default), terminal Runs (`180` days), and artifacts (`90` days) with **Save retention** (`retention.update`). Click **Preview prune** (`retention.preview`) to inspect eligible counts, oldest/newest timestamps, cutoff time, and kept/protected categories before confirming **Prune now** (`retention.prune`). Pruning runs a durable restart-resumable operation that enforces artifact retention precedence over Run deletion, never deletes unresolved/uncertain items, accepted baselines, Task/Run record bindings, collection/checkpoint evidence, or attention-linked records, and preserves nonsecret replay-prevention tombstones (`replay_expired` on identical retry, `request_conflict` on modified payloads).
+
 ## Browse and inspect a page
 
-Take control before using the browser address, Back, Forward, Reload, and tab controls. Click the live preview to send pointer input. Use its focused-element text field, key buttons, and scroll controls for manual input through Aperture.
+Take control before using the browser address, Back, Forward, Reload, and tab controls. Native engines provide **Show window** (`session.show`) or **Reopen in a window** (`session.reopen`) for direct desktop viewing. Worker (`fingerprint`) sessions under human control automatically attach the live interactive screencast viewer (`GET /api/sessions/:id/screencast`), mapping pointer clicks, drag selection, wheel scrolling, modifier keys, and IME composition directly to the displayed page viewport while preserving concurrent recording. For ordinary preview snapshots, click the preview to send pointer input and use its focused-element text field, key buttons, and scroll controls.
 
 In **Inspect**, choose **Observe**, then select an element reference or enter a CSS selector in **Browser action**. The form offers Click, Fill field, Type text, Press key, and Upload file. Fill replaces text; Type inserts at the current selection. References belong to an observation's document revision. Observe again after a page change or stale-reference error. Upload targets the page's file input and accepts a local file up to 20 MiB. Setting the file input does not confirm website submission.
 
@@ -195,6 +197,4 @@ Playwright 1.63.0 and Puppeteer Core 25.13.0 have written qualification tests; t
 
 ## Check current support
 
-These instructions describe implemented controls and command behavior. The [support matrix](SUPPORT.md) and dated acceptance records own execution evidence. Visible-window behavior, packaged notifications, and the external Playwright/Puppeteer client matrix retain their recorded qualification gates.
-
-The element picker, server-sent events, retention controls, and the richer takeover display are planned expansion tickets. Follow the [accepted expansion scope](../.scratch/aperture-expansion/spec.md) and [backlog](BACKLOG.md) for their state. Automatic CAPTCHA providers remain backlog-only; use manual attention and resume today.
+These instructions describe implemented controls and command behavior. The [support matrix](SUPPORT.md) and dated acceptance records own execution evidence. Visible-window behavior (including native Show window preservation and manual live screencast interaction), packaged notifications, and the external Playwright/Puppeteer client matrix retain their recorded qualification gates. Automatic CAPTCHA providers remain backlog-only; use manual attention and resume today.

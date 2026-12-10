@@ -119,7 +119,12 @@ test("pacing is temporary, website preferences persist, and control changes rest
   } finally {
     if (sessionId) await api(page.request).commandResponse({ type: "session.stop", sessionId });
     if (profileId) await api(page.request).commandResponse({ type: "profile.delete", profileId });
-    await api(page.request).commandResponse({ type: "settings.update", input: before.settings });
+    const { retention: _retention, ...settings } = before.settings;
+    const restored = await api(page.request).commandResponse({
+      type: "settings.update",
+      input: settings,
+    });
+    expect(restored.ok(), await restored.text()).toBeTruthy();
   }
 });
 
@@ -179,6 +184,11 @@ test("website rules accept pasted addresses, explain errors, and remain editable
     await expect(section).toContainText("No website rules yet");
     await expect(add).toBeFocused();
   } finally {
-    await api(page.request).commandResponse({ type: "settings.update", input: before.settings });
+    const { retention: _retention, ...settings } = before.settings;
+    const restored = await api(page.request).commandResponse({
+      type: "settings.update",
+      input: settings,
+    });
+    expect(restored.ok(), await restored.text()).toBeTruthy();
   }
 });

@@ -43,6 +43,9 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 		}
 	}
 	if err != nil {
+		if !replayed && domain.CommandAuthorityFor(c) != domain.AuthorityRead && (data.OperationID != "" || (data.Batch != nil && data.Batch.Completed > 0)) {
+			w.publishCommandCommitted(c, data)
+		}
 		if data.Batch != nil {
 			out.Data.Batch = data.Batch
 			out.Data.OperationID = data.OperationID
@@ -65,6 +68,9 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 		if refreshErr := w.refreshLiveSession(ctx, data.Session); refreshErr != nil {
 			return out, refreshErr
 		}
+	}
+	if !replayed {
+		w.publishCommandCommitted(c, data)
 	}
 	out.Data = w.publicData(data)
 	return out, err
@@ -220,6 +226,8 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		data.Session, err = w.answerDialog(ctx, c)
 	case "session.downloads":
 		data, err = w.downloadCommandData(ctx, c.SessionID)
+	case "session.pick":
+		data, err = w.pickCommand(ctx, c, p)
 	case "session.extract":
 		var input domain.ExtractInput
 		if err = strict(c.Input, &input); err == nil {
@@ -280,6 +288,12 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 				err = w.updateSettings(input)
 			}
 		}
+	case "retention.update":
+		data.Retention, err = w.updateRetention(c, p)
+	case "retention.preview":
+		data.RetentionPreview, err = w.previewRetention(c, p)
+	case "retention.prune":
+		data.RetentionPrune, err = w.pruneRetention(ctx, c, p)
 	case "proxy.list":
 		data.Proxies, err = w.listProxies(c)
 	case "proxy.check":
@@ -520,14 +534,7 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 			}
 			s.EchoCountryField = strings.TrimSpace(v)
 		case "retention":
-			var r domain.RetentionSettings
-			if err := strict(raw, &r); err != nil {
-				return fail("validation_error", "Retention settings are invalid.", 400)
-			}
-			if r.OperationsDays < 1 || r.OperationsDays > 3650 || r.RunsDays < 1 || r.RunsDays > 3650 || r.ArtifactsDays < 1 || r.ArtifactsDays > 3650 {
-				return fail("validation_error", "Retention days must be between 1 and 3650.", 400)
-			}
-			s.Retention = r
+			return fail("validation_error", "Use retention.update to configure workspace retention.", 400)
 		default:
 			return fail("validation_error", "Workspace settings are invalid.", 400)
 		}

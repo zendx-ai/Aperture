@@ -1306,6 +1306,23 @@ time {
   line-height: 1.6;
   max-width: 40ch;
 }
+.screencast-stage {
+  position: relative;
+}
+.screencast-ime {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.has-control .screencast-image {
+  cursor: crosshair;
+  user-select: none;
+}
 .manual-controls {
   padding: 10px 12px 6px;
   border-top: 1px solid var(--line);
@@ -3468,6 +3485,110 @@ td:last-child {
   .inline-confirmation {
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+.task-selector-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.task-selector-row input {
+  flex: 1 1 auto;
+}
+.picker-dialog {
+  width: min(1040px, 94vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+.picker-body {
+  overflow-y: auto;
+}
+.picker-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.2fr) minmax(280px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.picker-preview-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.picker-preview-img {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  cursor: crosshair;
+  display: block;
+}
+.picker-placeholder {
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--muted);
+}
+.picker-results-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.picker-element-summary,
+.picker-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.picker-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.picker-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.picker-selector {
+  word-break: break-all;
+}
+.picker-preview-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.picker-field-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.picker-field-check,
+.picker-confirm-check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.picker-error {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+@media (max-width: 780px) {
+  .picker-layout {
+    grid-template-columns: 1fr;
   }
 }
 @media (prefers-reduced-motion: reduce) {

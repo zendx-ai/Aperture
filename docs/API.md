@@ -12,8 +12,10 @@ Use the [complete command reference](reference/commands.md) for exact fields, de
 | `GET /api/bootstrap` | Establish the local human UI cookie after Host/Origin checks; the app calls this during startup |
 | `GET /api/whoami` | This token’s `{credentialId, name, scope, client, clientNote}`; `client` is caller-supplied |
 | `GET /api/state` | Profiles, engines, sessions, collection summaries, proposals, bounded operation history, artifacts, checkpoints and settings |
+| `GET /api/events` | Server-Sent Events stream for committed workspace changes (`Last-Event-ID`, bounded queue, 15s heartbeat, up to 8 streams/credential; `read` scope) |
 | `POST /api/command` | One typed workspace command; returns `{ data, state }` |
 | `GET /api/sessions/:id/preview.jpg` | Current page image (PNG content type); requires `read` authority, like observation |
+| `GET /api/sessions/:id/screencast` | WebSocket interactive screencast for human-controlled worker sessions (`human` UI cookie only; admin tokens rejected; single viewer; serialized fenced input) |
 | `GET /api/artifacts/:id/file` | Stored kind determines authority: ordinary outputs read, checkpoint/cookie/archive payloads admin, unknown kinds rejected; supports byte ranges for video seeking |
 | `POST /api/uploads` | Multipart field `file`, up to 20 MiB; returns `fileId`, byte count and SHA-256 for an exact file binding or upload action |
 | `POST /api/connection/reveal-token` | Human-only explicit token reveal for connection setup; keep the returned credential private |
@@ -38,7 +40,7 @@ Aperture supplies a browser workspace and bounded collection execution. An exter
 
 Use saved profiles for persistent identities, Quick sessions for disposable work, ad hoc collection for one visible bounded capture, and Tasks/Runs for saved recipe configuration, page commits, recovery, comparison and result packets. Neither a captured page nor a successful transport proves complete website coverage or a committed third-party write.
 
-Proxy configuration currently belongs to ProfileInput. Separate proxy inventory, templates, bulk workflows, scheduling and configurable retention operations are not part of this command contract. Automatic CAPTCHA providers remain backlog-only.
+Retention settings, preview, and pruning (`retention.update`, `retention.preview`, `retention.prune`) require `admin` authority, leave scheduled daily pruning disabled by default, protect replay-prevention tombstones, unresolved items, accepted baselines, and transitive bindings/evidence, and require explicit preview confirmation before pruning. Automatic CAPTCHA providers remain backlog-only.
 
 ## Session flow
 
@@ -215,6 +217,7 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `session.observe: toFile=true` | `run` | None | Page / Run scope | Creates an observation artifact; reading the artifact requires read scope |
 | `session.act` | `run` | Current control | Page / Run scope | Declared scope |
 | `session.batch` | `run`; unattended `dialog` requires human | Current control | Page / Run scope | Declared scope; 1–20 sequential actions plus optional final observation |
+| `session.pick` | `human` | Current control | Page / Frame allowed origins | Human UI element picker; no target DOM click; optional `within` row locator and up to 32 allowed origins |
 | `session.extract` | `run` | Current control | Page / Run scope | Declared scope |
 | `session.screenshot` | `run` | None | None | Declared scope |
 | `session.record` | `human` | None | None | Human UI |
@@ -233,6 +236,9 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `checkpoint.create` | `admin` | None | None | Declared scope |
 | `checkpoint.restore` | `admin` | None | None | Declared scope |
 | `settings.update` | `human` | None | None | Human UI |
+| `retention.update` | `admin` | None | None | Policy only (`1..3650` days) |
+| `retention.preview` | `admin` | None | None | Read-only snapshot + `previewId` |
+| `retention.prune` | `admin` | None | None | Valid `previewId` + `requestId`, replay tombstones kept |
 | `task.defaults` | `read` | None | None | Declared scope |
 | `task.list` | `read` | None | None | Declared scope |
 | `task.get` | `read` | None | None | Declared scope |
@@ -318,7 +324,21 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `POST /api/command` | Command row above | Per command | Per command | Strict tagged fields |
 | `GET /api/whoami` | Any token | None | None | Own metadata only; UI cookie receives TOKEN_REQUIRED |
 | `GET /api/state` | `read` | None | None | Public summaries, no control secrets |
-| `GET /api/sessions/:id/preview.jpg` | `read` | None | Existing session scope | Current image; valid session ID |
+| `GET /api/events` | `read` | None | None | Header/cookie auth only (rejects query tokens); gapless replay or `reset`, 8 streams/credential |
+| `GET /api/sessions/:id/preview.jpg` | `read` | None | Existing session scope | Current image (`?pick=1` for human picker metadata); valid session ID |
+| `GET /api/sessions/:id/screencast` | `human` | Current control | Displayed frame & allowed origins | Local Host/Origin + loopback peer + WebSocket upgrade + single viewer; rejects bearer/admin tokens |
+
+### Server-Sent Events (`GET /api/events`)
+
+Events emit UTF-8 `id: <bootId>:<seq>` cursors (`16`-hex-char boot ID plus monotonic integer sequence; `:0` when empty). Reconnects pass `Last-Event-ID`. Initial connect and valid replay emit `event: ready` carrying the client's resume cursor (never advancing ahead of replayed events), followed by replayed frames, live events (`state`, `session`, `run`, `operation`, `attention`, `bulk`), periodic `: heartbeat` / `event: ping` (`15s`), or `event: reset` (`reason`: `boot_mismatch`, `invalid_cursor`, `cursor_expired`, `future_cursor`, or `overflow`). Overflow closes the stream after `event: reset`. All non-read commands and HTTP mutation routes emit committed change events after persistence.
+
+### Interactive Screencast (`GET /api/sessions/:id/screencast`)
+
+Frames arrive as JSON text messages `{type: "frame", pageId, docKey, frameId, origin, width, height, deviceScaleFactor, pageScaleFactor, offsetTop, scrollX, scrollY, mimeType: "image/jpeg", data}` (base64 JPEG). Clients send strict JSON `ScreencastInput` messages binding `pageId`, `docKey`, `frameId`, `width`, `height`, plus `type` (`mouseDown`, `mouseMove`, `mouseUp`, `wheel`, `keyDown`, `keyUp`, `imeSetComposition`, `imeCommit`, `imeCancel`) and event coordinates/keys. Dispatches failing fence checks return `{type: "error", code: "STALE_SCREENCAST_FRAME" | ...}`. Held mouse buttons, modifier keys, and IME compositions release automatically on disconnect, control loss, navigation, or resize.
+
+### Retention commands (`retention.*`)
+
+`retention.update`, `retention.preview`, and `retention.prune` require `admin` authority over `POST /api/command`, `aperture cli command ...`, or the Settings UI (dedicated CLI/MCP verb wrappers are omitted intentionally). Interrupted prune plans resume on matching `requestId` retry, background daily tick, or workspace restart.
 | `GET /api/artifacts/:id/file: ordinary output` | `read` | None | None | Stored screenshot, recording, json, csv, markdown, run-result, download or observation kind |
 | `GET /api/artifacts/:id/file: private payload` | `admin` | None | None | Stored checkpoint, cookie-export, cookie-rollback or portable-archive kind |
 | `GET /api/artifacts/:id/file: unknown kind` | Denied | None | None | Fail closed before opening a file |

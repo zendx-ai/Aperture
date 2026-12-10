@@ -36,7 +36,8 @@ function prepareCommand(
     case "template.instantiate":
     case "profile.purge":
     case "cookie.import":
-    case "profile.importCsv": {
+    case "profile.importCsv":
+    case "retention.prune": {
       const requestKey = JSON.stringify(draft);
       const requestId = requests.get(requestKey) ?? crypto.randomUUID();
       requests.set(requestKey, requestId);

@@ -23,3 +23,5 @@
 __pycache__/
 /.scratch/native-rendering-engine
 /.scratch/rendering-repair-*/
+/.scratch/*/*-events.jsonl
+/.scratch/*/graft/

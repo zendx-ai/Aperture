@@ -41,7 +41,10 @@ func validCondition(c *domain.PageCondition) bool {
 	return c == nil || (domain.Locator{Ref: c.Ref, Selector: c.Selector, Frames: c.Frames, Shadow: c.Shadow}).Validate() == nil && (c.State == "visible" || c.State == "absent") && len(c.TextIncludes) <= 4000 && c.TimeoutMS >= 0 && c.TimeoutMS <= 120000
 }
 func validFieldSource(f domain.FieldSource) bool {
-	if !validSelector(f.Selector) {
+	if len(f.Frames) > 0 {
+		return false
+	}
+	if f.Locator().Validate(false) != nil {
 		return false
 	}
 	switch f.Read {
@@ -180,14 +183,14 @@ func (w *Workspace) validateTaskConfig(c *domain.TaskConfig) error {
 		}
 	}
 	if a := c.Source.ApplyFilter; a != nil {
-		if a.Selector == "" || !validSelector(a.Selector) {
+		if a.Locator().Validate(true) != nil {
 			return bad("source.applyFilter.selector")
 		}
 		if !validCondition(a.Ready) {
 			return bad("source.applyFilter.ready")
 		}
 	}
-	if c.Collection.Rows == "" || !validSelector(c.Collection.Rows) {
+	if c.Collection.RowLocator().Validate(true) != nil {
 		return bad("collection.rows")
 	}
 	if !validFields(c.Collection.Fields) {
@@ -208,11 +211,11 @@ func (w *Workspace) validateTaskConfig(c *domain.TaskConfig) error {
 	next := c.Collection.Next
 	switch next.Kind {
 	case "none":
-		if next.Selector != "" || next.Ready != nil {
+		if next.Selector != "" || len(next.Frames) > 0 || next.Shadow != "" || next.Ready != nil {
 			return bad("collection.next")
 		}
 	case "next-link", "next-button", "load-more":
-		if next.Selector == "" || !validSelector(next.Selector) || !validCondition(next.Ready) {
+		if next.Locator().Validate(true) != nil || !validCondition(next.Ready) {
 			return bad("collection.next")
 		}
 	default:
@@ -320,6 +323,8 @@ type taskRequest struct {
 	CookieImport    *domain.CookieImportResult  `json:"cookieImport,omitempty"`
 	Rotation        *domain.RotationOutcome     `json:"rotation,omitempty"`
 	Suggestions     *domain.IdentitySuggestions `json:"suggestions,omitempty"`
+	PrunedAt        string                      `json:"prunedAt,omitempty"`
+	OutcomeCode     string                      `json:"outcomeCode,omitempty"`
 }
 
 func requestKey(c domain.Command, p domain.Principal) string {
@@ -338,15 +343,24 @@ func (w *Workspace) taskRetry(c domain.Command, p domain.Principal) (*taskReques
 	if e != nil || !found {
 		return nil, e
 	}
+	var r taskRequest
+	e = json.Unmarshal(raw, &r)
+	if e != nil {
+		return nil, e
+	}
 	cc := c
 	cc.Lease = nil
 	matched := old == w.requestFingerprint(cc) || (!strings.HasPrefix(old, "v2:") && old == hash(canonicalJSON(cc)))
 	if !matched {
+		if r.PrunedAt != "" {
+			return nil, fail("request_conflict", "Reuse the request ID only with the identical command.", 409)
+		}
 		return nil, fail("idempotency_conflict", "Reuse the request ID only with the identical command.", 409)
 	}
-	var r taskRequest
-	e = json.Unmarshal(raw, &r)
-	return &r, e
+	if r.PrunedAt != "" {
+		return nil, fail("replay_expired", "This request receipt expired under workspace retention. Inspect current state before retrying.", 409)
+	}
+	return &r, nil
 }
 func (w *Workspace) saveTaskRequestLocked(tx *store.Tx, c domain.Command, p domain.Principal, r taskRequest) error {
 	return tx.SaveRequest(requestKey(c, p), w.requestFingerprint(c), r)
@@ -562,6 +576,9 @@ func (w *Workspace) previewTask(ctx context.Context, c domain.Command, p domain.
 		if e := strict(c.Input, &in); e != nil {
 			return d, e
 		}
+		if e := validateStrictConfigCollection(c.Input, "config"); e != nil {
+			return d, e
+		}
 		config = in.Config
 	}
 	if e := w.validateTaskConfig(&config); e != nil {
@@ -591,12 +608,16 @@ func (w *Workspace) saveTaskLocked(c domain.Command, p domain.Principal) (domain
 	if e := strict(c.Input, &in); e != nil {
 		return d, e
 	}
+	if e := validateStrictConfigCollection(c.Input, "config"); e != nil {
+		return d, e
+	}
 	if strings.TrimSpace(in.Name) == "" || textLength(in.Name) > 120 || textLength(in.Description) > 4000 {
 		return d, fail("validation_error", "Provide a task name of at most 120 characters.", 400)
 	}
 	if e := w.validateTaskConfig(&in.Config); e != nil {
 		return d, e
 	}
+	in.Config.NormalizeForSave()
 	t := domain.Task{ID: newID(), Name: strings.TrimSpace(in.Name), Description: in.Description, Revision: 1, Config: in.Config, CreatedAt: now(), UpdatedAt: now()}
 	if in.ID != "" {
 		old, e := w.task(in.ID)
@@ -627,4 +648,28 @@ func (w *Workspace) saveTaskLocked(c domain.Command, p domain.Principal) (domain
 	})
 	d.Task = &t
 	return d, e
+}
+
+func validateStrictConfigCollection(raw json.RawMessage, configField string) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil
+	}
+	cfgRaw := raw
+	if configField != "" {
+		cfgRaw = top[configField]
+	}
+	if len(cfgRaw) == 0 {
+		return nil
+	}
+	var cfgMap map[string]json.RawMessage
+	if err := json.Unmarshal(cfgRaw, &cfgMap); err != nil {
+		return nil
+	}
+	if colRaw := cfgMap["collection"]; len(colRaw) > 0 {
+		if err := domain.ValidateStrictCollectionJSON(colRaw); err != nil {
+			return fail("validation_error", "Command settings are invalid: "+err.Error(), 400)
+		}
+	}
+	return nil
 }

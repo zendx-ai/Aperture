@@ -72,7 +72,12 @@ test("settings disable idle expiry and new profiles use the configured engine an
       page.getByText("Set to 0 to keep idle agent sessions open.", { exact: false }),
     ).toBeVisible();
   } finally {
-    await api(page.request).commandResponse({ type: "settings.update", input: before.settings });
+    const { retention: _retention, ...settings } = before.settings;
+    const restored = await api(page.request).commandResponse({
+      type: "settings.update",
+      input: settings,
+    });
+    expect(restored.ok(), await restored.text()).toBeTruthy();
   }
 });
 
@@ -158,6 +163,11 @@ test("an unavailable configured engine stays selected and blocks creation until 
     const created = state.profiles.find((profile) => profile.name === createdName);
     if (created)
       await api(page.request).commandResponse({ type: "profile.delete", profileId: created.id });
-    await api(page.request).commandResponse({ type: "settings.update", input: before.settings });
+    const { retention: _retention, ...settings } = before.settings;
+    const restored = await api(page.request).commandResponse({
+      type: "settings.update",
+      input: settings,
+    });
+    expect(restored.ok(), await restored.text()).toBeTruthy();
   }
 });
