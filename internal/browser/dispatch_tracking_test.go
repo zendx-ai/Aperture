@@ -3,12 +3,15 @@ package browser
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"aperture/internal/domain"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/cdp"
+	"github.com/go-rod/rod/lib/proto"
 )
 
 type dispatchTestClient struct{ err error }
@@ -123,5 +126,140 @@ func TestBrowserActionErrorsCarryDispatch(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+type tabDispatchTestClient struct {
+	coordinatorPeer
+	events chan *cdp.Event
+}
+
+func (c *tabDispatchTestClient) Event() <-chan *cdp.Event { return c.events }
+
+func TestClosePageReconcilesReplacementBeforeActivation(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		engine   domain.EngineKind
+		display  domain.DisplayMode
+		activate bool
+		cancel   bool
+	}{
+		{"worker", "fingerprint", domain.DisplayWindow, true, false},
+		{"headless-cancelled", "chromium", domain.DisplayHeadless, true, true},
+		{"native-window", "chromium", domain.DisplayWindow, false, false},
+		{"native-background", "chromium", domain.DisplayBackground, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			r := New(t.TempDir())
+			t.Cleanup(r.runtimeCancel)
+			client := &tabDispatchTestClient{events: make(chan *cdp.Event, 1)}
+			defer close(client.events)
+			var s *running
+			var calls []string
+			client.call = func(callCtx context.Context, session, method string, params any) ([]byte, error) {
+				switch method {
+				case "Target.attachToTarget":
+					return []byte(`{"sessionId":"` + params.(proto.TargetAttachToTarget).TargetID + `-session"}`), nil
+				case "Page.close":
+					calls = append(calls, "close "+session)
+					client.events <- &cdp.Event{Method: "Target.targetDestroyed", Params: []byte(`{"targetId":"active"}`)}
+				case "Target.getTargets":
+					calls = append(calls, "list")
+					if s.active != "a-dead-popup" {
+						t.Errorf("fallback before reconciliation=%q, want a-dead-popup", s.active)
+					}
+					return []byte(`{"targetInfos":[{"targetId":"z-live","type":"page","url":"about:blank"},{"targetId":"b-live","type":"page","url":"about:blank"}]}`), nil
+				case "Target.activateTarget":
+					calls = append(calls, "activate "+string(params.(proto.TargetActivateTarget).TargetID))
+					if tt.cancel {
+						cancel()
+						return nil, callCtx.Err()
+					}
+				case "Page.stopLoading":
+					calls = append(calls, "stop loading "+session)
+				}
+				return []byte(`{}`), nil
+			}
+			b := rod.New().NoDefaultDevice().Context(r.runtimeCtx).Client(client)
+			if err := b.Connect(); err != nil {
+				t.Fatal(err)
+			}
+			s = &running{
+				browser: b, active: "active",
+				input:   domain.RuntimeLaunch{Profile: domain.Profile{Engine: tt.engine}, Display: tt.display},
+				pages:   map[string]*pageState{},
+				targets: map[proto.TargetTargetID]*coordinatedTarget{},
+			}
+			for _, id := range []string{"active", "a-dead-popup", "b-live", "z-live"} {
+				target := &proto.TargetTargetInfo{TargetID: proto.TargetTargetID(id), Type: "page", URL: "about:blank"}
+				p, err := b.PageFromTarget(target.TargetID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ready := make(chan struct{})
+				close(ready)
+				s.targets[target.TargetID] = &coordinatedTarget{info: target, included: true, done: ready}
+				s.pages[id] = &pageState{id: id, page: p}
+			}
+			r.sessions["session"] = s
+			err := r.Act(ctx, "session", domain.BrowserAction{Type: "closePage", PageID: "active"})
+			if tt.cancel {
+				assertDispatchWorkspaceOutcome(t, err, true, "session.act")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"close active-session"}
+			if tt.activate {
+				want = append(want, "list", "activate b-live")
+				if s.active != "b-live" || s.pages["a-dead-popup"] != nil {
+					t.Errorf("active=%q, dead popup tracked=%t, want b-live with the popup removed", s.active, s.pages["a-dead-popup"] != nil)
+				}
+			}
+			if !slices.Equal(calls, want) {
+				t.Errorf("tab calls=%v, want %v", calls, want)
+			}
+		})
+	}
+}
+
+func TestNewPageCancelledDuringActivationDoesNotStopPreviousPage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var s *running
+	var calls []string
+	peer := &coordinatorPeer{call: func(callCtx context.Context, session, method string, params any) ([]byte, error) {
+		switch method {
+		case "Target.createTarget":
+			if err := registerSetupPage(s, &proto.TargetTargetInfo{TargetID: "new", Type: "page", URL: "about:blank"}, true); err != nil {
+				return nil, err
+			}
+			return []byte(`{"targetId":"new"}`), nil
+		case "Target.attachToTarget":
+			return []byte(`{"sessionId":"` + params.(proto.TargetAttachToTarget).TargetID + `-session"}`), nil
+		case "Target.activateTarget":
+			calls = append(calls, "activate "+string(params.(proto.TargetActivateTarget).TargetID))
+			cancel()
+			return nil, callCtx.Err()
+		case "Target.closeTarget":
+			calls = append(calls, "close "+string(params.(proto.TargetCloseTarget).TargetID))
+		case "Page.stopLoading":
+			calls = append(calls, "stop loading "+session)
+		}
+		return []byte(`{}`), nil
+	}}
+	s, _ = coordinatorFixture(t, peer, "worker", "https://example.test")
+	s.input.Display = domain.DisplayHeadless
+	if err := registerSetupPage(s, &proto.TargetTargetInfo{TargetID: "previous", Type: "page", URL: "about:blank"}, true); err != nil {
+		t.Fatal(err)
+	}
+	r := New(t.TempDir())
+	t.Cleanup(r.runtimeCancel)
+	r.sessions["session"] = s
+	err := r.Act(ctx, "session", domain.BrowserAction{Type: "newPage", URL: "https://example.test"})
+	assertDispatchWorkspaceOutcome(t, err, true, "session.act")
+	if want := []string{"activate new", "close new"}; !slices.Equal(calls, want) {
+		t.Errorf("tab calls=%v, want %v", calls, want)
 	}
 }

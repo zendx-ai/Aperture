@@ -3,6 +3,7 @@ package browser
 import (
 	"aperture/internal/domain"
 	"context"
+	"errors"
 	"time"
 
 	"github.com/go-rod/rod/lib/proto"
@@ -89,7 +90,7 @@ func (s *running) verifyScope(ctx context.Context) error {
 	}
 }
 
-func (s *running) retireRestoredTargets(ctx context.Context, keep proto.TargetTargetID) error {
+func (s *running) retireRestoredTargets(ctx context.Context, keep proto.TargetTargetID, startupOnly bool) error {
 	closing, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	targets, err := s.pageTargets(closing)
@@ -98,13 +99,17 @@ func (s *running) retireRestoredTargets(ctx context.Context, keep proto.TargetTa
 	}
 	retired := map[proto.TargetTargetID]bool{}
 	for _, target := range targets {
-		if target.TargetID == keep {
+		if target.TargetID == keep || startupOnly && target.URL != "about:blank" {
 			continue
 		}
 		retired[target.TargetID] = true
 		// A target can finish closing after this snapshot. The fresh list below
 		// establishes absence even when a duplicate close reports target loss.
-		_, _ = (proto.TargetCloseTarget{TargetID: target.TargetID}).Call(s.browser.Context(closing))
+		_, err := (proto.TargetCloseTarget{TargetID: target.TargetID}).Call(s.browser.Context(closing))
+		var coded *Error
+		if errors.As(err, &coded) {
+			return err
+		}
 	}
 	for len(retired) > 0 {
 		current, err := (proto.TargetGetTargets{}).Call(s.browser.Context(closing))

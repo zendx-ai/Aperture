@@ -105,17 +105,15 @@ func (r *Runtime) actChecked(ctx context.Context, s *running, a domain.BrowserAc
 	s.metrics.Actions++
 	s.mu.Unlock()
 	defer func() {
-		if ctx.Err() != nil && dispatch.attempted {
-			if p, err := s.current(""); err == nil {
-				_ = (proto.PageStopLoading{}).Call(p.page)
-			}
+		if ctx.Err() != nil && dispatch.attempted && dispatch.stopPage != nil {
+			_ = (proto.PageStopLoading{}).Call(dispatch.stopPage.page)
 		}
 	}()
-	err = r.actOne(ctx, s, a, policies...)
+	err = r.actOne(ctx, s, a, dispatch, policies...)
 	return err, dispatch.attempted
 }
 
-func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction, policies ...domain.InputPolicy) (err error) {
+func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction, dispatch *dispatchState, policies ...domain.InputPolicy) (err error) {
 	var e error
 	if a.Type == "newPage" {
 		markDispatch(ctx)
@@ -127,6 +125,7 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 		s.active = state.id
 		s.mu.Unlock()
 		if a.URL != "" {
+			dispatch.stopPage = state
 			return r.navigate(ctx, s, state, a.URL)
 		}
 		return nil
@@ -137,6 +136,9 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 			return err
 		}
 		if a.Type == "closePage" {
+			s.mu.Lock()
+			wasActive := s.active == state.id
+			s.mu.Unlock()
 			markDispatch(ctx)
 			if err = state.page.Context(ctx).Close(); err != nil {
 				return wrapAction(err, s.input.Proxy)
@@ -144,6 +146,20 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 			s.mu.Lock()
 			s.dropPageLocked(state.id)
 			s.mu.Unlock()
+			// Chromium can select a different tab from Aperture's fallback.
+			if wasActive && s.shouldActivateTab() {
+				if err := s.syncPages(ctx); err != nil {
+					return wrapAction(err, s.input.Proxy)
+				}
+				s.mu.Lock()
+				replacement := s.pages[s.active]
+				s.mu.Unlock()
+				if replacement != nil {
+					if err := (proto.TargetActivateTarget{TargetID: replacement.page.TargetID}).Call(s.browser.Context(ctx)); err != nil {
+						return wrapAction(err, s.input.Proxy)
+					}
+				}
+			}
 		} else {
 			s.mu.Lock()
 			s.active = state.id
@@ -163,6 +179,7 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 	if e != nil {
 		return e
 	}
+	dispatch.stopPage = p
 	p.attachLocator(s)
 	page := p.page.Context(ctx)
 	switch a.Type {

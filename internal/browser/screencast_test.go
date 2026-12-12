@@ -186,7 +186,10 @@ func TestScreencastHeadlessDPRScrollResizeDragIMENavAndRecording(t *testing.T) {
 		if _, err := rt.Record(ctx, sid, true); err != nil {
 			t.Fatalf("Record start during screencast failed: %v", err)
 		}
-		time.Sleep(350 * time.Millisecond)
+		deadline := time.Now().Add(3 * time.Second)
+		for s.recorder != nil && s.recorder.frames.Load() < 2 && time.Now().Before(deadline) {
+			time.Sleep(25 * time.Millisecond)
+		}
 		recArt, err := rt.Record(ctx, sid, false)
 		if err != nil || recArt == nil || recArt.Bytes == 0 {
 			t.Fatalf("Record stop during screencast failed: art=%+v err=%v", recArt, err)

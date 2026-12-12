@@ -76,7 +76,7 @@ func TestRealNativeCanvasWorkspaceLifecycle(t *testing.T) {
 		t.Helper()
 		input, err := json.Marshal(map[string]any{
 			"name": name, "engine": "native-fingerprint",
-			"mode": "persistent", "seed": seed, "interaction": "instant",
+			"seed": seed, "interaction": "instant",
 			"locale": "en-US", "timezone": "UTC", "startUrl": fixture.URL,
 		})
 		if err != nil {

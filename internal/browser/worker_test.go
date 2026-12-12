@@ -69,12 +69,13 @@ func TestRealFingerprintWorkerFlow(t *testing.T) {
 		}
 	}
 
-	start := func(id, dir string, seed int) {
+	start := func(id, dir string, seed int) domain.RuntimeSessionInfo {
 		t.Helper()
-		_, e := r.Launch(ctx, sessionLaunch(root, id, domain.Profile{Engine: "fingerprint", Seed: seed, Locale: "zh-CN", Timezone: "Asia/Singapore", Viewport: domain.Viewport{Width: 1024, Height: 768}, Interaction: "instant", StartURL: server.URL}, func(in *domain.RuntimeLaunch) { in.DataDir = filepath.Join(root, dir) }))
+		info, e := r.Launch(ctx, sessionLaunch(root, id, domain.Profile{Engine: "fingerprint", Seed: seed, Locale: "zh-CN", Timezone: "Asia/Singapore", Viewport: domain.Viewport{Width: 1024, Height: 768}, Interaction: "instant", StartURL: server.URL}, func(in *domain.RuntimeLaunch) { in.DataDir = filepath.Join(root, dir) }))
 		if e != nil {
 			t.Fatal(e)
 		}
+		return info
 	}
 	identity := func(id string) struct {
 		HardwareConcurrency int    `json:"hardwareConcurrency"`
@@ -100,16 +101,23 @@ func TestRealFingerprintWorkerFlow(t *testing.T) {
 		}
 		return value
 	}
-	start("worker-1", "profile", 1000)
+	assertVisiblePage := func() {
+		t.Helper()
+		visible, err := r.Evaluate(ctx, "worker-1", domain.EvaluateInput{Expression: `document.visibilityState === "visible" && outerWidth > 0 && outerHeight > 0`})
+		if err != nil || string(visible.Value) != "true" {
+			t.Fatalf("worker active page is hidden or has zero outer dimensions: %+v, %v", visible, err)
+		}
+	}
+	workerInfo := start("worker-1", "profile", 1000)
+	if len(workerInfo.Pages) != 1 || workerInfo.ActivePageID == nil || *workerInfo.ActivePageID != workerInfo.Pages[0].ID {
+		t.Fatalf("fresh worker did not start with its only page active: %+v", workerInfo)
+	}
+	assertVisiblePage()
 	ob, e := r.Observe(ctx, "worker-1", "")
 	if e != nil || !strings.Contains(ob.Text, "中文 source") {
 		t.Fatalf("observation %+v: %v", ob, e)
 	}
 	before := identity("worker-1")
-	workerInfo, e := r.Info(ctx, "worker-1")
-	if e != nil {
-		t.Fatal(e)
-	}
 	major := ""
 	if parts := strings.SplitN(workerInfo.Version, "/", 2); len(parts) == 2 {
 		major = strings.SplitN(parts[1], ".", 2)[0]
@@ -127,8 +135,11 @@ func TestRealFingerprintWorkerFlow(t *testing.T) {
 	if e = r.Act(ctx, "worker-1", domain.BrowserAction{Type: "fill", Selector: "#draft", Text: "中文 👋"}); e != nil {
 		t.Fatal(e)
 	}
-	if e = r.Act(ctx, "worker-1", domain.BrowserAction{Type: "click", Selector: "#save"}); e != nil {
-		t.Fatal(e)
+	clickCtx, cancelClick := context.WithTimeout(ctx, 2*time.Second)
+	e = r.Act(clickCtx, "worker-1", domain.BrowserAction{Type: "click", Selector: "#save"})
+	cancelClick()
+	if e != nil {
+		t.Fatalf("worker save click: %v", e)
 	}
 	result, e := r.Verify(ctx, "worker-1", domain.Verification{Selector: "#result", Text: "Saved"})
 	if e != nil || !result.Confirmed {
@@ -138,6 +149,17 @@ func TestRealFingerprintWorkerFlow(t *testing.T) {
 	if e != nil || len(image) < 1000 {
 		t.Fatalf("screenshot %d bytes: %v", len(image), e)
 	}
+	if e = r.Act(ctx, "worker-1", domain.BrowserAction{Type: "newPage"}); e != nil {
+		t.Fatal(e)
+	}
+	if e = r.Act(ctx, "worker-1", domain.BrowserAction{Type: "closePage"}); e != nil {
+		t.Fatal(e)
+	}
+	remaining, e := r.Info(ctx, "worker-1")
+	if e != nil || len(remaining.Pages) != 1 || remaining.ActivePageID == nil || *remaining.ActivePageID != *workerInfo.ActivePageID {
+		t.Fatalf("closing the active tab did not return to the initial page: %+v, %v", remaining, e)
+	}
+	assertVisiblePage()
 	if _, e = r.Stop(ctx, "worker-1"); e != nil {
 		t.Fatal(e)
 	}

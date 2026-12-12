@@ -287,6 +287,10 @@ func nativeMemory(ctx context.Context, b *rod.Browser) *float64 {
 
 func (s *running) worker() bool { return s.input.Profile.Engine == "fingerprint" }
 
+func (s *running) shouldActivateTab() bool {
+	return s.worker() || s.input.Display == domain.DisplayHeadless
+}
+
 func (s *running) browserURL(u string) string {
 	if s.worker() {
 		return workerURL(u)
@@ -298,14 +302,26 @@ func (s *running) macShortcuts() bool {
 	return s.input.Profile.Engine.IsNative() && runtime.GOOS == "darwin"
 }
 
-func (s *running) openPage(ctx context.Context) (*pageState, error) {
+func (s *running) openPage(ctx context.Context) (_ *pageState, err error) {
 	created, err := (s.newTarget()).Call(s.browser.Context(ctx))
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			_, _ = (proto.TargetCloseTarget{TargetID: created.TargetID}).Call(s.browser.Context(cleanup))
+		}
+	}()
 	page, err := s.pageFromTarget(ctx, created.TargetID)
 	if err != nil {
 		return nil, err
+	}
+	if s.shouldActivateTab() {
+		if err := (proto.TargetActivateTarget{TargetID: page.TargetID}).Call(s.browser.Context(ctx)); err != nil {
+			return nil, err
+		}
 	}
 	state := s.addPage(page)
 	s.mu.Lock()
@@ -342,8 +358,9 @@ func (s *running) dropPageLocked(id string) {
 	}
 	if s.active == "" {
 		for id := range s.pages {
-			s.active = id
-			break
+			if s.active == "" || id < s.active {
+				s.active = id
+			}
 		}
 	}
 }

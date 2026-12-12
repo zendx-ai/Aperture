@@ -27,7 +27,10 @@ func (e *Error) MessageValue() string { return e.Message }
 func failure(code, message string) error { return &Error{code, message} }
 
 type dispatchContextKey struct{}
-type dispatchState struct{ attempted bool }
+type dispatchState struct {
+	attempted bool
+	stopPage  *pageState
+}
 type dispatchError struct {
 	error
 	dispatched bool

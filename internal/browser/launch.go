@@ -431,12 +431,26 @@ func (s *running) prepare(ctx context.Context) error {
 	if err != nil {
 		return failure("ENGINE_LAUNCH_FAILED", "The browser identity probe could not be closed.")
 	}
-	if len(in.AllowedOrigins) > 0 {
-		if in.Run {
-			if err := s.retireRestoredTargets(ctx, retainedTarget); err != nil {
-				return failure("ENGINE_LAUNCH_FAILED", "The prior browser pages could not be closed before starting the scoped Run. "+scrub(err, in.Proxy))
+	s.mu.Lock()
+	s.active = state.id
+	s.mu.Unlock()
+	scopedRun := in.Run && len(in.AllowedOrigins) > 0
+	if scopedRun || s.worker() {
+		// The Docker worker starts with a blank tab even when a separate
+		// session page will be opened. Scoped Runs also discard restored pages.
+		if err := s.retireRestoredTargets(ctx, retainedTarget, !scopedRun); err != nil {
+			var coded *Error
+			if errors.As(err, &coded) {
+				return err
 			}
+			message := "The worker's initial blank pages could not be closed. "
+			if scopedRun {
+				message = "The prior browser pages could not be closed before starting the scoped Run. "
+			}
+			return failure("ENGINE_LAUNCH_FAILED", message+scrub(err, in.Proxy))
 		}
+	}
+	if len(in.AllowedOrigins) > 0 {
 		if e = s.setScope(ctx, in.AllowedOrigins); e != nil {
 			var coded interface{ CodeValue() string }
 			if !errors.As(e, &coded) || !strings.EqualFold(coded.CodeValue(), "scope_violation") {

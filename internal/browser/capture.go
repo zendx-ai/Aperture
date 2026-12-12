@@ -133,6 +133,7 @@ func (r *Runtime) screenshotPage(ctx context.Context, id string, scoped bool, fo
 type recorder struct {
 	active        atomic.Bool
 	writing       atomic.Bool
+	frames        atomic.Int64
 	stopOnce      sync.Once
 	forceOnce     sync.Once
 	stopCh        chan struct{}
@@ -176,11 +177,10 @@ func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, name string
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	started := time.Now()
-	frames := 0
 	capture := func() error {
 		page, e := rec.getPage()
 		if e != nil {
-			if frames == 0 {
+			if rec.frames.Load() == 0 {
 				return e
 			}
 			rec.skippedFrames++
@@ -191,7 +191,7 @@ func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, name string
 		quality := 65
 		frame, e := page.Context(ctx).Screenshot(false, &proto.PageCaptureScreenshot{Format: proto.PageCaptureScreenshotFormatJpeg, Quality: &quality})
 		if e != nil {
-			if frames == 0 {
+			if rec.frames.Load() == 0 {
 				return e
 			}
 			rec.skippedFrames++
@@ -205,7 +205,7 @@ func (rec *recorder) captureLoop(cmd *exec.Cmd, pipe io.WriteCloser, name string
 		rec.writing.Store(true)
 		defer rec.writing.Store(false)
 		if _, e = pipe.Write(frame); e == nil {
-			frames++
+			rec.frames.Add(1)
 		}
 		return e
 	}
@@ -239,16 +239,15 @@ finish:
 	go func() { wait <- cmd.Wait() }()
 	select {
 	case e := <-wait:
-		if e != nil && rec.err == nil {
+		if rec.frames.Load() == 0 && rec.err == nil {
+			rec.err = failure("RECORDING_ERROR", "The recording contains no frames.")
+		} else if e != nil && rec.err == nil {
 			rec.err = failure("RECORDING_ERROR", "The video encoder could not finalize the recording.")
 		}
 	case <-time.After(12 * time.Second):
 		_ = cmd.Process.Kill()
 		<-wait
 		rec.err = failure("RECORDING_ERROR", "The video encoder did not finish in time.")
-	}
-	if frames == 0 && rec.err == nil {
-		rec.err = failure("RECORDING_ERROR", "The recording contains no frames.")
 	}
 	if rec.err != nil {
 		_ = os.Remove(rec.path)
