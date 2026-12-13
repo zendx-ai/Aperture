@@ -28,6 +28,7 @@ import "C"
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -90,12 +91,10 @@ func run() error {
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
-	env := append(cleanEnv(), "APERTURE_DATA_DIR="+dataDir, fmt.Sprintf("APERTURE_PORT=%d", port), "APERTURE_SMOKE_OPEN_LOG="+openLog, "PATH="+helperDir+":"+os.Getenv("PATH"))
+	secret := rand.Text() + rand.Text()
+	env := append(cleanEnv(), "APERTURE_UI_SECRET="+secret, "APERTURE_DATA_DIR="+dataDir, fmt.Sprintf("APERTURE_PORT=%d", port), "APERTURE_SMOKE_OPEN_LOG="+openLog, "PATH="+helperDir+":"+os.Getenv("PATH"))
 	process := exec.Command(bin)
 	process.Env = env
-	var output bytes.Buffer
-	process.Stdout = &output
-	process.Stderr = &output
 	if err := process.Start(); err != nil {
 		return err
 	}
@@ -113,7 +112,7 @@ func run() error {
 		}
 		return err == nil && health.StatusCode == 200
 	}) {
-		return fmt.Errorf("packaged service did not start: %s", output.String())
+		return errors.New("packaged service did not start")
 	}
 	response, err := http.Get(endpoint + "/")
 	if err != nil {
@@ -144,7 +143,12 @@ func run() error {
 	if C.windowsForPID(C.int(process.Process.Pid)) == 0 {
 		return errors.New("first window disappeared after second launch")
 	}
-	response, err = http.Get(endpoint + "/api/bootstrap")
+	bootstrap, err := http.NewRequest(http.MethodGet, endpoint+"/api/bootstrap", nil)
+	if err != nil {
+		return err
+	}
+	bootstrap.Header.Set("X-Aperture-Bootstrap", secret)
+	response, err = http.DefaultClient.Do(bootstrap)
 	if err != nil {
 		return err
 	}
@@ -234,34 +238,25 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	expectedTools := map[string]struct{}{
-		"aperture_workspace":      {},
-		"aperture_create_profile": {},
-		"aperture_start":          {},
-		"aperture_control":        {},
-		"aperture_set_input_mode": {},
-		"aperture_observe":        {},
-		"aperture_act":            {},
-		"aperture_collect":        {},
-		"aperture_propose_write":  {},
-		"aperture_verify_write":   {},
-		"aperture_export":         {},
-		"aperture_screenshot":     {},
-		"aperture_checkpoint":     {},
-		"aperture_tasks":          {},
-		"aperture_save_task":      {},
-		"aperture_run":            {},
-		"aperture_run_output":     {},
-		"aperture_bind":           {},
+	expectedTools := []string{
+		"aperture_act", "aperture_attention", "aperture_batch",
+		"aperture_bind", "aperture_checkpoint", "aperture_collect",
+		"aperture_collection_records", "aperture_console", "aperture_control",
+		"aperture_create_profile", "aperture_downloads", "aperture_evaluate",
+		"aperture_export", "aperture_network", "aperture_observe",
+		"aperture_open", "aperture_operations", "aperture_propose_write",
+		"aperture_run", "aperture_run_output", "aperture_save_task",
+		"aperture_screenshot", "aperture_set_input_mode", "aperture_start",
+		"aperture_tasks", "aperture_upload", "aperture_verify_write",
+		"aperture_workspace",
 	}
-	if len(tools.Tools) != len(expectedTools) {
-		return fmt.Errorf("packaged MCP exposes %d tools, expected %d", len(tools.Tools), len(expectedTools))
-	}
+	actualTools := make([]string, 0, len(tools.Tools))
 	for _, tool := range tools.Tools {
-		if _, expected := expectedTools[tool.Name]; !expected {
-			return fmt.Errorf("packaged MCP exposes unexpected or duplicate tool %q", tool.Name)
-		}
-		delete(expectedTools, tool.Name)
+		actualTools = append(actualTools, tool.Name)
+	}
+	slices.Sort(actualTools)
+	if !slices.Equal(actualTools, expectedTools) {
+		return fmt.Errorf("packaged MCP tool list differs from the expected contract: %v", actualTools)
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_workspace", Arguments: map[string]any{}})
 	if err != nil {
@@ -299,9 +294,6 @@ func startupErrorWindow(bin, dataDir string, port int) error {
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
 	holder := exec.Command(bin, "serve")
 	holder.Env = append(cleanEnv(), "APERTURE_DATA_DIR="+dataDir, fmt.Sprintf("APERTURE_PORT=%d", port))
-	var holderOutput bytes.Buffer
-	holder.Stdout = &holderOutput
-	holder.Stderr = &holderOutput
 	if err := holder.Start(); err != nil {
 		return err
 	}
@@ -319,13 +311,10 @@ func startupErrorWindow(bin, dataDir string, port int) error {
 		_ = response.Body.Close()
 		return response.StatusCode == 200
 	}) {
-		return fmt.Errorf("workspace holder did not start: %s", holderOutput.String())
+		return errors.New("workspace holder did not start")
 	}
 	failure := exec.Command(bin)
 	failure.Env = append(cleanEnv(), "APERTURE_DATA_DIR="+dataDir, "APERTURE_PORT=0")
-	var failureOutput bytes.Buffer
-	failure.Stdout = &failureOutput
-	failure.Stderr = &failureOutput
 	if err := failure.Start(); err != nil {
 		return err
 	}
@@ -338,7 +327,7 @@ func startupErrorWindow(bin, dataDir string, port int) error {
 	if !poll(time.Now().Add(8*time.Second), 100*time.Millisecond, func() bool {
 		return C.windowsForPID(C.int(failure.Process.Pid)) > 0
 	}) {
-		return fmt.Errorf("workspace-in-use startup failure was invisible: %s", failureOutput.String())
+		return errors.New("workspace-in-use startup failure was invisible")
 	}
 	_ = failure.Process.Kill()
 	_ = failure.Wait()

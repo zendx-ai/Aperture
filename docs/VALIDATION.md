@@ -1,5 +1,32 @@
 # Validation record
 
+## Selector performance and desktop qualification · 2026-12-13
+
+### Agent commands
+
+Compared local builds of `c1de458` and the selector change through `POST /api/command` on macOS Intel. The two services used separate private data directories, warm browser sessions, instant input and `omitState`. Each pair alternated execution order. Medians exclude one warmup per workload and build. The fingerprint profiles used seed 1000. Other checks shared the host, so small differences are inconclusive.
+
+| Engine | Samples per build | 500 matches, before → after | Form turn, before → after |
+| --- | ---: | ---: | ---: |
+| Chromium headless | 15 | 310.8 → 8.7 ms | 255.8 → 258.4 ms |
+| Native fingerprint headless | 7 | 718.2 → 15.5 ms | 804.6 → 797.7 ms |
+| Docker fingerprint | 7 | 2009.2 → 33.2 ms | 2445.5 → 2556.0 ms |
+
+The local fixture had four inputs, a button that appended a digit on each click and 500 identical inert elements. The broad `session.act` click had to return `target_ambiguous`. The `session.batch` turn navigated, filled all four fields, clicked twice and observed the resulting button label. The speedup applies to rejecting broad selectors. Ordinary turns showed no consistent improvement. The earlier ego-browser comparison below used a different run.
+
+### Regression checks
+
+The first parallel Go run failed three browser setup checks, one moving-frame click check and a migration test. All four browser cases passed together on retry. The migration test now starts with a fresh collecting browser after restart and waits for completion, so an earlier launch cannot satisfy its credential assertion. It passed eight times under `-race`. The full `APERTURE_TEST_DISPLAY=headless go test -p 1 -timeout 35m ./cmd/... ./desktop/... ./internal/...` run passed, including fresh browser and workspace packages. The parallel failures remain a reliability concern. `go vet ./...`, `npm run docs:check` and `npm run docs:test` passed.
+
+### Desktop and takeover
+
+- With `APERTURE_TEST_HEADED=1` and `APERTURE_TEST_DISPLAY_VISIBLE=1`, all five headed Go tests passed. They covered background selection and Show, scoped launch, natural input, sequential Runs with polling, and load-more provenance.
+- Two completed `go run ./.scratch/aperture-expansion/probes/joint -set visible` probes on Chrome 159 agreed. Both no-startup-window and offscreen variants rendered, preserved focus at launch and navigation, and activated on Show. Neither passed the full focus test for popups, alerts and new tabs. Show preserved the corrected 1280 × 720 content area. A separate attempt had failed focus sampling under load. Background stays opt-in.
+- Playwright exercised the live Browser desk against an isolated service. Show preserved verified geometry from both window and background. A Docker worker page reported exactly one click from the screencast, and releasing human control removed the viewer. This automated check replaced hand interaction. The final run passed all three flows and launch setup after correcting the initial control assumption and retrying a browser launch failure.
+- Packaged to a temporary directory with `go run ./cmd/aperture-package --output <app>` and ran `go run ./cmd/aperture-desktop-smoke --app <app>`. The repaired harness provides a fresh launch secret and verifies 28 MCP tools. WebKit boundaries, Wails window, second-launch handoff, startup error window, external opener stub, CLI and shutdown passed.
+- External distribution remains blocked. Keychain reported zero valid code-signing identities. Developer ID signing, notarization, Gatekeeper, signed notification delivery and clean-machine installation remain unverified.
+- Implementation and verification by `gpt-6.3-astra`. Sol delegation was unavailable in this session. No new independent review.
+
 ## Post-Wave 4 worker activation fix, gated verification & benchmark · 2026-12-12
 
 Completed remaining non-visible verification gates, resolved latent failures exposed by running previously skipped Docker `fingerprint` and Native Canvas suites, fixed the Wave 4 screencast zero-frame race, and benchmarked Aperture against `ego-browser` (`ego-lite` `v2.2.1`):

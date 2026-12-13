@@ -245,8 +245,7 @@ func TestQueuedRunProfileChangedAfterProxyRevisionAndCheckpointV2Reuse(t *testin
 
 func TestMigratedV1RunLaunchAndV1CheckpointRestore(t *testing.T) {
 	dir := t.TempDir()
-	browser := newFake()
-	w, err := workspace.New(dir, browser)
+	w, err := workspace.New(dir, newFake())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,9 +262,9 @@ func TestMigratedV1RunLaunchAndV1CheckpointRestore(t *testing.T) {
 	cfg := taskConfig(prof.ID)
 	task := run(t, w, domain.Command{Type: "task.save", RequestID: "legacy-task", Input: raw(map[string]any{"name": "Legacy Run Task", "config": cfg})}, human).Data.Task
 	v1Run := run(t, w, domain.Command{Type: "run.start", TaskID: task.ID, RequestID: "legacy-run"}, human).Data.Run
-	// Stop the queued/running Run by cancelling cleanly isn't queued unless we create a capacity blocker; instead create a queued Run or pause it, or insert queued directly in DB.
-	_ = v1Run
-	w.Close()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	keyBytes, err := os.ReadFile(filepath.Join(dir, "workspace.key"))
 	if err != nil {
@@ -376,6 +375,8 @@ func TestMigratedV1RunLaunchAndV1CheckpointRestore(t *testing.T) {
 	}
 	db.Close()
 
+	// Only launches after restart can prove that the migration restored credentials.
+	browser := &collectingBrowser{fakeBrowser: newFake()}
 	w2, err := workspace.New(dir, browser)
 	if err != nil {
 		t.Fatal(err)
@@ -398,16 +399,7 @@ func TestMigratedV1RunLaunchAndV1CheckpointRestore(t *testing.T) {
 		Input:     raw(map[string]any{"expectedEpoch": migratedRun.Epoch}),
 	}, human)
 
-	for range 80 {
-		migratedRun = run(t, w2, domain.Command{Type: "run.get", RunID: v1Run.ID}, human).Data.Run
-		if migratedRun != nil && (migratedRun.Status == domain.RunCompleted || migratedRun.Status == domain.RunRunning || migratedRun.Status.Terminal()) {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if migratedRun == nil || (migratedRun.Status != domain.RunCompleted && migratedRun.Status != domain.RunRunning) {
-		t.Fatalf("migrated v1 Run failed to launch: %+v", migratedRun)
-	}
+	waitRun(t, w2, v1Run.ID, "completed")
 	foundLegacyLaunch := false
 	for _, l := range browser.launches {
 		if l.Profile.ID == prof.ID && l.Proxy != nil && l.Proxy.Server == "http://legacy-proxy.test:8080" && l.Proxy.Username == "u1" && l.Proxy.Password == "p1" {
@@ -415,7 +407,7 @@ func TestMigratedV1RunLaunchAndV1CheckpointRestore(t *testing.T) {
 		}
 	}
 	if !foundLegacyLaunch {
-		t.Fatalf("migrated v1 Run did not launch with migrated proxy credentials: %+v", browser.launches)
+		t.Fatal("migrated v1 Run did not launch with migrated proxy credentials")
 	}
 }
 

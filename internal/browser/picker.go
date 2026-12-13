@@ -345,28 +345,14 @@ func (p *pageState) resolveRefFrameChain(ctx context.Context, topDoc, targetDoc 
 	stepCounts := make([]int, 0, len(childIDs))
 	anyShadow := false
 	for idx, wantID := range childIDs {
-		var chosen *nodeHandle
-		candidates, qErr := p.query(ctx, curDoc, "iframe, frame", "open")
-		if qErr != nil {
-			return nil, nil, false, qErr
-		}
 		if idx < len(targetDoc.path) {
 			if _, sel, ok := strings.Cut(targetDoc.path[idx], ":"); ok {
-				p.releaseNodes(ctx, candidates...)
-				shadowOpt := ""
-				matched, mErr := p.query(ctx, curDoc, sel, "open")
-				if mErr != nil {
-					return nil, nil, false, mErr
+				frameEl, count, err := p.queryUnique(ctx, curDoc, sel, "open")
+				if err != nil {
+					return nil, nil, false, err
 				}
-				stepCounts = append(stepCounts, len(matched))
-				if len(matched) == 0 {
-					return nil, nil, false, failure("target_not_found", "The target iframe is no longer attached.")
-				}
+				stepCounts = append(stepCounts, count)
 				frames = append(frames, sel)
-				frameEl, uErr := uniqueElement(matched, nil)
-				if uErr != nil {
-					return nil, nil, false, uErr
-				}
 				nextDoc, enterErr := p.enterFrame(ctx, curDoc, frameEl, append(slices.Clone(curDoc.path), fmt.Sprintf("%d:%s", idx, sel)))
 				_ = frameEl.Release()
 				if enterErr != nil {
@@ -376,9 +362,13 @@ func (p *pageState) resolveRefFrameChain(ctx context.Context, topDoc, targetDoc 
 					return nil, nil, false, failure("frame_out_of_scope", "The target frame is outside allowedOrigins.")
 				}
 				curDoc = nextDoc
-				_ = shadowOpt
 				continue
 			}
+		}
+		var chosen *nodeHandle
+		candidates, qErr := p.query(ctx, curDoc, "iframe, frame", "open")
+		if qErr != nil {
+			return nil, nil, false, qErr
 		}
 		for _, cand := range candidates {
 			desc, dErr := cand.Context(ctx).Describe(1, false)
@@ -414,9 +404,8 @@ func (p *pageState) resolveRefFrameChain(ctx context.Context, topDoc, targetDoc 
 			shadowOpt = "open"
 			anyShadow = true
 		}
-		matched, mErr := p.query(ctx, curDoc, hit.FrameSel, shadowOpt)
-		stepCounts = append(stepCounts, len(matched))
-		frameEl, fErr := uniqueElement(matched, mErr)
+		frameEl, count, fErr := p.queryUnique(ctx, curDoc, hit.FrameSel, shadowOpt)
+		stepCounts = append(stepCounts, count)
 		if fErr != nil {
 			return nil, nil, false, fErr
 		}
@@ -517,9 +506,8 @@ func (p *pageState) pickElementAtPoint(ctx context.Context, snap previewFrameSna
 			shadowOpt = "open"
 			frameShadow = true
 		}
-		matched, qErr := p.query(ctx, curDoc, hit.FrameSel, shadowOpt)
-		stepCounts = append(stepCounts, len(matched))
-		frameEl, fErr := uniqueElement(matched, qErr)
+		frameEl, count, fErr := p.queryUnique(ctx, curDoc, hit.FrameSel, shadowOpt)
+		stepCounts = append(stepCounts, count)
 		if fErr != nil {
 			return frameDocument{}, nil, nil, nil, false, fErr
 		}

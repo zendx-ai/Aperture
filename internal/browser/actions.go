@@ -21,20 +21,20 @@ import (
 
 var uuidPattern = regexp.MustCompile(`(?i)^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 
-func (p *pageState) target(ctx context.Context, a domain.BrowserAction) (*nodeHandle, bool, error) {
+func (p *pageState) target(ctx context.Context, a domain.BrowserAction) (*nodeHandle, error) {
 	revision := p.rev()
 	if a.Revision != nil && *a.Revision != revision {
-		return nil, false, failure("stale_observation", "The page document changed. Observe again.")
+		return nil, failure("stale_observation", "The page document changed. Observe again.")
 	}
 	node, err := p.resolve(ctx, domain.Locator{Ref: a.Ref, Selector: a.Selector, Frames: a.Frames, Shadow: a.Shadow})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if revision != p.rev() {
 		_ = node.element.Release()
-		return nil, false, failure("stale_observation", "The page changed while resolving the target. Observe again.")
+		return nil, failure("stale_observation", "The page changed while resolving the target. Observe again.")
 	}
-	return node.element.Context(context.WithValue(ctx, locatorInputKey{}, locatorInput{page: p, node: node, revision: revision})), true, nil
+	return node.element.Context(context.WithValue(ctx, locatorInputKey{}, locatorInput{page: p, node: node, revision: revision})), nil
 }
 func (r *Runtime) Act(ctx context.Context, id string, a domain.BrowserAction, policies ...domain.InputPolicy) error {
 	_, err := r.ActBatch(ctx, id, []domain.BrowserAction{a}, policies...)
@@ -192,7 +192,7 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 		s.mu.Unlock()
 		return nil
 	case "select":
-		el, _, err := p.target(ctx, a)
+		el, err := p.target(ctx, a)
 		if err != nil {
 			return err
 		}
@@ -219,13 +219,11 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 			e = waitDocument(ctx, page)
 		}
 	case "upload":
-		el, owned, err := p.target(ctx, a)
+		el, err := p.target(ctx, a)
 		if err != nil {
 			return err
 		}
-		if owned {
-			defer el.Release()
-		}
+		defer el.Release()
 		ctx = el.GetContext()
 		e = uploadElement(ctx, s, el, a.FileID)
 	case "click", "fill", "type", "press", "scroll", "pointer", "hover":
@@ -243,16 +241,11 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 		}
 		var el *nodeHandle
 		if a.Type == "click" || a.Type == "fill" || a.Type == "type" || a.Type == "hover" {
-			var owned bool
-			el, owned, e = p.target(ctx, a)
+			el, e = p.target(ctx, a)
 			if e != nil {
 				return e
 			}
-			if owned {
-				defer el.Release()
-			}
-		}
-		if el != nil {
+			defer el.Release()
 			ctx = el.GetContext()
 		}
 		if mode == "natural" {

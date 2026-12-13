@@ -395,7 +395,7 @@ func TestWave12RealFrameWorldsWithoutConsoleCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, frame := range []string{"#same", "#other"} {
-		el, err := uniqueElement(p.query(ctx, top, frame, ""))
+		el, _, err := p.queryUnique(ctx, top, frame, "")
 		if err != nil {
 			t.Fatal(err)
 		}

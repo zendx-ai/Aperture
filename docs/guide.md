@@ -75,7 +75,7 @@ If the engine is unavailable, follow [browser setup troubleshooting](TROUBLESHOO
 
 The Browser desk offers **Show window** for a native window or background session. It activates the window and rechecks its content size. A headless session offers **Reopen in a window** instead. Review the confirmation: open pages and unsaved form input may be lost. Reopen keeps the same profile, including an unsaved Quick session, and gives you control of a new session. Finish a controlling Run and resolve cleanup before reopening.
 
-Agents default to headless. Native background is an explicit option that leaves Aperture-created windows behind your work; page-created popups may bring Chrome forward. The Linux worker's window lives inside Xvfb and is available through the workspace preview, without a native Show action.
+Agents default to headless. Native background is opt-in. Chrome can come forward when a page opens a popup or alert, or when a new tab opens. The Linux worker's window lives inside Xvfb and is available through the workspace preview, without a native Show action.
 
 The Identity inspector lists display, context coverage and any identity gaps, plus requested and observed viewport, screen size and DPR. An unverified viewport includes its reason. A service-worker gap appears only when a service worker's configuration or verification fails. Workspace polling refreshes context gaps and measured geometry. Aperture preserves maximized, fullscreen and manually resized windows and reports their geometry as unverified with reason `user_window_state`. The [command reference](reference/commands.md#display-identity-and-geometry) explains these limits.
 

@@ -69,7 +69,7 @@ func (r *Runtime) Evaluate(ctx context.Context, id string, input domain.Evaluate
 		if !p.permitsFrame(doc) {
 			return value, failure("frame_out_of_scope", "The target frame is outside allowedOrigins.")
 		}
-		element, e := uniqueElement(p.query(ctx, doc, selector, ""))
+		element, _, e := p.queryUnique(ctx, doc, selector, "")
 		if e != nil {
 			return value, e
 		}

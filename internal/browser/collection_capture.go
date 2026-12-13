@@ -26,7 +26,7 @@ func captureCondition(ctx context.Context, p *pageState, c *domain.PageCondition
 	if err != nil {
 		return false, err
 	}
-	node, err := uniqueElement(p.query(ctx, doc, c.Selector, c.Shadow))
+	node, _, err := p.queryUnique(ctx, doc, c.Selector, c.Shadow)
 	if err != nil {
 		var coded interface{ CodeValue() string }
 		if errors.As(err, &coded) && strings.EqualFold(coded.CodeValue(), "target_not_found") {

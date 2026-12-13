@@ -406,9 +406,8 @@ func (p *pageState) resolveDocument(ctx context.Context, frames []string, shadow
 	}
 	counts := make([]int, 0, len(frames))
 	for i, selector := range frames {
-		matches, queryErr := p.query(ctx, doc, selector, shadow)
-		counts = append(counts, len(matches))
-		frame, frameErr := uniqueElement(matches, queryErr)
+		frame, count, frameErr := p.queryUnique(ctx, doc, selector, shadow)
+		counts = append(counts, count)
 		if frameErr != nil {
 			return frameDocument{}, counts, frameErr
 		}
@@ -497,20 +496,35 @@ func (p *pageState) enterFrame(ctx context.Context, doc frameDocument, element *
 	return p.document(ctx, node.FrameID, doc.frame, path, doc.session)
 }
 
-func uniqueElement(elements []*nodeHandle, err error) (*nodeHandle, error) {
+// queryUnique returns the match count for frame diagnostics. Only a single
+// match crosses CDP as a node, so broad selectors need no per-match releases.
+func (p *pageState) queryUnique(ctx context.Context, doc frameDocument, selector, shadow string) (*nodeHandle, int, error) {
+	root, err := p.documentObject(ctx, doc, doc.backend)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if len(elements) == 1 {
-		return elements[0], nil
+	defer root.Release()
+	opts := rod.Eval(`function(selector,pierce){`+jsQuery+`
+   const matches=query(this,selector,pierce);
+   return matches.length===1 ? matches[0] : matches.length
+ }`, selector, shadow == "open")
+	opts.ByValue = false
+	result, err := root.Evaluate(opts)
+	if err != nil {
+		return nil, 0, err
 	}
-	for _, element := range elements {
-		_ = element.Release()
+	if result.Subtype == proto.RuntimeRemoteObjectSubtypeNode {
+		return &nodeHandle{Object: result, client: root.client, page: root.page}, 1, nil
 	}
-	if len(elements) == 0 {
-		return nil, failure("target_not_found", "The locator did not match an element.")
+	if result.Type != proto.RuntimeRemoteObjectTypeNumber {
+		p.releaseObject(ctx, root.client, result.ObjectID)
+		return nil, 0, failure("browser_action_failed", "The page returned an invalid element.")
 	}
-	return nil, failure("target_ambiguous", "The locator matched several elements. Use a unique selector.")
+	count := result.Value.Int()
+	if count == 0 {
+		return nil, 0, failure("target_not_found", "The locator did not match an element.")
+	}
+	return nil, count, failure("target_ambiguous", "The locator matched several elements. Use a unique selector.")
 }
 
 func (p *pageState) resolve(ctx context.Context, locator domain.Locator) (locatedNode, error) {
@@ -538,7 +552,7 @@ func (p *pageState) resolve(ctx context.Context, locator domain.Locator) (locate
 	} else {
 		doc, _, err = p.resolveDocument(ctx, locator.Frames, locator.Shadow, nil)
 		if err == nil {
-			element, err = uniqueElement(p.query(ctx, doc, locator.Selector, locator.Shadow))
+			element, _, err = p.queryUnique(ctx, doc, locator.Selector, locator.Shadow)
 		}
 	}
 	if err != nil {
