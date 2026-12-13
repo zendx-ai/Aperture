@@ -128,31 +128,58 @@ func (s *running) addPage(p *rod.Page) *pageState {
 }
 
 func (s *running) syncPages(ctx context.Context) error {
+	_, err := s.syncPagesAndTargets(ctx, false)
+	return err
+}
+
+func (s *running) syncPagesAndTargets(ctx context.Context, waitScope bool) ([]*proto.TargetTargetInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	targets, e := s.pageTargets(ctx)
-	if e != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("target listing: %w", ctx.Err())
+	s.mu.Lock()
+	scoped := len(s.runOrigins) > 0 && !domain.IsHumanInput(ctx)
+	s.mu.Unlock()
+	var targets []*proto.TargetTargetInfo
+	for {
+		var e error
+		targets, e = s.pageTargets(ctx)
+		if e != nil {
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("target listing: %w", ctx.Err())
+			}
+			return nil, e
 		}
-		return e
-	}
-	seen := map[proto.TargetTargetID]bool{}
-	for _, target := range targets {
-		// An empty URL is a navigation that has not committed. Track the page;
-		// scoped Runs wait for its commit in verifyScope. People are not scope-checked.
-		if target.URL != "" && !domain.IsHumanInput(ctx) {
-			if err := s.allowsURL(target.URL); err != nil {
-				return err
+		uncommitted := false
+		for _, target := range targets {
+			// An empty URL is a navigation that has not committed. Track the page;
+			// scoped Runs wait for its commit when waitScope is set. People are not scope-checked.
+			if target.URL == "" {
+				uncommitted = true
+				continue
+			}
+			if !domain.IsHumanInput(ctx) {
+				if err := s.allowsURL(target.URL); err != nil {
+					return nil, err
+				}
 			}
 		}
+		if !waitScope || !scoped || !uncommitted {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, inspectionError(ctx, ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	seen := make(map[proto.TargetTargetID]bool, len(targets))
+	for _, target := range targets {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		seen[target.TargetID] = true
 		p, e := s.pageFromTarget(ctx, target.TargetID)
 		if e != nil {
-			return fmt.Errorf("page attach: %w", e)
+			return nil, fmt.Errorf("page attach: %w", e)
 		}
 		s.addPage(p)
 	}
@@ -163,7 +190,7 @@ func (s *running) syncPages(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
-	return nil
+	return targets, nil
 }
 
 func (s *running) pageFromTarget(ctx context.Context, id proto.TargetTargetID) (*rod.Page, error) {

@@ -32,7 +32,7 @@ func SetupNativeCanvas(ctx context.Context, dataDir, exportDir string) (string, 
 	if err != nil {
 		return "", err
 	}
-	receipt, err := verifyNativeCanvas(ctx, exportDir)
+	receipt, _, err := readNativeCanvasReceipt(exportDir)
 	if err != nil {
 		return "", err
 	}
@@ -45,12 +45,16 @@ func SetupNativeCanvas(ctx context.Context, dataDir, exportDir string) (string, 
 	}
 	buildID := receipt.buildID()
 	destination := filepath.Join(root, "builds", buildID)
-	if _, err = verifyNativeCanvasBuild(ctx, destination, buildID); err != nil {
-		if _, statErr := os.Lstat(destination); statErr == nil {
-			return "", errors.New("an existing native engine build failed verification; preserve it and install a fresh verified build")
-		} else if !os.IsNotExist(statErr) {
-			return "", statErr
+	if _, statErr := os.Lstat(destination); statErr == nil {
+		if _, err = verifyNativeCanvas(ctx, exportDir); err != nil {
+			return "", err
 		}
+		if _, err = verifyNativeCanvasBuild(ctx, destination, buildID); err != nil {
+			return "", errors.New("an existing native engine build failed verification; preserve it and install a fresh verified build")
+		}
+	} else if !os.IsNotExist(statErr) {
+		return "", statErr
+	} else {
 		stage, err := os.MkdirTemp(filepath.Join(root, "builds"), ".install-")
 		if err != nil {
 			return "", err

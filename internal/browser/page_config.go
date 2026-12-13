@@ -56,22 +56,31 @@ func (s *running) probeNativeIdentity(parent context.Context) (*nativeIdentity, 
 	}
 	return &nativeIdentity{identity.UA, identity.Metadata, created.TargetID, now()}, nil
 }
-func configurePage(client proto.Client, in domain.RuntimeLaunch, identity *nativeIdentity, kind proto.TargetTargetInfoType) error {
+func sendPageConfig(c targetSession, in domain.RuntimeLaunch, identity *nativeIdentity, kind proto.TargetTargetInfoType) func(context.Context) error {
+	var metrics, fetch func(context.Context) error
 	if in.Profile.Engine == "fingerprint" && kind == "page" {
 		view := in.Profile.Viewport
 		if view.Width > 0 && view.Height > 0 {
-			if err := (proto.EmulationSetDeviceMetricsOverride{Width: view.Width, Height: view.Height, DeviceScaleFactor: 1}).Call(client); err != nil {
-				return err
+			metrics = c.send(proto.EmulationSetDeviceMetricsOverride{Width: view.Width, Height: view.Height, DeviceScaleFactor: 1})
+		}
+	}
+	ua := c.send(proto.EmulationSetUserAgentOverride{UserAgent: identity.ua, AcceptLanguage: in.Profile.Locale, UserAgentMetadata: identity.metadata})
+	if !in.Profile.Engine.IsNative() && in.Proxy != nil && (in.Proxy.Username != "" || in.Proxy.Password != "") {
+		fetch = c.send(proto.FetchEnable{HandleAuthRequests: true})
+	}
+	return func(ctx context.Context) error {
+		var err error
+		if metrics != nil {
+			err = metrics(ctx)
+		}
+		if uaErr := ua(ctx); err == nil {
+			err = uaErr
+		}
+		if fetch != nil {
+			if fetchErr := fetch(ctx); fetchErr != nil && err == nil {
+				return failure("PROXY_ERROR", "Proxy authentication could not be installed before traffic.")
 			}
 		}
-	}
-	if err := (proto.EmulationSetUserAgentOverride{UserAgent: identity.ua, AcceptLanguage: in.Profile.Locale, UserAgentMetadata: identity.metadata}).Call(client); err != nil {
 		return err
 	}
-	if !in.Profile.Engine.IsNative() && in.Proxy != nil && (in.Proxy.Username != "" || in.Proxy.Password != "") {
-		if err := (proto.FetchEnable{HandleAuthRequests: true}).Call(client); err != nil {
-			return failure("PROXY_ERROR", "Proxy authentication could not be installed before traffic.")
-		}
-	}
-	return nil
 }

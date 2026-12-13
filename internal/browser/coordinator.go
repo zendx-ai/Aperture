@@ -25,8 +25,17 @@ func (c targetSession) Call(ctx context.Context, session, method string, params 
 func (c targetSession) GetSessionID() proto.TargetSessionID { return c.id }
 func (c targetSession) GetContext() context.Context         { return c.ctx }
 
-// send writes req now and returns the wait for its reply.
+// send writes req now when the ordered socket is available and returns the wait for its reply.
 func (c targetSession) send(req proto.Request) func(context.Context) error {
+	if c.browser == nil || c.browser.sendCDP == nil {
+		return func(ctx context.Context) error {
+			if c.browser == nil || c.browser.browser == nil {
+				return errors.New("browser session unavailable")
+			}
+			_, err := targetSession{c.browser, c.id, ctx}.Call(ctx, string(c.id), req.ProtoReq(), req)
+			return err
+		}
+	}
 	wait := c.browser.sendCDP(string(c.id), req.ProtoReq(), req)
 	return func(ctx context.Context) error { _, err := wait(ctx); return err }
 }
@@ -307,27 +316,13 @@ func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) 
 			return
 		}
 		c := targetSession{s, t.session, ctx}
-		t.err = (proto.TargetSetAutoAttach{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: true, Filter: identityFilter()}).Call(c)
-		if t.err == nil && workerTarget(t.info.Type) {
-			collect = s.sendWorkerIdentity(c)
-		} else if t.err == nil {
-			t.err = s.configureIdentity(c, t.info.Type)
-		}
-		if t.err == nil && t.info.Type == "page" {
-			page, err := s.browser.PageFromTarget(t.info.TargetID)
-			if err == nil {
-				s.addPage(page)
-			}
-			t.err = err
+		if workerTarget(t.info.Type) {
+			t.err = (proto.TargetSetAutoAttach{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: true, Filter: identityFilter()}).Call(c)
 			if t.err == nil {
-				t.err = (proto.PageEnable{}).Call(c)
+				collect = s.sendWorkerIdentity(c)
 			}
-		}
-		if t.err == nil && (t.info.Type == "page" || t.info.Type == "iframe") {
-			t.err = s.enableTargetRuntime(ctx, t)
-			if t.err == nil {
-				t.err = (proto.NetworkEnable{}).Call(c)
-			}
+		} else {
+			t.err = s.configurePausedTarget(ctx, c, t)
 		}
 	}
 	if t.err != nil {
@@ -424,21 +419,71 @@ func (s *running) enableRuntime(ctx context.Context) error {
 	return nil
 }
 
-// configureIdentity configures a paused page or iframe before it is resumed.
-func (s *running) configureIdentity(c targetSession, kind proto.TargetTargetInfoType) error {
-	if err := (proto.EmulationSetTimezoneOverride{TimezoneID: s.input.Profile.Timezone}).Call(c); err != nil {
-		return &identityError{err, "timezone", "override_failed"}
+// configurePausedTarget pipelines paused frame configuration before resume so
+// startup and subframe attaches pay one CDP round trip instead of sequential waits.
+func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t *coordinatedTarget) error {
+	autoAttach := c.send(proto.TargetSetAutoAttach{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: true, Filter: identityFilter()})
+	collectIdentity := s.sendIdentityOverrides(c, t.info.Type)
+	var pageEnable, netEnable func(context.Context) error
+	isPage := t.info.Type == "page"
+	isFrame := isPage || t.info.Type == "iframe"
+	if isPage {
+		pageEnable = c.send(proto.PageEnable{})
 	}
-	if s.input.Profile.Locale != "" {
-		_ = (proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale}).Call(c)
+	if isFrame {
+		netEnable = c.send(proto.NetworkEnable{})
 	}
-	if err := s.configureGeolocation(c); err != nil {
+	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	err := autoAttach(waitCtx)
+	if idErr := collectIdentity(waitCtx); err == nil {
+		err = idErr
+	}
+	var pageEnableErr error
+	if pageEnable != nil {
+		pageEnableErr = pageEnable(waitCtx)
+	}
+	var netErr error
+	if netEnable != nil {
+		netErr = netEnable(waitCtx)
+	}
+	if err != nil {
 		return err
 	}
-	return configurePage(c, s.input, s.identity, kind)
+	if isPage {
+		if pageEnableErr != nil {
+			return pageEnableErr
+		}
+		page, pageErr := s.browser.PageFromTarget(t.info.TargetID)
+		if pageErr != nil {
+			return pageErr
+		}
+		s.addPage(page)
+	}
+	if isFrame {
+		if err := s.enableTargetRuntime(ctx, t); err != nil {
+			return err
+		}
+		if netErr != nil {
+			return netErr
+		}
+	}
+	return nil
 }
 
-func (s *running) configureGeolocation(c targetSession) error {
+// configureIdentity configures a paused page or iframe before it is resumed.
+func (s *running) configureIdentity(c targetSession, kind proto.TargetTargetInfoType) error {
+	waitCtx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+	defer cancel()
+	return s.sendIdentityOverrides(c, kind)(waitCtx)
+}
+
+func (s *running) sendIdentityOverrides(c targetSession, kind proto.TargetTargetInfoType) func(context.Context) error {
+	timezone := c.send(proto.EmulationSetTimezoneOverride{TimezoneID: s.input.Profile.Timezone})
+	var locale func(context.Context) error
+	if s.input.Profile.Locale != "" {
+		locale = c.send(proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale})
+	}
 	geo := effectiveGeolocationPolicy(s.input)
 	mode := "auto"
 	if geo != nil && geo.Mode == "manual" && geo.Latitude != nil && geo.Longitude != nil {
@@ -446,14 +491,13 @@ func (s *running) configureGeolocation(c targetSession) error {
 	} else if s.input.Proxy != nil || (geo != nil && geo.Mode == "deny") {
 		mode = "deny"
 	}
+	var geoOverride, geoPerm func(context.Context) error
 	switch mode {
 	case "deny":
-		if err := (proto.BrowserSetPermission{
+		geoPerm = c.send(proto.BrowserSetPermission{
 			Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
 			Setting:    proto.BrowserPermissionSettingDenied,
-		}).Call(c); err != nil {
-			return &identityError{err, "geolocation", "permission_failed"}
-		}
+		})
 	case "manual":
 		lat := *geo.Latitude
 		lon := *geo.Longitude
@@ -461,25 +505,52 @@ func (s *running) configureGeolocation(c targetSession) error {
 		if geo.Accuracy != nil && *geo.Accuracy > 0 {
 			acc = *geo.Accuracy
 		}
-		if err := (proto.EmulationSetGeolocationOverride{
+		geoOverride = c.send(proto.EmulationSetGeolocationOverride{
 			Latitude:  &lat,
 			Longitude: &lon,
 			Accuracy:  &acc,
-		}).Call(c); err != nil {
+		})
+	}
+	pageCfg := sendPageConfig(c, s.input, s.identity, kind)
+	return func(ctx context.Context) error {
+		tzErr := timezone(ctx)
+		if locale != nil {
+			_ = locale(ctx)
+		}
+		var geoOverrideErr, geoPermErr error
+		if geoOverride != nil {
+			geoOverrideErr = geoOverride(ctx)
+		}
+		if geoPerm != nil {
+			geoPermErr = geoPerm(ctx)
+		}
+		cfgErr := pageCfg(ctx)
+		if geoOverrideErr != nil {
+			denyCtx, cancelDeny := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			_ = (proto.BrowserSetPermission{
 				Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
 				Setting:    proto.BrowserPermissionSettingDenied,
-			}).Call(c)
-			return &identityError{err, "geolocation", "override_failed"}
+			}).Call(targetSession{s, c.id, denyCtx})
+			cancelDeny()
 		}
-		if err := (proto.BrowserSetPermission{
-			Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
-			Setting:    proto.BrowserPermissionSettingGranted,
-		}).Call(c); err != nil {
-			return &identityError{err, "geolocation", "permission_failed"}
+		if tzErr != nil {
+			return &identityError{tzErr, "timezone", "override_failed"}
 		}
+		if geoOverrideErr != nil {
+			return &identityError{geoOverrideErr, "geolocation", "override_failed"}
+		}
+		if mode == "manual" {
+			// Grant browser-wide geolocation only after coordinates override succeeds (default-deny contract).
+			geoPermErr = (proto.BrowserSetPermission{
+				Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
+				Setting:    proto.BrowserPermissionSettingGranted,
+			}).Call(targetSession{s, c.id, ctx})
+		}
+		if geoPermErr != nil {
+			return &identityError{geoPermErr, "geolocation", "permission_failed"}
+		}
+		return cfgErr
 	}
-	return nil
 }
 
 // sendWorkerIdentity writes a worker's overrides ahead of its resume and

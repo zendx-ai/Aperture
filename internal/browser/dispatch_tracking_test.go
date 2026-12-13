@@ -263,3 +263,48 @@ func TestNewPageCancelledDuringActivationDoesNotStopPreviousPage(t *testing.T) {
 		t.Errorf("tab calls=%v, want %v", calls, want)
 	}
 }
+
+func TestCancelledInputGuardRefusesAfterSplitWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		switch method {
+		case "Page.getFrameTree":
+			return []byte(`{"frameTree":{"frame":{"id":"page","loaderId":"L1","securityOrigin":"https://example.test","url":"https://example.test/"}}}`), nil
+		case "Runtime.callFunctionOn":
+			cancel()
+			return []byte(`{"result":{"type":"object","value":{"docOk":true,"elOk":true,"focused":true}}}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "https://example.test")
+	doc := frameDocument{
+		frame:    "page",
+		session:  target.session,
+		target:   target.info.TargetID,
+		epoch:    1,
+		backend:  42,
+		world:    11,
+		loaderID: "L1",
+		origin:   "https://example.test",
+		url:      "https://example.test/",
+	}
+	p := &pageState{
+		id:              "page",
+		owner:           s,
+		revision:        1,
+		documentCounter: 1,
+		documents:       map[proto.PageFrameID]frameDocument{"page": doc},
+	}
+	node := locatedNode{
+		document: doc,
+		backend:  42,
+		element: &nodeHandle{
+			Object: &proto.RuntimeRemoteObject{ObjectID: "el-1"},
+			client: targetSession{s, target.session, ctx},
+		},
+	}
+	guard := newTargetGuard(p, node, 1)
+	if err := guard.verifyDocumentAndFocus(ctx); ownerErrorCode(err) != "ACTION_CANCELLED" {
+		t.Fatalf("cancelled split input guard succeeded or returned wrong error: %v", err)
+	}
+}

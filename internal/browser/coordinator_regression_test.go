@@ -710,3 +710,93 @@ func TestDiagnosticPreviewBoundedHandlesUnserializableNumbersAndOrderedSocketIDO
 		t.Fatal("orderedSocket skipped valid reply whose id appeared after byte 48")
 	}
 }
+
+func TestDocumentIdentityMismatchInvalidatesDocumentWithoutAsyncEvent(t *testing.T) {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, params any) ([]byte, error) {
+		switch method {
+		case "Target.attachToTarget":
+			return []byte(`{"sessionId":"page-session"}`), nil
+		case "Page.getFrameTree":
+			return []byte(`{"frameTree":{"frame":{"id":"page","loaderId":"L1","securityOrigin":"https://example.test","url":"https://example.test/"}}}`), nil
+		case "Page.createIsolatedWorld":
+			return []byte(`{"executionContextId":11}`), nil
+		case "Runtime.evaluate":
+			if evalReq, ok := params.(proto.RuntimeEvaluate); ok && evalReq.Expression == jsDocIdentityCheck {
+				return []byte(`{"result":{"type":"boolean","value":false}}`), nil
+			}
+			return []byte(`{"result":{"type":"object","objectId":"doc-obj"}}`), nil
+		case "DOM.describeNode":
+			return []byte(`{"node":{"backendNodeId":42}}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "https://example.test")
+	page, err := s.browser.PageFromTarget(target.info.TargetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &pageState{
+		id:          "page",
+		owner:       s,
+		page:        page,
+		pageEnabled: map[proto.TargetSessionID]bool{target.session: true},
+	}
+	initial, err := p.topDocument(context.Background())
+	if err != nil || initial.backend != 42 || initial.world != 11 {
+		t.Fatalf("initial bind failed: %+v %v", initial, err)
+	}
+	_, err = p.currentDocument(context.Background(), initial)
+	var coded interface{ CodeValue() string }
+	if !errors.As(err, &coded) || coded.CodeValue() != "stale_observation" {
+		t.Fatalf("expected stale_observation on synchronous identity mismatch, got %v", err)
+	}
+	if p.documents["page"].epoch <= initial.epoch {
+		t.Fatalf("expected bumped epoch after identity mismatch: old=%d new=%d", initial.epoch, p.documents["page"].epoch)
+	}
+}
+
+func TestGeolocationManualOverrideFailureRemainsDenied(t *testing.T) {
+	for _, failTZ := range []bool{false, true} {
+		name := "tz_ok"
+		if failTZ {
+			name = "tz_fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			var permissions []proto.BrowserPermissionSetting
+			peer := &coordinatorPeer{call: func(_ context.Context, _, method string, params any) ([]byte, error) {
+				switch method {
+				case "Emulation.setTimezoneOverride":
+					if failTZ {
+						return nil, errors.New("timezone rejected")
+					}
+				case "Emulation.setGeolocationOverride":
+					return nil, errors.New("geolocation rejected")
+				case "Browser.setPermission":
+					if p, ok := params.(proto.BrowserSetPermission); ok {
+						permissions = append(permissions, p.Setting)
+					}
+				}
+				return []byte(`{}`), nil
+			}}
+			s, target := coordinatorFixture(t, peer, "page", "https://example.test")
+			lat, lon := 37.7749, -122.4194
+			s.input.Profile.Geolocation = &domain.GeolocationPolicy{
+				Mode:      "manual",
+				Latitude:  &lat,
+				Longitude: &lon,
+			}
+			err := s.configureIdentity(targetSession{s, target.session, context.Background()}, "page")
+			if err == nil {
+				t.Fatal("expected override failure")
+			}
+			for _, perm := range permissions {
+				if perm == proto.BrowserPermissionSettingGranted {
+					t.Fatalf("manual geolocation was granted before override succeeded: %v", permissions)
+				}
+			}
+			if len(permissions) == 0 || permissions[len(permissions)-1] != proto.BrowserPermissionSettingDenied {
+				t.Fatalf("manual geolocation failure did not force denied permission: %v", permissions)
+			}
+		})
+	}
+}

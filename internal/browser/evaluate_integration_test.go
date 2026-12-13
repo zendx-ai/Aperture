@@ -620,3 +620,27 @@ func TestWave12RealDocumentReplacementReportsStaleAfterDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestWave12RealImmediateDocumentOpenReportsStaleAfterDispatch(t *testing.T) {
+	r, id, _, ctx := wave11Session(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><title>Original document</title>`)
+	}))
+	for _, world := range []domain.EvaluationWorld{domain.WorldIsolated, domain.WorldPage} {
+		for _, withBeforeDispatch := range []bool{false, true} {
+			var hook func() error
+			if withBeforeDispatch {
+				hook = func() error { return nil }
+			}
+			_, err := r.Evaluate(ctx, id, domain.EvaluateInput{
+				World:          world,
+				BeforeDispatch: hook,
+				Expression:     `(()=>{document.open();document.write('<title>Immediate</title>');document.close();return 'effect'})()`,
+			})
+			var coded interface{ CodeValue() string }
+			var dispatched interface{ DispatchedValue() bool }
+			if !errors.As(err, &coded) || coded.CodeValue() != "stale_observation" || !errors.As(err, &dispatched) || !dispatched.DispatchedValue() {
+				t.Fatalf("%s (beforeDispatch=%t) immediate document.open() returned a settled result: %v", world, withBeforeDispatch, err)
+			}
+		}
+	}
+}

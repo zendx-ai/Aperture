@@ -71,6 +71,37 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	if err != nil {
 		return domain.RuntimeSessionInfo{}, err
 	}
+	hostDisplay := defaultDisplay()
+	var displayDone chan struct{}
+	var cancelDisplay context.CancelFunc
+	if in.Profile.Engine.IsNative() && in.Display == domain.DisplayHeadless {
+		if r.hostDisplay != nil {
+			hostDisplay = r.hostDisplay(ctx)
+		} else {
+			var displayCtx context.Context
+			displayCtx, cancelDisplay = context.WithCancel(ctx)
+			displayDone = make(chan struct{})
+			go func() {
+				defer close(displayDone)
+				hostDisplay = hostMainDisplay(displayCtx)
+			}()
+		}
+	}
+	waitDisplay := func(cancel bool) domain.DisplayConfiguration {
+		if displayDone != nil {
+			if cancel && cancelDisplay != nil {
+				cancelDisplay()
+			}
+			<-displayDone
+			if cancelDisplay != nil {
+				cancelDisplay()
+			}
+			displayDone = nil
+		}
+		return hostDisplay
+	}
+	defer waitDisplay(true)
+
 	policy, err := r.resolvePolicy(ctx, in)
 	if err != nil {
 		return domain.RuntimeSessionInfo{}, err
@@ -122,7 +153,7 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	} else if in.Proxy != nil {
 		proxyURL = in.Proxy.Server
 	}
-	s, err := r.spawn(ctx, in, policy, intent, proxyURL)
+	s, err := r.spawnWithDisplay(ctx, in, policy, intent, proxyURL, waitDisplay(false))
 	if err != nil {
 		return domain.RuntimeSessionInfo{}, err
 	}
@@ -326,10 +357,6 @@ func (r *Runtime) noteExit(id string, l *launcher.Launcher) {
 }
 
 func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nativeProfilePolicy, intent launchIntent, proxyServerURL string) (*running, error) {
-	var b *rod.Browser
-	var l *launcher.Launcher
-	var err error
-	var transport *coordinatorTransport
 	display := defaultDisplay()
 	if in.Profile.Engine.IsNative() && in.Display == domain.DisplayHeadless {
 		if r.hostDisplay != nil {
@@ -338,6 +365,14 @@ func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nat
 			display = hostMainDisplay(ctx)
 		}
 	}
+	return r.spawnWithDisplay(ctx, in, policy, intent, proxyServerURL, display)
+}
+
+func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch, policy nativeProfilePolicy, intent launchIntent, proxyServerURL string, display domain.DisplayConfiguration) (*running, error) {
+	var b *rod.Browser
+	var l *launcher.Launcher
+	var err error
+	var transport *coordinatorTransport
 	if in.Profile.Engine == "fingerprint" {
 		b, transport, err = launchWorker(ctx, in, func() { r.markNoResources(in.SessionID, false) })
 	} else {

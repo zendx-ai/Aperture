@@ -12,7 +12,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
+	"sync"
 )
 
 type nativeCanvasEntry struct {
@@ -77,9 +80,15 @@ func verifyNativeCanvas(ctx context.Context, root string) (nativeCanvasReceipt, 
 	if info, err := os.Lstat(bundle); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return receipt, errors.New("native engine app must be a directory inside its export")
 	}
-	seenTypes := map[string]string{}
+	seenTypes := make(map[string]string, len(entries))
 	seenFolded := map[string]bool{}
-	for _, entry := range entries {
+	type verifyFileJob struct {
+		index int
+		entry nativeCanvasEntry
+		path  string
+	}
+	fileJobs := make([]verifyFileJob, 0, len(entries))
+	for i, entry := range entries {
 		if err = ctx.Err(); err != nil {
 			return receipt, err
 		}
@@ -95,43 +104,64 @@ func verifyNativeCanvas(ctx context.Context, root string) (nativeCanvasReceipt, 
 		}
 		seenTypes[entry.Path] = entry.Type
 		path := filepath.Join(bundle, filepath.FromSlash(entry.Path))
-		info, err := os.Lstat(path)
-		if err != nil {
-			return receipt, fmt.Errorf("native engine bundle file is missing: %s", entry.Path)
-		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil || !withinBundle(bundle, resolved) {
-			return receipt, errors.New("native engine file escapes the bundle")
-		}
 		switch entry.Type {
 		case "file":
-			if !info.Mode().IsRegular() || info.Size() != entry.Size || uint32(info.Mode().Perm()) != entry.Mode || !isDigest(entry.SHA256) {
-				return receipt, fmt.Errorf("native engine bundle metadata changed: %s", entry.Path)
-			}
-			f, err := os.Open(path)
-			if err != nil {
-				return receipt, err
-			}
-			h := sha256.New()
-			_, err = io.Copy(h, f)
-			closeErr := f.Close()
-			if err != nil || closeErr != nil || hex.EncodeToString(h.Sum(nil)) != entry.SHA256 {
-				return receipt, fmt.Errorf("native engine bundle checksum changed: %s", entry.Path)
-			}
+			fileJobs = append(fileJobs, verifyFileJob{index: i, entry: entry, path: path})
 		case "symlink":
-			actual, err := os.Readlink(path)
-			if err != nil || info.Mode()&os.ModeSymlink == 0 || actual != entry.Target || filepath.IsAbs(actual) {
-				return receipt, errors.New("native engine bundle has an invalid symlink")
+			info, err := os.Lstat(path)
+			if err != nil {
+				return receipt, fmt.Errorf("native engine bundle file is missing: %s", entry.Path)
 			}
 			resolved, err := filepath.EvalSymlinks(path)
 			if err != nil || !withinBundle(bundle, resolved) {
-				return receipt, errors.New("native engine symlink escapes the bundle")
+				return receipt, errors.New("native engine file escapes the bundle")
+			}
+			actual, err := os.Readlink(path)
+			if err != nil || info.Mode()&os.ModeSymlink == 0 || actual != entry.Target || filepath.IsAbs(actual) {
+				return receipt, errors.New("native engine bundle has an invalid symlink")
 			}
 		default:
 			return receipt, errors.New("native engine bundle has an unsupported file type")
 		}
 	}
-	err = filepath.WalkDir(bundle, func(path string, entry fs.DirEntry, err error) error {
+	// Schedule largest files first so the 625 MiB framework overlaps small files.
+	sort.Slice(fileJobs, func(i, j int) bool {
+		if fileJobs[i].entry.Size != fileJobs[j].entry.Size {
+			return fileJobs[i].entry.Size > fileJobs[j].entry.Size
+		}
+		return fileJobs[i].index < fileJobs[j].index
+	})
+	entryErrs := make([]error, len(entries))
+	var nextIdx sync.Mutex
+	jobCursor := 0
+	workerCtx, cancelWorkers := context.WithCancel(ctx)
+	defer cancelWorkers()
+	workers := min(runtime.GOMAXPROCS(0), 8, max(1, len(fileJobs)))
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			buf := make([]byte, 256<<10)
+			for {
+				if workerCtx.Err() != nil {
+					return
+				}
+				nextIdx.Lock()
+				if jobCursor >= len(fileJobs) {
+					nextIdx.Unlock()
+					return
+				}
+				job := fileJobs[jobCursor]
+				jobCursor++
+				nextIdx.Unlock()
+				if err := verifyNativeCanvasFile(workerCtx, ctx, bundle, job.path, job.entry, buf); err != nil {
+					entryErrs[job.index] = err
+				}
+			}
+		}()
+	}
+	walkErr := filepath.WalkDir(bundle, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -142,10 +172,22 @@ func verifyNativeCanvas(ctx context.Context, root string) (nativeCanvasReceipt, 
 		if _, seen := seenTypes[filepath.ToSlash(relative)]; err != nil || !seen {
 			return errors.New("native engine bundle contains an unrecorded file")
 		}
-		return ctx.Err()
+		return workerCtx.Err()
 	})
-	if err != nil {
+	if walkErr != nil {
+		cancelWorkers()
+	}
+	wg.Wait()
+	if err = ctx.Err(); err != nil {
 		return receipt, err
+	}
+	if walkErr != nil {
+		return receipt, walkErr
+	}
+	for _, err := range entryErrs {
+		if err != nil {
+			return receipt, err
+		}
 	}
 	executableRelative := strings.TrimPrefix(receipt.Executable, receipt.Bundle+"/")
 	if _, seen := seenTypes[executableRelative]; !seen {
@@ -166,6 +208,97 @@ func safeBundlePath(path string) bool {
 func withinBundle(bundle, path string) bool {
 	relative, err := filepath.Rel(bundle, path)
 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
+}
+
+func verifyNativeCanvasFile(workerCtx, parentCtx context.Context, bundle, path string, entry nativeCanvasEntry, buf []byte) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("native engine bundle file is missing: %s", entry.Path)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || !withinBundle(bundle, resolved) {
+		return errors.New("native engine file escapes the bundle")
+	}
+	if !info.Mode().IsRegular() || info.Size() != entry.Size || uint32(info.Mode().Perm()) != entry.Mode || !isDigest(entry.SHA256) {
+		return fmt.Errorf("native engine bundle metadata changed: %s", entry.Path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	opened, statErr := f.Stat()
+	if statErr != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() || opened.Size() != entry.Size {
+		_ = f.Close()
+		return fmt.Errorf("native engine bundle metadata changed: %s", entry.Path)
+	}
+	h := sha256.New()
+	for chunk := 0; ; chunk++ {
+		if chunk&7 == 0 {
+			if err := parentCtx.Err(); err != nil {
+				_ = f.Close()
+				return err
+			}
+			if workerCtx.Err() != nil {
+				_ = f.Close()
+				return nil
+			}
+		}
+		n, readErr := f.Read(buf)
+		if n > 0 {
+			_, _ = h.Write(buf[:n])
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			_ = f.Close()
+			return fmt.Errorf("native engine bundle checksum changed: %s", entry.Path)
+		}
+	}
+	if closeErr := f.Close(); closeErr != nil || hex.EncodeToString(h.Sum(nil)) != entry.SHA256 {
+		return fmt.Errorf("native engine bundle checksum changed: %s", entry.Path)
+	}
+	return nil
+}
+
+func copyRegularFile(source, target string, mode fs.FileMode) error {
+	lstat, err := os.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if !lstat.Mode().IsRegular() {
+		return errors.New("unsupported engine artifact file")
+	}
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	stat, statErr := input.Stat()
+	if statErr != nil || !os.SameFile(lstat, stat) || !stat.Mode().IsRegular() {
+		_ = input.Close()
+		if statErr != nil {
+			return statErr
+		}
+		return errors.New("unsupported engine artifact file")
+	}
+	output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm())
+	if err != nil {
+		_ = input.Close()
+		return err
+	}
+	_, err = io.Copy(output, input)
+	inputCloseErr := input.Close()
+	if err == nil {
+		err = output.Chmod(mode.Perm())
+	}
+	closeErr := output.Close()
+	if err != nil {
+		return err
+	}
+	if inputCloseErr != nil {
+		return inputCloseErr
+	}
+	return closeErr
 }
 
 func copyNativeCanvas(ctx context.Context, source, destination string, receipt nativeCanvasReceipt) error {
@@ -200,28 +333,7 @@ func copyNativeCanvas(ctx context.Context, source, destination string, receipt n
 			if !info.Mode().IsRegular() {
 				return errors.New("unsupported engine artifact file")
 			}
-			input, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
-			if err != nil {
-				_ = input.Close()
-				return err
-			}
-			_, err = io.Copy(output, input)
-			inputCloseErr := input.Close()
-			if err == nil {
-				err = output.Chmod(info.Mode().Perm())
-			}
-			closeErr := output.Close()
-			if err != nil {
-				return err
-			}
-			if inputCloseErr != nil {
-				return inputCloseErr
-			}
-			return closeErr
+			return cloneOrCopyFile(path, target, info.Mode().Perm())
 		})
 		if err != nil {
 			return err

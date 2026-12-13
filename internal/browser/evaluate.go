@@ -103,7 +103,7 @@ func (r *Runtime) Evaluate(ctx context.Context, id string, input domain.Evaluate
 			return value, err
 		}
 	}
-	if _, err = p.currentDocument(ctx, doc); err != nil {
+	if doc, err = p.currentDocument(ctx, doc); err != nil {
 		return value, err
 	}
 	if !s.evaluationOrigin(doc) {

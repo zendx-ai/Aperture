@@ -1,5 +1,40 @@
 # Validation record
 
+## Runtime optimization, modularization & dual review · 2026-12-13
+
+Optimized hot action, observation, document-state, coordinator setup, and native-canvas verification/install paths in `internal/browser/` on top of `44eb043`, replaced the context-threaded target guard with an explicit `*targetGuard`, and split `locator.go`/`actions.go` (`action_primitives.go` removed) into focused files ([document_state.go](../internal/browser/document_state.go), [node_refs.go](../internal/browser/node_refs.go), [node_handle.go](../internal/browser/node_handle.go), [input_guard.go](../internal/browser/input_guard.go), [action_element.go](../internal/browser/action_element.go), [action_pointer.go](../internal/browser/action_pointer.go), plus Darwin APFS clone/quarantine handling in [native_canvas_clone_darwin.go](../internal/browser/native_canvas_clone_darwin.go)).
+
+- **Runtime & setup optimizations**:
+  - **Setup & verification**: parallel largest-first SHA-256 verification across up to 8 workers while scanning the bundle directory (preserving every-launch full hashing under `SameFile`/regular-file checks), single-stage APFS `clonefile(..., CLONE_NOFOLLOW)` with FD-based `Fstat`/`Fchmod`/extended-attribute (`com.apple.quarantine`) cleanup on macOS, and overlapping macOS `hostMainDisplay` discovery behind `resolvePolicy`.
+  - **Coordinator, document identity & action fusion**: pipelined paused-target configuration (`Target.setAutoAttach`, identity overrides, `Page.enable`, `Network.enable`) over `orderedSocket`, single-RTT `documentTree` (`Page.getFrameTree` + isolated-world `__apertureDoc`/`__apertureRoot` identity probe), single `Target.getTargets` reuse across observation sync, direct isolated-world node resolution, fused fill pre-checks + focus/document verification (plus `isDownload` and redirect loader tracking in `waitDocumentFor`), fused click/hover readiness polling, and pipelined `DOM.getContentQuads` + `Page.getLayoutMetrics`.
+- **Provenance & review resolution**:
+  - Optimization architecture and implementation driven on `main`; initial Stage 1 modular split by `gpt-6.3-astra`; independent read-only ultra reviews by `gpt-6.3-astra` (`ultra`) and `claude-opus-5-5` (`ultrathink`). Every Must-Fix/High and Medium finding was resolved (redirect/`isDownload` handling, immediate `document.open()` invalidation without awaiting async events, slow-path counter fence, unconditional `Evaluate` document recheck after world acquisition, manual geolocation permission strictly gated on override success, `WithoutCancel` drain removal on split waits, focus verification before empty Backspace and after natural-typing pauses, FD-safe cloning and `com.apple.quarantine` stripping), with dedicated regressions added in [coordinator_regression_test.go](../internal/browser/coordinator_regression_test.go), [dispatch_tracking_test.go](../internal/browser/dispatch_tracking_test.go), [input_regression_test.go](../internal/browser/input_regression_test.go), [evaluate_integration_test.go](../internal/browser/evaluate_integration_test.go), and [native_canvas_clone_darwin_test.go](../internal/browser/native_canvas_clone_darwin_test.go). Build verification (`npm run build`, `go build ./cmd/... ./desktop/...`, `tests/external/*.ts` typecheck) completed by `gpt-6.3-astra` (`ultra`).
+- **Verified checks (post-final-code-edit, 2026-12-13)**:
+  - **Static & docs**: `gofmt -l ./cmd ./desktop ./internal` clean, `go vet ./...` passed, `npm run check` (97 formatted, 93 linted), `npm run typecheck`, `npm run docs:check` (61 files), `npm run docs:test` (Chromium `153.0.8010.12`), and `npm run test:engine-tools` (22 tests) all passed.
+  - **Build (`gpt-6.3-astra`)**: `npm run build` (1,942 modules), `go build ./cmd/... ./desktop/...`, and `tests/external/*.ts` `tsc` passed (exit 0).
+  - **Non-browser Go `-race` suites (`-p 1 -count=1`)**: `cmd/aperture` (`3.323s`), `cmd/aperture-desktop` (`3.333s`), `desktop` (`2.581s`), `internal/domain` (`1.227s`), `internal/tzdata` (`1.116s`), `internal/proxyrelay` (`1.188s`), `internal/uploads` (`1.156s`), `internal/release` (`10.871s`), `internal/launch` (`1.433s`), `internal/store` (`80.909s`), `internal/api` (`44.515s`), `internal/agent` (`168.461s`), and `internal/workspace` with `APERTURE_TEST_DISPLAY=headless APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT=... APERTURE_TEST_DISPATCH_CLASSIFICATION=1` (`295.677s`) all passed cleanly.
+  - **`internal/browser`**:
+    - `go test -v -count=1 -timeout 35m ./internal/browser` with `APERTURE_TEST_DISPLAY=headless APERTURE_TEST_FINGERPRINT=1 APERTURE_FFMPEG_PATH=$HOME/Library/Caches/ms-playwright/ffmpeg-1011/ffmpeg-mac APERTURE_TEST_RECORDING=1 APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT=$HOME/.cache/aperture-native-rendering/150.0.7871.186/build/native/export` passed completely (`766.182s`, zero failures; the 4 subprocess helper tests, 5 visible/headed desktop-gated tests, and online `TestOfficialChromeForTestingSetup` skipped).
+    - Earlier full `-race` run (`970.840s`) reported zero data races and passed every test except one dual-browser launch deadline timeout in `TestReviewBRealDownloadPublishingDoesNotBlockOtherSession` (`31.73s` under higher host load `16.86`), which subsequently passed 3/3 under `-race` (`7.44s`, `7.11s`, `6.59s`); `TestDarwinCloneStripsQuarantineAndRejectsSymlinkTarget` passed (`1.212s`, `-race`), and the 11-group focused `-race` regression suite passed (`39.219s`).
+  - **Playwright E2E & external CDP**: `APERTURE_TEST_DISPLAY=headless APERTURE_TEST_NATIVE_CANVAS_EXPORT=... npm run test:e2e` passed **49/49 (`6.2m`)**; isolated `tests/external/qualification.spec.ts` against `./build/aperture` passed **3/3 (`17.3s`)**.
+- **Post-fix A/B & `ego-browser` benchmark (`44eb043` vs `./build/aperture`, macOS Intel, local form + 500-`.dup` fixture, matched load `10.26 -> 10.03`, 0 retries)**:
+
+| Workload | Baseline (`44eb043`) | Optimized (`main`) | `ego-browser` (`0.6.4.33`) | Canvas FNV-1a |
+| --- | ---: | ---: | ---: | --- |
+| `setup-native-fingerprint` (N=3 median) | 6572.05 ms | **2522.43 ms** (2.61x) | — | — |
+| `chromium` cold launch (N=3 median) | 2465.10 ms | **2419.33 ms** | 950.60 ms (resident) | `d565bc1d` |
+| `chromium` HTTP `observe` (N=9 median) | 25.15 ms | **16.98 ms** (min 14.95) | 55.05 ms in-proc / 529.04 ms CLI | `d565bc1d` |
+| `chromium` HTTP 500-match (N=9 median) | 8.83 ms | **6.38 ms** | 23.89 ms in-proc | `d565bc1d` |
+| `chromium` HTTP `form_turn` (N=9 median) | 251.06 ms | **151.56 ms** (1.66x) | 377.89 ms in-proc / 856.56 ms CLI | `d565bc1d` |
+| `chromium` MCP / CLI `form_turn` (N=5) | — | **197.40 ms MCP / 309.35 ms CLI** | 856.56 ms CLI | `d565bc1d` |
+| `native-fingerprint` cold launch (N=3) | 6436.03 ms | **5750.29 ms** | — | `fcec5b62` / `f701a08a` |
+| `native-fingerprint` HTTP `observe` (N=9) | 92.07 ms | **66.91 ms** | 55.05 ms in-proc / 529.04 ms CLI | `fcec5b62` |
+| `native-fingerprint` HTTP 500-match (N=9) | 13.65 ms | **9.06 ms** | 23.89 ms in-proc | `fcec5b62` |
+| `native-fingerprint` HTTP `form_turn` (N=9) | 864.88 ms | **603.67 ms** (1.43x) | 377.89 ms in-proc / 856.56 ms CLI | `fcec5b62` |
+| Docker `fingerprint` HTTP (`window`, N=5) | — | **132.65 ms observe / 1991.13 ms form_turn** (5528.84 ms cold) | — | `d96413ae` |
+
+`native-fingerprint` remains slower on navigation than stock Chrome 159 primarily because [engine/args.macos-x64.gn](../engine/args.macos-x64.gn#L38) overrides `is_official_build` to `false` (enabling DCHECKs with ThinLTO and PGO off). Explicit gated visible/headed desktop checks and Apple Developer ID signing remain unchanged.
+
 ## Selector performance and desktop qualification · 2026-12-13
 
 ### Agent commands

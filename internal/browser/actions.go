@@ -15,13 +15,12 @@ import (
 	"aperture/internal/domain"
 	"aperture/internal/uploads"
 	"github.com/go-rod/rod"
-	"github.com/go-rod/rod/lib/input"
 	"github.com/go-rod/rod/lib/proto"
 )
 
 var uuidPattern = regexp.MustCompile(`(?i)^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 
-func (p *pageState) target(ctx context.Context, a domain.BrowserAction) (*nodeHandle, error) {
+func (p *pageState) target(ctx context.Context, a domain.BrowserAction) (*targetGuard, error) {
 	revision := p.rev()
 	if a.Revision != nil && *a.Revision != revision {
 		return nil, failure("stale_observation", "The page document changed. Observe again.")
@@ -34,8 +33,9 @@ func (p *pageState) target(ctx context.Context, a domain.BrowserAction) (*nodeHa
 		_ = node.element.Release()
 		return nil, failure("stale_observation", "The page changed while resolving the target. Observe again.")
 	}
-	return node.element.Context(context.WithValue(ctx, locatorInputKey{}, locatorInput{page: p, node: node, revision: revision})), nil
+	return newTargetGuard(p, node, revision), nil
 }
+
 func (r *Runtime) Act(ctx context.Context, id string, a domain.BrowserAction, policies ...domain.InputPolicy) error {
 	_, err := r.ActBatch(ctx, id, []domain.BrowserAction{a}, policies...)
 	return err
@@ -192,40 +192,39 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 		s.mu.Unlock()
 		return nil
 	case "select":
-		el, err := p.target(ctx, a)
+		guard, err := p.target(ctx, a)
 		if err != nil {
 			return err
 		}
-		defer el.Release()
-		return wrapAction(selectOptions(el.GetContext(), el, a), s.input.Proxy)
+		defer guard.node.element.Release()
+		return wrapAction(selectOptions(ctx, guard, a), s.input.Proxy)
 	case "navigate":
 		return r.navigate(ctx, s, p, a.URL)
 	case "back":
 		markDispatch(ctx)
 		e = page.NavigateBack()
 		if e == nil {
-			e = waitDocument(ctx, page)
+			e = waitDocumentFor(ctx, p, "", "")
 		}
 	case "forward":
 		markDispatch(ctx)
 		e = page.NavigateForward()
 		if e == nil {
-			e = waitDocument(ctx, page)
+			e = waitDocumentFor(ctx, p, "", "")
 		}
 	case "reload":
 		markDispatch(ctx)
 		e = page.Reload()
 		if e == nil {
-			e = waitDocument(ctx, page)
+			e = waitDocumentFor(ctx, p, "", "")
 		}
 	case "upload":
-		el, err := p.target(ctx, a)
+		guard, err := p.target(ctx, a)
 		if err != nil {
 			return err
 		}
-		defer el.Release()
-		ctx = el.GetContext()
-		e = uploadElement(ctx, s, el, a.FileID)
+		defer guard.node.element.Release()
+		e = uploadElement(ctx, s, guard, a.FileID)
 	case "click", "fill", "type", "press", "scroll", "pointer", "hover":
 		policy := domain.InputPolicy{Default: s.input.Profile.Interaction}
 		if len(policies) > 0 {
@@ -239,19 +238,18 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 			}
 			mode = policy.Resolve(info.URL).Mode
 		}
-		var el *nodeHandle
+		var guard *targetGuard
 		if a.Type == "click" || a.Type == "fill" || a.Type == "type" || a.Type == "hover" {
-			el, e = p.target(ctx, a)
+			guard, e = p.target(ctx, a)
 			if e != nil {
 				return e
 			}
-			defer el.Release()
-			ctx = el.GetContext()
+			defer guard.node.element.Release()
 		}
 		if mode == "natural" {
-			e = naturalAction(ctx, s, p, el, a)
+			e = naturalAction(ctx, s, p, guard, a)
 		} else {
-			e = instantAction(ctx, s, p, el, a)
+			e = instantAction(ctx, s, p, guard, a)
 		}
 	default:
 		return failure("BROWSER_ACTION_FAILED", "Unsupported browser action.")
@@ -261,6 +259,7 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 	}
 	return checkContext(ctx)
 }
+
 func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw string) error {
 	u, e := navigationURL(raw)
 	if e != nil {
@@ -273,12 +272,28 @@ func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw st
 	}
 	u = s.browserURL(u)
 	page := p.page.Context(ctx)
+	prevLoader := p.topLoader(page)
 	markDispatch(ctx)
-	if e = page.Navigate(u); e == nil {
-		e = waitDocument(ctx, page)
+	_ = page.StopLoading()
+	rawRes, e := s.browser.Call(page.GetContext(), string(p.page.SessionID), (proto.PageNavigate{URL: u}).ProtoReq(), proto.PageNavigate{URL: u})
+	var navRes struct {
+		FrameID    proto.PageFrameID     `json:"frameId"`
+		LoaderID   proto.NetworkLoaderID `json:"loaderId"`
+		ErrorText  string                `json:"errorText"`
+		IsDownload bool                  `json:"isDownload"`
+	}
+	if e == nil && len(rawRes) > 0 {
+		e = json.Unmarshal(rawRes, &navRes)
+	}
+	if e == nil && navRes.ErrorText != "" && (!navRes.IsDownload || navRes.ErrorText != "net::ERR_ABORTED") {
+		e = &rod.NavigationError{Reason: navRes.ErrorText}
+	}
+	if e == nil && !navRes.IsDownload {
+		e = waitDocumentFor(ctx, p, navRes.LoaderID, prevLoader)
 	}
 	return wrapAction(e, s.input.Proxy)
 }
+
 func waitInterval(step int) time.Duration {
 	switch {
 	case step < 4:
@@ -290,20 +305,54 @@ func waitInterval(step int) time.Duration {
 	}
 }
 
-func waitDocument(ctx context.Context, p *rod.Page) error {
+func loaderCommitted(cur, expected, prev, seen proto.NetworkLoaderID) bool {
+	if expected == "" {
+		return true
+	}
+	if cur == expected {
+		return true
+	}
+	if prev != "" && cur != "" && cur != prev {
+		return true
+	}
+	return seen != "" && cur != "" && cur != seen
+}
+
+func waitDocumentFor(ctx context.Context, p *pageState, expectedLoader, prevLoader proto.NetworkLoaderID) error {
 	if e := checkContext(ctx); e != nil {
 		return e
 	}
 	waiting, done := context.WithTimeout(ctx, 15*time.Second)
 	defer done()
+	var frame *proto.PageFrame
 	var frameID proto.PageFrameID
+	var seenLoader proto.NetworkLoaderID
 	var worldID proto.RuntimeExecutionContextID
+	var startCounter uint64
 	for step := 0; ; step++ {
-		client := p.Context(waiting)
-		if frameID == "" {
-			if tree, err := (proto.PageGetFrameTree{}).Call(client); err == nil {
-				frameID = tree.FrameTree.Frame.ID
+		client := p.page.Context(waiting)
+		if frame == nil || expectedLoader != "" || p.docCounter() != startCounter {
+			if tree, err := (proto.PageGetFrameTree{}).Call(client); err == nil && tree.FrameTree != nil && tree.FrameTree.Frame != nil {
+				curFrame := tree.FrameTree.Frame
+				if !loaderCommitted(curFrame.LoaderID, expectedLoader, prevLoader, seenLoader) {
+					frame, frameID, worldID = nil, "", 0
+					if ctxErr := checkContext(waiting); ctxErr != nil {
+						return ctxErr
+					}
+					if err := pauseInput(waiting, waitInterval(step)); err != nil {
+						return err
+					}
+					continue
+				}
+				if seenLoader != "" && curFrame.LoaderID != seenLoader {
+					worldID = 0
+				}
+				seenLoader = curFrame.LoaderID
+				frame = curFrame
+				frameID = frame.ID
+				startCounter = p.docCounter()
 			} else {
+				frame, frameID, worldID = nil, "", 0
 				if ctxErr := checkContext(waiting); ctxErr != nil {
 					return ctxErr
 				}
@@ -312,12 +361,35 @@ func waitDocument(ctx context.Context, p *rod.Page) error {
 				}
 				continue
 			}
+		}
+		effective := frame.SecurityOrigin
+		if canonical, e := domain.CanonicalOrigin(effective); e == nil {
+			effective = canonical
+		}
+		candidate := frameDocument{frame: frameID, origin: effective, url: frame.URL}
+		if !domain.IsHumanInput(ctx) && !p.permitsFrame(candidate) {
+			if frame.URL == "" {
+				frame = nil
+				if err := pauseInput(waiting, waitInterval(step)); err != nil {
+					return err
+				}
+				continue
+			}
+			// Out-of-scope redirect: let actChecked's verifyScope report scope_violation without evaluating script.
+			return nil
+		}
+		if worldID == 0 && seenLoader != "" {
+			p.mu.Lock()
+			if cur, ok := p.documents[frameID]; ok && cur.session == p.page.SessionID && cur.origin == effective && cur.loaderID == seenLoader {
+				worldID = cur.world
+			}
+			p.mu.Unlock()
 		}
 		if worldID == 0 {
 			if world, err := (proto.PageCreateIsolatedWorld{FrameID: frameID, WorldName: "aperture-observation"}).Call(client); err == nil {
 				worldID = world.ExecutionContextID
 			} else {
-				frameID = ""
+				frame, frameID = nil, ""
 				if ctxErr := checkContext(waiting); ctxErr != nil {
 					return ctxErr
 				}
@@ -327,9 +399,10 @@ func waitDocument(ctx context.Context, p *rod.Page) error {
 				continue
 			}
 		}
-		res, err := (proto.RuntimeEvaluate{Expression: `document.readyState!=='loading'`, ContextID: worldID, ReturnByValue: true}).Call(client)
+		const jsReadyBind = `(function(){if(document.readyState==='loading')return null;globalThis.__apertureDoc=document;globalThis.__apertureRoot=document.documentElement||null;return document})()`
+		res, err := (proto.RuntimeEvaluate{Expression: jsReadyBind, ContextID: worldID, ReturnByValue: false}).Call(client)
 		if err != nil {
-			frameID, worldID = "", 0
+			frame, frameID, worldID = nil, "", 0
 			if ctxErr := checkContext(waiting); ctxErr != nil {
 				return ctxErr
 			}
@@ -341,347 +414,28 @@ func waitDocument(ctx context.Context, p *rod.Page) error {
 		if res.ExceptionDetails != nil {
 			return failure("browser_action_failed", "The page could not be inspected.")
 		}
-		if res.Result != nil && res.Result.Value.Bool() {
-			return nil
+		if res.Result != nil && res.Result.Subtype != proto.RuntimeRemoteObjectSubtypeNull && res.Result.ObjectID != "" {
+			saved := true
+			if p.page != nil && p.owner != nil {
+				saved = false
+				if desc, descErr := (proto.DOMDescribeNode{ObjectID: res.Result.ObjectID}).Call(client); descErr == nil && desc.Node != nil {
+					saved = p.saveReadyDocument(frame, p.page.SessionID, p.page.TargetID, effective, desc.Node.BackendNodeID, worldID, startCounter)
+				}
+			}
+			_ = (proto.RuntimeReleaseObject{ObjectID: res.Result.ObjectID}).Call(client)
+			if saved {
+				return nil
+			}
+			frame, frameID, worldID = nil, "", 0
+			if ctxErr := checkContext(waiting); ctxErr != nil {
+				return ctxErr
+			}
+			continue
 		}
 		if err := pauseInput(waiting, waitInterval(step)); err != nil {
 			return err
 		}
 	}
-}
-
-func fillElement(ctx context.Context, p *pageState, el *nodeHandle, text string) error {
-	if err := ensureActionWritable(ctx, el); err != nil {
-		return err
-	}
-	if handled, err := fillControl(ctx, el, text); handled {
-		return err
-	}
-	if e := focusActionElement(ctx, el); e != nil {
-		return e
-	}
-	if e := ensureActionEnabled(ctx, el); e != nil {
-		return e
-	}
-	if err := checkLocatorDocument(ctx); err != nil {
-		return err
-	}
-	selected, e := el.Context(ctx).Evaluate(rod.Eval(`function() {
-		if (typeof this.select === 'function') { this.select(); return true }
-		if (!this.isContentEditable) return false;
-		const selection = this.getRootNode().getSelection?.() || this.ownerDocument.getSelection();
-		if (!selection) return false;
-		const range = this.ownerDocument.createRange(); range.selectNodeContents(this);
-		selection.removeAllRanges(); selection.addRange(range); return true
-	}`))
-	if e != nil {
-		return e
-	}
-	if !selected.Value.Bool() {
-		return failure("BROWSER_ACTION_FAILED", "The target cannot be filled as editable text.")
-	}
-	if focused, err := actionElementFocused(ctx, el); err != nil {
-		return err
-	} else if !focused {
-		return failure("STALE_OBSERVATION", "Input focus changed while selecting text.")
-	}
-	page := el.Page().Context(ctx)
-	if text == "" {
-		return pressKey(ctx, p, "Backspace", false)
-	}
-	// CDP insertion produces native input events without a page-script event.
-	if err := checkLocatorDocument(ctx); err != nil {
-		return err
-	}
-	markDispatch(ctx)
-	return page.InsertText(text)
-}
-
-// Rod's Element.Focus waits for page requestAnimationFrame before scrolling.
-// A hidden page or untrusted page script can stop that callback indefinitely.
-// Use CDP's scroll command and a user-gesture focus without relying on page RAF.
-func focusActionElement(ctx context.Context, el *nodeHandle) error {
-	target := el.Context(ctx)
-	if err := scrollActionElement(ctx, target); err != nil {
-		return err
-	}
-	if err := checkLocatorDispatch(ctx); err != nil {
-		return err
-	}
-	if err := (proto.DOMFocus{ObjectID: target.Object.ObjectID}).Call(target); err != nil {
-		return err
-	}
-	focused, err := actionElementFocused(ctx, target)
-	if err != nil {
-		return err
-	}
-	if !focused {
-		return failure("STALE_OBSERVATION", "The requested element could not receive input focus.")
-	}
-	return nil
-}
-
-func actionElementFocused(ctx context.Context, el *nodeHandle) (bool, error) {
-	result, err := el.Context(ctx).Evaluate(rod.Eval(`function() { const root=this.getRootNode(); const active=root.activeElement||document.activeElement; return active===this||this.contains(active) }`))
-	if err != nil {
-		return false, err
-	}
-	return result.Value.Bool(), nil
-}
-
-func ensureActionWritable(ctx context.Context, el *nodeHandle) error {
-	result, err := el.Context(ctx).Evaluate(rod.Eval(`function() { return !this.disabled && !this.readOnly && this.getAttribute('aria-disabled') !== 'true' }`))
-	if err != nil {
-		return err
-	}
-	if !result.Value.Bool() {
-		return failure("BROWSER_ACTION_FAILED", "The target is disabled or read-only.")
-	}
-	return nil
-}
-
-func scrollActionElement(ctx context.Context, el *nodeHandle) error {
-	if err := checkLocatorDispatch(ctx); err != nil {
-		return err
-	}
-	target := el.Context(ctx)
-	return (proto.DOMScrollIntoViewIfNeeded{ObjectID: target.Object.ObjectID}).Call(target)
-}
-
-// Recheck the exact press coordinate after mouse movement. Hover can move a
-// layout or expose an overlay after the earlier actionability check.
-func hitTestActionPoint(ctx context.Context, el *nodeHandle, x, y float64) error {
-	target, ok := ctx.Value(locatorInputKey{}).(locatorInput)
-	if !ok {
-		return failure("invalid_target", "Resolve a target before checking its input point.")
-	}
-	client := targetSession{target.page.owner, target.node.document.session, ctx}
-	// Quads use this CDP target's viewport, including for same-process child frames.
-	metrics, err := (proto.PageGetLayoutMetrics{}).Call(client)
-	if err != nil {
-		return err
-	}
-	if metrics.CSSLayoutViewport == nil {
-		return failure("target_not_found", "The target viewport is unavailable. Inspect again.")
-	}
-	hit, err := (proto.DOMGetNodeForLocation{X: int(x) + metrics.CSSLayoutViewport.PageX, Y: int(y) + metrics.CSSLayoutViewport.PageY}).Call(client)
-	if err != nil {
-		return err
-	}
-	if hit.BackendNodeID == target.node.backend {
-		return nil
-	}
-	worldID := target.node.document.world
-	if worldID == 0 {
-		world, err := (proto.PageCreateIsolatedWorld{FrameID: target.node.document.frame, WorldName: "aperture-observation"}).Call(client)
-		if err != nil {
-			return err
-		}
-		worldID = world.ExecutionContextID
-	}
-	object, err := (proto.DOMResolveNode{BackendNodeID: hit.BackendNodeID, ExecutionContextID: worldID}).Call(client)
-	if err != nil && target.node.document.world != 0 {
-		if world, worldErr := (proto.PageCreateIsolatedWorld{FrameID: target.node.document.frame, WorldName: "aperture-observation"}).Call(client); worldErr == nil {
-			object, err = (proto.DOMResolveNode{BackendNodeID: hit.BackendNodeID, ExecutionContextID: world.ExecutionContextID}).Call(client)
-		}
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { target.page.releaseObject(ctx, client, object.Object.ObjectID) }()
-	result, err := (proto.RuntimeCallFunctionOn{ObjectID: el.Object.ObjectID, FunctionDeclaration: `function(hit){return this===hit||this.contains(hit)}`, Arguments: []*proto.RuntimeCallArgument{{ObjectID: object.Object.ObjectID}}, ReturnByValue: true}).Call(client)
-	if err != nil {
-		return err
-	}
-	if result.ExceptionDetails != nil || !result.Result.Value.Bool() {
-		return failure("target_not_found", "The target was covered or moved. Inspect it again.")
-	}
-	return nil
-}
-
-func waitActionVisible(ctx context.Context, el *nodeHandle) error {
-	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	defer cancel()
-	for step := 0; ; step++ {
-		visible, err := el.Context(ctx).Evaluate(rod.Eval(`function(){const r=this.getBoundingClientRect(),s=getComputedStyle(this);return this.isConnected&&r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&s.opacity!=='0'}`))
-		if err != nil {
-			return err
-		}
-		if visible.Value.Bool() {
-			return nil
-		}
-		if err := pauseInput(ctx, waitInterval(step)); err != nil {
-			return err
-		}
-	}
-}
-
-func ensureActionEnabled(ctx context.Context, el *nodeHandle) error {
-	result, err := el.Context(ctx).Evaluate(rod.Eval(`function(){return !this.matches(':disabled')&&this.getAttribute('aria-disabled')!=='true'}`))
-	if err != nil {
-		return err
-	}
-	if !result.Value.Bool() {
-		return failure("invalid_action", "Choose an enabled target.")
-	}
-	return nil
-}
-
-func actionElementPoint(ctx context.Context, el *nodeHandle) (*proto.Point, error) {
-	pointer, err := el.Context(ctx).Evaluate(rod.Eval(`function(){return getComputedStyle(this).pointerEvents!=='none'}`))
-	if err != nil {
-		return nil, err
-	}
-	if !pointer.Value.Bool() {
-		return nil, failure("target_not_found", "The target does not accept pointer input.")
-	}
-	shape, err := el.Context(ctx).Shape()
-	if err != nil {
-		return nil, err
-	}
-	point := shape.OnePointInside()
-	if point == nil {
-		return nil, failure("target_not_found", "The target has no visible area. Observe again.")
-	}
-	if err := hitTestActionPoint(ctx, el, point.X, point.Y); err != nil {
-		return nil, err
-	}
-	return point, nil
-}
-
-func structuredInput(kind string) bool {
-	switch kind {
-	case "date", "datetime-local", "month", "range", "time", "week", "color":
-		return true
-	}
-	return false
-}
-func typeElement(ctx context.Context, p *pageState, el *nodeHandle, text string) error {
-	if e := ensureActionWritable(ctx, el); e != nil {
-		return e
-	}
-	if e := focusActionElement(ctx, el); e != nil {
-		return e
-	}
-	revision := p.rev()
-	for index, character := range text {
-		if e := checkContext(ctx); e != nil {
-			return e
-		}
-		changed := revision != p.rev()
-		if changed {
-			return failure("STALE_OBSERVATION", "The document changed while typing.")
-		}
-		focused, e := actionElementFocused(ctx, el)
-		if cancelled := checkContext(ctx); cancelled != nil {
-			return cancelled
-		}
-		if e != nil || !focused {
-			return failure("STALE_OBSERVATION", "Input focus changed while typing.")
-		}
-		if index+len(string(character)) == len(text) {
-			if e = checkLocatorDocument(ctx); e != nil {
-				return e
-			}
-		} else if e = checkLocatorDispatch(ctx); e != nil {
-			return e
-		}
-		markDispatch(ctx)
-		if e = el.Page().Context(ctx).InsertText(string(character)); e != nil {
-			return e
-		}
-	}
-	return nil
-}
-func resolveKeys(spec string, mac bool) ([]input.Key, error) {
-	parts := parseKeySpec(spec)
-	keys := make([]input.Key, 0, len(parts))
-	for _, part := range parts {
-		if part == "ControlOrMeta" {
-			if mac {
-				part = "Meta"
-			} else {
-				part = "Control"
-			}
-		}
-		key, ok := keyName(part)
-		if !ok {
-			return nil, failure("BROWSER_ACTION_FAILED", "Unsupported key: "+part)
-		}
-		keys = append(keys, key)
-	}
-	return keys, nil
-}
-
-func pressKey(ctx context.Context, p *pageState, spec string, mac bool) error {
-	keys, err := resolveKeys(spec, mac)
-	if err != nil {
-		return err
-	}
-	if len(keys) == 0 {
-		return failure("BROWSER_ACTION_FAILED", "A key is required.")
-	}
-	in := &inputSession{p: p, revision: p.rev()}
-	defer in.release()
-	for index, key := range keys {
-		if index == len(keys)-1 {
-			if err := checkLocatorDocument(ctx); err != nil {
-				return err
-			}
-		}
-		if err := in.keyDown(ctx, key); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-func modifiers(keys []input.Key) int {
-	value := 0
-	for _, key := range keys {
-		value |= key.Modifier()
-	}
-	return value
-}
-func dispatchKey(ctx context.Context, p *rod.Page, key input.Key, down bool, modifier int) error {
-	kind := proto.InputDispatchKeyEventTypeKeyUp
-	if down {
-		if err := checkLocatorDispatch(ctx); err != nil {
-			return err
-		}
-		kind = proto.InputDispatchKeyEventTypeKeyDown
-	}
-	event := key.Encode(kind, modifier)
-	// Rod looks up macOS editing commands by the bare key, so Meta+A never selected all.
-	if down && key == input.KeyA && modifier&input.ModifierMeta != 0 {
-		event.Commands = []string{"selectAll"}
-	}
-	markDispatch(ctx)
-	return event.Call(p.Context(ctx))
-}
-func keyName(value string) (input.Key, bool) {
-	if len(value) == 1 {
-		key := input.Key(value[0])
-		if key >= 32 && key < 127 {
-			return key, true
-		}
-	}
-	keys := map[string]input.Key{"Enter": input.Enter, "Tab": input.Tab, "Escape": input.Escape, "Backspace": input.Backspace, "Delete": input.Delete, "Space": input.Space, "Control": input.ControlLeft, "Meta": input.MetaLeft, "Shift": input.ShiftLeft, "Alt": input.AltLeft, "ArrowUp": input.ArrowUp, "ArrowDown": input.ArrowDown, "ArrowLeft": input.ArrowLeft, "ArrowRight": input.ArrowRight, "Home": input.Home, "End": input.End, "PageUp": input.PageUp, "PageDown": input.PageDown, "KeyA": input.KeyA}
-	key, ok := keys[value]
-	return key, ok
-}
-func parseKeySpec(spec string) []string {
-	keys := []string{}
-	current := ""
-	for _, ch := range spec {
-		if ch == '+' && current != "" {
-			keys = append(keys, current)
-			current = ""
-		} else {
-			current += string(ch)
-		}
-	}
-	keys = append(keys, current)
-	return keys
 }
 
 func workerUploadPath(root, sessionID, display string) (string, error) {
@@ -693,7 +447,7 @@ func workerUploadPath(root, sessionID, display string) (string, error) {
 	return "/uploads/" + filepath.ToSlash(relative), nil
 }
 
-func uploadElement(ctx context.Context, s *running, el *nodeHandle, id string) error {
+func uploadElement(ctx context.Context, s *running, guard *targetGuard, id string) error {
 	if !uuidPattern.MatchString(id) {
 		return failure("INVALID_FILE", "Choose a file uploaded to this workspace.")
 	}
@@ -755,88 +509,16 @@ func uploadElement(ctx context.Context, s *running, el *nodeHandle, id string) e
 			return e
 		}
 	}
-	if e = checkLocatorDocument(ctx); e != nil {
+	if e = guard.verifyDocument(ctx); e != nil {
 		return e
 	}
 	markDispatch(ctx)
 	// SetFiles may dispatch before a lost reply. Keep the copy until termination.
 	retained = true
-	if e = el.Context(ctx).SetFiles([]string{remote}); e != nil {
+	if e = guard.node.element.Context(ctx).SetFiles([]string{remote}); e != nil {
 		return e
 	}
 	// Chromium reads the selected file lazily during read-back/submission.
 	// Keep this session-owned copy until confirmed browser termination.
 	return uploads.Consume(root, id)
-}
-
-func instantAction(ctx context.Context, s *running, p *pageState, el *nodeHandle, a domain.BrowserAction) error {
-	in := &inputSession{p: p, revision: p.rev()}
-	defer in.release()
-	switch a.Type {
-	case "click":
-		return in.clickElement(ctx, el)
-	case "hover":
-		return hoverElement(ctx, p, el, false)
-	case "fill":
-		return fillElement(ctx, p, el, a.Text)
-	case "type":
-		return typeElement(ctx, p, el, a.Text)
-	case "press":
-		return pressKey(ctx, p, a.Key, s.macShortcuts())
-	case "scroll":
-		x := 0.0
-		if a.X != nil {
-			x = *a.X
-		}
-		if a.Y == nil {
-			return nil
-		}
-		cursor := p.pointer()
-		markDispatch(ctx)
-		return (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseWheel, X: cursor.x, Y: cursor.y, DeltaX: x, DeltaY: *a.Y, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx))
-	case "pointer":
-		if a.X == nil || a.Y == nil {
-			return failure("TARGET_NOT_FOUND", "Pointer coordinates are required.")
-		}
-		if err := p.movePointerInstant(ctx, *a.X, *a.Y); err != nil {
-			return err
-		}
-		button := proto.InputMouseButtonLeft
-		if a.Button == "right" {
-			button = proto.InputMouseButtonRight
-		}
-		return in.click(ctx, *a.X, *a.Y, button, 0)
-	}
-	return failure("BROWSER_ACTION_FAILED", "Unsupported browser action.")
-}
-
-func fillControl(ctx context.Context, el *nodeHandle, text string) (bool, error) {
-	var meta struct{ Tag, Type string }
-	if value, err := el.Context(ctx).Evaluate(rod.Eval(`function() { return {tag:this.tagName,type:this.type||''} }`)); err == nil {
-		_ = value.Value.Unmarshal(&meta)
-	}
-	if meta.Tag == "INPUT" && meta.Type == "file" {
-		return true, failure("INVALID_FILE", "Use the upload action for file controls.")
-	}
-	if meta.Tag == "SELECT" {
-		return true, failure("invalid_action", "Use the select action for select controls.")
-	}
-	if meta.Tag != "INPUT" || !structuredInput(meta.Type) {
-		return false, nil
-	}
-	if err := focusActionElement(ctx, el); err != nil {
-		return true, err
-	}
-	if err := checkLocatorDocument(ctx); err != nil {
-		return true, err
-	}
-	markDispatch(ctx)
-	result, err := el.Context(ctx).Evaluate(rod.Eval(`function(value) { if(this.disabled||this.readOnly||this.getAttribute('aria-disabled')==='true')return false; this.value=value; if(this.value!==value)return false; this.dispatchEvent(new Event('input',{bubbles:true})); this.dispatchEvent(new Event('change',{bubbles:true})); return true }`, text))
-	if err != nil {
-		return true, err
-	}
-	if !result.Value.Bool() {
-		return true, failure("BROWSER_ACTION_FAILED", "The structured input rejected this value.")
-	}
-	return true, nil
 }

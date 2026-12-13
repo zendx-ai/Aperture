@@ -100,10 +100,7 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 		s.addEventSummary(ctx, &observation)
 		return observation, nil
 	}
-	if err = s.verifyScope(ctx); err != nil {
-		return domain.Observation{}, err
-	}
-	if err = s.syncPages(ctx); err != nil {
+	if _, err := s.syncPagesAndTargets(ctx, true); err != nil {
 		return domain.Observation{}, inspectionError(ctx, err)
 	}
 	p, err := s.current(pageID)
@@ -137,7 +134,8 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 	if err != nil {
 		return domain.Observation{}, err
 	}
-	result := domain.Observation{SessionID: id, PageID: p.id, Revision: revision, URL: domain.PublicURL(info.URL), Title: domain.TruncateText(info.Title, observationTitleLimit), CapturedAt: now(), SnapshotID: uuid.NewString(), Elements: []domain.ElementReference{}, Coverage: &domain.ObservationCoverage{ExcludedOrigins: []string{}, LimitedBy: []string{}, UnavailableFrames: []domain.UnavailableFrame{}}}
+	pageURL, pageTitle := info.URL, info.Title
+	result := domain.Observation{SessionID: id, PageID: p.id, Revision: revision, URL: domain.PublicURL(pageURL), Title: domain.TruncateText(pageTitle, observationTitleLimit), CapturedAt: now(), SnapshotID: uuid.NewString(), Elements: []domain.ElementReference{}, Coverage: &domain.ObservationCoverage{ExcludedOrigins: []string{}, LimitedBy: []string{}, UnavailableFrames: []domain.UnavailableFrame{}}}
 	capElements := limit
 	if opts.Find != "" {
 		capElements = min(limit, 50)
@@ -215,33 +213,33 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 			note("frames")
 			return nil
 		}
-		root := scoped
-		if root == nil {
-			root, err = p.documentObject(ctx, doc, doc.backend)
-			if err != nil {
-				return err
-			}
-			defer root.Release()
-		}
 		result.Coverage.Frames++
 		documents[string(doc.frame)] = fmt.Sprintf("%s:%d:%d", doc.session, doc.epoch, doc.backend)
 		participating = append(participating, doc)
 		slots := max(0, capElements-len(result.Elements))
-		array, e := root.Context(ctx).Evaluate(&rod.EvalOptions{
-			JS:           `function(interactive,find,slots){` + jsInspect + `return inspectFrame(this,` + strconv.Quote(actionableSelector) + `,interactive,find,slots)}`,
-			JSArgs:       []any{interactive, strings.ToLower(opts.Find), slots},
-			ByValue:      false,
-			AwaitPromise: false,
-		})
+		var array *proto.RuntimeRemoteObject
+		var client targetSession
+		var e error
+		if scoped != nil {
+			client = scoped.client
+			array, e = scoped.Context(ctx).Evaluate(&rod.EvalOptions{
+				JS:           `function(interactive,find,slots){` + jsInspect + `return inspectFrame(this,` + strconv.Quote(actionableSelector) + `,interactive,find,slots)}`,
+				JSArgs:       []any{interactive, strings.ToLower(opts.Find), slots},
+				ByValue:      false,
+				AwaitPromise: false,
+			})
+		} else {
+			array, client, e = p.evalOnDocument(ctx, doc, `function(interactive,find,slots){`+jsInspect+`return inspectFrame(document,`+strconv.Quote(actionableSelector)+`,interactive,find,slots)}`, []any{interactive, strings.ToLower(opts.Find), slots}, false)
+		}
 		if e != nil {
 			return e
 		}
 		if array.Subtype != proto.RuntimeRemoteObjectSubtypeArray {
-			p.releaseObject(ctx, root.client, array.ObjectID)
+			p.releaseObject(ctx, client, array.ObjectID)
 			return failure("browser_action_failed", "The page returned invalid elements.")
 		}
-		props, e := (proto.RuntimeGetProperties{ObjectID: array.ObjectID, OwnProperties: true}).Call(root.Context(ctx))
-		p.releaseObject(ctx, root.client, array.ObjectID)
+		props, e := (proto.RuntimeGetProperties{ObjectID: array.ObjectID, OwnProperties: true}).Call(client)
+		p.releaseObject(ctx, client, array.ObjectID)
 		if e != nil {
 			return e
 		}
@@ -251,7 +249,7 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 		releaseRaw := func() {
 			handles := make([]*nodeHandle, 0, len(indexed))
 			for _, obj := range indexed {
-				handles = append(handles, &nodeHandle{Object: obj, client: root.client, page: root.page})
+				handles = append(handles, &nodeHandle{Object: obj, client: client, page: p.page})
 			}
 			p.releaseNodes(ctx, handles...)
 		}
@@ -296,7 +294,7 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 			if !ok {
 				continue
 			}
-			h := &nodeHandle{Object: obj, client: root.client, page: root.page}
+			h := &nodeHandle{Object: obj, client: client, page: p.page}
 			if i <= nElems {
 				elements = append(elements, h)
 			} else {
@@ -329,7 +327,7 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 			note("elements")
 		}
 		if len(elements) > 0 {
-			backends, e := p.describeNodes(ctx, root.client, elements)
+			backends, e := p.describeNodes(ctx, client, elements)
 			p.releaseNodes(ctx, elements...)
 			if e != nil {
 				return e

@@ -23,6 +23,7 @@ type pageState struct {
 	mu              sync.Mutex
 	locatorAttached bool
 	eventsCancel    context.CancelFunc
+	lastTopLoader   proto.NetworkLoaderID
 	cursor          point
 }
 

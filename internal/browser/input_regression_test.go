@@ -4,9 +4,11 @@ import (
 	"aperture/internal/domain"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,5 +128,92 @@ func TestVerifySelectorRequiresOpacityVisibility(t *testing.T) {
 	shown, err := r.Verify(ctx, id, domain.Verification{Selector: "#receipt", Text: "Receipt present", TimeoutMS: &zero})
 	if err != nil || !shown.Confirmed {
 		t.Fatalf("visible receipt not verified: %+v %v", shown, err)
+	}
+}
+
+func TestFillFocusReplacementRefusesBeforeInsert(t *testing.T) {
+	r, id, ctx := inputRegressionSession(t, "instant", `<input id="draft" onfocus="const next=document.createElement('input');next.id='other';this.replaceWith(next);next.focus()"><script>window.addEventListener('input',()=>document.body.dataset.mutated='1',true)</script>`)
+	err := r.Act(ctx, id, domain.BrowserAction{Type: "fill", Selector: "#draft", Text: "leaked"})
+	var coded interface{ CodeValue() string }
+	if !errors.As(err, &coded) || (coded.CodeValue() != "stale_observation" && coded.CodeValue() != "STALE_OBSERVATION" && coded.CodeValue() != "target_not_found") {
+		t.Fatalf("fill accepted or returned unexpected error on focus-replaced input: %v", err)
+	}
+	ev, evErr := r.Evaluate(ctx, id, domain.EvaluateInput{Expression: `({otherExists:Boolean(document.querySelector('#other')),val:document.querySelector('#other')?.value||'',mutated:document.body.dataset.mutated||''})`})
+	if evErr != nil || !strings.Contains(string(ev.Value), `"otherExists":true`) || !strings.Contains(string(ev.Value), `"val":""`) || !strings.Contains(string(ev.Value), `"mutated":""`) {
+		t.Fatalf("replacement missing or received inserted text: %+v %v", ev, evErr)
+	}
+}
+
+func TestClickHoverOverlayRefusesPress(t *testing.T) {
+	r, id, ctx := inputRegressionSession(t, "instant", `<style>#wrap{position:relative;display:inline-block}#wrap:hover #shield{display:block}#shield{display:none;position:fixed;inset:0;z-index:10}</style><div id="wrap"><button id="target" onclick="document.querySelector('#receipt').textContent='WRONG'">Target</button><div id="shield" onclick="document.querySelector('#shield-receipt').textContent='HIT'"></div></div><p id="receipt">clean</p><p id="shield-receipt">clean</p>`)
+	err := r.Act(ctx, id, domain.BrowserAction{Type: "click", Selector: "#target"})
+	var coded interface{ CodeValue() string }
+	if !errors.As(err, &coded) || !strings.EqualFold(coded.CodeValue(), "target_not_found") {
+		t.Fatalf("hover overlay did not reject click: %v", err)
+	}
+	for _, sel := range []string{"#receipt", "#shield-receipt"} {
+		rows, extErr := r.Extract(ctx, id, domain.ExtractInput{Selector: sel})
+		if extErr != nil || len(rows) != 1 || rows[0].Text != "clean" {
+			t.Fatalf("hover overlay click altered %s: %+v %v", sel, rows, extErr)
+		}
+	}
+}
+
+func TestNavigateClientRedirectAndDownload(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/start":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><script>location.replace('/dest')</script><p>bounce</p>`)
+		case "/meta":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><meta http-equiv="refresh" content="0;url=/dest"><p>meta</p>`)
+		case "/dest":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><title>Landed</title><p id="landed">arrived</p>`)
+		case "/download":
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", `attachment; filename="report.txt"`)
+			_, _ = io.WriteString(w, "report payload")
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<!doctype html><title>Home</title><p>home</p>`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	t.Cleanup(cancel)
+	id := "nav-redirect-download"
+	r, _, err := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Interaction: "instant", StartURL: server.URL + "/"}, func(in *domain.RuntimeLaunch) {
+		in.Run = true
+		in.AllowedOrigins = []string{server.URL}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/start", "/meta"} {
+		navCtx, navCancel := context.WithTimeout(ctx, 5*time.Second)
+		err := r.Act(navCtx, id, domain.BrowserAction{Type: "navigate", URL: server.URL + path})
+		navCancel()
+		if err != nil {
+			t.Fatalf("navigate %s failed: %v", path, err)
+		}
+		rows, extErr := r.Extract(ctx, id, domain.ExtractInput{Selector: "#landed"})
+		if extErr != nil || len(rows) != 1 || rows[0].Text != "arrived" {
+			t.Fatalf("navigate %s landing mismatch: %+v %v", path, rows, extErr)
+		}
+		navCtx, navCancel = context.WithTimeout(ctx, 5*time.Second)
+		err = r.Act(navCtx, id, domain.BrowserAction{Type: "navigate", URL: server.URL + "/"})
+		navCancel()
+		if err != nil {
+			t.Fatalf("reset navigate failed: %v", err)
+		}
+	}
+	dlCtx, dlCancel := context.WithTimeout(ctx, 5*time.Second)
+	err = r.Act(dlCtx, id, domain.BrowserAction{Type: "navigate", URL: server.URL + "/download"})
+	dlCancel()
+	if err != nil {
+		t.Fatalf("download navigate failed: %v", err)
 	}
 }
