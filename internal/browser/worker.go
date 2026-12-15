@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 const fingerprintVersion = "150.0.7871.186"
 const fingerprintImage = "aperture/fingerprint:" + fingerprintVersion
 const fingerprintDigest = "48eff860053efd9ad498d51370f0a1f59f983df39c02a72ad2a8682cdead4055"
+const fingerprintInputOrigin = "x11-corner-v2-relay2"
 
 type availability struct {
 	available bool
@@ -65,7 +67,7 @@ func fingerprintAvailability(ctx context.Context) availability {
 	if e != nil {
 		return availability{reason: "Start Docker Desktop, then run aperture setup-fingerprint."}
 	}
-	if out != fingerprintDigest+":x11-corner-v1" {
+	if out != fingerprintDigest+":"+fingerprintInputOrigin {
 		return availability{reason: "The worker image needs the current engine and pointer initialization. Run aperture setup-fingerprint."}
 	}
 	return availability{available: true}
@@ -79,7 +81,10 @@ func workerDockerArgs(in domain.RuntimeLaunch) []string {
 	args := []string{"run", "--detach", "--rm", "--init", "--user", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()), "--name", name, "--label", "io.aperture.session=" + in.SessionID, "--label", "io.aperture.managed=true", "--platform", "linux/amd64", "--memory", "1536m", "--cpus", "2", "--shm-size", "512m", "--pids-limit", "256", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,size=512m,mode=1777", "--publish", "127.0.0.1::9222", "--mount", "type=bind,source=" + in.DataDir + ",target=/profile", "--mount", "type=bind,source=" + uploads + ",target=/uploads,readonly", "--env", "APERTURE_SEED=" + strconv.Itoa(in.Profile.Seed), "--env", "APERTURE_LOCALE=" + in.Profile.Locale, "--env", "APERTURE_TIMEZONE=" + in.Profile.Timezone, "--env", "APERTURE_WIDTH=" + strconv.Itoa(in.Profile.Viewport.Width), "--env", "APERTURE_HEIGHT=" + strconv.Itoa(in.Profile.Viewport.Height)}
 	args = append(args, "--mount", "type=bind,source="+downloads+",target=/downloads")
 	if in.Proxy != nil {
-		args = append(args, "--env", "APERTURE_PROXY="+strings.TrimSuffix(workerURL(in.Proxy.Server), "/"))
+		args = append(args,
+			"--env", "APERTURE_PROXY_REQUIRED=1",
+			"--mount", "type=bind,source="+sessionProxyDirectory(in.UploadDir, in.SessionID)+",target=/run/aperture-proxy",
+		)
 	}
 	if runtime.GOOS == "linux" {
 		args = append(args, "--add-host", "host.docker.internal:host-gateway")
@@ -104,6 +109,14 @@ func launchWorker(ctx context.Context, in domain.RuntimeLaunch, spawning func())
 	}
 	if e := os.MkdirAll(sessionUploadDirectory(in.UploadDir, in.SessionID), 0700); e != nil {
 		return nil, nil, failure("ENGINE_LAUNCH_FAILED", "The session upload staging directory could not be prepared.")
+	}
+	if in.Proxy != nil {
+		if err := prepareWorkerProxyConfig(in); err != nil {
+			return nil, nil, err
+		}
+		defer func() {
+			_ = os.RemoveAll(sessionProxyDirectory(in.UploadDir, in.SessionID))
+		}()
 	}
 	args := workerDockerArgs(in)
 	spawning()
@@ -155,6 +168,40 @@ func launchWorker(ctx context.Context, in domain.RuntimeLaunch, spawning func())
 	_ = cleanupWorker(context.Background(), in.SessionID)
 	return nil, nil, failure("ENGINE_LAUNCH_FAILED", "The fingerprint worker did not become ready. Check Docker resources and rebuild with aperture setup-fingerprint.")
 }
+
+func prepareWorkerProxyConfig(in domain.RuntimeLaunch) error {
+	if in.Proxy == nil {
+		return nil
+	}
+	if err := validateProxy(in.Profile.Engine, in.Proxy); err != nil {
+		return err
+	}
+	dir := sessionProxyDirectory(in.UploadDir, in.SessionID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return failure("PROXY_ERROR", "Worker proxy configuration directory could not be prepared.")
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		return failure("PROXY_ERROR", "Worker proxy configuration permissions could not be secured.")
+	}
+	payload := struct {
+		Server   string `json:"server"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}{
+		Server:   strings.TrimSuffix(workerURL(in.Proxy.Server), "/"),
+		Username: in.Proxy.Username,
+		Password: in.Proxy.Password,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return failure("PROXY_ERROR", "Worker proxy configuration could not be encoded.")
+	}
+	defer clear(raw)
+	if err := domain.WritePrivateFile(filepath.Join(dir, "proxy.json"), raw); err != nil {
+		return failure("PROXY_ERROR", "Worker proxy configuration could not be staged.")
+	}
+	return nil
+}
 func workerInspect(ctx context.Context, name string) (id, session string, running bool, exists bool, err error) {
 	out, e := docker(ctx, 4*time.Second, "inspect", name, "--format", `{"id":{{json .Id}},"session":{{json (index .Config.Labels "io.aperture.session")}},"running":{{json .State.Running}}}`)
 	if e != nil {
@@ -173,6 +220,17 @@ func workerInspect(ctx context.Context, name string) (id, session string, runnin
 	}
 	return v.ID, v.Session, v.Running, true, nil
 }
+func waitWorkerExit(ctx context.Context, sessionID string, maxWait time.Duration) {
+	deadline := time.Now().Add(maxWait)
+	for {
+		_, _, running, exists, err := workerInspect(ctx, containerName(sessionID))
+		if err != nil || !exists || !running || time.Now().After(deadline) || ctx.Err() != nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func cleanupWorker(ctx context.Context, sessionID string) error {
 	id, owner, running, exists, e := workerInspect(ctx, containerName(sessionID))
 	if e != nil || !exists {

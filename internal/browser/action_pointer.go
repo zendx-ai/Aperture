@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
 	"aperture/internal/domain"
@@ -91,7 +92,7 @@ func actionElementPointWithShape(ctx context.Context, guard *targetGuard, pointe
 	return point, shape, nil
 }
 
-func hoverElement(ctx context.Context, guard *targetGuard, natural bool) error {
+func hoverElementWithPersona(ctx context.Context, guard *targetGuard, natural bool, persona *motorPersona) error {
 	el, err := requireElementGuard(guard)
 	if err != nil {
 		return err
@@ -103,21 +104,34 @@ func hoverElement(ctx context.Context, guard *targetGuard, natural bool) error {
 	if err := waitActionReady(ctx, el, false, true); err != nil {
 		return err
 	}
-	point, _, err := actionElementPointWithShape(ctx, guard, true)
+	point, shape, err := actionElementPointWithShape(ctx, guard, true)
 	if err != nil {
 		return err
+	}
+	width := 24.0
+	if persona != nil && shape != nil && len(shape.Quads) > 0 && len(shape.Quads[0]) == 8 {
+		q := shape.Quads[0]
+		w := math.Hypot(q[2]-q[0], q[3]-q[1])
+		h := math.Hypot(q[6]-q[0], q[7]-q[1])
+		if minDim := math.Min(w, h); minDim >= 4 {
+			width = minDim
+		}
 	}
 	global, err := locatorPagePoint(ctx, guard, point.X, point.Y)
 	if err != nil {
 		return err
 	}
 	if natural {
-		return p.move(ctx, guard, p.rev(), global, 24)
+		return p.moveWithPersona(ctx, guard, p.rev(), global, width, persona)
 	}
 	if err := guard.verifyDocument(ctx); err != nil {
 		return err
 	}
 	return p.movePointerInstant(ctx, guard, global.x, global.y)
+}
+
+func hoverElement(ctx context.Context, guard *targetGuard, natural bool) error {
+	return hoverElementWithPersona(ctx, guard, natural, nil)
 }
 
 func (in *inputSession) clickElement(ctx context.Context) error {

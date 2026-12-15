@@ -212,6 +212,10 @@ func (t *Transport) dialSOCKS5(ctx context.Context, targetHost string, targetPor
 		}
 		return nil, &AuthFailedError{Message: "SOCKS5 proxy requires authentication."}
 	}
+	if chosen[1] != methods[0] {
+		_ = conn.Close()
+		return nil, &AuthUnsupportedError{Scheme: fmt.Sprintf("SOCKS5(method=0x%02x)", chosen[1])}
+	}
 	if chosen[1] == 0x02 {
 		if len(t.upstream.Username) > 255 || len(t.upstream.Password) > 255 {
 			_ = conn.Close()
@@ -223,21 +227,24 @@ func (t *Transport) dialSOCKS5(ctx context.Context, targetHost string, targetPor
 		authReq = append(authReq, byte(len(t.upstream.Password)))
 		authReq = append(authReq, t.upstream.Password...)
 		if _, err := conn.Write(authReq); err != nil {
+			clear(authReq)
 			_ = conn.Close()
 			return nil, classifyNetErr(err, "SOCKS5 auth request")
 		}
+		clear(authReq)
 		var authReply [2]byte
 		if _, err := io.ReadFull(conn, authReply[:]); err != nil {
 			_ = conn.Close()
 			return nil, classifyNetErr(err, "SOCKS5 auth reply")
 		}
+		if authReply[0] != 0x01 {
+			_ = conn.Close()
+			return nil, &ProxyConnectError{Category: "protocol_error", Status: 502, Message: "Invalid SOCKS5 authentication reply version."}
+		}
 		if authReply[1] != 0x00 {
 			_ = conn.Close()
 			return nil, &AuthFailedError{Message: "SOCKS5 proxy rejected credentials."}
 		}
-	} else if chosen[1] != 0x00 {
-		_ = conn.Close()
-		return nil, &AuthUnsupportedError{Scheme: fmt.Sprintf("SOCKS5(method=0x%02x)", chosen[1])}
 	}
 
 	// CONNECT request: send domain names with ATYP 0x03 so resolution happens on the proxy host.

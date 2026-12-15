@@ -434,3 +434,62 @@ func TestRelayHTTPSUpstreamVerifiedAndSOCKS5RemoteDNSAndWebSocket(t *testing.T) 
 		t.Fatal("relay listener stayed open after Close")
 	}
 }
+
+func TestSOCKS5RejectsUnrequestedAuthBypassAndBadAuthVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reply func(net.Conn)
+	}{
+		{
+			name: "downgrade_to_no_auth",
+			reply: func(c net.Conn) {
+				var g [3]byte
+				_, _ = io.ReadFull(c, g[:])
+				_, _ = c.Write([]byte{0x05, 0x00})
+			},
+		},
+		{
+			name: "invalid_subnegotiation_version",
+			reply: func(c net.Conn) {
+				var g [3]byte
+				_, _ = io.ReadFull(c, g[:])
+				_, _ = c.Write([]byte{0x05, 0x02})
+				hdr := make([]byte, 2)
+				_, _ = io.ReadFull(c, hdr)
+				rest := make([]byte, int(hdr[1])+1)
+				_, _ = io.ReadFull(c, rest)
+				pw := make([]byte, int(rest[len(rest)-1]))
+				_, _ = io.ReadFull(c, pw)
+				_, _ = c.Write([]byte{0x02, 0x00})
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			go func() {
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go func(conn net.Conn) {
+						defer conn.Close()
+						tc.reply(conn)
+					}(c)
+				}
+			}()
+			h, pStr, _ := net.SplitHostPort(ln.Addr().String())
+			p, _ := strconv.Atoi(pStr)
+			tr := NewTransport(Upstream{Endpoint: domain.ProxyEndpoint{Scheme: "socks5", Host: h, Port: p}, Username: "u", Password: "p"})
+			conn, err := tr.dialSOCKS5(t.Context(), "example.com", 80)
+			if err == nil {
+				_ = conn.Close()
+				t.Fatalf("expected error for %s, got open tunnel", tc.name)
+			}
+		})
+	}
+}

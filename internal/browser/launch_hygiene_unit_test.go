@@ -22,8 +22,11 @@ func TestNativeLauncherOmitsWebRTCFlag(t *testing.T) {
 				if proxied {
 					relay = "127.0.0.1:8888"
 				}
-				args := nativeLauncher(context.Background(), nativeProfilePolicy{Family: family, Executable: "/unused/browser"}, in, defaultDisplay(), relay).FormatArgs()
-				for _, arg := range args {
+				args, err := nativeLauncher(context.Background(), nativeProfilePolicy{Family: family, Executable: "/unused/browser"}, in, defaultDisplay(), relay)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, arg := range args.FormatArgs() {
 					if strings.HasPrefix(arg, "--force-webrtc-ip-handling-policy") {
 						t.Fatalf("ineffective WebRTC flag remains: %q", arg)
 					}
@@ -66,7 +69,11 @@ func TestNativeLauncherUsesProvidedHostScreen(t *testing.T) {
 		for _, display := range []domain.DisplayMode{domain.DisplayWindow, domain.DisplayBackground, domain.DisplayHeadless} {
 			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
 				in := domain.RuntimeLaunch{Display: display, DataDir: t.TempDir(), Profile: domain.Profile{Engine: engine, Viewport: domain.Viewport{Width: 1280, Height: 720}}}
-				args := nativeLauncher(context.Background(), nativeProfilePolicy{Family: string(engine), Executable: "/unused/browser"}, in, host, "").FormatArgs()
+				launcherCfg, err := nativeLauncher(context.Background(), nativeProfilePolicy{Family: string(engine), Executable: "/unused/browser"}, in, host, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				args := launcherCfg.FormatArgs()
 				headless, screen, viewport := false, "", false
 				for _, arg := range args {
 					if strings.HasPrefix(arg, "--headless") {

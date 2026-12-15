@@ -52,7 +52,7 @@ func coordinatorFixture(t *testing.T, peer *coordinatorPeer, kind, url string) (
 	if err := b.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	s := &running{browser: b, input: domain.RuntimeLaunch{Profile: domain.Profile{Engine: "chromium", Timezone: "UTC", Locale: "en-US"}}, identity: &nativeIdentity{ua: "Chrome/154"}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, pages: map[string]*pageState{}, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, bootstrapReady: make(chan struct{}), identityReady: make(chan struct{}), authAttempts: map[authRequest]bool{}}
+	s := &running{browser: b, input: domain.RuntimeLaunch{Profile: domain.Profile{Engine: "chromium", Timezone: "UTC", Locale: "en-US"}}, identity: &nativeIdentity{ua: "Chrome/154"}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, pages: map[string]*pageState{}, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, bootstrapReady: make(chan struct{}), identityReady: make(chan struct{})}
 	s.sendCDP = peer.send
 	close(s.bootstrapReady)
 	close(s.identityReady)
@@ -144,18 +144,20 @@ func TestCoordinatorPausedWorkerResumesBeforeConfigurationReplies(t *testing.T) 
 	}
 }
 
-func TestCoordinatorCancelledProxyRequestDoesNotCloseSession(t *testing.T) {
+func TestCoordinatorWorkerDoesNotSendFetchEnable(t *testing.T) {
 	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
-		if strings.HasPrefix(method, "Fetch.") {
-			return nil, &cdp.Error{Code: -32000, Message: "Invalid InterceptionId"}
+		if method == "Fetch.enable" {
+			t.Fatalf("worker target sent unexpected Fetch.enable interception: %s", method)
 		}
 		return []byte(`{}`), nil
 	}}
-	s, _ := coordinatorFixture(t, peer, "worker", "https://example.test")
-	s.continueProxyRequest(context.Background(), "gone-session", "cancelled")
+	s, target := coordinatorFixture(t, peer, "iframe", "https://example.test/frame")
+	s.input.Profile.Engine = "fingerprint"
+	s.input.Proxy = &domain.RuntimeProxy{Server: "socks5://proxy.test:1080", Username: "fixture", Password: "secret"}
+	_ = s.configureIdentity(targetSession{s, target.session, context.Background()}, "iframe")
 	for _, call := range peer.calls {
-		if call == "Browser.close" {
-			t.Fatalf("cancelled request terminated the browser: %v", peer.calls)
+		if call == "Fetch.enable" {
+			t.Fatalf("worker target enabled CDP Fetch interception: %v", peer.calls)
 		}
 	}
 }
@@ -186,8 +188,17 @@ func TestCoordinatorExcludedTargetResumesBeforeBootstrap(t *testing.T) {
 }
 
 func TestCoordinatorWorkerIframeDoesNotReceiveDeviceMetrics(t *testing.T) {
-	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
-		if method == "Runtime.evaluate" {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, params any) ([]byte, error) {
+		switch method {
+		case "Page.getFrameTree":
+			return []byte(`{"frameTree":{"frame":{"id":"frame","url":"https://example.test/frame"}}}`), nil
+		case "Page.createIsolatedWorld":
+			return []byte(`{"executionContextId":11}`), nil
+		case "Runtime.evaluate":
+			evalReq, _ := params.(proto.RuntimeEvaluate)
+			if evalReq.ContextID == 0 {
+				t.Fatalf("iframe identity verified without an isolated world: %+v", evalReq)
+			}
 			return []byte(`{"result":{"type":"string","value":"{\"timezone\":\"UTC\",\"locale\":\"en-US\",\"expectedLocale\":\"en-US\"}"}}`), nil
 		}
 		return []byte(`{}`), nil
@@ -270,28 +281,7 @@ func TestOrderedSocketRoutesItsRepliesAndPassesOthers(t *testing.T) {
 	}
 }
 
-func TestCoordinatorLongLivedProxyKeepsAuthenticatingNewRequests(t *testing.T) {
-	responses := []string{}
-	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, params any) ([]byte, error) {
-		if method == "Fetch.continueWithAuth" {
-			p := params.(proto.FetchContinueWithAuth)
-			responses = append(responses, string(p.AuthChallengeResponse.Response))
-		}
-		return []byte(`{}`), nil
-	}}
-	s, _ := coordinatorFixture(t, peer, "worker", "https://example.test")
-	s.input.Profile.Engine = "fingerprint"
-	s.input.Proxy = &domain.RuntimeProxy{Username: "fixture", Password: "fixture"}
-	for i := 0; i < 4096; i++ {
-		s.authAttempts[authRequest{"session", proto.FetchRequestID(fmt.Sprint(i))}] = true
-	}
-	e := &proto.FetchAuthRequired{RequestID: "fresh", AuthChallenge: &proto.FetchAuthChallenge{Source: "Proxy"}}
-	s.answerProxyChallenge(context.Background(), "session", e)
-	s.answerProxyChallenge(context.Background(), "session", e)
-	if len(responses) != 2 || responses[0] != "ProvideCredentials" || responses[1] != "CancelAuth" {
-		t.Fatalf("auth exhaustion or retry loop: %v", responses)
-	}
-}
+// Worker proxy credentials use the container-local relay config file rather than CDP Fetch.
 
 func TestCoordinatorTransportPreservesNavigationAndLoadDeadlines(t *testing.T) {
 	for _, method := range []string{"Page.navigate", "Runtime.callFunctionOn"} {
@@ -321,6 +311,8 @@ func TestCoordinatorGeometryPreservesUserWindowState(t *testing.T) {
 					return []byte(`{"sessionId":"child-session"}`), nil
 				case "Page.getFrameTree":
 					return []byte(`{"frameTree":{"frame":{"id":"frame","url":"https://example.test"}}}`), nil
+				case "Page.createIsolatedWorld":
+					return []byte(`{"executionContextId":11}`), nil
 				case "Runtime.evaluate":
 					return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
 				case "Runtime.callFunctionOn":
@@ -369,8 +361,17 @@ func TestCoordinatorBackgroundTargetDoesNotRequestFocus(t *testing.T) {
 }
 
 func TestCoordinatorIframeVerificationMismatchDoesNotCloseTopPage(t *testing.T) {
-	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
-		if method == "Runtime.evaluate" {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, params any) ([]byte, error) {
+		switch method {
+		case "Page.getFrameTree":
+			return []byte(`{"frameTree":{"frame":{"id":"frame","url":"https://example.test/frame"}}}`), nil
+		case "Page.createIsolatedWorld":
+			return []byte(`{"executionContextId":11}`), nil
+		case "Runtime.evaluate":
+			evalReq, _ := params.(proto.RuntimeEvaluate)
+			if evalReq.ContextID == 0 {
+				t.Fatalf("iframe identity verified without an isolated world: %+v", evalReq)
+			}
 			return []byte(`{"result":{"type":"string","value":"{\"timezone\":\"Pacific/Honolulu\",\"locale\":\"en-US\",\"expectedLocale\":\"en-US\"}"}}`), nil
 		}
 		return []byte(`{"success":true}`), nil
@@ -469,30 +470,21 @@ func TestCoordinatorDisappearingOverrideDoesNotReportGap(t *testing.T) {
 	}
 }
 
-func TestCoordinatorProxySetupFailureIsNotIdentityGap(t *testing.T) {
+func TestCoordinatorIdentityGapPreservesErrorClassification(t *testing.T) {
 	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
-		if method == "Fetch.enable" {
-			return nil, errors.New("proxy setup rejected")
+		if method == "Emulation.setTimezoneOverride" {
+			return nil, errors.New("timezone rejected")
 		}
 		return []byte(`{"success":true}`), nil
 	}}
 	s, target := coordinatorFixture(t, peer, "iframe", "https://example.test/frame")
 	s.input.Profile.Engine = "fingerprint"
-	s.input.Proxy = &domain.RuntimeProxy{Username: "fixture", Password: "fixture"}
 	owner := &coordinatedTarget{info: &proto.TargetTargetInfo{TargetID: "top", Type: "page"}, session: "top-session", included: true}
 	s.targets["top"], s.targetSessions["top-session"] = owner, owner
 	target.parent = owner.session
 	s.configureTarget(context.Background(), target)
-	var coded *Error
-	if len(s.coverage.Gaps) != 0 || !errors.As(target.err, &coded) || coded.Code != "PROXY_ERROR" {
-		t.Fatalf("proxy setup failure became identity evidence: %v, %+v", target.err, s.coverage.Gaps)
-	}
-	closed := false
-	for _, call := range peer.calls {
-		closed = closed || call == "Target.closeTarget"
-	}
-	if !closed {
-		t.Fatal("proxy setup failure did not close the owning page")
+	if len(s.coverage.Gaps) == 0 || s.coverage.Gaps[0].Field != "timezone" {
+		t.Fatalf("expected timezone gap, got %+v", s.coverage.Gaps)
 	}
 }
 
@@ -543,6 +535,10 @@ func TestCoordinatorNewBackgroundWindowGetsContentGeometry(t *testing.T) {
 			return []byte(`{"targetInfos":[{"targetId":"child","type":"page","url":"about:blank"}]}`), nil
 		case "Target.getTargetInfo":
 			return []byte(`{"targetInfo":{"targetId":"child","type":"page","url":"about:blank"}}`), nil
+		case "Page.getFrameTree":
+			return []byte(`{"frameTree":{"frame":{"id":"child","url":"about:blank"}}}`), nil
+		case "Page.createIsolatedWorld":
+			return []byte(`{"executionContextId":11}`), nil
 		case "Runtime.evaluate":
 			return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
 		case "Runtime.callFunctionOn":
@@ -587,6 +583,10 @@ func TestCoordinatorTakeoverReportsObservedUnverifiedGeometry(t *testing.T) {
 				switch method {
 				case "Target.attachToTarget":
 					return []byte(`{"sessionId":"child-session"}`), nil
+				case "Page.getFrameTree":
+					return []byte(`{"frameTree":{"frame":{"id":"child","url":"about:blank"}}}`), nil
+				case "Page.createIsolatedWorld":
+					return []byte(`{"executionContextId":11}`), nil
 				case "Runtime.evaluate":
 					return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
 				case "Runtime.callFunctionOn":
@@ -642,6 +642,10 @@ func TestCoordinatorTakeoverDuringMeasurementCannotPublishVerified(t *testing.T)
 		switch method {
 		case "Target.attachToTarget":
 			return []byte(`{"sessionId":"child-session"}`), nil
+		case "Page.getFrameTree":
+			return []byte(`{"frameTree":{"frame":{"id":"child","url":"about:blank"}}}`), nil
+		case "Page.createIsolatedWorld":
+			return []byte(`{"executionContextId":11}`), nil
 		case "Runtime.evaluate":
 			return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
 		case "Runtime.callFunctionOn":

@@ -102,7 +102,7 @@ For native engines (`chromium`, `native-fingerprint`), sessions with an authenti
 - Supported upstream schemes: `http`, `https` (TLS-verified against trusted CAs, HTTP/1.1 ALPN), and `socks5` (with RFC 1929 credentials and remote DNS ATYP `0x03`).
 - Supported proxy authentication: `Basic`, `Digest` (`SHA-256`, `SHA-256-sess`, `MD5`, `MD5-sess`, omitted algorithm, `qop=auth` and legacy no-`qop`) with bounded challenge retries.
 - Deliberate reduction from native Chrome: `NTLM`, `Negotiate`, `Digest` `userhash=true`, and unsupported algorithms (such as `SHA-512-256`) are rejected with `proxy_auth_unsupported` rather than delegating ambient OS or Kerberos credentials. Upstream `407` responses are never forwarded back to Chrome.
-- The Linux worker continues using per-target `Fetch.authRequired` and rejects authenticated `socks5://` proxies with `proxy_unsupported`.
+- The Linux `fingerprint` worker runs the same pure-Go relay (`cmd/aperture-worker-relay`) inside the container's network namespace on `127.0.0.1` from a single-use `0600` mount (`/run/aperture-proxy/proxy.json`), eliminating per-target `Fetch.authRequired` IPC round-trips and supporting HTTP, HTTPS, and authenticated `socks5://` uniformly ([ADR 0006](adr/0006-native-proxy-credential-relay.md)).
 
 ## Review-branch documentation boundary
 

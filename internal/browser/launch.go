@@ -11,6 +11,7 @@ import (
 	"github.com/go-rod/rod/lib/launcher/flags"
 	"github.com/go-rod/rod/lib/proto"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -77,6 +78,8 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	if in.Profile.Engine.IsNative() && in.Display == domain.DisplayHeadless {
 		if r.hostDisplay != nil {
 			hostDisplay = r.hostDisplay(ctx)
+		} else if in.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
+			hostDisplay = sameClassDisplay(in.Profile.Seed, in.Profile.Viewport)
 		} else {
 			var displayCtx context.Context
 			displayCtx, cancelDisplay = context.WithCancel(ctx)
@@ -376,19 +379,41 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 	if in.Profile.Engine == "fingerprint" {
 		b, transport, err = launchWorker(ctx, in, func() { r.markNoResources(in.SessionID, false) })
 	} else {
-		l = nativeLauncher(ctx, policy, in, display, proxyServerURL)
-		l.Set("aperture-launch-id", intent.Nonce)
-		var addr string
-		addr, err = l.Launch()
-		if l.PID() > 1 {
-			r.markNoResources(in.SessionID, false)
+		attempts := 1
+		if in.Display != domain.DisplayHeadless {
+			attempts = 3
 		}
-		if err == nil {
-			b, transport, err = connectCoordinatedBrowser(addr)
-		}
-		if err != nil {
-			l.Kill()
-			r.noteExit(in.SessionID, l)
+		for attempt := 0; attempt < attempts; attempt++ {
+			l, err = nativeLauncher(ctx, policy, in, display, proxyServerURL)
+			if err != nil {
+				break
+			}
+			l.Set("aperture-launch-id", intent.Nonce)
+			var addr string
+			addr, err = l.Launch()
+			if l.PID() > 1 {
+				r.markNoResources(in.SessionID, false)
+			} else if err == nil {
+				// Rod skips spawning when an external listener already answers on that port.
+				err = errors.New("ephemeral debug port collided before launch")
+			}
+			if err == nil {
+				b, transport, err = connectCoordinatedBrowser(addr)
+			}
+			if err == nil {
+				break
+			}
+			if l.PID() > 1 {
+				l.Kill()
+				r.noteExit(in.SessionID, l)
+				break
+			}
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+				attempt = attempts
+			default:
+			}
 		}
 	}
 	if err != nil {
@@ -398,7 +423,7 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 	if err != nil {
 		return nil, failure("ENGINE_LAUNCH_FAILED", "Chromium version could not be read.")
 	}
-	s := &running{input: in, browser: b, launcher: l, version: v.Product, pages: map[string]*pageState{}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, identityReady: make(chan struct{}), bootstrapReady: make(chan struct{}), display: display, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, authAttempts: map[authRequest]bool{}, coverage: domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}, metrics: domain.SessionMetrics{MemorySource: "Unavailable; not sampled"}, enginePolicy: policy}
+	s := &running{input: in, browser: b, launcher: l, version: v.Product, pages: map[string]*pageState{}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, identityReady: make(chan struct{}), bootstrapReady: make(chan struct{}), display: display, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, coverage: domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}, metrics: domain.SessionMetrics{MemorySource: "Unavailable; not sampled"}, enginePolicy: policy}
 	s.runtime = r
 	s.cdpEndpoint = transport.endpoint
 	s.sendCDP = transport.socket.send
@@ -554,14 +579,40 @@ func (s *running) prepare(ctx context.Context) error {
 	return nil
 }
 
+func reserveFreeLoopbackPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	if port <= 0 {
+		return 0, errors.New("reserved ephemeral debug port is invalid")
+	}
+	return port, nil
+}
+
 // Start from an empty switch map. Rod's automation preset disables browser
 // protections and substitutes the macOS keychain; it is not our launch policy.
-func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.RuntimeLaunch, hostDisplay domain.DisplayConfiguration, proxyServerURL string) *launcher.Launcher {
+func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.RuntimeLaunch, hostDisplay domain.DisplayConfiguration, proxyServerURL string) (*launcher.Launcher, error) {
 	l := launcher.New().Context(ctx)
 	l.Flags = map[flags.Flag][]string{}
 	display := in.Display
-	l.Bin(policy.Executable).UserDataDir(in.DataDir).RemoteDebuggingPort(0).Headless(display == domain.DisplayHeadless).
+	debugPort := 0
+	if display != domain.DisplayHeadless {
+		port, err := reserveFreeLoopbackPort()
+		if err != nil {
+			return nil, err
+		}
+		debugPort = port
+	}
+	l.Bin(policy.Executable).UserDataDir(in.DataDir).RemoteDebuggingPort(debugPort).Headless(display == domain.DisplayHeadless).
 		Set("remote-debugging-address", "127.0.0.1").Set("no-first-run").Set("no-default-browser-check").Set("no-startup-window")
+	if display == domain.DisplayHeadless {
+		// Headless forces EnableAutomationControlled in Chromium; disable the
+		// blink flag only here because headed windows display bad-flag infobars.
+		l.Set("disable-blink-features", "AutomationControlled")
+	}
 	if in.Profile.Viewport.Width > 0 && in.Profile.Viewport.Height > 0 {
 		l.Set("window-size", strconv.Itoa(in.Profile.Viewport.Width)+","+strconv.Itoa(in.Profile.Viewport.Height))
 	}
@@ -588,5 +639,5 @@ func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.R
 	if policy.Family == "native-fingerprint" {
 		l.Set("aperture-canvas-text-seed", strconv.Itoa(in.Profile.Seed))
 	}
-	return l
+	return l, nil
 }

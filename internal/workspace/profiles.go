@@ -65,6 +65,15 @@ func validateProfile(p domain.Profile) error {
 	if p.Interaction != "instant" && p.Interaction != "natural" {
 		return fail("validation_error", "Profile settings are invalid.", 400)
 	}
+	if p.HardwareMode != "" && !p.HardwareMode.Valid() {
+		return fail("validation_error", "Hardware mode must be native or same-class.", 400)
+	}
+	if p.Engine == "fingerprint" && p.EffectiveHardwareMode() == domain.HardwareSameClass {
+		return fail("validation_error", "Same-class hardware mode is only supported on native engines; the Linux worker uses its fixed container identity.", 400)
+	}
+	if p.BehaviorMode != "" && !p.BehaviorMode.Valid() {
+		return fail("validation_error", "Behavioral simulation mode must be standard or human.", 400)
+	}
 	if p.Viewport.Width < 320 || p.Viewport.Width > 3840 || p.Viewport.Height < 240 || p.Viewport.Height > 2160 || p.Seed < 1 || p.Seed > 2147483647 {
 		return fail("validation_error", "Profile settings are invalid.", 400)
 	}
@@ -247,6 +256,8 @@ func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]j
 	setIf(&p.Viewport, input.Viewport)
 	setIf(&p.Seed, input.Seed)
 	setIf(&p.Interaction, input.Interaction)
+	setIf(&p.HardwareMode, input.HardwareMode)
+	setIf(&p.BehaviorMode, input.BehaviorMode)
 	setIf(&p.StartURL, input.StartURL)
 	setIf(&p.AllowUnattendedWrites, input.AllowUnattendedWrites)
 	setIf(&p.StrictProxy, input.StrictProxy)
@@ -372,6 +383,7 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 	}
 	notes, locale, timezone, color, start := p.Notes, p.Locale, p.Timezone, p.Color, p.StartURL
 	engine, interaction := p.Engine, p.Interaction
+	hardwareMode, behaviorMode := p.EffectiveHardwareMode(), p.EffectiveBehaviorMode()
 	disabled := false
 	strictProxy := p.StrictProxy
 	var geo *domain.GeolocationPolicy
@@ -379,7 +391,7 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 		g := *p.Geolocation
 		geo = &g
 	}
-	input := domain.ProfileInput{Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
+	input := domain.ProfileInput{Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, HardwareMode: &hardwareMode, BehaviorMode: &behaviorMode, ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
 	return w.createProfileLocked(input, nil, principal, false)
 }
 func (w *Workspace) deleteProfile(id string, disposableOnly bool) error {

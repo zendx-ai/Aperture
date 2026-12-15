@@ -14,6 +14,9 @@ type pageState struct {
 	owner           *running
 	documents       map[proto.PageFrameID]frameDocument
 	pageEnabled     map[proto.TargetSessionID]bool
+	topFrame        proto.PageFrameID
+	topNavSeq       uint64
+	anyNavSeq       uint64
 	nodes           map[string]nodeReference
 	nodeRefs        map[nodeKey]string
 	baselines       map[string]observationBaseline
@@ -25,6 +28,7 @@ type pageState struct {
 	eventsCancel    context.CancelFunc
 	lastTopLoader   proto.NetworkLoaderID
 	cursor          point
+	cursorSet       bool
 }
 
 type nodeKey struct {
@@ -69,5 +73,24 @@ func (p *pageState) pointer() point {
 func (p *pageState) setPointer(value point) {
 	p.mu.Lock()
 	p.cursor = value
+	p.cursorSet = true
 	p.mu.Unlock()
+}
+
+func (p *pageState) pointerState() (point, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cursor, p.cursorSet
+}
+
+func (p *pageState) topNavCounter() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.topNavSeq
+}
+
+func (p *pageState) navCounters() (topSeq, anySeq uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.topNavSeq, p.anyNavSeq
 }

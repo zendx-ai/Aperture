@@ -204,6 +204,30 @@ export function WhatSitesSeePanel({
                 <span>{report.canvasMode.value}</span>
                 <TraitMeta item={report.canvasMode} />
               </Row>
+              {report.hardwareMode && (
+                <Row label="Hardware policy">
+                  <span>{report.hardwareMode.value}</span>
+                  <TraitMeta item={report.hardwareMode} />
+                </Row>
+              )}
+              {report.hardwareConcurrency && (
+                <Row label="CPU threads">
+                  <span>{report.hardwareConcurrency.value}</span>
+                  <TraitMeta item={report.hardwareConcurrency} />
+                </Row>
+              )}
+              {report.deviceMemory && (
+                <Row label="Device memory">
+                  <span>{report.deviceMemory.value} GiB</span>
+                  <TraitMeta item={report.deviceMemory} />
+                </Row>
+              )}
+              {report.hardwareCoherence && (
+                <Row label="Coherence notes">
+                  <span>{report.hardwareCoherence.value}</span>
+                  <TraitMeta item={report.hardwareCoherence} />
+                </Row>
+              )}
             </dl>
           </details>
 

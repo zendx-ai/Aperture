@@ -40,6 +40,10 @@ func (in *inputSession) keyUp(key input.Key) error {
 func (in *inputSession) release() {
 	cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	if in.composing {
+		_ = (proto.InputImeSetComposition{Text: ""}).Call(in.p.page.Context(cleanup))
+		in.composing = false
+	}
 	if in.held != "" {
 		zero := 0
 		_ = (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseReleased, X: in.heldAt.x, Y: in.heldAt.y, Button: in.held, Buttons: &zero, ClickCount: 1}).Call(in.p.page.Context(cleanup))

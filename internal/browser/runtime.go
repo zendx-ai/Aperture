@@ -4,7 +4,6 @@ import (
 	"aperture/internal/domain"
 	"context"
 	"errors"
-	"github.com/go-rod/rod"
 	"io"
 	"net"
 	"os"
@@ -171,14 +170,6 @@ func (r *Runtime) Close() error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
-}
-
-func evalJSON(ctx context.Context, p *rod.Page, script string, args []any, out any) error {
-	v, e := p.Context(ctx).Eval(script, args...)
-	if e != nil {
-		return e
-	}
-	return v.Value.Unmarshal(out)
 }
 
 func checkContext(ctx context.Context) error {

@@ -234,6 +234,10 @@ func TestOpenPageActivationAndGeometryByDisplay(t *testing.T) {
 					return []byte(`{"sessionId":"page-session"}`), nil
 				case "Target.activateTarget":
 					geometryCalls = append(geometryCalls, string(params.(proto.TargetActivateTarget).TargetID))
+				case "Page.getFrameTree":
+					return []byte(`{"frameTree":{"frame":{"id":"page-frame"}}}`), nil
+				case "Page.createIsolatedWorld":
+					return []byte(`{"executionContextId":42}`), nil
 				case "Runtime.evaluate":
 					return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
 				case "Runtime.callFunctionOn":

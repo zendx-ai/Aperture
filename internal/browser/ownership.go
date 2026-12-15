@@ -76,7 +76,9 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cleanupCancel()
 	if s.worker() {
-		_ = s.browser.Context(cleanupCtx).Close()
+		if closeErr := s.browser.Context(cleanupCtx).Close(); closeErr == nil {
+			waitWorkerExit(ctx, id, 2500*time.Millisecond)
+		}
 		e = cleanupWorker(ctx, id)
 	} else {
 		e = s.browser.Context(cleanupCtx).Close()
@@ -309,6 +311,7 @@ func privateJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
+	defer clear(b)
 	return domain.WritePrivateFile(path, b)
 }
 
@@ -341,6 +344,9 @@ func (r *Runtime) finishLaunch(id string) error {
 		if err = os.RemoveAll(sessionUploadDirectory(i.UploadDirectory, id)); err != nil {
 			return err
 		}
+		if err = os.RemoveAll(sessionProxyDirectory(i.UploadDirectory, id)); err != nil {
+			return err
+		}
 	}
 	i.Completed = true
 	return privateJSON(r.intentPath(id), i)
@@ -348,6 +354,10 @@ func (r *Runtime) finishLaunch(id string) error {
 
 func sessionUploadDirectory(root, id string) string {
 	return filepath.Join(root, ".session-"+sha256Hex([]byte(id)))
+}
+
+func sessionProxyDirectory(root, id string) string {
+	return filepath.Join(root, ".proxy-"+sha256Hex([]byte(id)))
 }
 
 // The journal disambiguates native startup from worker startup even if the

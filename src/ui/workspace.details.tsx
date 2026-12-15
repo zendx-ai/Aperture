@@ -166,8 +166,20 @@ export function DetailsPanel({
                         ? "Denied"
                         : "Browser default"}
                   </Row>
-                  <Row label="Input default">{pacingLabel(profile.interaction)}</Row>
-                  {profile.engine !== "chromium" && (
+                  <Row label="Input default">
+                    {pacingLabel(profile.interaction)}
+                    {profile.behaviorMode === "human" ? " · Human persona" : ""}
+                  </Row>
+                  <Row label="Hardware profile">
+                    {profile.engine === "fingerprint"
+                      ? "Linux worker container preset"
+                      : profile.hardwareMode === "same-class"
+                        ? "Same-class coherence"
+                        : "Native host"}
+                  </Row>
+                  {(profile.engine !== "chromium" ||
+                    profile.hardwareMode === "same-class" ||
+                    profile.behaviorMode === "human") && (
                     <Row label="Seed" className="mono">
                       {profile.seed}
                     </Row>

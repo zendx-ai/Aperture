@@ -482,7 +482,7 @@ func (w *Workspace) updateProxy(id string, raw json.RawMessage) (*domain.Proxy, 
 		}
 	}
 
-	// Reject changes that violate any assigned profile's engine policy (e.g. worker + authenticated SOCKS5).
+	// Reject changes that violate any assigned profile's engine policy.
 	var profiles []domain.Profile
 	if err := w.store.List("profile", &profiles); err != nil {
 		return nil, err

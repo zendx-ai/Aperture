@@ -28,6 +28,8 @@ The interactive page opens directly in a browser from this checkout. In a source
 - [Contributor workflow](CONTRIBUTING.md): the local Ask Matt route from a request to reviewed work.
 - [Domain glossary](../CONTEXT.md): use these terms in code, tickets and explanations.
 - [Architecture](ARCHITECTURE.md) and [ADR 0001](adr/0001-wails-go-runtime.md): responsibilities and the Go/Wails decision.
+- [Proxy credential relay decision](adr/0006-native-proxy-credential-relay.md): native loopback relay and container-local worker proxy relay.
+- [Hardening & same-class options decision](adr/0007-hardening-and-same-class-options.md): isolated checks, webdriver hygiene, `hardwareMode` and `behaviorMode`.
 - [Durable Tasks decision](adr/0003-durable-task-runs.md): immutable Run snapshots, fencing, evidence and bounded recipes.
 - [Documentation maintenance](DOCUMENTATION.md): ownership, style, checks and capture instructions.
 - [Build, signing and manual updates](RELEASE.md): exact candidate inventory, release gates and installation qualification.

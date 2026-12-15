@@ -30,6 +30,7 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 	version := s.version
 	native := s.identity
 	coverage := s.coverage
+	coverage.Gaps = append([]domain.IdentityGap{}, s.coverage.Gaps...)
 	activePage := s.pages[s.active]
 	var geomCopy *domain.SessionGeometry
 	if activePage != nil {
@@ -41,10 +42,7 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 	s.mu.Unlock()
 
 	observedAt := now()
-	canvasMode := "Host default"
-	if in.Profile.Engine == "native-fingerprint" || in.Profile.Engine == "fingerprint" {
-		canvasMode = fmt.Sprintf("Seeded text variation (%d)", in.Profile.Seed)
-	}
+	canvasMode := in.Profile.Engine.DescribeCanvasMode(in.Profile.Seed)
 	geoVal := "auto"
 	if g := effectiveGeolocationPolicy(in); g != nil {
 		if g.Mode == "manual" && g.Latitude != nil && g.Longitude != nil {
@@ -83,6 +81,12 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 			},
 		},
 		Geometry: geomCopy,
+		HardwareMode: &domain.ObservedValue[string]{
+			Value:      hardwareModeDescription(in.Profile),
+			Source:     "configured",
+			ObservedAt: observedAt,
+			Coverage:   "profile policy",
+		},
 		Coverage: &coverage,
 	}
 
@@ -184,6 +188,7 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 		try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
 		return {
 			ua: String(navigator.userAgent || ""),
+			platform: String(navigator.platform || ""),
 			lang: String(navigator.language || ""),
 			langs: Array.isArray(navigator.languages) ? navigator.languages.map(String) : [],
 			webdriver: Boolean(navigator.webdriver),
@@ -195,6 +200,8 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 			iw: Number(window.innerWidth || 0),
 			ih: Number(window.innerHeight || 0),
 			dpr: Number(window.devicePixelRatio || 1),
+			hc: Number(navigator.hardwareConcurrency || 0),
+			dm: Number(navigator.deviceMemory || 0),
 			vendor,
 			renderer,
 			origin: String(location.href || "")
@@ -218,6 +225,7 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 	}
 	var live struct {
 		UA        string   `json:"ua"`
+		Platform  string   `json:"platform"`
 		Lang      string   `json:"lang"`
 		Langs     []string `json:"langs"`
 		Webdriver bool     `json:"webdriver"`
@@ -229,6 +237,8 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 		IW        int      `json:"iw"`
 		IH        int      `json:"ih"`
 		DPR       float64  `json:"dpr"`
+		HC        int      `json:"hc"`
+		DM        float64  `json:"dm"`
 		Vendor    string   `json:"vendor"`
 		Renderer  string   `json:"renderer"`
 		Origin    string   `json:"origin"`
@@ -321,6 +331,35 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 	)
 	report.Screen = &domain.ObservedValue[string]{
 		Value:      screenSummary,
+		Source:     "observed",
+		ObservedAt: observedAt,
+		Context:    ctxName,
+		Coverage:   cov,
+	}
+	if live.HC > 0 {
+		report.HardwareConcurrency = &domain.ObservedValue[int]{
+			Value:      live.HC,
+			Source:     "observed",
+			ObservedAt: observedAt,
+			Context:    ctxName,
+			Coverage:   cov,
+		}
+	}
+	if live.DM > 0 {
+		report.DeviceMemory = &domain.ObservedValue[float64]{
+			Value:      live.DM,
+			Source:     "observed",
+			ObservedAt: observedAt,
+			Context:    ctxName,
+			Coverage:   cov,
+		}
+	}
+	expectedHC := 0
+	if in.Profile.Engine.IsNative() && in.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
+		expectedHC = sameClassHardwareConcurrency(in.Profile.Seed)
+	}
+	report.HardwareCoherence = &domain.ObservedValue[string]{
+		Value:      evaluateLiveHardwareCoherence(in, live.Platform, live.Renderer, live.Webdriver, live.SW, live.SH, live.AW, live.AH, live.IW, live.IH, live.HC, expectedHC, coverage.Gaps),
 		Source:     "observed",
 		ObservedAt: observedAt,
 		Context:    ctxName,

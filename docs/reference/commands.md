@@ -213,7 +213,7 @@ Run export snapshots stored metadata and the record watermark before staging. A 
 
 Run authorization and session control are separate. Page content cannot broaden allowed origins, increase limits, resume a Run or approve a write. A run-scoped credential may execute a saved Task but cannot edit it or change profile policy. See [token scopes](../API.md) for transport authorization.
 
-Unless stated as bytes, text limits below are UTF-16 code units, matching the client contract. This matters for emoji, which can consume two units. `input` objects reject unknown fields and null values, except `ProfileInput.proxy: null`, which clears a proxy.
+Unless stated as bytes, text limits below are UTF-16 code units, matching the client contract. This matters for emoji, which can consume two units. `input` objects reject unknown fields and null values, except documented clearable optional fields (`ProfileInput.proxyId: null`, `ProfileInput.proxyLine: null`, `ProfileInput.groupId: null`, `ProfileInput.geolocation: null`).
 
 ### ProfileInput
 
@@ -231,11 +231,14 @@ On creation, `name` is required and the remaining fields use defaults. Updates c
 | `viewport` | Object with integer `width` (320–3,840) and `height` (240–2,160). Default 1,365 × 900; supply both fields when changing it. |
 | `seed` | Integer 1–2,147,483,647; default randomly generated. It configures seeded behavior only where the selected engine supports it. |
 | `interaction` | `instant` or `natural`; defaults to workspace `defaultInteraction`. See [Natural input](../NATURAL_INPUT.md) for pacing and keyboard limits. |
-| `proxy` | Optional object `{ "server": string, "username"?: string, "password"?: string }`, or `null`. Server at most 2,000 units; username at most 500; password at most 2,000. Use HTTP, HTTPS or SOCKS5 host/port without a path other than `/`, query or fragment. Authenticated SOCKS5 is rejected at save and launch with `proxy_unsupported`. |
+| `hardwareMode` | Optional `native` (default host hardware) or `same-class` (native engines only; seeded host-bounded `hardwareConcurrency` and OS-matched headless display buckets; retains host GPU/fonts). Rejected on `fingerprint` worker. See [ADR 0007](../adr/0007-hardening-and-same-class-options.md). |
+| `behaviorMode` | Optional `standard` (default natural pacing) or `human` (seeded motor persona: viewport-edge entry, asymmetric minimum-jerk curves, 2-key rollover, IME composition, gated plain-text typos). Active when resolved pacing is `natural`. |
+| `proxyId` | Optional ID of a saved `Proxy` entity, or `""`/`null` to unlink a proxy. Use `proxy.create` / `proxy.paste` to create reusable HTTP, HTTPS or SOCKS5 proxies (all three schemes, with or without credentials, work across native engines and the `fingerprint` worker container relay). |
+| `proxyLine` | Optional inline proxy line (`scheme://user:pass@host:port`, `user:pass@host:port`, or `host:port:user:pass`) to create/bind a `Proxy` entity on profile create/update, or `""`/`null` to clear. Mutually exclusive with `proxyId`. |
 | `startUrl` | String, default `about:blank`, at most 8,000 units. HTTP(S) with a host, or exactly `about:blank`; embedded URL credentials are rejected. |
 | `allowUnattendedWrites` | Boolean, default false. Only a human can enable it on create or change it on update. It applies to declared agent proposals. It does not classify every low-level click as a write. |
 
-Proxy credentials are private. When updating the same normalized proxy server, omitted credentials retain their stored values; explicitly empty credentials clear them. `proxy: null` or an empty server removes the proxy. The server accepts `scheme://user:pass@host:port`, `user:pass@host:port` and `host:port:user:pass`, with `http` as the default scheme. The host and valid port follow the last `@` in the user-first form. In the host-first form, the password includes everything after the third colon. Invalid lines or lines valid in both forms return `validation_error`; use the URL form to resolve ambiguity. Embedded credentials are sealed separately. Providing an explicit credential when the corresponding embedded credential is nonempty returns `validation_error`. Public profile summaries expose the server and `hasPassword`, with credentials omitted.
+Proxy credentials live on sealed `Proxy` entities (`proxy.create` / `proxy.paste` / `proxy.update`) rather than raw credentials in public profile state. Public profile summaries reference `proxyId` and a redacted server summary with credentials omitted.
 
 Saved profiles are always persistent. `mode` and `disposable` are rejected in ProfileInput. Only `session.quick` creates `disposable: true`; successful Stop or crash cleanup deletes that profile. Send `profile.keep` with `profileId`, a nonblank `name` of at most 100 units and a stable `requestId` to save it before Stop. Admin agents may keep profiles. An already saved profile returns `invalid_action`; use `profile.update` to rename it. A Stop that wins the race returns `profile_not_found` to Keep. Used profiles reject incompatible engine changes at save with the launch policy code.
 

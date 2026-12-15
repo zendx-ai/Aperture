@@ -11,6 +11,7 @@ import (
 
 type nativeIdentity struct {
 	ua            string
+	platform      string
 	metadata      *proto.EmulationUserAgentMetadata
 	probeTargetID proto.TargetTargetID
 	capturedAt    string
@@ -43,43 +44,49 @@ func (s *running) probeNativeIdentity(parent context.Context) (*nativeIdentity, 
 		return nil, fmt.Errorf("probe attach: %w", err)
 	}
 
-	value, err := page.Context(ctx).Evaluate(rod.Eval(`async () => {const data=navigator.userAgentData;if(!data)return {ua:navigator.userAgent,metadata:null};const high=await data.getHighEntropyValues(['architecture','bitness','model','platformVersion','fullVersionList','wow64','uaFullVersion']);return {ua:navigator.userAgent,metadata:{...data.toJSON(),...high,fullVersion:high.uaFullVersion||''}}}`).ByPromise())
+	value, err := page.Context(ctx).Evaluate(rod.Eval(`async () => {const data=navigator.userAgentData;const platform=String(navigator.platform||'');if(!data)return {ua:navigator.userAgent,platform,metadata:null};const high=await data.getHighEntropyValues(['architecture','bitness','model','platformVersion','fullVersionList','wow64','uaFullVersion']);return {ua:navigator.userAgent,platform,metadata:{...data.toJSON(),...high,fullVersion:high.uaFullVersion||''}}}`).ByPromise())
 	if err != nil {
 		return nil, fmt.Errorf("probe evaluate: %w", err)
 	}
 	var identity struct {
 		UA       string                            `json:"ua"`
+		Platform string                            `json:"platform"`
 		Metadata *proto.EmulationUserAgentMetadata `json:"metadata"`
 	}
 	if err = value.Value.Unmarshal(&identity); err != nil || identity.UA == "" {
 		return nil, failure("ENGINE_LAUNCH_FAILED", "The browser identity could not be read before locale setup.")
 	}
-	return &nativeIdentity{identity.UA, identity.Metadata, created.TargetID, now()}, nil
+	return &nativeIdentity{identity.UA, identity.Platform, identity.Metadata, created.TargetID, now()}, nil
 }
 func sendPageConfig(c targetSession, in domain.RuntimeLaunch, identity *nativeIdentity, kind proto.TargetTargetInfoType) func(context.Context) error {
-	var metrics, fetch func(context.Context) error
+	var metrics, concurrency func(context.Context) error
 	if in.Profile.Engine == "fingerprint" && kind == "page" {
 		view := in.Profile.Viewport
 		if view.Width > 0 && view.Height > 0 {
 			metrics = c.send(proto.EmulationSetDeviceMetricsOverride{Width: view.Width, Height: view.Height, DeviceScaleFactor: 1})
 		}
 	}
-	ua := c.send(proto.EmulationSetUserAgentOverride{UserAgent: identity.ua, AcceptLanguage: in.Profile.Locale, UserAgentMetadata: identity.metadata})
-	if !in.Profile.Engine.IsNative() && in.Proxy != nil && (in.Proxy.Username != "" || in.Proxy.Password != "") {
-		fetch = c.send(proto.FetchEnable{HandleAuthRequests: true})
+	if in.Profile.Engine.IsNative() && in.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
+		concurrency = c.send(proto.EmulationSetHardwareConcurrencyOverride{HardwareConcurrency: sameClassHardwareConcurrency(in.Profile.Seed)})
 	}
+	var uaString, platform string
+	var metadata *proto.EmulationUserAgentMetadata
+	if identity != nil {
+		uaString, platform, metadata = identity.ua, identity.platform, identity.metadata
+	}
+	ua := c.send(proto.EmulationSetUserAgentOverride{UserAgent: uaString, AcceptLanguage: in.Profile.Locale, Platform: platform, UserAgentMetadata: metadata})
 	return func(ctx context.Context) error {
 		var err error
 		if metrics != nil {
 			err = metrics(ctx)
 		}
+		if concurrency != nil {
+			if hcErr := concurrency(ctx); err == nil {
+				err = hcErr
+			}
+		}
 		if uaErr := ua(ctx); err == nil {
 			err = uaErr
-		}
-		if fetch != nil {
-			if fetchErr := fetch(ctx); fetchErr != nil && err == nil {
-				return failure("PROXY_ERROR", "Proxy authentication could not be installed before traffic.")
-			}
 		}
 		return err
 	}

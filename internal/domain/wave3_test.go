@@ -127,8 +127,8 @@ func TestParseProxyLineAndServer(t *testing.T) {
 			t.Fatalf("ParseProxyLine(%q) unexpectedly succeeded", bad)
 		}
 	}
-	if err := EngineKind("fingerprint").AcceptsProxy("socks5", true); err == nil {
-		t.Fatal("expected worker engine to reject authenticated socks5")
+	if err := EngineKind("fingerprint").AcceptsProxy("socks5", true); err != nil {
+		t.Fatalf("expected worker engine to accept authenticated socks5 via local relay: %v", err)
 	}
 	if err := EngineKind("chromium").AcceptsProxy("socks5", true); err != nil {
 		t.Fatalf("expected native engine to accept authenticated socks5: %v", err)

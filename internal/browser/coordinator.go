@@ -18,7 +18,13 @@ type targetSession struct {
 }
 
 func (c targetSession) Call(ctx context.Context, session, method string, params any) ([]byte, error) {
-	calling, cancel := context.WithTimeout(ctx, 2*time.Second)
+	timeout := 5 * time.Second
+	if d, ok := ctx.Deadline(); ok {
+		if rem := time.Until(d); rem > 0 && rem < timeout {
+			timeout = rem
+		}
+	}
+	calling, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return c.browser.browser.Call(calling, session, method, params)
 }
@@ -206,16 +212,6 @@ func (s *running) installCoordinator(ctx context.Context) error {
 				s.targetSessions[e.SessionID] = t
 				s.mu.Unlock()
 				go s.configureTarget(listening.GetContext(), t)
-			case "Fetch.requestPaused":
-				var e proto.FetchRequestPaused
-				if message.Load(&e) {
-					go s.continueProxyRequest(listening.GetContext(), message.SessionID, e.RequestID)
-				}
-			case "Fetch.authRequired":
-				var e proto.FetchAuthRequired
-				if message.Load(&e) {
-					go s.answerProxyChallenge(listening.GetContext(), message.SessionID, &e)
-				}
 			case "Target.detachedFromTarget":
 				var e proto.TargetDetachedFromTarget
 				if !message.Load(&e) {
@@ -227,11 +223,6 @@ func (s *running) installCoordinator(ctx context.Context) error {
 				delete(s.targetSessions, e.SessionID)
 				if t != nil && s.targets[t.info.TargetID] == t {
 					delete(s.targets, t.info.TargetID)
-				}
-				for k := range s.authAttempts {
-					if k.session == e.SessionID {
-						delete(s.authAttempts, k)
-					}
 				}
 				s.mu.Unlock()
 			case "Target.targetDestroyed":
@@ -292,6 +283,8 @@ func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) 
 		}
 	}
 	var collect func(context.Context) error
+	var preVerified bool
+	var preVerifyErr error
 	if t.err == nil {
 		included := s.includedTarget(t.info, t.parent)
 		s.mu.Lock()
@@ -341,6 +334,16 @@ func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) 
 		}
 		return
 	}
+	if workerTarget(t.info.Type) && t.info.Type != "service_worker" && t.waiting {
+		preCheck, stopPre := context.WithTimeout(parent, 500*time.Millisecond)
+		preVerifyErr = s.verifyIdentity(targetSession{s, t.session, preCheck}, t.info.Type)
+		stopPre()
+		if preVerifyErr == nil {
+			preVerified = true
+		} else if pausedWorkerContextUnavailable(preVerifyErr) || (errors.Is(preCheck.Err(), context.DeadlineExceeded) && parent.Err() == nil) {
+			preVerifyErr = nil
+		}
+	}
 	// Termination closes the connection, which also ends any queued reply.
 	if err := s.releaseTarget(parent, t); err != nil {
 		t.err = err
@@ -358,9 +361,16 @@ func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) 
 			s.reportIdentityError(t.info.Type, err, "configuration_failed")
 		}
 	}
-	check, stop := context.WithTimeout(parent, 2*time.Second)
-	defer stop()
-	if err := s.verifyIdentity(targetSession{s, t.session, check}, t.info.Type); err != nil {
+	if preVerified {
+		return
+	}
+	err := preVerifyErr
+	if err == nil {
+		check, stop := context.WithTimeout(parent, 2*time.Second)
+		err = s.verifyIdentity(targetSession{s, t.session, check}, t.info.Type)
+		stop()
+	}
+	if err != nil {
 		if s.targetDisappeared(parent, t, err) {
 			return
 		}
@@ -563,29 +573,106 @@ func (s *running) sendWorkerIdentity(c targetSession) func(context.Context) erro
 	if s.input.Profile.Locale != "" {
 		locale = c.send(proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale})
 	}
-	agent := c.send(proto.NetworkSetUserAgentOverride{UserAgent: s.identity.ua, AcceptLanguage: s.input.Profile.Locale, UserAgentMetadata: s.identity.metadata})
+	var concurrency func(context.Context) error
+	if s.input.Profile.Engine.IsNative() && s.input.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
+		concurrency = c.send(proto.EmulationSetHardwareConcurrencyOverride{HardwareConcurrency: sameClassHardwareConcurrency(s.input.Profile.Seed)})
+	}
+	var uaString, platform string
+	var metadata *proto.EmulationUserAgentMetadata
+	if s.identity != nil {
+		uaString, platform, metadata = s.identity.ua, s.identity.platform, s.identity.metadata
+	}
+	agent := c.send(proto.NetworkSetUserAgentOverride{UserAgent: uaString, AcceptLanguage: s.input.Profile.Locale, Platform: platform, UserAgentMetadata: metadata})
 	return func(ctx context.Context) error {
 		zoneErr := timezone(ctx)
 		_ = locale(ctx) // A duplicate locale override is accepted after verification.
+		var hcErr error
+		if concurrency != nil {
+			hcErr = concurrency(ctx)
+		}
 		if err := agent(ctx); err != nil {
 			return err
 		}
 		if zoneErr != nil {
 			return &identityError{zoneErr, "timezone", "override_failed"}
 		}
+		if hcErr != nil {
+			return &identityError{hcErr, "hardware_concurrency", "override_failed"}
+		}
 		return nil
 	}
 }
 
+func (s *running) ownsSession(p *pageState, sid proto.TargetSessionID) bool {
+	if p == nil || p.page == nil || sid == "" {
+		return false
+	}
+	if sid == p.page.SessionID {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.targetSessions[sid]
+	for t != nil && t.info != nil {
+		if t.session == p.page.SessionID || t.info.TargetID == p.page.TargetID {
+			return true
+		}
+		if t.parent == "" {
+			return false
+		}
+		t = s.targetSessions[t.parent]
+	}
+	return false
+}
+
+func pausedWorkerContextUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "paused") || strings.Contains(msg, "cannot find context") || strings.Contains(msg, "execution context")
+}
+
 func (s *running) verifyIdentity(c targetSession, kind proto.TargetTargetInfoType) error {
 	// A duplicate locale override is accepted only after effective verification.
-	check, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+	check, cancel := context.WithTimeout(c.ctx, 5*time.Second)
 	defer cancel()
 	c.ctx = check
-	r, err := (proto.RuntimeEvaluate{Expression: `JSON.stringify({timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:Intl.DateTimeFormat().resolvedOptions().locale,expectedLocale:new Intl.DateTimeFormat(` + localeArgument(s.input.Profile.Locale) + `).resolvedOptions().locale})`, ReturnByValue: true}).Call(c)
-	var effective struct{ Timezone, Locale, ExpectedLocale string }
+	var contextID proto.RuntimeExecutionContextID
+	if !workerTarget(kind) {
+		tree, err := (proto.PageGetFrameTree{}).Call(c)
+		if err != nil {
+			return err
+		}
+		if tree == nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil || tree.FrameTree.Frame.ID == "" {
+			return &identityError{errors.New("frame tree unavailable"), "identity", "verification_failed"}
+		}
+		world, err := (proto.PageCreateIsolatedWorld{FrameID: tree.FrameTree.Frame.ID, WorldName: "aperture-observation"}).Call(c)
+		if err != nil {
+			return err
+		}
+		if world == nil || world.ExecutionContextID == 0 {
+			return &identityError{errors.New("isolated world unavailable"), "identity", "verification_failed"}
+		}
+		contextID = world.ExecutionContextID
+	}
+	r, err := (proto.RuntimeEvaluate{
+		ContextID:     contextID,
+		Expression:    `(() => ({timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:Intl.DateTimeFormat().resolvedOptions().locale,expectedLocale:new Intl.DateTimeFormat(` + localeArgument(s.input.Profile.Locale) + `).resolvedOptions().locale,hc:typeof navigator!=="undefined"?Number(navigator.hardwareConcurrency||0):0}))()`,
+		ReturnByValue: true,
+	}).Call(c)
+	var effective struct {
+		Timezone       string
+		Locale         string
+		ExpectedLocale string
+		HC             int `json:"hc"`
+	}
 	if err == nil && r != nil && r.ExceptionDetails == nil && r.Result != nil {
-		err = json.Unmarshal([]byte(r.Result.Value.Str()), &effective)
+		if r.Result.Type == proto.RuntimeRemoteObjectTypeString {
+			err = json.Unmarshal([]byte(r.Result.Value.Str()), &effective)
+		} else {
+			err = r.Result.Value.Unmarshal(&effective)
+		}
 	} else if err == nil {
 		err = errors.New("identity verification failed")
 	}
@@ -599,6 +686,12 @@ func (s *running) verifyIdentity(c targetSession, kind proto.TargetTargetInfoTyp
 	}
 	if !strings.EqualFold(effective.Locale, effective.ExpectedLocale) {
 		return &identityError{errors.New("locale was not accepted"), "locale", "verification_failed"}
+	}
+	if s.input.Profile.Engine.IsNative() && s.input.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
+		expectedHC := sameClassHardwareConcurrency(s.input.Profile.Seed)
+		if effective.HC != expectedHC {
+			return &identityError{errors.New("hardwareConcurrency override did not apply"), "hardware_concurrency", "verification_failed"}
+		}
 	}
 	return nil
 }
@@ -718,51 +811,6 @@ func (s *running) terminateForIdentityFailure() {
 			_ = cleanupWorker(cleanup, s.input.SessionID)
 		}
 	})
-}
-
-type authRequest struct {
-	session proto.TargetSessionID
-	request proto.FetchRequestID
-}
-
-func (s *running) proxyCall(parent context.Context, session proto.TargetSessionID, request proto.Request) error {
-	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
-	defer cancel()
-	_, err := s.browser.Call(ctx, string(session), request.ProtoReq(), request)
-	return err
-}
-func (s *running) failProxyRequest(parent context.Context, session proto.TargetSessionID, id proto.FetchRequestID) {
-	// Cancelled requests and detached targets no longer hold an interception.
-	_ = s.proxyCall(parent, session, proto.FetchFailRequest{RequestID: id, ErrorReason: proto.NetworkErrorReasonBlockedByClient})
-}
-func (s *running) continueProxyRequest(parent context.Context, session proto.TargetSessionID, id proto.FetchRequestID) {
-	if err := s.proxyCall(parent, session, proto.FetchContinueRequest{RequestID: id}); err != nil {
-		s.failProxyRequest(parent, session, id)
-	}
-}
-func (s *running) answerProxyChallenge(parent context.Context, session proto.TargetSessionID, e *proto.FetchAuthRequired) {
-	response := &proto.FetchAuthChallengeResponse{Response: proto.FetchAuthChallengeResponseResponseDefault}
-	if e.AuthChallenge == nil {
-		response.Response = proto.FetchAuthChallengeResponseResponseCancelAuth
-	} else if e.AuthChallenge.Source == proto.FetchAuthChallengeSourceProxy && !s.input.Profile.Engine.IsNative() {
-		response.Response = proto.FetchAuthChallengeResponseResponseCancelAuth
-		key := authRequest{session, e.RequestID}
-		s.mu.Lock()
-		attempted := s.authAttempts[key]
-		if len(s.authAttempts) >= 4096 {
-			clear(s.authAttempts)
-		}
-		s.authAttempts[key] = true
-		s.mu.Unlock()
-		if !attempted && s.input.Proxy != nil {
-			response.Response = proto.FetchAuthChallengeResponseResponseProvideCredentials
-			response.Username = s.input.Proxy.Username
-			response.Password = s.input.Proxy.Password
-		}
-	}
-	if err := s.proxyCall(parent, session, proto.FetchContinueWithAuth{RequestID: e.RequestID, AuthChallengeResponse: response}); err != nil {
-		s.failProxyRequest(parent, session, e.RequestID)
-	}
 }
 
 func localeArgument(locale string) string {

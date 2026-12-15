@@ -60,15 +60,47 @@ func (p *pageState) attachLocator(s *running) {
 	p.mu.Unlock()
 	go func() {
 		for message := range events {
+			var ownsSession bool
+			if message.Method == "Page.frameNavigated" || message.Method == "Page.navigatedWithinDocument" {
+				if s != nil {
+					ownsSession = s.ownsSession(p, message.SessionID)
+				} else if p.page != nil {
+					ownsSession = message.SessionID == p.page.SessionID
+				}
+			}
 			p.mu.Lock()
 			switch message.Method {
 			case "Page.frameNavigated":
 				var event proto.PageFrameNavigated
 				if message.Load(&event) && event.Frame != nil {
-					if event.Frame.ParentID == "" && event.Frame.LoaderID != "" {
-						p.lastTopLoader = event.Frame.LoaderID
+					_, knownFrame := p.documents[event.Frame.ID]
+					if event.Frame.ParentID == "" && p.page != nil && message.SessionID == p.page.SessionID {
+						p.topFrame = event.Frame.ID
+						p.topNavSeq++
+						p.anyNavSeq++
+						if event.Frame.LoaderID != "" {
+							p.lastTopLoader = event.Frame.LoaderID
+						}
+					} else if ownsSession || knownFrame {
+						p.anyNavSeq++
 					}
 					p.invalidateFrameLocked(event.Frame.ID)
+				}
+			case "Page.navigatedWithinDocument":
+				var event proto.PageNavigatedWithinDocument
+				if message.Load(&event) {
+					doc, exists := p.documents[event.FrameID]
+					ownTopSess := p.page != nil && message.SessionID == p.page.SessionID
+					if ownTopSess && (event.FrameID == p.topFrame || (exists && doc.parent == "")) {
+						p.topNavSeq++
+						p.anyNavSeq++
+					} else if ownsSession || exists {
+						p.anyNavSeq++
+					}
+					if exists && (ownTopSess || ownsSession) {
+						doc.url = event.URL
+						p.documents[event.FrameID] = doc
+					}
 				}
 			case "Page.documentOpened":
 				var event proto.PageDocumentOpened
@@ -386,8 +418,11 @@ func (p *pageState) saveDocumentLocked(frame, parent proto.PageFrameID, path []s
 	doc.loaderID = metadata.LoaderID
 	doc.origin = effective
 	doc.url = metadata.URL
-	if parent == "" && metadata.LoaderID != "" {
-		p.lastTopLoader = metadata.LoaderID
+	if parent == "" {
+		p.topFrame = frame
+		if metadata.LoaderID != "" {
+			p.lastTopLoader = metadata.LoaderID
+		}
 	}
 	p.documents[frame] = doc
 	return doc
@@ -532,13 +567,20 @@ func (p *pageState) topDocument(ctx context.Context) (frameDocument, error) {
 	return p.documentTree(ctx, tree.FrameTree.Frame.ID, "", nil, p.page.SessionID, tree)
 }
 
-func (p *pageState) topLoader(page *rod.Page) proto.NetworkLoaderID {
+func (p *pageState) topLoader(page *rod.Page) (proto.NetworkLoaderID, error) {
 	p.mu.Lock()
 	var loader proto.NetworkLoaderID
+	hasTopFrame := p.topFrame != ""
 	if p.page != nil && p.pageEnabled[p.page.SessionID] {
-		for _, doc := range p.documents {
-			if doc.parent == "" && doc.loaderID != "" {
-				loader = doc.loaderID
+		for id, doc := range p.documents {
+			if doc.parent == "" {
+				if p.topFrame == "" {
+					p.topFrame = id
+					hasTopFrame = true
+				}
+				if doc.loaderID != "" {
+					loader = doc.loaderID
+				}
 				break
 			}
 		}
@@ -547,11 +589,23 @@ func (p *pageState) topLoader(page *rod.Page) proto.NetworkLoaderID {
 		}
 	}
 	p.mu.Unlock()
-	if loader != "" || page == nil {
-		return loader
+	if (loader != "" && hasTopFrame) || page == nil {
+		return loader, nil
 	}
-	if tree, err := (proto.PageGetFrameTree{}).Call(page); err == nil && tree.FrameTree != nil && tree.FrameTree.Frame != nil {
-		return tree.FrameTree.Frame.LoaderID
+	tree, err := (proto.PageGetFrameTree{}).Call(page)
+	if err != nil {
+		return "", err
 	}
-	return ""
+	if tree != nil && tree.FrameTree != nil && tree.FrameTree.Frame != nil {
+		p.mu.Lock()
+		if p.topFrame == "" {
+			p.topFrame = tree.FrameTree.Frame.ID
+		}
+		if p.lastTopLoader == "" && tree.FrameTree.Frame.LoaderID != "" {
+			p.lastTopLoader = tree.FrameTree.Frame.LoaderID
+		}
+		p.mu.Unlock()
+		return tree.FrameTree.Frame.LoaderID, nil
+	}
+	return "", nil
 }

@@ -79,11 +79,12 @@ func TestProxyEntityRevisionsBlockersAndPrivacy(t *testing.T) {
 		t.Fatalf("unexpected proxy.list page 2: %+v", page2)
 	}
 
-	if _, err := w.Execute(context.Background(), domain.Command{
+	workerSOCKS := run(t, w, domain.Command{
 		Type:  "profile.create",
 		Input: raw(map[string]any{"name": "Worker Profile", "engine": "fingerprint", "proxyId": second.ID}),
-	}, human); code(err) != "proxy_unsupported" {
-		t.Fatalf("expected worker engine to reject authenticated SOCKS5, got %v", err)
+	}, human).Data.Profile
+	if workerSOCKS == nil || workerSOCKS.ProxyID == nil || *workerSOCKS.ProxyID != second.ID {
+		t.Fatalf("expected worker engine to accept authenticated SOCKS5 via local relay: %+v", workerSOCKS)
 	}
 	workerProf := run(t, w, domain.Command{
 		Type:  "profile.create",
@@ -91,13 +92,15 @@ func TestProxyEntityRevisionsBlockersAndPrivacy(t *testing.T) {
 	}, human).Data.Profile
 	if _, err := w.Execute(context.Background(), domain.Command{
 		Type:    "proxy.update",
-		ProxyID: created.ID,
+		ProxyID: second.ID,
 		Input:   raw(map[string]any{"scheme": "socks5", "username": "u", "password": "p"}),
-	}, human); code(err) != "proxy_unsupported" {
-		t.Fatalf("expected proxy.update to block worker-incompatible scheme, got %v", err)
+	}, human); err != nil {
+		t.Fatalf("expected proxy.update to allow worker-compatible authenticated SOCKS5, got %v", err)
 	}
 	run(t, w, domain.Command{Type: "profile.trash", ProfileID: workerProf.ID}, human)
 	run(t, w, domain.Command{Type: "profile.purge", ProfileID: workerProf.ID, RequestID: "purge-worker"}, human)
+	run(t, w, domain.Command{Type: "profile.trash", ProfileID: workerSOCKS.ID}, human)
+	run(t, w, domain.Command{Type: "profile.purge", ProfileID: workerSOCKS.ID, RequestID: "purge-worker-socks"}, human)
 
 	nativeProf := run(t, w, domain.Command{
 		Type:  "profile.create",

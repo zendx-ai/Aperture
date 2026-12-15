@@ -147,6 +147,13 @@ func run(args []string) error {
 			return err
 		}
 	}
+	relayBuild := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", filepath.Join(resources, "docker", "aperture-worker-relay"), "./cmd/aperture-worker-relay")
+	relayBuild.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	relayBuild.Stdout = os.Stdout
+	relayBuild.Stderr = os.Stderr
+	if err := relayBuild.Run(); err != nil {
+		return fmt.Errorf("build worker proxy relay: %w", err)
+	}
 	if err := copyTree("THIRD_PARTY_NOTICES.md", filepath.Join(resources, "THIRD_PARTY_NOTICES.md")); err != nil {
 		return err
 	}

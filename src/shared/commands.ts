@@ -1,6 +1,14 @@
 // React's compile-time view of the Go command contract. Validation and policy
 // live in internal/workspace; keep the wire shapes aligned through E2E tests.
-import type { DisplayMode, EngineKind, InputMode, InputRule, RetentionSettings } from "./types.js";
+import type {
+  BehaviorMode,
+  DisplayMode,
+  EngineKind,
+  HardwareMode,
+  InputMode,
+  InputRule,
+  RetentionSettings,
+} from "./types.js";
 import type { TaskCommand } from "./task.types";
 import type { PickPoint } from "./wave4.types";
 import type {
@@ -52,6 +60,8 @@ export interface ProfileInput {
   viewport?: { width: number; height: number };
   seed?: number;
   interaction?: "instant" | "natural";
+  hardwareMode?: HardwareMode;
+  behaviorMode?: BehaviorMode;
   proxyId?: string | null;
   proxyLine?: string | null;
   groupId?: string | null;

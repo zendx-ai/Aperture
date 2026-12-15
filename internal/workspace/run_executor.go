@@ -532,6 +532,9 @@ func (w *Workspace) profileExecutionDigestVersion(p domain.Profile, version int)
 func (w *Workspace) profileExecutionDigestWithSnapshot(p domain.Profile, version int, proxy *domain.Proxy, secret *domain.ProxySecret) (string, error) {
 	switch {
 	case version == 0 || version == 1:
+		if p.EffectiveHardwareMode() != domain.HardwareNative || p.EffectiveBehaviorMode() != domain.BehaviorStandard {
+			return "", fail("profile_changed", "Profile identity or connection changed after this Run was queued. Repeat with the reviewed profile.", 409)
+		}
 		var legacyProxy *domain.ProxyConfig
 		if p.ProxyID != nil && *p.ProxyID != "" {
 			if proxy == nil || secret == nil || !proxy.Legacy || proxy.Revision != 1 || secret.Server == "" {
@@ -564,6 +567,12 @@ func (w *Workspace) profileExecutionDigestWithSnapshot(p domain.Profile, version
 			Seed:        p.Seed,
 			Geolocation: p.Geolocation,
 			StrictProxy: p.StrictProxy,
+		}
+		if hw := p.EffectiveHardwareMode(); hw != domain.HardwareNative {
+			ident.HardwareMode = hw
+		}
+		if bh := p.EffectiveBehaviorMode(); bh != domain.BehaviorStandard {
+			ident.BehaviorMode = bh
 		}
 		if p.ProxyID != nil && *p.ProxyID != "" && proxy != nil {
 			ident.ProxyID = proxy.ID

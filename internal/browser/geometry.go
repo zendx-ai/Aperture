@@ -50,9 +50,91 @@ func (s *running) measureGeometry(parent context.Context, p *rod.Page, resize bo
 		d := s.display
 		g.VirtualDisplay = &d
 	}
+	var state *pageState
+	var pageID string
+	s.mu.Lock()
+	for _, candidate := range s.pages {
+		if candidate.page == p || (candidate.page != nil && candidate.page.TargetID == p.TargetID) {
+			state = candidate
+			pageID = candidate.id
+			break
+		}
+	}
+	s.mu.Unlock()
+	if s.checkDialog() != nil {
+		g.Reason = "dialog_open"
+		s.mu.Lock()
+		s.geometries[p.TargetID] = g
+		s.mu.Unlock()
+		return g
+	}
+	probeCtx, stopDialog := s.interruptOnDialog(ctx, pageID)
+	defer stopDialog()
+
+	var worldID proto.RuntimeExecutionContextID
+	var frameID proto.PageFrameID
+	evalGeometry := func() error {
+		client := p.Context(probeCtx)
+		if worldID == 0 && state != nil {
+			state.mu.Lock()
+			for id, doc := range state.documents {
+				if doc.parent == "" && doc.session == p.SessionID && doc.world != 0 {
+					frameID, worldID = id, doc.world
+					break
+				}
+			}
+			state.mu.Unlock()
+		}
+		for attempt := 0; attempt < 2; attempt++ {
+			if worldID == 0 {
+				if frameID == "" {
+					tree, err := (proto.PageGetFrameTree{}).Call(client)
+					if err != nil {
+						return err
+					}
+					if tree == nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil {
+						return failure("stale_observation", "Page frame metadata was unavailable.")
+					}
+					frameID = tree.FrameTree.Frame.ID
+				}
+				world, err := (proto.PageCreateIsolatedWorld{FrameID: frameID, WorldName: "aperture-observation"}).Call(client)
+				if err != nil {
+					return err
+				}
+				worldID = world.ExecutionContextID
+			}
+			res, err := (proto.RuntimeCallFunctionOn{
+				ExecutionContextID:  worldID,
+				FunctionDeclaration: geometryJS,
+				ReturnByValue:       true,
+				AwaitPromise:        true,
+			}).Call(client)
+			if err != nil {
+				if attempt == 0 {
+					worldID, frameID = 0, ""
+					continue
+				}
+				return err
+			}
+			if res.ExceptionDetails != nil || res.Result == nil {
+				return failure("browser_action_failed", "Geometry measurement failed.")
+			}
+			return res.Result.Value.Unmarshal(&g.Observed)
+		}
+		return failure("browser_action_failed", "Geometry measurement failed.")
+	}
+
 	for attempt := 0; attempt < 4; attempt++ {
-		if err := evalJSON(ctx, p, geometryJS, nil, &g.Observed); err != nil {
-			g.Reason = "measurement_failed"
+		if s.checkDialog() != nil {
+			g.Reason = "dialog_open"
+			break
+		}
+		if err := evalGeometry(); err != nil {
+			if s.checkDialog() != nil || (probeCtx.Err() != nil && ctx.Err() == nil && parent.Err() == nil) {
+				g.Reason = "dialog_open"
+			} else {
+				g.Reason = "measurement_failed"
+			}
 			break
 		}
 		s.mu.Lock()

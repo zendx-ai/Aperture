@@ -18,12 +18,13 @@ RUN mkdir -p /opt/chromium && \
 RUN apt-get update && apt-get install -y --no-install-recommends xdotool \
     && rm -rf /var/lib/apt/lists/*
 COPY entrypoint.sh /usr/local/bin/aperture-browser
+COPY aperture-worker-relay /usr/local/bin/aperture-worker-relay
 COPY ENGINE-NOTICE.md FINGERPRINT-LICENSE.txt /opt/aperture/
-RUN chmod 755 /usr/local/bin/aperture-browser
+RUN chmod 755 /usr/local/bin/aperture-browser /usr/local/bin/aperture-worker-relay
 LABEL io.aperture.engine="fingerprint" \
       io.aperture.engine.version="150.0.7871.186" \
       io.aperture.engine.sha256="48eff860053efd9ad498d51370f0a1f59f983df39c02a72ad2a8682cdead4055" \
-      io.aperture.input.origin="x11-corner-v1" \
+      io.aperture.input.origin="x11-corner-v2-relay2" \
       io.aperture.engine.preset="linux-software-canvas-off-v1"
 USER aperture
 ENV DISPLAY=:99 HOME=/tmp/aperture-home

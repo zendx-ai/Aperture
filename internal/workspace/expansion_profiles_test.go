@@ -76,11 +76,15 @@ func TestProxyLineFormatsAndSaveRejections(t *testing.T) {
 		input map[string]any
 		want  string
 	}{
-		{map[string]any{"name": "bad", "engine": "fingerprint", "proxyLine": "socks5://user:pass@proxy.test:1080"}, "proxy_unsupported"},
+		{map[string]any{"name": "proxy-ok", "engine": "fingerprint", "proxyLine": "socks5://user:pass@proxy.test:1080"}, ""},
 		{map[string]any{"name": "bad", "proxyId": "x", "proxyLine": "http://user:pass@proxy.test:8080"}, "validation_error"},
 	} {
 		_, e = w.Execute(context.Background(), domain.Command{Type: "profile.create", Input: raw(tc.input)}, human)
-		if code(e) != tc.want {
+		if tc.want == "" {
+			if e != nil {
+				t.Fatalf("expected save to accept worker SOCKS5, got %v", e)
+			}
+		} else if code(e) != tc.want {
 			t.Fatalf("save code %s: %v", tc.want, e)
 		}
 	}
@@ -241,13 +245,16 @@ func TestProxyLinesWithCredentialDelimiters(t *testing.T) {
 	}
 }
 
-func TestLegacyAuthenticatedSOCKSLaunchUsesSaveCode(t *testing.T) {
+func TestUnsupportedProxySchemeLaunchUsesSaveCode(t *testing.T) {
 	runtime := browser.New(t.TempDir())
 	defer runtime.Close()
-	_, err := runtime.Launch(context.Background(), domain.RuntimeLaunch{SessionID: "unsupported", Profile: domain.Profile{Engine: "fingerprint"}, Proxy: &domain.RuntimeProxy{Server: "socks5://proxy.test:1080", Username: "user", Password: "pass"}})
+	_, err := runtime.Launch(context.Background(), domain.RuntimeLaunch{SessionID: "unsupported", Profile: domain.Profile{Engine: "fingerprint"}, Proxy: &domain.RuntimeProxy{Server: "ftp://proxy.test:21"}})
 	var coded interface{ CodeValue() string }
-	if !errors.As(err, &coded) || strings.ToLower(coded.CodeValue()) != "proxy_unsupported" {
-		t.Fatalf("launch code differs from save: %v", err)
+	if !errors.As(err, &coded) || strings.ToLower(coded.CodeValue()) != "proxy_error" {
+		t.Fatalf("unexpected error for invalid proxy scheme: %v", err)
+	}
+	if err := domain.EngineKind("fingerprint").AcceptsProxy("socks5", true); err != nil {
+		t.Fatalf("worker engine should accept authenticated SOCKS5 via local relay: %v", err)
 	}
 }
 

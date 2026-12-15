@@ -37,6 +37,15 @@ func (w *Workspace) validateTemplateSettings(s *domain.TemplateSettings, raw map
 	if s.Interaction != nil && *s.Interaction != "instant" && *s.Interaction != "natural" {
 		return fail("validation_error", "Template interaction mode is invalid.", 400)
 	}
+	if s.HardwareMode != nil && *s.HardwareMode != "" && !s.HardwareMode.Valid() {
+		return fail("validation_error", "Template hardware mode is invalid.", 400)
+	}
+	if s.Engine != nil && *s.Engine == "fingerprint" && s.HardwareMode != nil && *s.HardwareMode == domain.HardwareSameClass {
+		return fail("validation_error", "Same-class hardware mode is not supported on the Linux fingerprint worker engine.", 400)
+	}
+	if s.BehaviorMode != nil && *s.BehaviorMode != "" && !s.BehaviorMode.Valid() {
+		return fail("validation_error", "Template behavioral simulation mode is invalid.", 400)
+	}
 	if s.StartURL != nil && *s.StartURL != "" {
 		if textLength(*s.StartURL) > 8000 {
 			return fail("invalid_url", "Start URL exceeds limits.", 400)
@@ -79,18 +88,22 @@ func templateFromProfile(p domain.Profile) domain.TemplateSettings {
 	loc := p.Locale
 	tz := p.Timezone
 	inter := p.Interaction
+	hw := p.EffectiveHardwareMode()
+	bh := p.EffectiveBehaviorMode()
 	start := p.StartURL
 	strictProxy := p.StrictProxy
 	out := domain.TemplateSettings{
-		Engine:      &eng,
-		Viewport:    &vp,
-		Locale:      &loc,
-		Timezone:    &tz,
-		Interaction: &inter,
-		StartURL:    &start,
-		GroupID:     p.GroupID,
-		Tags:        append([]string{}, p.Tags...),
-		StrictProxy: &strictProxy,
+		Engine:       &eng,
+		Viewport:     &vp,
+		Locale:       &loc,
+		Timezone:     &tz,
+		Interaction:  &inter,
+		HardwareMode: &hw,
+		BehaviorMode: &bh,
+		StartURL:     &start,
+		GroupID:      p.GroupID,
+		Tags:         append([]string{}, p.Tags...),
+		StrictProxy:  &strictProxy,
 	}
 	// Copy explicit reusable geolocation policy; proxy provenance and secrets are excluded.
 	if p.Geolocation != nil {
@@ -209,6 +222,8 @@ func (w *Workspace) updateTemplate(id string, raw json.RawMessage) (*domain.Temp
 		copyPtr(&t.Settings.Locale, in.Settings.Locale)
 		copyPtr(&t.Settings.Timezone, in.Settings.Timezone)
 		copyPtr(&t.Settings.Interaction, in.Settings.Interaction)
+		copyPtr(&t.Settings.HardwareMode, in.Settings.HardwareMode)
+		copyPtr(&t.Settings.BehaviorMode, in.Settings.BehaviorMode)
 		copyPtr(&t.Settings.StartURL, in.Settings.StartURL)
 		copyPtr(&t.Settings.StrictProxy, in.Settings.StrictProxy)
 		if in.Settings.Tags != nil {
@@ -334,6 +349,8 @@ func (w *Workspace) instantiateTemplate(c domain.Command, principal domain.Princ
 		setIf(&p.Locale, tpl.Settings.Locale)
 		setIf(&p.Timezone, tpl.Settings.Timezone)
 		setIf(&p.Interaction, tpl.Settings.Interaction)
+		setIf(&p.HardwareMode, tpl.Settings.HardwareMode)
+		setIf(&p.BehaviorMode, tpl.Settings.BehaviorMode)
 		setIf(&p.StartURL, tpl.Settings.StartURL)
 		setIf(&p.StrictProxy, tpl.Settings.StrictProxy)
 		if tpl.Settings.Geolocation != nil {

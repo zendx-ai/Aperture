@@ -563,11 +563,27 @@ func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput
 	if e != nil {
 		return nil, e
 	}
+	if e = s.checkDialog(); e != nil {
+		return nil, e
+	}
 	p, e := s.current("")
 	if e != nil {
 		return nil, e
 	}
+	p.attachLocator(s)
+	observing, stop := s.interruptOnDialog(ctx, p.id)
+	defer stop()
 	revision := p.rev()
+	doc, e := p.topDocument(observing)
+	if e != nil {
+		if dErr := s.checkDialog(); dErr != nil {
+			return nil, dErr
+		}
+		return nil, e
+	}
+	if !domain.IsHumanInput(ctx) && !s.evaluationOrigin(doc) {
+		return nil, failure("scope_violation", "The active page is outside allowedOrigins.")
+	}
 	selector := in.Selector
 	if selector == "" {
 		selector = "article,[data-record],main li,main p,[role=\"listitem\"]"
@@ -582,22 +598,40 @@ func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput
 			Text string  `json:"text"`
 			Href *string `json:"href"`
 		} `json:"records"`
-		SourceURL  string `json:"sourceUrl"`
-		CapturedAt string `json:"capturedAt"`
+		SourceURL string `json:"sourceUrl"`
 	}
-	e = evalJSON(ctx, p.page, `(selector,limit) => {
+	e = frameJSON(observing, p, doc, `function(selector,limit) {
 `+jsVisible+`
- const sourceUrl=location.href,capturedAt=new Date().toISOString();
+ const sourceUrl=location.href;
  const records=Array.from(document.querySelectorAll(selector)).filter(visible).slice(0,limit).map(e=>{const link=e.matches('a[href]')?e:e.querySelector('a[href]');return {text:(e.innerText||e.textContent||'').trim().slice(0,8000),href:link&&/^https?:/.test(link.href)?link.href:null}});
- return {records,sourceUrl,capturedAt};
+ return {records,sourceUrl};
 }`, []any{selector, limit}, &snapshot)
 	if e != nil {
+		if dErr := s.checkDialog(); dErr != nil {
+			return nil, dErr
+		}
+		var coded *Error
+		if errors.As(e, &coded) {
+			return nil, e
+		}
 		return nil, failure("EXTRACTION_FAILED", scrub(e, s.input.Proxy))
+	}
+	if _, e = p.currentDocument(observing, doc); e != nil {
+		if dErr := s.checkDialog(); dErr != nil {
+			return nil, dErr
+		}
+		return nil, e
 	}
 	changed := revision != p.rev()
 	if changed {
 		return nil, failure("STALE_OBSERVATION", "The document changed during collection. Read the current page again.")
 	}
+	if !domain.IsHumanInput(ctx) {
+		if e = s.verifyScope(ctx); e != nil {
+			return nil, e
+		}
+	}
+	capturedAt := now()
 	records := make([]domain.ResearchRecord, 0, len(snapshot.Records))
 	for _, item := range snapshot.Records {
 		if strings.TrimSpace(item.Text) == "" {
@@ -607,7 +641,7 @@ func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput
 			u := domain.PublicURL(*item.Href)
 			item.Href = &u
 		}
-		records = append(records, domain.ResearchRecord{ID: uuid.NewString(), Text: item.Text, Href: item.Href, SourceURL: domain.PublicURL(snapshot.SourceURL), CapturedAt: snapshot.CapturedAt})
+		records = append(records, domain.ResearchRecord{ID: uuid.NewString(), Text: item.Text, Href: item.Href, SourceURL: domain.PublicURL(snapshot.SourceURL), CapturedAt: capturedAt})
 	}
 	return records, nil
 }

@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { CopyPlus, Layers, Pencil, Plus, Trash2, X } from "lucide-react";
 import type {
+  BehaviorMode,
   EngineKind,
   GeolocationPolicy,
+  HardwareMode,
   InteractionMode,
   Template,
   TemplateSettings,
@@ -21,6 +23,8 @@ interface TemplateDraft {
   locale: string;
   timezone: string;
   interaction: InteractionMode;
+  hardwareMode: HardwareMode;
+  behaviorMode: BehaviorMode;
   startUrl: string;
   groupId: string;
   tags: string;
@@ -43,6 +47,8 @@ function emptyDraft(state: WorkspaceState): TemplateDraft {
     locale: "en-US",
     timezone: "UTC",
     interaction: state.settings.defaultInteraction,
+    hardwareMode: "native",
+    behaviorMode: "standard",
     startUrl: "about:blank",
     groupId: "",
     tags: "",
@@ -66,6 +72,8 @@ function draftFromTemplate(tpl: Template, state: WorkspaceState): TemplateDraft 
     locale: s.locale ?? "en-US",
     timezone: s.timezone ?? "UTC",
     interaction: s.interaction ?? state.settings.defaultInteraction,
+    hardwareMode: s.hardwareMode ?? "native",
+    behaviorMode: s.behaviorMode ?? "standard",
     startUrl: s.startUrl ?? "about:blank",
     groupId: s.groupId ?? "",
     tags: (s.tags ?? []).join(", "),
@@ -104,6 +112,8 @@ function settingsFromDraft(draft: TemplateDraft): TemplateSettings {
     locale: draft.locale.trim() || "en-US",
     timezone: draft.timezone.trim() || "UTC",
     interaction: draft.interaction,
+    hardwareMode: draft.engine === "fingerprint" ? "native" : draft.hardwareMode,
+    behaviorMode: draft.behaviorMode,
     startUrl: draft.startUrl.trim() || "about:blank",
     groupId: draft.groupId || null,
     tags,
@@ -283,7 +293,14 @@ export function TemplatesPage({
                   Engine
                   <select
                     value={draft.engine}
-                    onChange={(e) => setDraft({ ...draft, engine: e.target.value as EngineKind })}
+                    onChange={(e) => {
+                      const next = e.target.value as EngineKind;
+                      setDraft({
+                        ...draft,
+                        engine: next,
+                        hardwareMode: next === "fingerprint" ? "native" : draft.hardwareMode,
+                      });
+                    }}
                   >
                     {state.engines.map((eng) => (
                       <option key={eng.id} value={eng.id}>
@@ -372,6 +389,33 @@ export function TemplatesPage({
                   >
                     <option value="instant">Fast (instant)</option>
                     <option value="natural">Natural</option>
+                  </select>
+                </label>
+
+                <label className="field">
+                  Behavioral simulation
+                  <select
+                    value={draft.behaviorMode}
+                    onChange={(e) =>
+                      setDraft({ ...draft, behaviorMode: e.target.value as BehaviorMode })
+                    }
+                  >
+                    <option value="standard">Standard natural cadence</option>
+                    <option value="human">Human persona</option>
+                  </select>
+                </label>
+
+                <label className="field">
+                  Hardware profile
+                  <select
+                    value={draft.engine === "fingerprint" ? "native" : draft.hardwareMode}
+                    disabled={draft.engine === "fingerprint"}
+                    onChange={(e) =>
+                      setDraft({ ...draft, hardwareMode: e.target.value as HardwareMode })
+                    }
+                  >
+                    <option value="native">Native host hardware</option>
+                    <option value="same-class">Same-class coherence</option>
                   </select>
                 </label>
 

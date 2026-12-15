@@ -116,10 +116,7 @@ func configuredIdentityReport(
 	route *domain.Route,
 	extensions []domain.ExtensionInfo,
 ) *domain.IdentityReport {
-	canvasMode := "Host default"
-	if profile.Engine == "native-fingerprint" || profile.Engine == "fingerprint" {
-		canvasMode = fmt.Sprintf("Seeded text variation (%d)", profile.Seed)
-	}
+	canvasMode := profile.Engine.DescribeCanvasMode(profile.Seed)
 	geo := "auto"
 	if profile.Geolocation != nil {
 		if profile.Geolocation.Mode == "manual" && profile.Geolocation.Latitude != nil && profile.Geolocation.Longitude != nil {
@@ -195,9 +192,29 @@ func configuredIdentityReport(
 				Coverage: notObserved,
 			},
 		},
+		HardwareMode: &domain.ObservedValue[string]{
+			Value:    configuredHardwareLabel(profile),
+			Source:   "configured",
+			Coverage: notObserved,
+		},
+		HardwareCoherence: &domain.ObservedValue[string]{
+			Value:    "Start a session to observe live CPU/WebGL/screen coherence and hardware limits.",
+			Source:   "configured",
+			Coverage: notObserved,
+		},
 		Proxy:          proxyObserved,
 		Route:          route,
 		Extensions:     extensions,
 		ExtensionsNote: extensionsInventoryNote,
 	}
+}
+
+func configuredHardwareLabel(p domain.Profile) string {
+	if p.Engine == "fingerprint" {
+		return fmt.Sprintf("Linux worker (--fingerprint=%d)", p.Seed)
+	}
+	if p.EffectiveHardwareMode() == domain.HardwareSameClass {
+		return fmt.Sprintf("Same-class coherence (seed %d)", p.Seed)
+	}
+	return "Native host hardware"
 }

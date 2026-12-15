@@ -308,17 +308,63 @@ func fileSHA256(path string) ([32]byte, error) {
 // SetupFingerprint builds the pinned worker recipe; the Dockerfile checks the
 // downloaded Chromium archive hash and the resulting labels are verified here.
 func SetupFingerprint(ctx context.Context, dockerDir string) error {
-	for _, name := range []string{"Dockerfile", "entrypoint.sh", "ENGINE-NOTICE.md", "FINGERPRINT-LICENSE.txt"} {
+	assets := []string{"Dockerfile", "entrypoint.sh", "ENGINE-NOTICE.md", "FINGERPRINT-LICENSE.txt"}
+	for _, name := range assets {
 		if _, e := os.Stat(filepath.Join(dockerDir, name)); e != nil {
 			return fmt.Errorf("worker asset %s is unavailable: %w", name, e)
 		}
+	}
+	buildDir := dockerDir
+	repoRoot := filepath.Dir(dockerDir)
+	_, modErr := os.Stat(filepath.Join(repoRoot, "go.mod"))
+	prebuilt := filepath.Join(dockerDir, "aperture-worker-relay")
+	prebuiltInfo, preErr := os.Stat(prebuilt)
+	// Always compile a fresh relay binary inside a source checkout so edits are never masked by a stale binary.
+	if modErr == nil || preErr != nil || !prebuiltInfo.Mode().IsRegular() || prebuiltInfo.Size() == 0 {
+		if modErr != nil {
+			return fmt.Errorf("worker asset aperture-worker-relay is unavailable outside source tree")
+		}
+		stage, err := os.MkdirTemp("", "aperture-worker-build-*")
+		if err != nil {
+			return fmt.Errorf("stage worker build context: %w", err)
+		}
+		defer os.RemoveAll(stage)
+		for _, name := range assets {
+			data, err := os.ReadFile(filepath.Join(dockerDir, name))
+			if err != nil {
+				return fmt.Errorf("copy worker asset %s: %w", name, err)
+			}
+			mode := os.FileMode(0644)
+			if name == "entrypoint.sh" {
+				mode = 0755
+			}
+			if err := os.WriteFile(filepath.Join(stage, name), data, mode); err != nil {
+				return fmt.Errorf("stage worker asset %s: %w", name, err)
+			}
+		}
+		goBin := "go"
+		if resolved, err := exec.LookPath("go"); err == nil {
+			goBin = resolved
+		} else if goroot := runtime.GOROOT(); goroot != "" {
+			candidate := filepath.Join(goroot, "bin", "go")
+			if _, stErr := os.Stat(candidate); stErr == nil {
+				goBin = candidate
+			}
+		}
+		relayCmd := exec.CommandContext(ctx, goBin, "build", "-trimpath", "-ldflags=-s -w", "-o", filepath.Join(stage, "aperture-worker-relay"), "./cmd/aperture-worker-relay")
+		relayCmd.Dir = repoRoot
+		relayCmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+		if out, err := relayCmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("build worker proxy relay: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		buildDir = stage
 	}
 	out, e := docker(ctx, 15*time.Second, "info", "--format", "{{.OSType}}")
 	if e != nil || out != "linux" {
 		return fmt.Errorf("start Docker Desktop with Linux containers")
 	}
 	path := dockerBinary()
-	build := exec.CommandContext(ctx, path, "build", "--platform", "linux/amd64", "--tag", fingerprintImage, dockerDir)
+	build := exec.CommandContext(ctx, path, "build", "--platform", "linux/amd64", "--tag", fingerprintImage, buildDir)
 	build.Stdout = os.Stdout
 	build.Stderr = os.Stderr
 	if e = build.Run(); e != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -44,6 +45,63 @@ func TestWorkerUploadMountAndPathAreSessionScoped(t *testing.T) {
 	}
 	if remote != "/uploads/file-123/report.txt" || strings.Contains(remote, sessionID) {
 		t.Fatalf("container path escaped its session mount: %q", remote)
+	}
+}
+
+func TestWorkerProxyMountAndSecretHandoff(t *testing.T) {
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	uploads := filepath.Join(root, "uploads")
+	sessionID := "worker-proxy-session"
+	in := domain.RuntimeLaunch{
+		SessionID: sessionID,
+		DataDir:   filepath.Join(root, "profile"),
+		UploadDir: uploads,
+		Profile:   domain.Profile{Engine: "fingerprint"},
+		Proxy:     &domain.RuntimeProxy{Server: "socks5://127.0.0.1:1080", Username: "alice", Password: "super-secret-password"},
+	}
+	args := workerDockerArgs(in)
+	wantMount := "type=bind,source=" + sessionProxyDirectory(uploads, sessionID) + ",target=/run/aperture-proxy"
+	if !slices.Contains(args, wantMount) {
+		t.Fatalf("worker args missing private proxy mount %q: %v", wantMount, args)
+	}
+	if !slices.Contains(args, "APERTURE_PROXY_REQUIRED=1") {
+		t.Fatalf("worker args missing non-secret APERTURE_PROXY_REQUIRED=1: %v", args)
+	}
+	joined := strings.Join(args, " ")
+	for _, leaked := range []string{"APERTURE_PROXY=", "alice", "super-secret-password"} {
+		if strings.Contains(joined, leaked) {
+			t.Fatalf("docker run args exposed proxy metadata/secret %q: %s", leaked, joined)
+		}
+	}
+	if err := prepareWorkerProxyConfig(in); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(sessionProxyDirectory(uploads, sessionID), "proxy.json")
+	info, err := os.Stat(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("proxy config file mode = %o, want 0600", info.Mode().Perm())
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"socks5://host.docker.internal:1080"`) || !strings.Contains(string(raw), `"super-secret-password"`) {
+		t.Fatalf("unexpected staged proxy config: %s", raw)
+	}
+	r := New(root)
+	defer r.Close()
+	if _, err := r.beginLaunch(sessionID, "fingerprint", in.DataDir, "", uploads); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.finishLaunch(sessionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sessionProxyDirectory(uploads, sessionID)); !os.IsNotExist(err) {
+		t.Fatalf("finishLaunch did not remove proxy staging dir: %v", err)
 	}
 }
 
@@ -103,9 +161,9 @@ func TestRealFingerprintWorkerFlow(t *testing.T) {
 	}
 	assertVisiblePage := func() {
 		t.Helper()
-		visible, err := r.Evaluate(ctx, "worker-1", domain.EvaluateInput{Expression: `document.visibilityState === "visible" && outerWidth > 0 && outerHeight > 0`})
+		visible, err := r.Evaluate(ctx, "worker-1", domain.EvaluateInput{Expression: `document.visibilityState === "visible" && outerWidth > 0 && outerHeight > 0 && navigator.webdriver === false && matchMedia('(pointer: fine)').matches === true`})
 		if err != nil || string(visible.Value) != "true" {
-			t.Fatalf("worker active page is hidden or has zero outer dimensions: %+v, %v", visible, err)
+			t.Fatalf("worker active page is hidden, has zero outer dimensions, or exposed webdriver: %+v, %v", visible, err)
 		}
 	}
 	workerInfo := start("worker-1", "profile", 1000)
@@ -113,6 +171,10 @@ func TestRealFingerprintWorkerFlow(t *testing.T) {
 		t.Fatalf("fresh worker did not start with its only page active: %+v", workerInfo)
 	}
 	assertVisiblePage()
+	idReport, e := r.Identity(ctx, "worker-1")
+	if e != nil || !strings.Contains(idReport.CanvasMode.Value, "disable-spoofing=canvas") {
+		t.Fatalf("worker Identity reported wrong CanvasMode: %+v err=%v", idReport.CanvasMode, e)
+	}
 	ob, e := r.Observe(ctx, "worker-1", "")
 	if e != nil || !strings.Contains(ob.Text, "中文 source") {
 		t.Fatalf("observation %+v: %v", ob, e)
@@ -241,9 +303,176 @@ func TestFingerprintAuthenticatedProxy(t *testing.T) {
 	if e != nil || ob.Title != "Proxied worker" {
 		t.Fatalf("worker proxy observation %+v: %v", ob, e)
 	}
+	// Verify handoff secret was unlinked from host mount and omitted from docker env.
+	cfgPath := filepath.Join(sessionProxyDirectory(filepath.Join(root, "uploads"), id), "proxy.json")
+	if _, statErr := os.Stat(cfgPath); !os.IsNotExist(statErr) {
+		t.Fatalf("worker proxy handoff config remained on disk after startup: %v", statErr)
+	}
 	if _, e = r.Stop(ctx, id); e != nil {
 		t.Fatal(e)
 	}
+}
+
+func TestFingerprintAuthenticatedSOCKS5AndRelayFailure(t *testing.T) {
+	if os.Getenv("APERTURE_TEST_FINGERPRINT") != "1" {
+		t.Skip("set APERTURE_TEST_FINGERPRINT=1 to run the Docker worker SOCKS5 test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if status := fingerprintAvailability(ctx); !status.available {
+		t.Fatalf("fingerprint worker unavailable: %s", status.reason)
+	}
+	var directAttempted atomic.Bool
+	directSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		directAttempted.Store(true)
+		_, _ = io.WriteString(w, "direct bypass")
+	}))
+	defer directSrv.Close()
+
+	socksLn, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socksLn.Close()
+	_, socksPort, _ := net.SplitHostPort(socksLn.Addr().String())
+	var authedVisits atomic.Int64
+	go func() {
+		for {
+			conn, err := socksLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				hdr := make([]byte, 2)
+				if _, err := io.ReadFull(c, hdr); err != nil || hdr[0] != 0x05 {
+					return
+				}
+				methods := make([]byte, int(hdr[1]))
+				if _, err := io.ReadFull(c, methods); err != nil {
+					return
+				}
+				_, _ = c.Write([]byte{0x05, 0x02})
+				authHdr := make([]byte, 2)
+				if _, err := io.ReadFull(c, authHdr); err != nil || authHdr[0] != 0x01 {
+					return
+				}
+				user := make([]byte, int(authHdr[1]))
+				if _, err := io.ReadFull(c, user); err != nil {
+					return
+				}
+				pLen := make([]byte, 1)
+				if _, err := io.ReadFull(c, pLen); err != nil {
+					return
+				}
+				pass := make([]byte, int(pLen[0]))
+				if _, err := io.ReadFull(c, pass); err != nil {
+					return
+				}
+				if string(user) != "socks-u" || string(pass) != "socks-p" {
+					_, _ = c.Write([]byte{0x01, 0x01})
+					return
+				}
+				_, _ = c.Write([]byte{0x01, 0x00})
+				req := make([]byte, 4)
+				if _, err := io.ReadFull(c, req); err != nil || req[0] != 0x05 || req[1] != 0x01 {
+					return
+				}
+				switch req[3] {
+				case 0x01:
+					buf := make([]byte, 6)
+					_, _ = io.ReadFull(c, buf)
+				case 0x03:
+					l := make([]byte, 1)
+					_, _ = io.ReadFull(c, l)
+					buf := make([]byte, int(l[0])+2)
+					_, _ = io.ReadFull(c, buf)
+				default:
+					return
+				}
+				_, _ = c.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0})
+				buf := make([]byte, 4096)
+				n, err := c.Read(buf)
+				if err != nil || n == 0 {
+					return
+				}
+				authedVisits.Add(1)
+				body := `<title>Worker SOCKS5</title><p id="status">ok</p>`
+				if strings.HasPrefix(string(buf[:n]), "GET /worker.js ") {
+					body = `self.postMessage("worker-socks-ok");`
+				} else if strings.HasPrefix(string(buf[:n]), "GET / ") {
+					body = `<!doctype html><title>Worker SOCKS5</title><p id="status">booting</p><script>const w = new Worker('/worker.js'); w.onmessage = e => document.getElementById('status').textContent = e.data;</script>`
+				}
+				ct := "text/html"
+				if strings.HasPrefix(string(buf[:n]), "GET /worker.js ") {
+					ct = "application/javascript"
+				}
+				_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Type: "+ct+"\r\nContent-Length: "+strings.TrimSpace(jsonLen(len(body)))+"\r\nConnection: close\r\n\r\n"+body)
+			}(conn)
+		}
+	}()
+
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	id := uuid.NewString()
+	r, _, e := startSession(t, root, ctx, id, domain.Profile{
+		Engine:   "fingerprint",
+		Seed:     3050,
+		Locale:   "en-US",
+		Timezone: "UTC",
+		Viewport: domain.Viewport{Width: 960, Height: 700},
+		StartURL: "http://worker-socks.invalid/",
+	}, func(in *domain.RuntimeLaunch) {
+		in.Proxy = &domain.RuntimeProxy{
+			Server:   "socks5://127.0.0.1:" + socksPort,
+			Username: "socks-u",
+			Password: "socks-p",
+		}
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _, _ = r.Stop(context.Background(), id) }()
+	res, e := r.Verify(ctx, id, domain.Verification{Selector: "#status", Text: "worker-socks-ok", TimeoutMS: new(5000)})
+	if e != nil || !res.Confirmed {
+		t.Fatalf("dedicated worker failed through authenticated SOCKS5 relay: res=%+v err=%v", res, e)
+	}
+	if authedVisits.Load() < 2 {
+		t.Fatalf("expected page + worker script via authenticated SOCKS5, got %d requests", authedVisits.Load())
+	}
+	// Verify container env does not contain proxy secrets and does enforce proxy requirement.
+	envOut, envErr := docker(ctx, 5*time.Second, "inspect", containerName(id), "--format", "{{json .Config.Env}}")
+	if envErr != nil {
+		t.Fatalf("docker inspect failed: %v", envErr)
+	}
+	if strings.Contains(envOut, "socks-p") || strings.Contains(envOut, "socks-u") || strings.Contains(envOut, "APERTURE_PROXY=") {
+		t.Fatalf("docker container env leaked proxy configuration: %s", envOut)
+	}
+	if !strings.Contains(envOut, "APERTURE_PROXY_REQUIRED=1") {
+		t.Fatalf("expected non-secret APERTURE_PROXY_REQUIRED=1 in container env: %s", envOut)
+	}
+	// Verify relay process inside container, kill it unambiguously, and verify fail-closed shutdown/navigation failure.
+	killedOut, killErr := docker(ctx, 5*time.Second, "exec", containerName(id), "sh", "-c",
+		`killed=0; for p in /proc/[0-9]*; do arg0=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | head -n1); if [ "$arg0" = "/usr/local/bin/aperture-worker-relay" ]; then echo "${p##*/}"; kill -9 "${p##*/}"; killed=$((killed+1)); fi; done; [ "$killed" -gt 0 ]`)
+	if killErr != nil || strings.TrimSpace(killedOut) == "" {
+		t.Fatalf("failed to identify and kill relay process in container: out=%q err=%v", killedOut, killErr)
+	}
+	if navErr := r.Act(ctx, id, domain.BrowserAction{Type: "navigate", URL: workerURL(directSrv.URL)}); navErr == nil {
+		t.Fatal("expected navigation failure after killing container proxy relay")
+	}
+	if directAttempted.Load() {
+		t.Fatal("worker bypassed killed container relay and connected directly to host server")
+	}
+	// Verify APERTURE_PROXY_REQUIRED=1 refuses startup if proxy.json is missing.
+	reqOut, reqErr := docker(ctx, 10*time.Second, "run", "--rm", "--env", "APERTURE_PROXY_REQUIRED=1", fingerprintImage)
+	if reqErr == nil {
+		t.Fatalf("expected container with APERTURE_PROXY_REQUIRED=1 and missing proxy.json to fail closed, output=%q", reqOut)
+	}
+}
+
+func jsonLen(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
 }
 
 func TestSlowDockerHelper(t *testing.T) {

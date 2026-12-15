@@ -237,19 +237,23 @@ type ProfileExecutionIdentity struct {
 	ProxyRevision int                `json:"proxyRevision,omitempty"`
 	Geolocation   *GeolocationPolicy `json:"geolocation,omitempty"`
 	StrictProxy   bool               `json:"strictProxy"`
+	HardwareMode  HardwareMode       `json:"hardwareMode,omitempty"`
+	BehaviorMode  BehaviorMode       `json:"behaviorMode,omitempty"`
 }
 
 type TemplateSettings struct {
-	Engine      *EngineKind        `json:"engine,omitempty"`
-	Viewport    *Viewport          `json:"viewport,omitempty"`
-	Locale      *string            `json:"locale,omitempty"`
-	Timezone    *string            `json:"timezone,omitempty"`
-	Interaction *InteractionMode   `json:"interaction,omitempty"`
-	StartURL    *string            `json:"startUrl,omitempty"`
-	GroupID     *string            `json:"groupId,omitempty"`
-	Tags        []string           `json:"tags,omitempty"`
-	Geolocation *GeolocationPolicy `json:"geolocation,omitempty"`
-	StrictProxy *bool              `json:"strictProxy,omitempty"`
+	Engine       *EngineKind        `json:"engine,omitempty"`
+	Viewport     *Viewport          `json:"viewport,omitempty"`
+	Locale       *string            `json:"locale,omitempty"`
+	Timezone     *string            `json:"timezone,omitempty"`
+	Interaction  *InteractionMode   `json:"interaction,omitempty"`
+	HardwareMode *HardwareMode      `json:"hardwareMode,omitempty"`
+	BehaviorMode *BehaviorMode      `json:"behaviorMode,omitempty"`
+	StartURL     *string            `json:"startUrl,omitempty"`
+	GroupID      *string            `json:"groupId,omitempty"`
+	Tags         []string           `json:"tags,omitempty"`
+	Geolocation  *GeolocationPolicy `json:"geolocation,omitempty"`
+	StrictProxy  *bool              `json:"strictProxy,omitempty"`
 }
 
 type Template struct {
@@ -379,28 +383,32 @@ type ClientHintsInfo struct {
 }
 
 type IdentityReport struct {
-	ProfileID      string                          `json:"profileId"`
-	SessionID      string                          `json:"sessionId,omitempty"`
-	ActualEngine   string                          `json:"actualEngine,omitempty"`
-	UserAgent      ObservedValue[string]           `json:"userAgent"`
-	ClientHints    *ObservedValue[ClientHintsInfo] `json:"clientHints,omitempty"`
-	WebGLVendor    *ObservedValue[string]          `json:"webglVendor,omitempty"`
-	WebGLRenderer  ObservedValue[string]           `json:"webglRenderer"`
-	CanvasMode     ObservedValue[string]           `json:"canvasMode"`
-	Language       ObservedValue[string]           `json:"language"`
-	Languages      *ObservedValue[[]string]        `json:"languages,omitempty"`
-	AcceptLanguage *ObservedValue[string]          `json:"acceptLanguage,omitempty"`
-	Timezone       ObservedValue[string]           `json:"timezone"`
-	Geolocation    ObservedValue[string]           `json:"geolocation"`
-	Screen         *ObservedValue[string]          `json:"screen,omitempty"`
-	Geometry       *SessionGeometry                `json:"geometry,omitempty"`
-	Webdriver      *ObservedValue[bool]            `json:"webdriver,omitempty"`
-	Coverage       *IdentityCoverage               `json:"coverage,omitempty"`
-	WebRTC         WebRTCIdentity                  `json:"webrtc"`
-	Proxy          *ObservedValue[string]          `json:"proxy,omitempty"`
-	Route          *Route                          `json:"route,omitempty"`
-	Extensions     []ExtensionInfo                 `json:"extensions"`
-	ExtensionsNote string                          `json:"extensionsNote"`
+	ProfileID           string                          `json:"profileId"`
+	SessionID           string                          `json:"sessionId,omitempty"`
+	ActualEngine        string                          `json:"actualEngine,omitempty"`
+	UserAgent           ObservedValue[string]           `json:"userAgent"`
+	ClientHints         *ObservedValue[ClientHintsInfo] `json:"clientHints,omitempty"`
+	WebGLVendor         *ObservedValue[string]          `json:"webglVendor,omitempty"`
+	WebGLRenderer       ObservedValue[string]           `json:"webglRenderer"`
+	CanvasMode          ObservedValue[string]           `json:"canvasMode"`
+	Language            ObservedValue[string]           `json:"language"`
+	Languages           *ObservedValue[[]string]        `json:"languages,omitempty"`
+	AcceptLanguage      *ObservedValue[string]          `json:"acceptLanguage,omitempty"`
+	Timezone            ObservedValue[string]           `json:"timezone"`
+	Geolocation         ObservedValue[string]           `json:"geolocation"`
+	Screen              *ObservedValue[string]          `json:"screen,omitempty"`
+	Geometry            *SessionGeometry                `json:"geometry,omitempty"`
+	Webdriver           *ObservedValue[bool]            `json:"webdriver,omitempty"`
+	HardwareMode        *ObservedValue[string]          `json:"hardwareMode,omitempty"`
+	HardwareConcurrency *ObservedValue[int]             `json:"hardwareConcurrency,omitempty"`
+	DeviceMemory        *ObservedValue[float64]         `json:"deviceMemory,omitempty"`
+	HardwareCoherence   *ObservedValue[string]          `json:"hardwareCoherence,omitempty"`
+	Coverage            *IdentityCoverage               `json:"coverage,omitempty"`
+	WebRTC              WebRTCIdentity                  `json:"webrtc"`
+	Proxy               *ObservedValue[string]          `json:"proxy,omitempty"`
+	Route               *Route                          `json:"route,omitempty"`
+	Extensions          []ExtensionInfo                 `json:"extensions"`
+	ExtensionsNote      string                          `json:"extensionsNote"`
 }
 
 type RetentionSettings struct {
@@ -457,15 +465,17 @@ func (UnimplementedWave3Runtime) ConfirmProfileProcessesAbsent(context.Context, 
 	return ErrNotImplemented
 }
 
-func (e EngineKind) AcceptsProxy(scheme string, authenticated bool) error {
-	if e == "fingerprint" && strings.EqualFold(scheme, "socks5") && authenticated {
+func (e EngineKind) AcceptsProxy(scheme string, _ bool) error {
+	switch strings.ToLower(strings.TrimSpace(scheme)) {
+	case "", "http", "https", "socks5":
+		return nil
+	default:
 		return &CodedError{
 			Code:    "proxy_unsupported",
-			Message: "The fingerprint worker does not support authenticated SOCKS5 proxies. Choose an unauthenticated proxy or HTTP/HTTPS proxy, or use chromium or native-fingerprint.",
+			Message: "Unsupported proxy scheme. Choose http, https, or socks5.",
 			Status:  400,
 		}
 	}
-	return nil
 }
 
 var urlSchemePrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)

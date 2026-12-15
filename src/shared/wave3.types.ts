@@ -1,5 +1,7 @@
 import type {
+  BehaviorMode,
   EngineKind,
+  HardwareMode,
   IdentityCoverage,
   InteractionMode,
   SessionGeometry,
@@ -113,6 +115,8 @@ export interface TemplateSettings {
   locale?: string;
   timezone?: string;
   interaction?: InteractionMode;
+  hardwareMode?: HardwareMode;
+  behaviorMode?: BehaviorMode;
   startUrl?: string;
   groupId?: string | null;
   tags?: string[];
@@ -292,6 +296,10 @@ export interface IdentityReport {
   screen?: ObservedValue<string>;
   geometry?: SessionGeometry;
   webdriver?: ObservedValue<boolean>;
+  hardwareMode?: ObservedValue<string>;
+  hardwareConcurrency?: ObservedValue<number>;
+  deviceMemory?: ObservedValue<number>;
+  hardwareCoherence?: ObservedValue<string>;
   coverage?: IdentityCoverage;
   webrtc: WebRTCIdentity;
   proxy?: ObservedValue<string>;

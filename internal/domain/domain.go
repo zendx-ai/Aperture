@@ -11,6 +11,24 @@ import (
 
 type EngineKind string
 type InteractionMode string
+type HardwareMode string
+type BehaviorMode string
+
+const (
+	HardwareNative    HardwareMode = "native"
+	HardwareSameClass HardwareMode = "same-class"
+
+	BehaviorStandard BehaviorMode = "standard"
+	BehaviorHuman    BehaviorMode = "human"
+)
+
+func (m HardwareMode) Valid() bool {
+	return m == HardwareNative || m == HardwareSameClass
+}
+
+func (m BehaviorMode) Valid() bool {
+	return m == BehaviorStandard || m == BehaviorHuman
+}
 
 type DisplayMode string
 
@@ -160,6 +178,8 @@ type Profile struct {
 	Viewport              Viewport            `json:"viewport"`
 	Seed                  int                 `json:"seed"`
 	Interaction           InteractionMode     `json:"interaction"`
+	HardwareMode          HardwareMode        `json:"hardwareMode,omitempty"`
+	BehaviorMode          BehaviorMode        `json:"behaviorMode,omitempty"`
 	ProxyID               *string             `json:"proxyId"`
 	GroupID               *string             `json:"groupId"`
 	TrashedAt             *string             `json:"trashedAt"`
@@ -173,6 +193,21 @@ type Profile struct {
 	UpdatedAt             string              `json:"updatedAt"`
 	LastUsedAt            *string             `json:"lastUsedAt"`
 }
+
+func (p Profile) EffectiveHardwareMode() HardwareMode {
+	if p.HardwareMode == HardwareSameClass {
+		return HardwareSameClass
+	}
+	return HardwareNative
+}
+
+func (p Profile) EffectiveBehaviorMode() BehaviorMode {
+	if p.BehaviorMode == BehaviorHuman {
+		return BehaviorHuman
+	}
+	return BehaviorStandard
+}
+
 type ProfileInput struct {
 	Name                  *string             `json:"name,omitempty"`
 	Notes                 *string             `json:"notes,omitempty"`
@@ -184,6 +219,8 @@ type ProfileInput struct {
 	Viewport              *Viewport           `json:"viewport,omitempty"`
 	Seed                  *int                `json:"seed,omitempty"`
 	Interaction           *InteractionMode    `json:"interaction,omitempty"`
+	HardwareMode          *HardwareMode       `json:"hardwareMode,omitempty"`
+	BehaviorMode          *BehaviorMode       `json:"behaviorMode,omitempty"`
 	ProxyID               *string             `json:"proxyId,omitempty"`
 	ProxyLine             *string             `json:"proxyLine,omitempty"`
 	GroupID               *string             `json:"groupId,omitempty"`

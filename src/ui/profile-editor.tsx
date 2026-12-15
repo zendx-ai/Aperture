@@ -2,9 +2,11 @@ import { PendingLabel } from "./pending-label";
 import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
 import { Globe2, LockKeyhole, X } from "lucide-react";
 import type {
+  BehaviorMode,
   EngineKind,
   EngineStatus,
   GeolocationPolicy,
+  HardwareMode,
   IdentityProvenance,
   IdentitySuggestions,
   InteractionMode,
@@ -95,6 +97,10 @@ export function ProfileEditor({
   const [interaction, setInteraction] = useState<InteractionMode>(
     profile?.interaction ?? settings.defaultInteraction,
   );
+  const [behaviorMode, setBehaviorMode] = useState<BehaviorMode>(
+    profile?.behaviorMode ?? "standard",
+  );
+  const [hardwareMode, setHardwareMode] = useState<HardwareMode>(profile?.hardwareMode ?? "native");
   const [startUrl, setStartUrl] = useState(profile?.startUrl ?? "about:blank");
   const [writes, setWrites] = useState(profile?.allowUnattendedWrites ?? false);
   const [proxyEnabled, setProxyEnabled] = useState(!!profile?.proxyId);
@@ -214,6 +220,8 @@ export function ProfileEditor({
       viewport: { width, height },
       seed,
       interaction,
+      hardwareMode: engine === "fingerprint" ? "native" : hardwareMode,
+      behaviorMode,
       startUrl: startUrl.trim() || "about:blank",
       allowUnattendedWrites: writes,
       identitySources,
@@ -301,7 +309,11 @@ export function ProfileEditor({
               <select
                 value={engine}
                 onChange={(event) => {
-                  setEngine(event.target.value as EngineKind);
+                  const next = event.target.value as EngineKind;
+                  setEngine(next);
+                  if (next === "fingerprint") {
+                    setHardwareMode("native");
+                  }
                   setValidation("");
                 }}
               >
@@ -371,6 +383,21 @@ export function ProfileEditor({
               </select>
               <span id="profile-pacing-help" className="field-help">
                 Used when no website rule or current-control override applies.
+              </span>
+            </label>
+            <label className="field">
+              Behavioral simulation
+              <select
+                aria-label="Behavioral simulation"
+                value={behaviorMode}
+                onChange={(event) => setBehaviorMode(event.target.value as BehaviorMode)}
+              >
+                <option value="standard">Standard natural cadence</option>
+                <option value="human">Human persona (seeded motor kinematics)</option>
+              </select>
+              <span className="field-help">
+                Applies seeded minimum-jerk motion, edge entry, rollover, and IME composition when
+                Natural pacing is active. Does not alter IP or server account correlation.
               </span>
             </label>
             <label className="field">
@@ -501,6 +528,25 @@ export function ProfileEditor({
                 </label>
               </div>
               <label className="field">
+                Hardware profile
+                <select
+                  aria-label="Hardware profile"
+                  value={engine === "fingerprint" ? "native" : hardwareMode}
+                  disabled={engine === "fingerprint"}
+                  onChange={(event) => setHardwareMode(event.target.value as HardwareMode)}
+                >
+                  <option value="native">Native host hardware</option>
+                  <option value="same-class">
+                    Same-class coherence (seeded display &amp; CPU)
+                  </option>
+                </select>
+                <span className="field-help">
+                  {engine === "fingerprint"
+                    ? "Linux worker uses its own fixed Xvfb/SwiftShader hardware identity."
+                    : "Aligns headless OS display buckets and host-bounded core count; shared GPU math and system fonts remain host-authentic."}
+                </span>
+              </label>
+              <label className="field">
                 {engine === "native-fingerprint" ? "Canvas text seed" : "Identity seed"}
                 <input
                   type="number"
@@ -508,14 +554,20 @@ export function ProfileEditor({
                   max={limits.seedMax}
                   value={seed}
                   onChange={(event) => setSeed(Number(event.target.value))}
-                  disabled={engine === "chromium"}
+                  disabled={
+                    engine === "chromium" &&
+                    hardwareMode !== "same-class" &&
+                    behaviorMode !== "human"
+                  }
                 />
                 <span className="field-help">
                   {engine === "native-fingerprint"
-                    ? "Keep this seed stable for the same Canvas text rendering. Other device traits stay native."
+                    ? "Keep this seed stable for the same Canvas text rendering and optional same-class/persona traits."
                     : engine === "fingerprint"
-                      ? "Keep this seed stable for the same engine identity."
-                      : "Native Chromium retains this device’s rendering identity."}
+                      ? "Keep this seed stable for the same worker and optional persona identity."
+                      : hardwareMode === "same-class" || behaviorMode === "human"
+                        ? "Seed deterministically drives your same-class hardware buckets and human motor persona."
+                        : "Native Chromium preserves host identity; enable Same-class hardware or Human persona to use this seed."}
                 </span>
               </label>
             </div>

@@ -65,7 +65,6 @@ type running struct {
 	coverage               domain.IdentityCoverage
 	display                domain.DisplayConfiguration
 	geometries             map[proto.TargetTargetID]domain.SessionGeometry
-	authAttempts           map[authRequest]bool
 	terminateOnce          sync.Once
 	runOrigins             map[string]bool
 	enginePolicy           nativeProfilePolicy

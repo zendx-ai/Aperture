@@ -201,23 +201,11 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 	case "navigate":
 		return r.navigate(ctx, s, p, a.URL)
 	case "back":
-		markDispatch(ctx)
-		e = page.NavigateBack()
-		if e == nil {
-			e = waitDocumentFor(ctx, p, "", "")
-		}
+		e = r.navigateHistory(ctx, s, p, -1)
 	case "forward":
-		markDispatch(ctx)
-		e = page.NavigateForward()
-		if e == nil {
-			e = waitDocumentFor(ctx, p, "", "")
-		}
+		e = r.navigateHistory(ctx, s, p, 1)
 	case "reload":
-		markDispatch(ctx)
-		e = page.Reload()
-		if e == nil {
-			e = waitDocumentFor(ctx, p, "", "")
-		}
+		e = r.reloadPage(ctx, s, p)
 	case "upload":
 		guard, err := p.target(ctx, a)
 		if err != nil {
@@ -260,6 +248,99 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 	return checkContext(ctx)
 }
 
+func (r *Runtime) navigateHistory(ctx context.Context, s *running, p *pageState, delta int) error {
+	if err := checkContext(ctx); err != nil {
+		return err
+	}
+	if dErr := s.checkDialog(); dErr != nil {
+		return dErr
+	}
+	navCtx, stopDialog := s.interruptOnDialog(ctx, p.id)
+	defer stopDialog()
+	dialogInterrupted := func(err error) error {
+		if dErr := s.checkDialog(); dErr != nil {
+			return dErr
+		}
+		if err != nil && navCtx.Err() != nil && ctx.Err() == nil {
+			if dErr := s.checkDialog(); dErr != nil {
+				return dErr
+			}
+		}
+		return err
+	}
+	page := p.page.Context(navCtx)
+	hist, err := (proto.PageGetNavigationHistory{}).Call(page)
+	if err != nil {
+		return dialogInterrupted(err)
+	}
+	if hist == nil || len(hist.Entries) == 0 {
+		return failure("BROWSER_ACTION_FAILED", "No browser navigation history entry is available.")
+	}
+	idx := hist.CurrentIndex + delta
+	if idx < 0 || idx >= len(hist.Entries) {
+		if delta < 0 {
+			return failure("BROWSER_ACTION_FAILED", "No previous browser history entry.")
+		}
+		return failure("BROWSER_ACTION_FAILED", "No next browser history entry.")
+	}
+	entry := hist.Entries[idx]
+	if !domain.IsHumanInput(ctx) && entry.URL != "" {
+		if err := s.allowsURL(entry.URL); err != nil {
+			return err
+		}
+	}
+	prevLoader, err := p.topLoader(page)
+	if err != nil {
+		return dialogInterrupted(err)
+	}
+	if err := checkContext(ctx); err != nil {
+		return err
+	}
+	if dErr := s.checkDialog(); dErr != nil {
+		return dErr
+	}
+	startTopSeq, startAnySeq := p.navCounters()
+	markDispatch(ctx)
+	if err := (proto.PageNavigateToHistoryEntry{EntryID: entry.ID}).Call(page); err != nil {
+		return dialogInterrupted(err)
+	}
+	return waitNavigationCommit(navCtx, s, p, prevLoader, startTopSeq, startAnySeq, entry.ID, true)
+}
+
+func (r *Runtime) reloadPage(ctx context.Context, s *running, p *pageState) error {
+	if err := checkContext(ctx); err != nil {
+		return err
+	}
+	if dErr := s.checkDialog(); dErr != nil {
+		return dErr
+	}
+	navCtx, stopDialog := s.interruptOnDialog(ctx, p.id)
+	defer stopDialog()
+	dialogInterrupted := func(err error) error {
+		if dErr := s.checkDialog(); dErr != nil {
+			return dErr
+		}
+		return err
+	}
+	page := p.page.Context(navCtx)
+	prevLoader, err := p.topLoader(page)
+	if err != nil {
+		return dialogInterrupted(err)
+	}
+	if err := checkContext(ctx); err != nil {
+		return err
+	}
+	if dErr := s.checkDialog(); dErr != nil {
+		return dErr
+	}
+	startTopSeq, startAnySeq := p.navCounters()
+	markDispatch(ctx)
+	if err := (proto.PageReload{LoaderID: prevLoader}).Call(page); err != nil {
+		return dialogInterrupted(err)
+	}
+	return waitNavigationCommit(navCtx, s, p, prevLoader, startTopSeq, startAnySeq, 0, false)
+}
+
 func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw string) error {
 	u, e := navigationURL(raw)
 	if e != nil {
@@ -271,8 +352,28 @@ func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw st
 		}
 	}
 	u = s.browserURL(u)
-	page := p.page.Context(ctx)
-	prevLoader := p.topLoader(page)
+	if dErr := s.checkDialog(); dErr != nil {
+		return dErr
+	}
+	navCtx, stopDialog := s.interruptOnDialog(ctx, p.id)
+	defer stopDialog()
+	dialogInterrupted := func(err error) error {
+		if dErr := s.checkDialog(); dErr != nil {
+			return dErr
+		}
+		return err
+	}
+	page := p.page.Context(navCtx)
+	prevLoader, e := p.topLoader(page)
+	if e != nil {
+		return wrapAction(dialogInterrupted(e), s.input.Proxy)
+	}
+	if e := checkContext(ctx); e != nil {
+		return e
+	}
+	if dErr := s.checkDialog(); dErr != nil {
+		return dErr
+	}
 	markDispatch(ctx)
 	_ = page.StopLoading()
 	rawRes, e := s.browser.Call(page.GetContext(), string(p.page.SessionID), (proto.PageNavigate{URL: u}).ProtoReq(), proto.PageNavigate{URL: u})
@@ -289,9 +390,9 @@ func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw st
 		e = &rod.NavigationError{Reason: navRes.ErrorText}
 	}
 	if e == nil && !navRes.IsDownload {
-		e = waitDocumentFor(ctx, p, navRes.LoaderID, prevLoader)
+		e = waitDocumentFor(navCtx, p, navRes.LoaderID, prevLoader)
 	}
-	return wrapAction(e, s.input.Proxy)
+	return wrapAction(dialogInterrupted(e), s.input.Proxy)
 }
 
 func waitInterval(step int) time.Duration {
@@ -319,27 +420,86 @@ func loaderCommitted(cur, expected, prev, seen proto.NetworkLoaderID) bool {
 }
 
 func waitDocumentFor(ctx context.Context, p *pageState, expectedLoader, prevLoader proto.NetworkLoaderID) error {
+	return waitDocumentCommit(ctx, p.owner, p, expectedLoader, prevLoader, 0, 0, 0, true, expectedLoader == "")
+}
+
+func waitNavigationCommit(ctx context.Context, s *running, p *pageState, prevLoader proto.NetworkLoaderID, startTopSeq, startAnySeq uint64, targetEntryID int, allowSameDoc bool) error {
+	return waitDocumentCommit(ctx, s, p, "", prevLoader, startTopSeq, startAnySeq, targetEntryID, allowSameDoc, false)
+}
+
+func waitDocumentCommit(ctx context.Context, s *running, p *pageState, expectedLoader, prevLoader proto.NetworkLoaderID, startTopSeq, startAnySeq uint64, targetEntryID int, allowSameDoc, immediate bool) error {
+	if s == nil {
+		s = p.owner
+	}
 	if e := checkContext(ctx); e != nil {
+		if s != nil {
+			if dErr := s.checkDialog(); dErr != nil {
+				return dErr
+			}
+		}
 		return e
 	}
 	waiting, done := context.WithTimeout(ctx, 15*time.Second)
+	if s != nil {
+		var stopDialog context.CancelFunc
+		waiting, stopDialog = s.interruptOnDialog(waiting, p.id)
+		defer stopDialog()
+	}
 	defer done()
+	checkInterrupt := func() error {
+		if s != nil {
+			if dErr := s.checkDialog(); dErr != nil {
+				return dErr
+			}
+		}
+		return checkContext(waiting)
+	}
 	var frame *proto.PageFrame
 	var frameID proto.PageFrameID
 	var seenLoader proto.NetworkLoaderID
 	var worldID proto.RuntimeExecutionContextID
 	var startCounter uint64
 	for step := 0; ; step++ {
+		if s != nil {
+			if dErr := s.checkDialog(); dErr != nil {
+				return dErr
+			}
+		}
 		client := p.page.Context(waiting)
 		if frame == nil || expectedLoader != "" || p.docCounter() != startCounter {
 			if tree, err := (proto.PageGetFrameTree{}).Call(client); err == nil && tree.FrameTree != nil && tree.FrameTree.Frame != nil {
 				curFrame := tree.FrameTree.Frame
-				if !loaderCommitted(curFrame.LoaderID, expectedLoader, prevLoader, seenLoader) {
+				committed := immediate
+				if !committed {
+					loaderChanged := curFrame.LoaderID != "" && ((prevLoader != "" && curFrame.LoaderID != prevLoader) || (seenLoader != "" && curFrame.LoaderID != seenLoader))
+					if expectedLoader != "" {
+						committed = loaderCommitted(curFrame.LoaderID, expectedLoader, prevLoader, seenLoader)
+					} else if targetEntryID != 0 {
+						curTopSeq, curAnySeq := p.navCounters()
+						if loaderChanged {
+							committed = true
+						} else if curAnySeq > startAnySeq || (curTopSeq > startTopSeq && allowSameDoc) {
+							if hist, hErr := (proto.PageGetNavigationHistory{}).Call(client); hErr == nil && hist != nil && hist.CurrentIndex >= 0 && hist.CurrentIndex < len(hist.Entries) {
+								committed = hist.Entries[hist.CurrentIndex].ID == targetEntryID
+							}
+						}
+					} else {
+						curTopSeq, _ := p.navCounters()
+						navSeqAdvanced := curTopSeq > startTopSeq
+						committed = loaderChanged || (navSeqAdvanced && (allowSameDoc || prevLoader == ""))
+					}
+				}
+				if !committed {
 					frame, frameID, worldID = nil, "", 0
-					if ctxErr := checkContext(waiting); ctxErr != nil {
+					if ctxErr := checkInterrupt(); ctxErr != nil {
 						return ctxErr
 					}
 					if err := pauseInput(waiting, waitInterval(step)); err != nil {
+						if s != nil {
+							if dErr := s.checkDialog(); dErr != nil {
+								return dErr
+							}
+						}
 						return err
 					}
 					continue
@@ -353,10 +513,15 @@ func waitDocumentFor(ctx context.Context, p *pageState, expectedLoader, prevLoad
 				startCounter = p.docCounter()
 			} else {
 				frame, frameID, worldID = nil, "", 0
-				if ctxErr := checkContext(waiting); ctxErr != nil {
+				if ctxErr := checkInterrupt(); ctxErr != nil {
 					return ctxErr
 				}
 				if err := pauseInput(waiting, waitInterval(step)); err != nil {
+					if s != nil {
+						if dErr := s.checkDialog(); dErr != nil {
+							return dErr
+						}
+					}
 					return err
 				}
 				continue
@@ -403,10 +568,15 @@ func waitDocumentFor(ctx context.Context, p *pageState, expectedLoader, prevLoad
 		res, err := (proto.RuntimeEvaluate{Expression: jsReadyBind, ContextID: worldID, ReturnByValue: false}).Call(client)
 		if err != nil {
 			frame, frameID, worldID = nil, "", 0
-			if ctxErr := checkContext(waiting); ctxErr != nil {
+			if ctxErr := checkInterrupt(); ctxErr != nil {
 				return ctxErr
 			}
 			if err := pauseInput(waiting, waitInterval(step)); err != nil {
+				if s != nil {
+					if dErr := s.checkDialog(); dErr != nil {
+						return dErr
+					}
+				}
 				return err
 			}
 			continue

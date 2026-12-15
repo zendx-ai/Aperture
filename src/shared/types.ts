@@ -38,7 +38,7 @@ export interface DisplayConfiguration {
   workArea: { width: number; height: number };
   left: number;
   top: number;
-  source: "host" | "default" | "xvfb";
+  source: "host" | "default" | "xvfb" | "same-class";
 }
 export interface SessionGeometry {
   requested: { width: number; height: number };
@@ -75,6 +75,8 @@ export type {
 
 export type EngineKind = "chromium" | "fingerprint" | "native-fingerprint";
 export type InteractionMode = "instant" | "natural";
+export type HardwareMode = "native" | "same-class";
+export type BehaviorMode = "standard" | "human";
 export type InputMode = "rules" | InteractionMode;
 export interface InputRule {
   hostname: string;
@@ -106,6 +108,8 @@ export interface Profile {
   viewport: Viewport;
   seed: number;
   interaction: InteractionMode;
+  hardwareMode?: HardwareMode;
+  behaviorMode?: BehaviorMode;
   proxyId: string | null;
   groupId: string | null;
   trashedAt: string | null;
