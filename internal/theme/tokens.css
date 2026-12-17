@@ -3,50 +3,50 @@
   color-scheme: light;
 
   /* Work surfaces and typography */
-  --canvas: #f6f8fb;
+  --canvas: #f7f9fd;
   --surface: #ffffff;
-  --surface-soft: #f8f9fc;
-  --surface-inset: #f0f3f8;
-  --surface-hover: #e9edf5;
-  --ink: #171d2d;
-  --ink-secondary: #364157;
-  --muted: #56637a;
-  --line: #e0e5ee;
-  --line-strong: #c7cfdd;
-  --line-hover: #9eacc2;
+  --surface-soft: #f8fafc;
+  --surface-inset: #f1f5fb;
+  --surface-hover: #eaf0fa;
+  --ink: #15213a;
+  --ink-secondary: #364561;
+  --muted: #52647d;
+  --line: #dfe6f1;
+  --line-strong: #cbd6e6;
+  --line-hover: #a1b3d2;
   --scrollbar: #bac4d5;
   --clear: transparent;
 
   /* Interactive controls */
-  --primary: #2e53d6;
-  --primary-hover: #2341b2;
+  --primary: #265cec;
+  --primary-hover: #1649d2;
   --on-primary: #ffffff;
-  --accent: #284fc8;
-  --accent-soft: #edf2ff;
-  --accent-hover: #dce6ff;
-  --focus: #4263eb;
-  --selection: #d7e3ff;
-  --selection-ink: #182b64;
+  --accent: #184fce;
+  --accent-soft: #edf4ff;
+  --accent-hover: #dfebff;
+  --focus: #356beb;
+  --selection: #d7e8ff;
+  --selection-ink: #143e91;
   --profile-default: #4263eb;
 
   /* Navigation */
-  --rail: #151a27;
-  --rail-ink: #d7deee;
-  --rail-muted: #9ba8c0;
-  --rail-strong: #ffffff;
-  --rail-icon: #a7b3cd;
-  --rail-rule: #30394c;
-  --rail-hover: #222b40;
-  --rail-active: #2c3b64;
-  --rail-accent: #9bb7ff;
-  --rail-control: #252f49;
-  --rail-border: #526183;
-  --rail-alert: #ff9a94;
+  --rail: #f7faff;
+  --rail-ink: #3b4d69;
+  --rail-muted: #5a6f8d;
+  --rail-strong: #142541;
+  --rail-icon: #657b99;
+  --rail-rule: #dfe7f3;
+  --rail-hover: #edf3fd;
+  --rail-active: #e2edff;
+  --rail-accent: #1854d7;
+  --rail-control: #ffffff;
+  --rail-border: #c6d5ed;
+  --rail-alert: #bf3734;
 
   /* Status and feedback */
   --idle: #8895ab;
   --live: #3874e9;
-  --live-on-rail: #86b4ff;
+  --live-on-rail: #2364eb;
   --success: #17654d;
   --success-soft: #e5f5ee;
   --warning: #824d09;
@@ -64,12 +64,13 @@
   --shadow-dialog: #0e1e4338;
 
   /* Idle browser illustration */
-  --welcome-glow: #edf2ff;
-  --illustration-line: #b6c8f2;
-  --illustration-outline: #253861;
-  --illustration-sky: #edf3ff;
-  --illustration-sun: #f9b342;
-  --illustration-far: #9db8f6;
-  --illustration-mid: #507ae4;
-  --illustration-near: #294db5;
+  --welcome-glow: #eff6ff;
+  --illustration-line: #c1d5f8;
+  --illustration-outline: #6794ed;
+  --illustration-sky: #f3f8ff;
+  --blueprint-grid: #cbdcf58c;
+  --blueprint-glow: #5ba7ff47;
+  --illustration-far: #99bffb;
+  --illustration-mid: #3979f1;
+  --illustration-near: #1d51d1;
 }

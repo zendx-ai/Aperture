@@ -1,5 +1,13 @@
 # Validation record
 
+## Light workspace and page search · 2026-12-17
+
+The light palette supersedes the earlier graphite treatment. The shared stylesheet now contains 60 theme tokens. Sampled contrast for 14 text and background combinations ranged from 4.90 to 16.02, including the sidebar, selected navigation item, primary action and status indicators.
+
+- The built interface was checked in a fresh workspace across all twelve pages at 1366, 768 and 390 CSS pixels. No document exceeded its viewport width. The practice walkthrough also checked mixed CSV results, a running session, collecting records and opening a practice task.
+- Seven focused Playwright cases passed in 50.1 seconds, covering launch, the inspector, mobile navigation, settings drafts, keyboard page search, profile management and a complete practice workflow. Keyboard checks included both shortcut modifiers, no matches, arrow navigation, selection, dismissal, restored focus and leaving inputs and dialogs alone. The broader suite and packaged smoke below are earlier evidence.
+- GPT-6.3 Astra led the visual and interaction changes. GPT-6.2 Sol implemented the keyboard page switcher. Independent Standards and Spec reviews on GPT-6.2 Sol inspected tree `a9be980`. After a correction to keep the highlighted item visible when reopening a filtered list, the extended keyboard test and launch setup both passed.
+
 ## Workspace usability · 2026-12-17
 
 Reviewed all twelve pages and the profile drawer at 1366, 768 and 390 CSS pixels in an isolated workspace. The first visit now presents profile setup, practice, import and groups. Active work retains the viewer and inspector. The operator guide covers page selection, section shortcuts and filter recovery.

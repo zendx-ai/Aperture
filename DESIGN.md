@@ -11,7 +11,7 @@ colors:
   surface-soft: "var(--surface-soft)"
   rail: "var(--rail)"
   selection: "var(--rail-active)"
-  selection-ink: "var(--rail-strong)"
+  selection-ink: "var(--rail-accent)"
   rule: "var(--line)"
   control-border: "var(--line-strong)"
   live: "var(--live)"
@@ -45,7 +45,7 @@ typography:
     fontWeight: 550
     lineHeight: 1.4
   code:
-    fontFamily: "SFMono-Regular, Consolas, Liberation Mono, monospace"
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
     fontSize: "11px"
     fontWeight: 400
     lineHeight: 1.65
@@ -98,7 +98,7 @@ components:
 
 **Creative North Star: "The browser editing desk"**
 
-Aperture uses familiar desktop controls, light mineral surfaces and precise rules to keep attention on browser work. Cobalt marks primary actions. A graphite rail separates navigation from the working surface. Density supports sustained use at a desk.
+Aperture uses familiar desktop controls, light mineral surfaces and precise rules to keep attention on browser work. Cobalt marks primary actions. A pale blue rail separates navigation from the working surface. Density supports sustained use at a desk.
 
 The visual system is implemented in [styles.css](src/ui/styles.css). Its first workspace composition is recorded separately in the [surface brief](.impeccable/surfaces/src-ui-app-tsx.md). This document describes the shipped interface, rather than a new visual direction.
 
@@ -121,19 +121,19 @@ Cobalt is used for primary actions. A darker shade gives hover feedback. Blue ma
 
 ### Neutral
 
-White is the working surface. The graphite rail groups destinations under Workspace, Profiles, Research and System. Light surfaces distinguish toolbars and inspection areas. Rules divide adjacent work areas. Muted text remains legible on selected rows as well as white surfaces.
+White is the working surface. The pale blue rail groups destinations under Workspace, Profiles, Research and System. Light surfaces distinguish toolbars and inspection areas. Rules divide adjacent work areas. Muted text remains legible on selected rows as well as white surfaces.
 
 **The State Evidence Rule.** A status color accompanies an actual status label; color never supplies the only explanation.
 
 ## Typography
 
-The platform system sans is used throughout. The compact scale keeps navigation, controls and research records consistent with desktop applications. Monospace is reserved for code, references and version data.
+The platform system sans is used throughout. The compact scale keeps navigation, controls and research records consistent with desktop applications. Monospace distinguishes navigation groups, session counts, keyboard shortcuts, code and version data.
 
 The base size is defined by the body token. Workspace headings use the headline token, section headings the title token, and controls the label token. Compact metadata ranges from 9–11px in the shipped interface. Paragraphs are bounded to approximately 40–70 characters where the surrounding task permits. Counts, timestamps and resource measurements use tabular numerals.
 
 ## Layout
 
-The desktop shell has a 202px rail. An empty workspace starts with profile creation, practice, import and group tools. With a profile or session selected, the browser workspace uses a 266px profile list, a flexible viewer and a 302px inspector. At widths above 1600px these fixed columns widen modestly. Tables prioritize record text and expose horizontal scrolling when needed.
+The desktop shell has a 208px rail with a searchable page switcher. A segmented meter in the header shows occupied session slots. An empty workspace starts with profile creation, practice, import and group tools. With a profile or session selected, the browser workspace uses a 266px profile list, a flexible viewer and a 302px inspector. At widths above 1600px these fixed columns widen modestly. Tables prioritize record text and expose horizontal scrolling when needed.
 
 At 1180px and below, the inspector moves beneath the viewer. At 900px the navigation rail becomes an icon rail. At 620px and below, a labeled page selector replaces the rail. The profile list, viewer and inspector stack vertically. Form controls and key actions remain available in the narrow layout.
 

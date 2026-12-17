@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import type { Profile } from "../shared/types";
 import { Workspace } from "./workspace";
+import { PageSwitcher } from "./page-switcher";
 import { ProfileEditor } from "./profile-editor";
 import { ProxiesPage } from "./proxies";
 import { TemplatesPage } from "./templates";
@@ -191,6 +192,14 @@ const sections = [
   { title: "Research", views: ["collections", "artifacts", "operations"] },
   { title: "System", views: ["connections", "settings"] },
 ] as const satisfies readonly { title: string; views: readonly View[] }[];
+
+const pages = sections.flatMap(({ views }) =>
+  views.map((id) => ({
+    id,
+    label: navigation[id].label,
+    icon: navigation[id].icon,
+  })),
+);
 
 function NavButton({
   id,
@@ -413,6 +422,7 @@ function App() {
             <Aperture size={28} />
             <span>Aperture</span>
           </button>
+          <PageSwitcher pages={pages} view={view} onSelect={setView} />
           <label className="mobile-navigation">
             <select
               aria-label="Go to page"
@@ -495,9 +505,18 @@ function App() {
                   className="capacity"
                   title={`${activeSessions.length} occupied session slots; maximum ${state.settings.maxSessions}`}
                 >
-                  <span className={`status-dot ${activeSessions.length ? "live" : ""}`} />
-                  {activeSessions.length}
-                  <span className="capacity-label"> / {state.settings.maxSessions} in use</span>
+                  <span className="capacity-bars" aria-hidden="true">
+                    {Array.from({ length: state.settings.maxSessions }, (_, index) => (
+                      <span
+                        key={index}
+                        className={index < activeSessions.length ? "occupied" : undefined}
+                      />
+                    ))}
+                  </span>
+                  <span className="capacity-value">
+                    {activeSessions.length}/{state.settings.maxSessions}
+                  </span>
+                  sessions
                 </span>
               )}
               <button

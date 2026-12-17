@@ -6,6 +6,8 @@ First complete [installation and launch](../README.md#run-locally). The examples
 
 ## Find the workspace tools
 
+Select **Find a page** in the sidebar or press **⌘K** on Mac or **Ctrl+K** elsewhere. Type part of a page name, use the arrow keys to select it, then press **Enter**. Press **Esc** to close the list. The shortcut leaves typing and open dialogs alone.
+
 On a narrow screen, open the page selector beside **Aperture** to switch views. On **Settings** and **Connections**, choose a **Jump to** button to reach a section without leaving the page. Unsaved changes to session defaults, capacity and proxy checks stay in memory while switching pages. Choose **Save changes** or **Discard** before reloading.
 
 | View | Use it to |

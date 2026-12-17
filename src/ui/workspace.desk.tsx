@@ -798,61 +798,112 @@ function DeskEmpty({
 
 function BrowserIllustration() {
   return (
-    <svg className="browser-illustration" viewBox="0 0 300 178" aria-hidden="true" fill="none">
-      <path
-        d="M12 149h276M32 157h47m140 0h46"
-        stroke="var(--illustration-line)"
-        strokeLinecap="round"
-      />
+    <svg
+      className="browser-illustration"
+      viewBox="0 0 448 208"
+      aria-hidden="true"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <defs>
+        <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse">
+          <circle cx="2" cy="2" r="0.95" fill="var(--blueprint-grid)" />
+        </pattern>
+        <radialGradient id="drawing-field">
+          <stop offset="0.5" stopColor="var(--surface)" />
+          <stop offset="1" stopColor="var(--surface)" stopOpacity="0" />
+        </radialGradient>
+        <mask id="drawing-mask">
+          <rect width="448" height="208" fill="url(#drawing-field)" />
+        </mask>
+        <linearGradient id="pane" x2="0.85" y2="1">
+          <stop stopColor="var(--surface)" />
+          <stop offset="1" stopColor="var(--illustration-sky)" />
+        </linearGradient>
+        <linearGradient id="trace" x2="0.8" y2="1">
+          <stop stopColor="var(--illustration-far)" />
+          <stop offset="0.46" stopColor="var(--illustration-mid)" />
+          <stop offset="1" stopColor="var(--illustration-near)" />
+        </linearGradient>
+      </defs>
+      <rect width="448" height="208" fill="url(#grid)" mask="url(#drawing-mask)" />
+      <g stroke="var(--illustration-line)">
+        <path d="M75 41h299M76 177h297M127 12v181M321 12v181" strokeDasharray="3 5" />
+        <path
+          d="M122 41h10m-5-5v10m189 131h10m-5-5v10M53 119h8m-4-4v8m314-67h8m-4-4v8"
+          stroke="var(--illustration-outline)"
+        />
+        <path d="M148 95H103L84 76H40m91 54h-20l-16 16H76M302 85h38l17-17h11m-79 51h55l16 16h52" />
+        <circle cx="41" cy="76" r="3" fill="var(--surface)" />
+        <circle cx="76" cy="146" r="3" fill="var(--surface)" />
+        <circle cx="368" cy="68" r="3" fill="var(--surface)" />
+        <circle cx="412" cy="135" r="3" fill="var(--surface)" />
+      </g>
       <rect
-        x="64"
-        y="12"
-        width="188"
-        height="123"
-        rx="12"
+        x="161"
+        y="23"
+        width="155"
+        height="116"
+        rx="10"
+        stroke="var(--illustration-far)"
         fill="var(--accent-hover)"
-        stroke="var(--illustration-line)"
-        transform="rotate(6 158 74)"
+        fillOpacity=".56"
       />
       <rect
-        x="48"
-        y="28"
-        width="198"
-        height="122"
-        rx="11"
-        fill="var(--surface)"
+        x="147"
+        y="36"
+        width="155"
+        height="116"
+        rx="10"
         stroke="var(--illustration-outline)"
+        fill="var(--accent-soft)"
       />
-      <path d="M49 51h196" stroke="var(--illustration-line)" />
-      <path
-        d="M62 40h1m8 0h1m8 0h1"
-        stroke="var(--illustration-mid)"
-        strokeLinecap="round"
-        style={{ strokeWidth: 4 }}
+      <rect x="133" y="58" width="156" height="117" rx="11" fill="var(--blueprint-glow)" />
+      <rect
+        x="133"
+        y="49"
+        width="155"
+        height="117"
+        rx="10"
+        stroke="url(#trace)"
+        fill="url(#pane)"
+        strokeWidth="1.6"
       />
-      <rect x="98" y="37" width="114" height="6" rx="3" fill="var(--surface-inset)" />
-      <rect x="57" y="60" width="180" height="81" rx="5" fill="var(--illustration-sky)" />
-      <circle cx="185" cy="85" r="15" fill="var(--illustration-sun)" />
+      <path d="M133 69h155" stroke="var(--illustration-line)" />
+      <path d="M145 59h.1m7 0h.1m7 0h.1" stroke="var(--illustration-outline)" strokeWidth="3.3" />
+      <path d="M244 59h30" stroke="var(--illustration-line)" strokeWidth="3" />
       <path
-        d="M57 124 102 83q5-5 10 0l38 32 19-16q5-5 10 0l50 42H62q-5 0-5-5Z"
-        fill="var(--illustration-far)"
+        d="M176 94v-9h9m51 0h9v9m0 46v9h-9m-51 0h-9v-9"
+        stroke="var(--illustration-outline)"
+        strokeWidth="1.7"
       />
-      <path d="M57 111q28-16 70 7t110-15v33q0 5-5 5H62q-5 0-5-5Z" fill="var(--illustration-mid)" />
-      <path d="M75 141q54-2 86-19t76-4v18q0 5-5 5Z" fill="var(--illustration-near)" />
-      <circle cx="54" cy="103" r="25" fill="var(--surface)" stroke="var(--illustration-outline)" />
-      <circle cx="54" cy="97" r="7" fill="var(--illustration-mid)" />
-      <path d="M40 116c0-14 28-14 28 0a19 19 0 0 1-28 0Z" fill="var(--illustration-mid)" />
+      <g stroke="url(#trace)" strokeWidth="2.45">
+        <path d="M188 111a23 23 0 0 1 43-6" />
+        <path d="M194 96c9-8 22-9 31-2" />
+        <path d="M188 118c0 3-.8 5-1.6 7" />
+        <path d="M192 132c3-5 2-13 3-18 2-14 21-18 29-5 3 6 .5 11 3 18" />
+        <path d="M230 111c2 4 0 9 2 12" />
+        <path d="M200 119c0 5-1 13-4 17" />
+        <path d="M201 113c3-10 18-8 18 4 0 8 2 15 4 18" />
+        <path d="M202 140c5-9 4-16 5-23 0-5 6-5 6 0 0 7 0 14 4 22" />
+        <path d="M210 130c0 4 0 8 2 12" />
+      </g>
+      <path d="M171 120h79" stroke="var(--illustration-mid)" strokeOpacity=".4" />
+      <g stroke="var(--illustration-outline)" fill="var(--surface)">
+        <rect x="65" y="60" width="37" height="32" rx="6" />
+        <rect x="345" y="110" width="40" height="40" rx="8" />
+      </g>
       <path
-        d="m209 116 10 43 9-12 12 16 8-6-12-16 15-3Z"
+        d="m75 71 5 5-5 5m9 0h8m263 44 10-5 10 5-10 5-10-5m0 5 10 5 10-5m-20 5 10 5 10-5"
+        stroke="var(--accent)"
+        strokeWidth="1.9"
+      />
+      <path
+        d="m267 140 8 33 7-10 10 13 7-5-10-13 12-3Z"
         stroke="var(--surface)"
-        strokeLinejoin="round"
-        style={{ strokeWidth: 3 }}
-        fill="var(--illustration-outline)"
-      />
-      <path
-        d="M22 51h12m-6-6v12m238 24h14m-7-7v14"
-        stroke="var(--illustration-mid)"
-        strokeLinecap="round"
+        strokeWidth="2.5"
+        fill="var(--primary)"
       />
     </svg>
   );

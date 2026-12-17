@@ -305,3 +305,44 @@ test("workspace defaults stay editable across section jumps and page changes", a
   await page.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(idle).toHaveValue(before);
 });
+
+test("page search works from the keyboard without taking over an open editor", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
+  const trigger = page.getByRole("button", { name: "Find a page", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Find a page" });
+  await trigger.click();
+  const search = dialog.getByRole("combobox", { name: "Search pages" });
+  await expect(search).toBeFocused();
+  await expect(dialog.getByRole("option")).toHaveCount(12);
+  await search.fill("unknown-page");
+  await expect(dialog.getByRole("status")).toContainText("No pages match");
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+
+  await page.keyboard.press("Meta+k");
+  await search.fill("t");
+  await search.press("ArrowDown");
+  await expect(dialog.getByRole("option", { selected: true })).toHaveText("Tasks");
+  await search.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tasks");
+  await expect(dialog).not.toBeVisible();
+  await page.keyboard.press("Control+k");
+  await search.fill("settings");
+  await search.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await trigger.click();
+  await search.fill("settings");
+  await page.keyboard.press("Escape");
+  await trigger.click();
+  await expect(search).toHaveValue("");
+  await expect(dialog.getByRole("option", { selected: true })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  const idle = page.getByLabel("Idle timeout · minutes", { exact: true });
+  await idle.press("Control+k");
+  await expect(dialog).not.toBeVisible();
+  await page.getByRole("button", { name: "New profile", exact: true }).click();
+  await page.getByRole("button", { name: "Close profile editor" }).press("Meta+k");
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole("dialog", { name: "New profile" })).toBeVisible();
+});
