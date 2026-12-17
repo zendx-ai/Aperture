@@ -46,6 +46,13 @@ export function CollectionsPage({
   const selectedCollection = selectedCollectionId
     ? state.collections.find((item) => item.id === selectedCollectionId)
     : implicitCollection;
+  if (!state.collections.length) {
+    return (
+      <Empty icon={Layers3} title="No collections yet" onBrowse={onBrowse}>
+        Start a session and open Collect in the browser inspector to save records from a page.
+      </Empty>
+    );
+  }
   return (
     <div className="collections-layout">
       <section className="collection-catalogue" aria-label="Saved collections">
@@ -95,9 +102,8 @@ export function CollectionsPage({
       </section>
       <section className="collection-detail" aria-label="Collection records">
         {!selectedCollection ? (
-          <Empty icon={Layers3} title="Keep the source with the insight" onBrowse={onBrowse}>
-            Collect records from a page, review what was captured and export the result with its
-            boundaries intact.
+          <Empty icon={Layers3} title="Choose a collection" onBrowse={onBrowse}>
+            Choose a saved collection to see its records and sources.
           </Empty>
         ) : (
           <CollectionDetail

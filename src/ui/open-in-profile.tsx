@@ -5,7 +5,7 @@ import { ApiError } from "./request";
 
 type OpenState =
   | { kind: "idle" }
-  | { kind: "pending" }
+  | { kind: "starting" | "opening" }
   | { kind: "stopped"; message: string }
   | { kind: "error"; message: string }
   | { kind: "opened"; message: string };
@@ -23,9 +23,10 @@ export function OpenInProfile({ profileId, url }: { profileId: string; url: stri
   } catch {
     copyURL = "";
   }
-  const busy = state.kind === "pending" || pendingTarget({ profileId });
+  const starting = state.kind === "starting";
+  const busy = starting || state.kind === "opening" || pendingTarget({ profileId });
   async function open() {
-    setState({ kind: "pending" });
+    setState({ kind: "opening" });
     const result = await execute(
       { type: "profile.open", profileId, url },
       {
@@ -40,7 +41,7 @@ export function OpenInProfile({ profileId, url }: { profileId: string; url: stri
     if (result) setState({ kind: "opened", message: "Link opened in this profile." });
   }
   async function start() {
-    setState({ kind: "pending" });
+    setState({ kind: "starting" });
     const result = await execute(
       { type: "session.start", profileId },
       { onError: (message) => setState({ kind: "error", message }) },
@@ -51,15 +52,19 @@ export function OpenInProfile({ profileId, url }: { profileId: string; url: stri
     <div data-open-in-profile="true">
       <div className="button-row">
         <button
-          className="button small primary"
+          className="button small secondary"
           disabled={busy || !copyURL}
           onClick={() => void open()}
         >
           <ExternalLink size={12} />
-          {state.kind === "pending" ? "Opening…" : "Open in profile"}
+          {starting
+            ? "Starting browser…"
+            : state.kind === "opening"
+              ? "Opening…"
+              : "Open in profile"}
         </button>
         <button
-          className="button small secondary"
+          className="button small quiet"
           disabled={!copyURL}
           onClick={async () => {
             try {

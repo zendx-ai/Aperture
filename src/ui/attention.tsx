@@ -96,7 +96,7 @@ export function AttentionPage({
       {loading && !items.length && <p role="status">Loading attention…</p>}
       {!loading && !error && !items.length && (
         <Empty icon={Bell} title="No attention needed" onBrowse={onBrowse}>
-          Sessions, Runs and uncertain outcomes that need you appear here.
+          When a session or run needs your help, you’ll see it here.
         </Empty>
       )}
       {focusId && !loading && !items.some((item) => item.id === focusId) && (

@@ -20,6 +20,7 @@ import { COMMAND_LIMITS as limits, PROFILE_NAME_MAX_LENGTH } from "../shared/lim
 import { ClientContext } from "./client";
 import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { resolveProfileEngine } from "./profile-engine";
+import "./profile-editor.css";
 
 interface Props {
   profile: Profile | null;
@@ -266,7 +267,7 @@ export function ProfileEditor({
   return (
     <dialog
       ref={dialog}
-      className="profile-dialog"
+      className="profile-dialog profile-editor"
       aria-labelledby="profile-editor-title"
       onCancel={onClose}
       onClose={onClose}
@@ -283,7 +284,7 @@ export function ProfileEditor({
             aria-label="Close profile editor"
             onClick={onClose}
           >
-            <X size={20} />
+            <X size={20} aria-hidden="true" />
           </button>
         </header>
         <div className="dialog-body">
@@ -292,21 +293,71 @@ export function ProfileEditor({
               {validation}
             </div>
           )}
-          <label className="field">
-            Profile name
-            <input
-              autoFocus
-              required
-              maxLength={PROFILE_NAME_MAX_LENGTH}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="e.g. Product research"
-            />
-          </label>
-          <div className="form-grid">
+          <section className="profile-editor-section" aria-labelledby="profile-basics-heading">
+            <h3 id="profile-basics-heading">Profile details</h3>
+            <label className="field">
+              Profile name
+              <input
+                autoFocus
+                required
+                maxLength={PROFILE_NAME_MAX_LENGTH}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="e.g. Product research"
+              />
+            </label>
+            <label className="field">
+              Start page
+              <input
+                aria-label="Start page"
+                aria-describedby="profile-start-page-help"
+                maxLength={limits.urlLength}
+                value={startUrl}
+                onChange={(event) => setStartUrl(event.target.value)}
+                placeholder="https://example.com"
+                spellCheck={false}
+              />
+              <span id="profile-start-page-help" className="field-help">
+                Use about:blank for an empty tab.
+              </span>
+            </label>
+            <div className="form-grid">
+              <label className="field">
+                Tags
+                <input
+                  aria-label="Tags"
+                  aria-describedby="profile-tags-help"
+                  value={tags}
+                  onChange={(event) => setTags(event.target.value)}
+                  placeholder="research, client"
+                />
+                <span id="profile-tags-help" className="field-help">
+                  Separate tags with commas.
+                </span>
+              </label>
+              <label className="field">
+                Group
+                <select
+                  aria-label="Group"
+                  value={groupId}
+                  onChange={(event) => setGroupId(event.target.value)}
+                >
+                  <option value="">Ungrouped</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </section>
+          <section className="profile-editor-section" aria-labelledby="profile-browser-heading">
+            <h3 id="profile-browser-heading">Browser</h3>
             <label className="field">
               Browser engine
               <select
+                aria-describedby="profile-engine-description"
                 value={engine}
                 onChange={(event) => {
                   const next = event.target.value as EngineKind;
@@ -329,47 +380,40 @@ export function ProfileEditor({
                 ))}
               </select>
             </label>
-          </div>
-          <div className={`engine-note ${selectedEngine?.available ? "" : "warning"}`}>
-            <Globe2 size={16} />
-            <p>
-              {selectedEngine?.description || "Choose an installed browser engine."}
-              {selectedEngine?.version && <span>Version {selectedEngine.version}</span>}
-              {selectedEngine?.reason && <span>{selectedEngine.reason}</span>}
-              {selectedEngine?.capabilities.map((capability) => (
-                <span key={capability}>{capabilityLabel(capability)}</span>
-              ))}
-              {selectedEngine?.qualification && (
-                <span>{qualificationLabel(selectedEngine.qualification)}</span>
-              )}
-              {creationBlocked && <span>{unavailableNotice}</span>}
-            </p>
-          </div>
-          <label className="field">
-            Start page
-            <input
-              aria-label="Start page"
-              aria-describedby="profile-start-page-help"
-              maxLength={limits.urlLength}
-              value={startUrl}
-              onChange={(event) => setStartUrl(event.target.value)}
-              placeholder="https://example.com"
-              spellCheck={false}
-            />
-            <span id="profile-start-page-help" className="field-help">
-              Use about:blank for an empty tab.
-            </span>
-          </label>
-          <div className="form-grid">
-            <label className="field">
-              Tags
-              <input
-                value={tags}
-                onChange={(event) => setTags(event.target.value)}
-                placeholder="research, client"
-              />
-              <span className="field-help">Separate tags with commas.</span>
-            </label>
+            <div
+              className={`engine-note profile-engine-card ${selectedEngine?.available ? "" : "warning"}`}
+            >
+              <Globe2 size={16} aria-hidden="true" />
+              <div className="profile-engine-content">
+                <div className="profile-engine-status">
+                  <strong>{selectedEngine?.available ? "Available" : "Unavailable"}</strong>
+                  {selectedEngine?.qualification && (
+                    <span>{qualificationLabel(selectedEngine.qualification)}</span>
+                  )}
+                </div>
+                <p id="profile-engine-description">
+                  {selectedEngine?.description || "Choose an installed browser engine."}
+                </p>
+                {selectedEngine?.reason && <p>{selectedEngine.reason}</p>}
+                {creationBlocked && <p>{unavailableNotice}</p>}
+                {selectedEngine?.version && (
+                  <span className="profile-engine-version">Version {selectedEngine.version}</span>
+                )}
+                {!!selectedEngine?.capabilities.length && (
+                  <details className="profile-engine-capabilities">
+                    <summary>Engine capabilities</summary>
+                    <ul>
+                      {selectedEngine.capabilities.map((capability) => (
+                        <li key={capability}>{capabilityLabel(capability)}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            </div>
+          </section>
+          <section className="profile-editor-section" aria-labelledby="profile-input-heading">
+            <h3 id="profile-input-heading">Browser input</h3>
             <label className="field">
               Default input pacing
               <select
@@ -389,33 +433,19 @@ export function ProfileEditor({
               Behavioral simulation
               <select
                 aria-label="Behavioral simulation"
+                aria-describedby="profile-behavior-help"
                 value={behaviorMode}
                 onChange={(event) => setBehaviorMode(event.target.value as BehaviorMode)}
               >
                 <option value="standard">Standard natural cadence</option>
                 <option value="human">Human persona (seeded motor kinematics)</option>
               </select>
-              <span className="field-help">
+              <span id="profile-behavior-help" className="field-help">
                 Applies seeded minimum-jerk motion, edge entry, rollover, and IME composition when
                 Natural pacing is active. Does not alter IP or server account correlation.
               </span>
             </label>
-            <label className="field">
-              Group
-              <select
-                aria-label="Group"
-                value={groupId}
-                onChange={(event) => setGroupId(event.target.value)}
-              >
-                <option value="">Ungrouped</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          </section>
           <details className="form-details">
             <summary>Identity &amp; display</summary>
             <div className="details-fields">

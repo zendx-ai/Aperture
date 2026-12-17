@@ -16,6 +16,19 @@ import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { EnginePolicy } from "./engine.policy";
 import { NotificationSettings } from "./settings.notifications";
 import { RetentionSection } from "./settings.retention";
+import { SectionJump } from "./section-jump";
+
+const settingsDestinations = [
+  { id: "settings-defaults", label: "Session defaults" },
+  { id: "settings-capacity", label: "Local capacity" },
+  { id: "settings-proxy-check", label: "Proxy check" },
+  { id: "settings-rules", label: "Website rules" },
+  { id: "settings-compatibility", label: "Compatibility recovery" },
+  { id: "settings-notifications", label: "Notifications" },
+  { id: "settings-retention", label: "Retention" },
+  { id: "settings-diagnostics", label: "Diagnostics" },
+  { id: "settings-engines", label: "Browser engines" },
+];
 
 type SettingsField =
   | "maxSessions"
@@ -27,15 +40,27 @@ type SettingsField =
   | "echoCountryField";
 type DirtySettings = Partial<Record<SettingsField, number>>;
 
-export function SettingsPage({ state }: { state: WorkspaceState }) {
+// Keep unsaved defaults in memory across page changes, without mounting the settings page in the background.
+export function useSettingsDraft() {
+  const [draft, setDraft] = useState<Partial<WorkspaceSettings>>({});
+  // An edit during a pending save stays dirty even if it restores the submitted value.
+  const edits = useRef<DirtySettings>({});
+  return { draft, setDraft, edits };
+}
+
+export function SettingsPage({
+  state,
+  changes,
+}: {
+  state: WorkspaceState;
+  changes: ReturnType<typeof useSettingsDraft>;
+}) {
   const { execute, notify, pendingTarget } = useClient();
   const busy = pendingTarget({ settings: true });
   const { connection, loading } = useConnectionInfo();
   const copy = (text: string, label: string) => copyConnectionText(text, label, notify);
   const setupCommand = (engine: EngineKind) => connection?.setup[engine] ?? "";
-  const [draft, setDraft] = useState<Partial<WorkspaceSettings>>({});
-  // An edit during a pending save stays dirty even if it restores the submitted value.
-  const edits = useRef<DirtySettings>({});
+  const { draft, setDraft, edits } = changes;
   const maxSessions = draft.maxSessions ?? state.settings.maxSessions;
   const defaultEngine = draft.defaultEngine ?? state.settings.defaultEngine;
   const interaction = draft.defaultInteraction ?? state.settings.defaultInteraction;
@@ -71,10 +96,13 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
   const dirty = Object.keys(draft).length > 0;
   return (
     <div className="settings-page">
-      <form onSubmit={(event) => void save(event)}>
+      <SectionJump label="Settings sections" destinations={settingsDestinations} />
+      <form id="workspace-defaults" onSubmit={(event) => void save(event)}>
         <section className="settings-section first">
           <div className="settings-description">
-            <h2>Session defaults</h2>
+            <h2 id="settings-defaults" className="section-jump-target" tabIndex={-1}>
+              Session defaults
+            </h2>
             <p>
               New profiles and quick sessions use these defaults. Existing profiles keep their own
               configuration.
@@ -117,7 +145,9 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
         </section>
         <section className="settings-section">
           <div className="settings-description">
-            <h3>Local capacity</h3>
+            <h3 id="settings-capacity" className="section-jump-target" tabIndex={-1}>
+              Local capacity
+            </h3>
             <p>Limit simultaneous browsers to keep resource use manageable on this device.</p>
           </div>
           <div className="settings-controls">
@@ -153,7 +183,9 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
         </section>
         <section className="settings-section">
           <div className="settings-description">
-            <h3>Proxy check endpoint</h3>
+            <h3 id="settings-proxy-check" className="section-jump-target" tabIndex={-1}>
+              Proxy check endpoint
+            </h3>
             <p>
               One request through a proxy measures observed exit IP and country. Default uses
               Cloudflare trace (`ip` and `loc`); JSON endpoints use the configured field names.
@@ -194,22 +226,79 @@ export function SettingsPage({ state }: { state: WorkspaceState }) {
             </div>
           </div>
         </section>
-        <div className="settings-save">
-          <span>{dirty ? "You have unsaved changes." : "Your settings are up to date."}</span>
-          <button className="button primary" disabled={busy || !dirty}>
-            <PendingLabel type="settings.update" target={{ settings: true }}>
-              Save changes
-            </PendingLabel>
-          </button>
-        </div>
       </form>
-      <WebsiteRules rules={state.settings.inputRules} execute={execute} busy={busy} />
-      <EnginePolicy state={state} />
-      <NotificationSettings />
-      <RetentionSection state={state} />
-      <Diagnostics notify={notify} />
+      <div className={dirty ? "settings-save unsaved" : "settings-save"}>
+        <span>{dirty ? "You have unsaved changes." : "Your settings are up to date."}</span>
+        {dirty && (
+          <button
+            type="button"
+            className="button quiet"
+            disabled={busy}
+            onClick={() => setDraft({})}
+          >
+            Discard
+          </button>
+        )}
+        <button
+          form="workspace-defaults"
+          type="submit"
+          className="button primary"
+          disabled={busy || !dirty}
+        >
+          <PendingLabel type="settings.update" target={{ settings: true }}>
+            Save changes
+          </PendingLabel>
+        </button>
+      </div>
+      <div
+        id="settings-rules"
+        className="section-jump-target"
+        tabIndex={-1}
+        role="group"
+        aria-labelledby="website-rules-title"
+      >
+        <WebsiteRules rules={state.settings.inputRules} execute={execute} busy={busy} />
+      </div>
+      <div
+        id="settings-compatibility"
+        className="section-jump-target"
+        tabIndex={-1}
+        role="group"
+        aria-label="Browser compatibility recovery"
+      >
+        <EnginePolicy state={state} />
+      </div>
+      <div
+        id="settings-notifications"
+        className="section-jump-target"
+        tabIndex={-1}
+        role="group"
+        aria-label="Attention notifications"
+      >
+        <NotificationSettings />
+      </div>
+      <div
+        id="settings-retention"
+        className="section-jump-target"
+        tabIndex={-1}
+        role="group"
+        aria-label="Retention"
+      >
+        <RetentionSection state={state} />
+      </div>
+      <div
+        id="settings-diagnostics"
+        className="section-jump-target"
+        tabIndex={-1}
+        role="group"
+        aria-labelledby="diagnostics-title"
+      >
+        <Diagnostics notify={notify} />
+      </div>
       <section className="engine-section">
-        <h2>Browser engines</h2>
+        <h2 id="settings-engines" className="section-jump-target" tabIndex={-1}>
+          Browser engines
+        </h2>
         <p className="muted">Availability and capabilities are reported by the local runtime.</p>
         {state.engines.map((engine) => (
           <article className="engine-row" key={engine.id}>

@@ -6,6 +6,7 @@ import (
 
 	"aperture/internal/domain"
 	"aperture/internal/store"
+	"aperture/internal/theme"
 )
 
 func normalizeTags(tags []string) ([]string, error) {
@@ -27,7 +28,7 @@ func validateGroupFields(name, color string) (string, string, error) {
 		return "", "", fail("validation_error", "Group name must be 1 to 100 characters.", 400)
 	}
 	if color == "" {
-		color = "#4f8a70"
+		color = theme.ProfileDefault()
 	}
 	if !colorPattern.MatchString(color) {
 		return "", "", fail("validation_error", "Group color must be a #RRGGBB hex value.", 400)
@@ -43,7 +44,7 @@ func (w *Workspace) createGroup(raw json.RawMessage) (*domain.Group, error) {
 	if in.Name == nil {
 		return nil, fail("validation_error", "Group name is required.", 400)
 	}
-	color := "#4f8a70"
+	color := theme.ProfileDefault()
 	if in.Color != nil {
 		color = *in.Color
 	}

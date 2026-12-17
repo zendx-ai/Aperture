@@ -268,7 +268,7 @@ test("proxy credentials stay private and settings send conflict-safe patches", a
   const proxyDetails = page
     .getByRole("dialog")
     .locator("details")
-    .filter({ hasText: "Proxy connection" });
+    .filter({ has: page.locator("summary").filter({ hasText: "Proxy connection" }) });
   await expect(proxyDetails).toHaveAttribute("open", "");
   await expect(page.getByText("A username is saved securely.", { exact: true })).toBeVisible();
   await expect(page.getByText("A password is saved securely.", { exact: true })).toBeVisible();

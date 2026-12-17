@@ -43,10 +43,10 @@ export function CheckpointsPage({
     <div className="library-page checkpoint-page">
       <div className="checkpoint-intro">
         <div>
-          <h2>A restore point, with clear boundaries</h2>
+          <h2>Save a checkpoint</h2>
           <p>
-            Checkpoints preserve the state listed in their manifest. Restoring creates a new
-            profile; some websites may still require you to sign in again.
+            Stop the profile’s session before saving. Restoring creates a separate profile. You may
+            need to sign in again.
           </p>
         </div>
         <RotateCw size={29} strokeWidth={1.3} />
@@ -97,7 +97,11 @@ export function CheckpointsPage({
         <div className="compact-empty">
           <RotateCw size={26} />
           <p>No checkpoints saved yet</p>
-          <span>Choose a saved profile above to preserve the supported state.</span>
+          <span>
+            {state.profiles.some((profile) => !profile.disposable && !profile.trashedAt)
+              ? "Choose a stopped profile above to save its browser data."
+              : "Create a saved profile with New profile before making your first checkpoint."}
+          </span>
         </div>
       ) : (
         <div className="checkpoint-list">

@@ -88,17 +88,27 @@ test("a state read started before a mutation never removes its result", async ({
 test("every inspector tab controls a mounted panel", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30_000 });
-  const inspector = page.getByRole("complementary", { name: "Session inspector", exact: true });
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 960 });
-    for (const tab of await inspector.getByRole("tab").all()) {
-      const id = await tab.getAttribute("aria-controls");
-      expect(id).toBeTruthy();
-      await expect(page.locator(`#${id}`)).toHaveCount(1);
-      await tab.click();
-      await expect(page.locator(`#${id}`)).toBeVisible();
-      await expect(inspector.getByRole("tabpanel")).toHaveCount(1);
+  const service = api(page.request);
+  const profile = (
+    await service.command({ type: "profile.create", input: { name: "Inspector " + Date.now() } })
+  ).profile!;
+  try {
+    await page.reload();
+    const inspector = page.getByRole("complementary", { name: "Session inspector", exact: true });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 960 });
+      await expect(inspector.getByRole("tab")).toHaveCount(4);
+      for (const tab of await inspector.getByRole("tab").all()) {
+        const id = await tab.getAttribute("aria-controls");
+        expect(id).toBeTruthy();
+        await expect(page.locator(`#${id}`)).toHaveCount(1);
+        await tab.click();
+        await expect(page.locator(`#${id}`)).toBeVisible();
+        await expect(inspector.getByRole("tabpanel")).toHaveCount(1);
+      }
     }
+  } finally {
+    await service.command({ type: "profile.delete", profileId: profile.id });
   }
 });
 
@@ -216,4 +226,82 @@ test("checkpoint restore names preserve code points within the server's UTF-16 l
     expect(value).not.toMatch(/[\uD800-\uDFFF]/u);
     expect(value.length).toBeLessThanOrEqual(100);
   }
+});
+
+test("narrow navigation reaches every page and returns to a usable profile list", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
+  const service = api(page.request);
+  const profile = (
+    await service.command({ type: "profile.create", input: { name: "Filter reset " + Date.now() } })
+  ).profile!;
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const pages = page.getByRole("combobox", { name: "Go to page" });
+    const destinations = {
+      attention: ".activity-page h2",
+      tasks: ".task-list-item, .task-list-empty:not([role=status])",
+      proxies: "[data-testid=add-proxy-button]",
+      templates: ".library-toolbar .primary",
+      checkpoints: ".checkpoint-create",
+      trash: ".library-empty, .checkpoint-row",
+      collections: ".library-empty, .collection-select",
+      artifacts: ".library-empty, .artifact-table",
+      operations: ".segmented-control",
+      connections: "#connect-client-title",
+      settings: "#settings-defaults",
+      browser: ".profile-select",
+    };
+    for (const [id, ready] of Object.entries(destinations)) {
+      await pages.selectOption(id);
+      await expect(page.locator("main").locator(ready).first()).toBeVisible();
+      const label = await pages.locator("option:checked").innerText();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+        label.replace(/ \(\d+\)$/, ""),
+      );
+      if (id === "connections" || id === "settings") {
+        const jump = id === "connections" ? "Agent access" : "Browser engines";
+        await page
+          .locator(".section-jump")
+          .getByRole("button", { name: jump, exact: true })
+          .click();
+        await expect(page.locator(".section-jump-target:focus")).toContainText(jump);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        390,
+      );
+    }
+    await expect(
+      page.getByRole("button", { name: "Practice workspace", exact: true }),
+    ).toBeVisible();
+    const search = page.getByRole("textbox", { name: "Search profiles" });
+    await search.fill("unmatched-" + Date.now());
+    await expect(page.getByText("No matching profiles")).toBeVisible();
+    await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+    await expect(search).toHaveValue("");
+    await expect(page.locator(".profile-select").filter({ hasText: profile.name })).toBeVisible();
+  } finally {
+    await service.command({ type: "profile.delete", profileId: profile.id });
+  }
+});
+
+test("workspace defaults stay editable across section jumps and page changes", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const pages = page.getByRole("combobox", { name: "Go to page" });
+  await pages.selectOption("settings");
+  const idle = page.getByLabel("Idle timeout · minutes", { exact: true });
+  const before = await idle.inputValue();
+  const next = before === "10" ? "15" : "10";
+  await idle.fill(next);
+  await page.getByRole("button", { name: "Browser engines", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeInViewport();
+  await pages.selectOption("browser");
+  await pages.selectOption("settings");
+  await expect(idle).toHaveValue(next);
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(idle).toHaveValue(before);
 });

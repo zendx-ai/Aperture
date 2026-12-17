@@ -71,17 +71,27 @@ export function ArtifactsPage({
           <option value="csv">CSV</option>
           <option value="markdown">Markdown</option>
         </select>
-        <span className="muted toolbar-count">{artifacts.length} files</span>
+        <span className="muted toolbar-count">
+          {artifacts.length} {artifacts.length === 1 ? "file" : "files"}
+        </span>
       </div>
       {!state.artifacts.length ? (
-        <Empty icon={FolderOpen} title="Evidence you can come back to" onBrowse={onBrowse}>
-          Capture a screenshot, record a session or export a collection. The actual files stay
-          available here.
+        <Empty icon={FolderOpen} title="No files yet" onBrowse={onBrowse}>
+          Capture a screenshot, record a session or export a collection to see your files here.
         </Empty>
       ) : !artifacts.length ? (
         <div className="compact-empty">
           <p>No matching files.</p>
-          <span>Try a different name or file type.</span>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => {
+              setSearch("");
+              setArtifactFilter("all");
+            }}
+          >
+            Clear filters
+          </button>
         </div>
       ) : (
         <div className="artifacts-table-wrap">

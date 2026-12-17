@@ -46,7 +46,16 @@ test("a collection link offers Start and opens in its saved profile", async ({ p
     await row.getByRole("button", { name: "Open in profile", exact: true }).first().click();
     await expect(row.getByText("This profile is stopped.")).toBeVisible();
     await expect(row.getByRole("button", { name: "Copy link", exact: true }).first()).toBeVisible();
+    const launched = page.waitForResponse((response) => {
+      if (!response.url().endsWith("/api/command")) return false;
+      const command: Command = response.request().postDataJSON();
+      return command.type === "session.start" && command.profileId === profile.id;
+    });
     await row.getByRole("button", { name: "Start", exact: true }).click();
+    await expect(
+      row.getByRole("button", { name: "Starting browser…", exact: true }),
+    ).toBeDisabled();
+    expect((await launched).ok()).toBeTruthy();
     await expect(row.getByText("Link opened in this profile.")).toBeVisible();
     expect(attempts).toHaveLength(2);
     expect(attempts[1].requestId).not.toBe(attempts[0].requestId);

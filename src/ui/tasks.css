@@ -38,7 +38,7 @@
   border: 0;
   padding: 10px 0;
   min-width: 0;
-  background: transparent;
+  background: var(--clear);
   width: 100%;
   outline-offset: 3px;
 }
@@ -52,9 +52,9 @@
   padding: 12px 10px;
   display: grid;
   gap: 5px;
-  border: 1px solid transparent;
+  border: 1px solid var(--clear);
   border-radius: var(--radius);
-  background: transparent;
+  background: var(--clear);
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -62,7 +62,7 @@
   background: var(--surface-soft);
 }
 .task-list-item.selected {
-  background: var(--teal-soft);
+  background: var(--accent-soft);
   border-color: var(--line-strong);
 }
 .task-list-item span,
@@ -81,7 +81,11 @@
   margin-top: 28px;
   padding-top: 14px;
 }
+.task-practice .button {
+  margin-top: 10px;
+}
 .task-practice small {
+  font-size: 12px;
   display: block;
   line-height: 1.6;
   color: var(--muted);
@@ -181,6 +185,24 @@
 .task-empty p {
   color: var(--muted);
 }
+.task-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  max-width: 48ch;
+  padding-top: clamp(56px, 16vh, 156px);
+}
+.task-start p {
+  line-height: 1.75;
+}
+.task-start .button {
+  margin-top: 6px;
+}
+.task-list-empty {
+  margin-top: 14px;
+}
 .task-editor {
   max-width: 920px;
 }
@@ -224,12 +246,12 @@
   line-height: 1.5;
 }
 .tasks-workspace input[type="checkbox"] {
-  accent-color: var(--teal);
+  accent-color: var(--accent);
 }
 .tasks-workspace .task-search input[type="search"] {
   border: 0;
   padding: 9px 0;
-  background: transparent;
+  background: var(--clear);
 }
 .tasks-workspace textarea {
   resize: vertical;
@@ -312,14 +334,14 @@
 }
 .task-tabs button {
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-bottom: 2px solid var(--clear);
   padding: 12px 0;
-  background: transparent;
+  background: var(--clear);
   color: var(--muted);
   font-size: 12px;
 }
 .task-tabs button[aria-selected="true"] {
-  border-bottom-color: var(--teal);
+  border-bottom-color: var(--accent);
   color: var(--ink);
   font-weight: 650;
 }
@@ -424,7 +446,7 @@
   color: var(--danger);
 }
 .status-completed {
-  color: var(--teal);
+  color: var(--accent);
 }
 .button.task-back {
   display: none;

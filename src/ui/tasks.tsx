@@ -1,7 +1,7 @@
 import { useClient, useCommand, query as taskQuery } from "./client";
 import { PageButtons, errorMessage } from "./common";
 import { useCallback, useEffect, useReducer, useState } from "react";
-import { Archive, ChevronLeft, Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
+import { Archive, ListChecks, ChevronLeft, Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
 import type { Page, RunSummary, TaskSummary, TaskDefaults } from "../shared/task.types";
 import { ProfileStatusBadge } from "./library.common";
@@ -284,9 +284,7 @@ export function Tasks({
             </div>
           ) : (
             <p className="task-list-empty">
-              {query
-                ? "No matching tasks."
-                : "Save a search once. Repeat it with the same profile, fields and limits."}
+              {query ? "No matching tasks." : "Saved tasks will appear here."}
             </p>
           )
         ) : (
@@ -530,11 +528,15 @@ export function Tasks({
           </>
         ) : (
           detail.kind !== "editor" && (
-            <div className="task-empty">
-              <h2>Collect, review, repeat.</h2>
+            <div className="task-empty task-start">
+              <ListChecks size={28} aria-hidden="true" />
+              <h2>
+                {state.taskCount
+                  ? "Choose a task or create one"
+                  : "Create your first collection task"}
+              </h2>
               <p>
-                Configure the source, fields and stable record keys. Aperture preserves partial
-                results and makes changes between runs inspectable.
+                Choose a page and the fields to collect. Run the task again to see what changed.
               </p>
               <button
                 className="button primary"

@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"aperture/internal/theme"
 )
 
 // The practice source is intentionally ordinary HTML served outside the trusted
@@ -51,7 +53,8 @@ func serveTaskPractice(w http.ResponseWriter, r *http.Request) {
 
 var taskPracticeHTML = template.Must(template.New("task-practice").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Collection practice · Aperture</title>
-<style>body{font:16px/1.6 system-ui,sans-serif;margin:48px auto;padding:0 24px;max-width:720px;color:#28332f;background:#fafaf7}header,small{color:#66736e}article{border-top:1px solid #d6ded8;padding:18px 0}h2{font-size:19px;margin:0}input,button{font:inherit;padding:8px}a{color:#216c59}.price{font-variant-numeric:tabular-nums;white-space:pre-wrap}</style></head>
+<style>` + theme.CSS() + `
+body{font:16px/1.6 system-ui,sans-serif;margin:48px auto;padding:0 24px;max-width:720px;color:var(--ink);background:var(--canvas)}header,small{color:var(--muted)}article{border-top:1px solid var(--line);padding:18px 0}h2{font-size:19px;margin:0}input,button{font:inherit;padding:8px}a{color:var(--accent)}.price{font-variant-numeric:tabular-nums;white-space:pre-wrap}</style></head>
 <body><header><a href="/lab">Aperture practice</a> · Synthetic local data</header><main><h1>A repeatable collection</h1><p>Five sample products across three pages. IDs and prices are text values, including leading and trailing zeroes.</p>
 <form action="/lab/tasks" method="get"><label>Search products <input name="q" value="{{.Query}}"></label><button type="submit">Search</button></form>
 <p>Page {{.Page}}</p><div id="records">{{range .Items}}<article data-id="{{.ID}}"><h2>{{.Name}}</h2><span class="price">{{.Price}}</span></article>{{end}}</div>{{if .Empty}}<p id="empty">No matching products.</p>{{end}}

@@ -86,17 +86,23 @@ export function Workspace({
     if (result) onAction();
     return result;
   }
+  const welcome = !profile && !session;
+  const profiles = (
+    <ProfilePane
+      key="profiles"
+      welcome={welcome}
+      state={state}
+      selectedProfileId={selectedProfileId}
+      selectedSessionId={session?.id}
+      onSelectProfile={onSelectProfile}
+      onSelectSession={onSelectSession}
+      onCreate={onCreate}
+      onStart={onStart}
+    />
+  );
   return (
-    <div className="browser-workspace">
-      <ProfilePane
-        state={state}
-        selectedProfileId={selectedProfileId}
-        selectedSessionId={session?.id}
-        onSelectProfile={onSelectProfile}
-        onSelectSession={onSelectSession}
-        onCreate={onCreate}
-        onStart={onStart}
-      />
+    <div className={welcome ? "browser-welcome" : "browser-workspace"}>
+      {!welcome && profiles}
       <BrowserDesk
         state={state}
         selection={selection}
@@ -111,20 +117,24 @@ export function Workspace({
         onAction={onAction}
         onSelectSession={onSelectSession}
       />
-      <WorkspaceInspector
-        details={
-          <DetailsPanel
-            selection={selection}
-            proxies={state.proxies}
-            onEdit={onEdit}
-            onDelete={onDelete}
-            onSelectProfile={onSelectProfile}
-          />
-        }
-        inspect={<InspectPanel selection={selection} act={act} actCount={actCount} />}
-        collect={<CollectPanel state={state} selection={selection} />}
-        write={<WritePanel state={state} selection={selection} onPreview={onPreview} />}
-      />
+      {welcome ? (
+        profiles
+      ) : (
+        <WorkspaceInspector
+          details={
+            <DetailsPanel
+              selection={selection}
+              proxies={state.proxies}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onSelectProfile={onSelectProfile}
+            />
+          }
+          inspect={<InspectPanel selection={selection} act={act} actCount={actCount} />}
+          collect={<CollectPanel state={state} selection={selection} />}
+          write={<WritePanel state={state} selection={selection} onPreview={onPreview} />}
+        />
+      )}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import (
 
 	"aperture/internal/domain"
 	"aperture/internal/store"
+	"aperture/internal/theme"
 )
 
 func (w *Workspace) validateTemplateSettings(s *domain.TemplateSettings, raw map[string]json.RawMessage) error {
@@ -327,7 +328,7 @@ func (w *Workspace) instantiateTemplate(c domain.Command, principal domain.Princ
 			ID:          newID(),
 			Name:        name,
 			Tags:        append([]string{}, tpl.Settings.Tags...),
-			Color:       "#4f8a70",
+			Color:       theme.ProfileDefault(),
 			Engine:      wsSettings.DefaultEngine,
 			Locale:      "en-US",
 			Timezone:    "UTC",

@@ -17,6 +17,7 @@ import (
 
 	"aperture/internal/api"
 	"aperture/internal/launch"
+	"aperture/internal/theme"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -164,7 +165,7 @@ func Run() error {
 	}
 	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Aperture", Width: 1440, Height: 940, MinWidth: 860, MinHeight: 620,
-		BackgroundColour: application.NewRGB(247, 248, 247), URL: service.Server.LaunchURL(service.URL),
+		BackgroundColour: application.NewRGB(theme.CanvasRGB()), URL: service.Server.LaunchURL(service.URL),
 		AllowSimpleEventEmit: notificationBridge != nil,
 		// The shell hosts the local trusted UI only; browsing sessions use separate Chromium processes.
 		// Profile controls handle their own links; other external links use the OS browser.
@@ -233,8 +234,9 @@ func instanceID(dataDir string) string {
 
 func showStartupError(app *application.App, startErr error) error {
 	message := startErr.Error()
-	page := `<!doctype html><html><head><meta charset="utf-8"><title>Aperture could not start</title><style>body{font:15px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;background:#f7f8f7;color:#263c36;padding:36px}h1{font-size:23px;margin:0 0 14px}p{max-width:580px;white-space:pre-wrap}</style></head><body><h1>Aperture could not start</h1><p>` + html.EscapeString(message) + `</p></body></html>`
-	window := app.Window.NewWithOptions(application.WebviewWindowOptions{Title: "Aperture could not start", Width: 680, Height: 280, MinWidth: 480, MinHeight: 220, BackgroundColour: application.NewRGB(247, 248, 247), HTML: page})
+	page := `<!doctype html><html><head><meta charset="utf-8"><title>Aperture could not start</title><style>` + theme.CSS() + `
+body{font:15px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;background:var(--canvas);color:var(--ink);padding:36px}h1{font-size:23px;margin:0 0 14px}p{max-width:580px;white-space:pre-wrap}</style></head><body><h1>Aperture could not start</h1><p>` + html.EscapeString(message) + `</p></body></html>`
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{Title: "Aperture could not start", Width: 680, Height: 280, MinWidth: 480, MinHeight: 220, BackgroundColour: application.NewRGB(theme.CanvasRGB()), HTML: page})
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		dialog := app.Dialog.Error().SetTitle("Aperture could not start").SetMessage(message).AttachToWindow(window)
 		dialog.AddButton("Close").OnClick(func() { app.Quit() })

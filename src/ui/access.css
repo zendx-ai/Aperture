@@ -70,10 +70,10 @@
   overflow-wrap: anywhere;
 }
 .diagnostics-preview:focus-visible {
-  outline: 2px solid var(--teal);
+  outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
-@media (max-width: 620px) {
+@media (max-width: 900px) {
   .access-token {
     align-items: flex-start;
     flex-direction: column;

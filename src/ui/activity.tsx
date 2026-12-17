@@ -42,7 +42,7 @@ export function ActivityPage({
     <div className="library-page activity-page">
       <div className="library-toolbar">
         <div className="segmented-control" aria-label="Activity filter">
-          <button className="active" aria-pressed={true}>
+          <button type="button" className="active" aria-pressed={true} aria-disabled="true">
             All activity
           </button>
           <button onClick={onAttention}>Needs attention</button>
@@ -58,10 +58,12 @@ export function ActivityPage({
         </p>
       )}
       {!state.operationCount && !state.proposals.length ? (
-        <Empty icon={Clock3} title="A clear record of what happened" onBrowse={onBrowse}>
-          Browser work and declared operations appear here with their actual outcome. Start a
-          session to begin.
-        </Empty>
+        !loadError && (
+          <Empty icon={Clock3} title="No activity yet" onBrowse={onBrowse}>
+            Start a browser session to see actions here. You can also review proposed changes before
+            they run.
+          </Empty>
+        )
       ) : (
         <>
           <section className="review-section">

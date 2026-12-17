@@ -12,6 +12,7 @@ import (
 
 	"aperture/internal/domain"
 	"aperture/internal/store"
+	"aperture/internal/theme"
 	"aperture/internal/uploads"
 )
 
@@ -210,7 +211,7 @@ func (w *Workspace) importProfilesCSV(c domain.Command, principal domain.Princip
 				g := domain.Group{
 					ID:    newID(),
 					Name:  gName,
-					Color: "#4f8a70",
+					Color: theme.ProfileDefault(),
 					Order: len(existingGroups) + len(newGroups),
 				}
 				rowGroupKey = lk
@@ -437,7 +438,7 @@ func (w *Workspace) importProfilesCSV(c domain.Command, principal domain.Princip
 			Name:                  name,
 			Notes:                 notes,
 			Tags:                  tags,
-			Color:                 "#4f8a70",
+			Color:                 theme.ProfileDefault(),
 			Engine:                settings.DefaultEngine,
 			Locale:                locale,
 			Timezone:              canonicalTZ,

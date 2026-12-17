@@ -2,29 +2,29 @@
 name: Aperture
 description: A precise local browser workspace for people and agents.
 colors:
-  primary: "#2d3730"
-  primary-hover: "#17251c"
-  ink: "#28332d"
-  muted: "#596956"
-  canvas: "#f7f8f6"
-  surface: "#ffffff"
-  surface-soft: "#f6f8f4"
-  rail: "#f0f3ed"
-  selection: "#e1e8da"
-  selection-ink: "#2b442c"
-  rule: "#e0e5de"
-  control-border: "#cbd3c9"
-  live: "#287969"
-  live-soft: "#e6f1ec"
-  positive: "#21614f"
-  positive-soft: "#e1f0e7"
-  warning: "#825b24"
-  warning-soft: "#fcf0d9"
-  danger: "#a43f34"
+  primary: "var(--primary)"
+  primary-hover: "var(--primary-hover)"
+  ink: "var(--ink)"
+  muted: "var(--muted)"
+  canvas: "var(--canvas)"
+  surface: "var(--surface)"
+  surface-soft: "var(--surface-soft)"
+  rail: "var(--rail)"
+  selection: "var(--rail-active)"
+  selection-ink: "var(--rail-strong)"
+  rule: "var(--line)"
+  control-border: "var(--line-strong)"
+  live: "var(--live)"
+  live-soft: "var(--accent-soft)"
+  positive: "var(--success)"
+  positive-soft: "var(--success-soft)"
+  warning: "var(--warning)"
+  warning-soft: "var(--warning-soft)"
+  danger: "var(--danger)"
 typography:
   headline:
     fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
-    fontSize: "20px"
+    fontSize: "23px"
     fontWeight: 650
     lineHeight: 1.35
     letterSpacing: "-0.025em"
@@ -52,7 +52,7 @@ typography:
 rounded:
   compact: "5px"
   row: "6px"
-  control: "7px"
+  control: "8px"
   notification: "5px"
   dialog: "12px"
 spacing:
@@ -98,7 +98,7 @@ components:
 
 **Creative North Star: "The browser editing desk"**
 
-Aperture uses familiar desktop controls, light mineral surfaces and precise rules to keep attention on browser work. Graphite actions establish hierarchy; muted teal identifies control and live state. Density supports sustained use at a desk.
+Aperture uses familiar desktop controls, light mineral surfaces and precise rules to keep attention on browser work. Cobalt marks primary actions. A graphite rail separates navigation from the working surface. Density supports sustained use at a desk.
 
 The visual system is implemented in [styles.css](src/ui/styles.css). Its first workspace composition is recorded separately in the [surface brief](.impeccable/surfaces/src-ui-app-tsx.md). This document describes the shipped interface, rather than a new visual direction.
 
@@ -111,15 +111,17 @@ The visual system is implemented in [styles.css](src/ui/styles.css). Its first w
 
 ## Colors
 
-Graphite and warm mineral neutrals carry the interface. Muted teal supports active control; semantic green, amber and red distinguish outcomes.
+[Shared theme tokens](internal/theme/tokens.css) supply the workspace, native launch surfaces and practice pages. Set palette values there and reference semantic roles in components. The native canvas and new profile defaults require six-digit hex values for `--canvas` and `--profile-default`. Saved colors belong to the user. Run `npm run check` to catch literal colors and unresolved token references.
+
+Cool slate text and light neutral surfaces keep text legible. Green is reserved for success feedback. Amber and red accompany warnings and errors.
 
 ### Primary
 
-Graphite is used for primary actions. The darker hover state gives direct feedback. Muted teal marks takeover, links and keyboard focus.
+Cobalt is used for primary actions. A darker shade gives hover feedback. Blue marks active controls, links and keyboard focus.
 
 ### Neutral
 
-White is the working surface. The mineral rail and soft surfaces distinguish navigation, toolbars and inspection areas without repeated floating cards. Rules divide adjacent work areas. Muted text remains legible on selected rows as well as white surfaces.
+White is the working surface. The graphite rail groups destinations under Workspace, Profiles, Research and System. Light surfaces distinguish toolbars and inspection areas. Rules divide adjacent work areas. Muted text remains legible on selected rows as well as white surfaces.
 
 **The State Evidence Rule.** A status color accompanies an actual status label; color never supplies the only explanation.
 
@@ -131,11 +133,11 @@ The base size is defined by the body token. Workspace headings use the headline 
 
 ## Layout
 
-The desktop shell has a 184px rail. The browser workspace uses a 246px profile list, a flexible viewer and a 292px inspector. At widths above 1600px these fixed columns widen modestly. Tables prioritize record text and expose horizontal scrolling when needed.
+The desktop shell has a 202px rail. An empty workspace starts with profile creation, practice, import and group tools. With a profile or session selected, the browser workspace uses a 266px profile list, a flexible viewer and a 302px inspector. At widths above 1600px these fixed columns widen modestly. Tables prioritize record text and expose horizontal scrolling when needed.
 
-At 1180px and below, the inspector moves beneath the viewer. At 900px the navigation rail becomes an icon rail. At 620px navigation becomes a compact top strip and profiles, viewer and inspector stack vertically. Form controls and key actions remain available in the narrow layout.
+At 1180px and below, the inspector moves beneath the viewer. At 900px the navigation rail becomes an icon rail. At 620px and below, a labeled page selector replaces the rail. The profile list, viewer and inspector stack vertically. Form controls and key actions remain available in the narrow layout.
 
-The profile editor is a focused side drawer. Collection deletion uses inline confirmation. Native details elements reveal technical configuration and evidence progressively.
+The profile editor groups profile details, browser selection and input controls in a side drawer. Engine availability and qualification stay visible when the capability list is collapsed. Collection deletion uses inline confirmation. Native details elements reveal technical configuration and evidence progressively.
 
 The input pacing toolbar wraps its choice, effective result and website-saving action as width narrows. Website rule editors remain in flow, with flexible hostname and mode columns, wrapping hostnames and wrapping action rows. Keep the effective source and Save/Cancel controls visible when the workspace stacks.
 
@@ -163,7 +165,7 @@ Controls use the control radius. Compact badges and references use the compact r
 
 The manual-control reveal is the principal authored transition, at 180ms. Button state feedback uses 160ms transitions. Reduced-motion preferences suppress nonessential motion.
 
-There are no decorative shipping raster assets. Browser previews, screenshots and recordings are generated from actual sessions. Lucide icons are package-provided vectors; no generated illustrations or stock imagery are used.
+There are no decorative shipping raster assets. Browser previews, screenshots and recordings are generated from actual sessions. Lucide supplies the control icons. A local inline SVG illustrates an idle browser and never stands in for a live preview.
 
 ### Input pacing and website rules
 

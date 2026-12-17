@@ -1,0 +1,52 @@
+.section-jump {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 5px 0 12px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.section-jump-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-end: 4px;
+  color: var(--muted);
+}
+
+.section-jump button {
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  background: var(--clear);
+  color: var(--accent);
+  text-align: start;
+  font-weight: 600;
+}
+
+.section-jump button:hover {
+  background: var(--accent-soft);
+}
+
+.section-jump-target {
+  scroll-margin-block-start: 12px;
+}
+
+.section-jump-target:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+@media (max-width: 620px) {
+  .section-jump-label {
+    flex-basis: 100%;
+  }
+
+  .section-jump-target {
+    /* The mobile app rail stays pinned above the document scroll area. */
+    scroll-margin-block-start: 68px;
+  }
+}

@@ -6,6 +6,8 @@ First complete [installation and launch](../README.md#run-locally). The examples
 
 ## Find the workspace tools
 
+On a narrow screen, open the page selector beside **Aperture** to switch views. On **Settings** and **Connections**, choose a **Jump to** button to reach a section without leaving the page. Unsaved changes to session defaults, capacity and proxy checks stay in memory while switching pages. Choose **Save changes** or **Discard** before reloading.
+
 | View | Use it to |
 | --- | --- |
 | Browser | Manage identities, groups, bulk operations, browse tabs, inspect pages, collect visible records, and prepare writes. |
@@ -23,7 +25,9 @@ First complete [installation and launch](../README.md#run-locally). The examples
 
 ## Manage saved identities
 
-In **Browser**, choose **Create profile**. Set its name, engine, start page, tags, and default input pacing. Expand **Identity & display** for locale, timezone, viewport, and the engine's seed. Regular Chromium retains the host's rendering identity. Native Canvas privacy varies Canvas text while retaining native device traits. The Linux worker has separate capabilities and qualifications. Read the engine's availability and qualification before saving.
+In **Browser**, choose **New profile** or **Create your first profile**. Set the name, start page, tags and group in **Profile details**. Choose the browser engine, expand **Engine capabilities** for supported features, then select the default input pacing. Expand **Identity & display** for locale, timezone, viewport, and the engine's seed. Regular Chromium retains the host's rendering identity. Native Canvas privacy varies Canvas text while retaining native device traits. The Linux worker has separate capabilities and qualifications. Read the engine's availability and qualification before saving.
+
+If a profile seems to be missing, choose **Clear filters** above the profile list. This clears your search and filters while keeping your sort order and column preferences.
 
 In **Proxies**, create or bulk-paste reusable HTTP, HTTPS, or SOCKS5 proxies (`proxy.paste` detects possible duplicates without revealing credentials), run **Check proxy** (one observed request through the shared relay transport to your configured echo endpoint in **Settings → Proxy check endpoint**), trigger **Rotate IP** when no session uses the proxy, and **Accept country** on a checked revision to allow strict mode. Credentials and rotation URLs are encrypted on save and never displayed afterward. Editing an endpoint or credentials bumps the proxy revision and clears prior exit checks and country acceptances; changing endpoints requires explicit replacement or cleared credentials (`clearCredentials`). Active sessions refuse connection edits (`proxy_in_use`), and deleting a referenced proxy lists blocking profiles, templates, or active Runs. Native Chromium engines authenticate HTTP, HTTPS, and SOCKS5 proxies locally through Aperture's per-session loopback relay, and the Linux worker uses the container-local `aperture-worker-relay` over HTTP, HTTPS, and SOCKS5 without CDP Fetch interception ([ADR 0006](adr/0006-native-proxy-credential-relay.md)). Under **Identity & display**, you can select **Hardware profile** (`Native host hardware` vs `Same-class coherence`), apply suggested timezone/locale candidates from a check without overwriting manual edits, enable **Strict proxy country verification** (disabling later is human-only), and configure **Geolocation policy** (proxied profiles deny geolocation by default before any page script runs unless explicit manual coordinates are configured). Under **Behavioral simulation**, pair `Natural` pacing with `Human persona` for seeded motor kinematics. A saved proxy setting or persona option does not guarantee undetectability or observed exit routing across subsequent requests.
 
@@ -61,7 +65,7 @@ Website downloads use managed private storage and explicit status. Agents read s
 
 ## 1. Start a saved profile
 
-Choose **Practice workspace** in the sidebar. Aperture creates a persistent practice Profile and starts a native Chromium Session at `/lab`.
+Choose **Practice workspace** in the sidebar or the question mark beside the page selector on a narrow screen. Aperture creates a persistent practice Profile and starts a native Chromium Session at `/lab`.
 
 Check the selected profile, engine label and **You have control** status before acting. The desktop window is the trusted interface; the live preview shows a separate browser process. A saved profile retains website state after its session stops. Saved profiles are always persistent and have no mode selector. **Quick session** discards its browser data when you choose **Stop** and cleanup succeeds. While it runs, choose **Save as profile**, enter a name and choose **Save profile** to retain that identity and its browser data after Stop.
 

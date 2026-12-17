@@ -10,11 +10,9 @@ import {
   ArrowUp,
   ArrowUpRight,
   Camera,
-  ChevronRight,
   Circle,
   Globe2,
   Hand,
-  Layers3,
   Monitor,
   MousePointer2,
   Play,
@@ -172,108 +170,110 @@ export function BrowserDesk({
   }, [previewRevision]);
   return (
     <section className="browser-desk" aria-label="Browser viewer">
-      <div className="desk-heading">
-        <div className="desk-identity">
-          <span className="identity-icon">
-            <Globe2 size={19} />
-          </span>
-          <div>
-            <h2>{profile?.name ?? (session ? "Quick session" : "Browser workspace")}</h2>
-            <span>
-              {engine?.name ?? "Choose an identity to begin"}
-              {profile && (
-                <>
-                  {" "}
-                  <span className="subtle-divider">/</span>{" "}
-                  {profile.disposable ? "Quick session" : "Saved profile"}
-                </>
-              )}
+      {(profile || session) && (
+        <div className="desk-heading">
+          <div className="desk-identity">
+            <span className="identity-icon">
+              <Globe2 size={19} />
             </span>
+            <div>
+              <h2>{profile?.name ?? (session ? "Quick session" : "Browser workspace")}</h2>
+              <span>
+                {engine?.name ?? "Choose an identity to begin"}
+                {profile && (
+                  <>
+                    {" "}
+                    <span className="subtle-divider">/</span>{" "}
+                    {profile.disposable ? "Quick session" : "Saved profile"}
+                  </>
+                )}
+              </span>
+            </div>
           </div>
-        </div>
-        <div className="button-row">
-          {live && session && session.engine !== "fingerprint" && (
-            <button
-              className="button small secondary"
-              disabled={busy || (session.display === "headless" && runControlsSession)}
-              title={
-                session.display === "headless" && runControlsSession
-                  ? "Finish the Run before reopening its browser"
-                  : undefined
-              }
-              onClick={() =>
-                session.display === "headless"
-                  ? setReopening(true)
-                  : void execute({ type: "session.show", sessionId: session.id })
-              }
-            >
-              <Monitor size={14} />
-              {session.display === "headless" ? "Reopen in a window" : "Show window"}
-            </button>
-          )}
-          {profile && (
-            <button
-              className="icon-button"
-              aria-label="Edit selected profile"
-              title={
-                reserved ? "Stop the session before editing identity settings" : "Edit profile"
-              }
-              disabled={reserved || busy}
-              onClick={() => onEdit(profile)}
-            >
-              <Settings2 size={17} />
-            </button>
-          )}
-          {session && (live || session.cleanupPending) ? (
-            <button
-              className="button small secondary"
-              onClick={() => void execute({ type: "session.stop", sessionId: session.id })}
-              title={
-                profile?.disposable
-                  ? "Stopping deletes this Quick session’s browser data."
-                  : "Stop session"
-              }
-              disabled={
-                controlPending(session.id) ||
-                pendingFor(
-                  (command) =>
-                    command.type === "profile.keep" && command.profileId === session.profileId,
-                )
-              }
-              aria-label={stopping(session.id) ? "Stopping browser…" : undefined}
-            >
-              <Square size={12} />
-              <PendingLabel
-                type="session.stop"
-                target={{ sessionId: session?.id, profileId: profile?.id }}
-              >
-                {stopping(session.id)
-                  ? "Stopping…"
-                  : session.cleanupPending
-                    ? "Retry stop"
-                    : "Stop"}
-              </PendingLabel>
-            </button>
-          ) : (
-            profile && (
+          <div className="button-row">
+            {live && session && session.engine !== "fingerprint" && (
               <button
-                className="button small primary"
-                onClick={() => void onStart(profile)}
-                disabled={busy || reserved || !engine?.available}
-                aria-label={starting(profile.id) ? "Starting browser…" : undefined}
+                className="button small secondary"
+                disabled={busy || (session.display === "headless" && runControlsSession)}
+                title={
+                  session.display === "headless" && runControlsSession
+                    ? "Finish the Run before reopening its browser"
+                    : undefined
+                }
+                onClick={() =>
+                  session.display === "headless"
+                    ? setReopening(true)
+                    : void execute({ type: "session.show", sessionId: session.id })
+                }
               >
-                <Play size={13} />
+                <Monitor size={14} />
+                {session.display === "headless" ? "Reopen in a window" : "Show window"}
+              </button>
+            )}
+            {profile && (
+              <button
+                className="icon-button"
+                aria-label="Edit selected profile"
+                title={
+                  reserved ? "Stop the session before editing identity settings" : "Edit profile"
+                }
+                disabled={reserved || busy}
+                onClick={() => onEdit(profile)}
+              >
+                <Settings2 size={17} />
+              </button>
+            )}
+            {session && (live || session.cleanupPending) ? (
+              <button
+                className="button small secondary"
+                onClick={() => void execute({ type: "session.stop", sessionId: session.id })}
+                title={
+                  profile?.disposable
+                    ? "Stopping deletes this Quick session’s browser data."
+                    : "Stop session"
+                }
+                disabled={
+                  controlPending(session.id) ||
+                  pendingFor(
+                    (command) =>
+                      command.type === "profile.keep" && command.profileId === session.profileId,
+                  )
+                }
+                aria-label={stopping(session.id) ? "Stopping browser…" : undefined}
+              >
+                <Square size={12} />
                 <PendingLabel
-                  type="session.start"
+                  type="session.stop"
                   target={{ sessionId: session?.id, profileId: profile?.id }}
                 >
-                  {starting(profile.id) ? "Starting…" : "Start session"}
+                  {stopping(session.id)
+                    ? "Stopping…"
+                    : session.cleanupPending
+                      ? "Retry stop"
+                      : "Stop"}
                 </PendingLabel>
               </button>
-            )
-          )}
+            ) : (
+              profile && (
+                <button
+                  className="button small primary"
+                  onClick={() => void onStart(profile)}
+                  disabled={busy || reserved || !engine?.available}
+                  aria-label={starting(profile.id) ? "Starting browser…" : undefined}
+                >
+                  <Play size={13} />
+                  <PendingLabel
+                    type="session.start"
+                    target={{ sessionId: session?.id, profileId: profile?.id }}
+                  >
+                    {starting(profile.id) ? "Starting…" : "Start session"}
+                  </PendingLabel>
+                </button>
+              )
+            )}
+          </div>
         </div>
-      </div>
+      )}
       {live && session ? (
         <>
           {reopening && (
@@ -718,18 +718,19 @@ function DeskEmpty({
     pendingFor((command) => controlPendingFor(command, sessionId));
   return (
     <div className="desk-empty">
-      <div className="empty-browser-mark">
+      {session?.cleanupPending || session?.status === "crashed" ? (
         <Monitor size={40} strokeWidth={1.3} />
-        <span className="empty-browser-line" />
-      </div>
+      ) : (
+        <BrowserIllustration />
+      )}
       <h2>
         {session?.cleanupPending
           ? "Browser cleanup needs another attempt"
           : session?.status === "crashed"
             ? "This browser stopped unexpectedly"
             : profile
-              ? "Ready when you are"
-              : "Start with a real browser"}
+              ? "Ready to browse"
+              : "Set up your browser"}
       </h2>
       <p>
         {session?.cleanupPending
@@ -737,8 +738,8 @@ function DeskEmpty({
           : session?.status === "crashed"
             ? "Review Activity for details, then start a new session with this profile."
             : profile
-              ? `Start ${profile.name} to see its page and coordinate work with your agents.`
-              : "Keep identities organized, collect useful research and stay in control of what your agents do."}
+              ? `Start ${profile.name} to open its browser and resume work.`
+              : "A profile keeps your sign-ins and browser settings on this device. For a temporary browser, use Quick session."}
       </p>
       {session?.failureReason && <p className="empty-error">{session.failureReason}</p>}
       <div className="button-row centered">
@@ -791,22 +792,68 @@ function DeskEmpty({
           {engine?.reason ?? "This engine is unavailable. Check Settings for its current status."}
         </p>
       )}
-      <div className="empty-flow">
-        <span>
-          <Globe2 size={14} />
-          Choose an identity
-        </span>
-        <ChevronRight size={12} />
-        <span>
-          <MousePointer2 size={14} />
-          Work in the browser
-        </span>
-        <ChevronRight size={12} />
-        <span>
-          <Layers3 size={14} />
-          Keep the evidence
-        </span>
-      </div>
     </div>
+  );
+}
+
+function BrowserIllustration() {
+  return (
+    <svg className="browser-illustration" viewBox="0 0 300 178" aria-hidden="true" fill="none">
+      <path
+        d="M12 149h276M32 157h47m140 0h46"
+        stroke="var(--illustration-line)"
+        strokeLinecap="round"
+      />
+      <rect
+        x="64"
+        y="12"
+        width="188"
+        height="123"
+        rx="12"
+        fill="var(--accent-hover)"
+        stroke="var(--illustration-line)"
+        transform="rotate(6 158 74)"
+      />
+      <rect
+        x="48"
+        y="28"
+        width="198"
+        height="122"
+        rx="11"
+        fill="var(--surface)"
+        stroke="var(--illustration-outline)"
+      />
+      <path d="M49 51h196" stroke="var(--illustration-line)" />
+      <path
+        d="M62 40h1m8 0h1m8 0h1"
+        stroke="var(--illustration-mid)"
+        strokeLinecap="round"
+        style={{ strokeWidth: 4 }}
+      />
+      <rect x="98" y="37" width="114" height="6" rx="3" fill="var(--surface-inset)" />
+      <rect x="57" y="60" width="180" height="81" rx="5" fill="var(--illustration-sky)" />
+      <circle cx="185" cy="85" r="15" fill="var(--illustration-sun)" />
+      <path
+        d="M57 124 102 83q5-5 10 0l38 32 19-16q5-5 10 0l50 42H62q-5 0-5-5Z"
+        fill="var(--illustration-far)"
+      />
+      <path d="M57 111q28-16 70 7t110-15v33q0 5-5 5H62q-5 0-5-5Z" fill="var(--illustration-mid)" />
+      <path d="M75 141q54-2 86-19t76-4v18q0 5-5 5Z" fill="var(--illustration-near)" />
+      <circle cx="54" cy="103" r="25" fill="var(--surface)" stroke="var(--illustration-outline)" />
+      <circle cx="54" cy="97" r="7" fill="var(--illustration-mid)" />
+      <path d="M40 116c0-14 28-14 28 0a19 19 0 0 1-28 0Z" fill="var(--illustration-mid)" />
+      <path
+        d="m209 116 10 43 9-12 12 16 8-6-12-16 15-3Z"
+        stroke="var(--surface)"
+        strokeLinejoin="round"
+        style={{ strokeWidth: 3 }}
+        fill="var(--illustration-outline)"
+      />
+      <path
+        d="M22 51h12m-6-6v12m238 24h14m-7-7v14"
+        stroke="var(--illustration-mid)"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }

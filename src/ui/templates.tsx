@@ -212,7 +212,9 @@ export function TemplatesPage({
             </button>
           )}
         </div>
-        <span className="muted toolbar-count">{state.templates.length} templates</span>
+        <span className="muted toolbar-count">
+          {state.templates.length} {state.templates.length === 1 ? "template" : "templates"}
+        </span>
       </div>
 
       {createdProfiles.length > 0 && (
@@ -500,9 +502,8 @@ export function TemplatesPage({
       )}
 
       {!state.templates.length && editing === null ? (
-        <Empty icon={Layers} title="Reusable identity blueprints" onBrowse={onBrowse}>
-          Save a profile’s browser traits into a template to instantiate up to 100 clean profiles at
-          once.
+        <Empty icon={Layers} title="No templates yet" onBrowse={onBrowse}>
+          Choose New template to save browser settings for up to 100 new profiles at a time.
         </Empty>
       ) : (
         <div className="card-list">

@@ -20,8 +20,11 @@ import {
   CircleHelp,
   Clock3,
   FolderOpen,
-  Globe2,
-  Layers,
+  PanelsTopLeft,
+  ListChecks,
+  Network,
+  History,
+  ChevronDown,
   Layers3,
   Monitor,
   Plug,
@@ -44,12 +47,13 @@ import { ActivityPage } from "./activity";
 import { ArtifactsPage } from "./artifacts";
 import { CheckpointsPage } from "./checkpoints";
 import { ConnectionsPage } from "./connections";
-import { SettingsPage } from "./settings";
+import { SettingsPage, useSettingsDraft } from "./settings";
 import { Tasks } from "./tasks";
 import { AttentionPage } from "./attention";
 import "./styles.css";
 
 type PageContext = ComponentProps<typeof Workspace> & {
+  settingsDraft: ReturnType<typeof useSettingsDraft>;
   onBrowse: () => void;
   onAttention: () => void;
   onOpenView: (view: View) => void;
@@ -63,14 +67,13 @@ const navigation: Record<
     label: string;
     icon: typeof Monitor;
     description: string;
-    bottom?: boolean;
     render: (app: PageContext) => ReactNode;
   }
 > = {
   attention: {
     label: "Attention",
     icon: AlertCircle,
-    description: "Resolve obstacles and review uncertain outcomes.",
+    description: "Review blocked sessions and actions that need a decision.",
     render: (app) => (
       <AttentionPage
         state={app.state}
@@ -84,13 +87,13 @@ const navigation: Record<
   browser: {
     label: "Browser",
     icon: Monitor,
-    description: "Your identities. Your browser work.",
+    description: "Manage profiles and control live sessions.",
     render: (app) => <Workspace {...app} />,
   },
   proxies: {
     label: "Proxies",
-    icon: Globe2,
-    description: "Manage shared proxy endpoints, revisions, and profile links.",
+    icon: Network,
+    description: "Check network routes and assign them to profiles.",
     render: (app) => (
       <ProxiesPage
         state={app.state}
@@ -103,8 +106,8 @@ const navigation: Record<
   },
   templates: {
     label: "Templates",
-    icon: Layers,
-    description: "Save reusable browser blueprints and instantiate up to 100 clean profiles.",
+    icon: PanelsTopLeft,
+    description: "Reuse browser settings across multiple profiles.",
     render: (app) => (
       <TemplatesPage
         state={app.state}
@@ -118,20 +121,20 @@ const navigation: Record<
   },
   tasks: {
     label: "Tasks",
-    icon: Check,
-    description: "Repeatable collection, with results you can inspect.",
+    icon: ListChecks,
+    description: "Set up repeatable collections and review each run.",
     render: (app) => <Tasks state={app.state} onOpenSession={app.onSelectSession} />,
   },
   collections: {
     label: "Collections",
     icon: Layers3,
-    description: "Research records, with their sources and boundaries.",
+    description: "Review saved records, sources and exports.",
     render: (app) => <CollectionsPage state={app.state} onBrowse={app.onBrowse} />,
   },
   operations: {
     label: "Activity",
     icon: Clock3,
-    description: "Review proposed actions and follow what happened.",
+    description: "Track browser actions and review their outcomes.",
     render: (app) => (
       <ActivityPage
         state={app.state}
@@ -149,14 +152,14 @@ const navigation: Record<
   },
   checkpoints: {
     label: "Checkpoints",
-    icon: RotateCw,
-    description: "Saved state with an explicit restore contract.",
+    icon: History,
+    description: "Save a profile’s browser data and restore it to a new profile.",
     render: (app) => <CheckpointsPage state={app.state} onSelectProfile={app.onSelectProfile} />,
   },
   trash: {
     label: "Trash",
     icon: Trash2,
-    description: "Recover moved profiles or resolve dependent items before permanent deletion.",
+    description: "Restore profiles or permanently delete them.",
     render: (app) => (
       <TrashPage
         state={app.state}
@@ -172,19 +175,22 @@ const navigation: Record<
   connections: {
     label: "Connections",
     icon: Plug,
-    description: "Bring the agents you already use.",
-    bottom: true,
+    description: "Connect an agent and manage its access.",
     render: () => <ConnectionsPage />,
   },
   settings: {
     label: "Settings",
     icon: Settings2,
-    description: "Control how your local workspace runs.",
-    bottom: true,
-    render: (app) => <SettingsPage state={app.state} />,
+    description: "Manage defaults, browser engines and workspace preferences.",
+    render: (app) => <SettingsPage state={app.state} changes={app.settingsDraft} />,
   },
 };
-const navigationIds = Object.keys(navigation) as View[];
+const sections = [
+  { title: "Workspace", views: ["browser", "attention", "tasks"] },
+  { title: "Profiles", views: ["proxies", "templates", "checkpoints", "trash"] },
+  { title: "Research", views: ["collections", "artifacts", "operations"] },
+  { title: "System", views: ["connections", "settings"] },
+] as const satisfies readonly { title: string; views: readonly View[] }[];
 
 function NavButton({
   id,
@@ -224,6 +230,7 @@ function NavButton({
 }
 
 function App() {
+  const settingsDraft = useSettingsDraft();
   const [view, setView] = useState<View>("browser");
   const [attentionFocusId, setAttentionFocusId] = useState<string | null>(null);
   const onAttentionFocusHandled = useCallback(() => setAttentionFocusId(null), []);
@@ -385,6 +392,11 @@ function App() {
     state?.sessions.some((session) => session.profileId === selectedProfileId && occupied(session));
   const effectiveProfileId = selectedRetained ? selectedProfileId : (activeProfiles[0]?.id ?? null);
   const viewTitle = navigation[view].label;
+  const content = useRef<HTMLElement>(null);
+  useEffect(() => {
+    content.current?.scrollTo(0, 0);
+    if (window.matchMedia("(max-width: 620px)").matches) window.scrollTo(0, 0);
+  }, [view]);
 
   return (
     <ClientContext value={client}>
@@ -398,48 +410,50 @@ function App() {
             onClick={() => setView("browser")}
             aria-label="Aperture browser workspace"
           >
-            <Aperture size={26} strokeWidth={1.65} />
-            <span>
-              Aperture<span className="brand-dot">.</span>
-            </span>
+            <Aperture size={28} />
+            <span>Aperture</span>
           </button>
-          <div className="workspace-name">
-            <span className="workspace-monogram">A</span>
-            <span>
-              Local workspace<small>On this device</small>
-            </span>
-          </div>
-          <nav className="main-nav">
-            {navigationIds
-              .filter((id) => !navigation[id].bottom)
-              .map((id) => (
-                <NavButton
-                  key={id}
-                  id={id}
-                  view={view}
-                  onSelect={setView}
-                  attentionCount={attentionCount}
-                  trashCount={trashCount}
-                />
+          <label className="mobile-navigation">
+            <select
+              aria-label="Go to page"
+              value={view}
+              onChange={(event) => setView(event.target.value as View)}
+            >
+              {sections.map(({ title, views }) => (
+                <optgroup key={title} label={title}>
+                  {views.map((id) => (
+                    <option key={id} value={id}>
+                      {navigation[id].label}
+                      {id === "attention" && attentionCount ? ` (${attentionCount})` : ""}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
+            </select>
+            <ChevronDown size={16} aria-hidden="true" />
+          </label>
+          <nav className="main-nav" aria-label="Pages">
+            {sections.map(({ title, views }) => (
+              <div key={title} className="nav-group">
+                <div className="nav-label">{title}</div>
+                {views.map((id) => (
+                  <NavButton
+                    key={id}
+                    id={id}
+                    view={view}
+                    onSelect={setView}
+                    attentionCount={attentionCount}
+                    trashCount={trashCount}
+                  />
+                ))}
+              </div>
+            ))}
           </nav>
           <div className="rail-bottom">
-            {navigationIds
-              .filter((id) => navigation[id].bottom)
-              .map((id) => (
-                <NavButton
-                  key={id}
-                  id={id}
-                  view={view}
-                  onSelect={setView}
-                  attentionCount={attentionCount}
-                  trashCount={trashCount}
-                />
-              ))}
             <button
               className="nav-item practice-nav"
               title={practiceStarting ? "Starting practice browser…" : "Open practice workspace"}
-              aria-label={practiceStarting ? "Starting practice browser…" : undefined}
+              aria-label={practiceStarting ? "Starting practice browser…" : "Practice workspace"}
               onClick={() => void practice()}
               disabled={
                 practiceStarting ||
@@ -488,6 +502,7 @@ function App() {
               )}
               <button
                 className="button secondary"
+                title="Start a temporary browser. Save it before stopping to keep its data."
                 onClick={() => void quickSession()}
                 disabled={!state || quickStarting}
                 aria-label={quickStarting ? "Starting browser…" : undefined}
@@ -502,7 +517,7 @@ function App() {
                 </span>
               </button>
               <button
-                className="button primary"
+                className={view === "browser" ? "button primary" : "button secondary"}
                 onClick={() => openEditor("new")}
                 disabled={!state}
               >
@@ -539,6 +554,7 @@ function App() {
             </div>
           )}
           <main
+            ref={content}
             id="main-content"
             className={`main-content ${view === "browser" ? "browser-main" : ""}`}
           >
@@ -567,6 +583,7 @@ function App() {
                 </div>
                 {view !== "tasks" &&
                   navigation[view].render({
+                    settingsDraft,
                     state,
                     selectedProfileId: effectiveProfileId,
                     selectedSessionId: selectedRetained ? selectedSessionId : null,
@@ -678,6 +695,13 @@ class AppBoundary extends Component<{ children: ReactNode }, { error: boolean }>
     );
   }
 }
+
+document
+  .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  ?.setAttribute(
+    "content",
+    getComputedStyle(document.documentElement).getPropertyValue("--rail").trim(),
+  );
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

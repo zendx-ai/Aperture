@@ -177,7 +177,7 @@ export function ProxiesPage({
     <div className="library-page">
       <div className="checkpoint-intro">
         <div>
-          <h2>Saved upstream proxies</h2>
+          <h2>Saved proxies</h2>
           <p>
             Assign a saved proxy to one or more profiles. Credentials and rotation links are sealed
             on save and never displayed afterward.

@@ -32,7 +32,7 @@ test("create a proxy, assign it to two profiles, see usage count and delete bloc
     const proxyDetails = page
       .getByRole("dialog")
       .locator("details")
-      .filter({ hasText: "Proxy connection" });
+      .filter({ has: page.locator("summary").filter({ hasText: "Proxy connection" }) });
     await proxyDetails.locator("summary").click();
     await proxyDetails.getByLabel("Use a proxy for this profile", { exact: true }).check();
     await proxyDetails

@@ -13,6 +13,7 @@ import (
 
 	"aperture/internal/domain"
 	"aperture/internal/store"
+	"aperture/internal/theme"
 )
 
 var colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -185,7 +186,7 @@ func (w *Workspace) createProfileLocked(input domain.ProfileInput, fields map[st
 	}
 	at := now()
 	settings, _ := w.settings()
-	p := domain.Profile{Disposable: disposable, ID: newID(), Name: strings.TrimSpace(*input.Name), Notes: "", Tags: []string{}, Color: "#4f8a70", Engine: settings.DefaultEngine, Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1365, Height: 900}, Seed: seed(), Interaction: settings.DefaultInteraction, StartURL: "about:blank", CreatedAt: at, UpdatedAt: at}
+	p := domain.Profile{Disposable: disposable, ID: newID(), Name: strings.TrimSpace(*input.Name), Notes: "", Tags: []string{}, Color: theme.ProfileDefault(), Engine: settings.DefaultEngine, Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1365, Height: 900}, Seed: seed(), Interaction: settings.DefaultInteraction, StartURL: "about:blank", CreatedAt: at, UpdatedAt: at}
 	mergeProfile(&p, input, fields)
 	proxyID, proxySet, newProxy, newProxySecret, err := w.resolveProfileProxyInput(p.Engine, input, fields)
 	if err != nil {

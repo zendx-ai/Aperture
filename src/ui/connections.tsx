@@ -6,6 +6,15 @@ import { postJson, requestJson } from "./request";
 import type { ClientSetup, SetupClient, TokenScope } from "../shared/connection.types";
 import { copyConnectionText, useConnectionInfo } from "./connection";
 import { AccessTokens } from "./access";
+import { SectionJump } from "./section-jump";
+
+const connectionDestinations = [
+  { id: "connection-endpoint", label: "Local endpoint" },
+  { id: "connect-client-title", label: "Client setup" },
+  { id: "connection-http", label: "HTTP API" },
+  { id: "connection-cli", label: "Command line" },
+  { id: "connection-access", label: "Agent access" },
+];
 
 export function ConnectionsPage() {
   const { notify } = useClient();
@@ -39,13 +48,13 @@ export function ConnectionsPage() {
       <section className="settings-intro">
         <Plug size={27} strokeWidth={1.5} />
         <div>
-          <h2>One workspace. Your own agents.</h2>
-          <p>
-            Connect through MCP, the HTTP API or the CLI. Every supported connection uses the same
-            profiles, control ownership and operation history.
-          </p>
+          <h2>Connect to Aperture</h2>
+          <p>Connect through MCP, the HTTP API or the CLI to use your workspace profiles.</p>
         </div>
       </section>
+      {connection && (
+        <SectionJump label="Connections sections" destinations={connectionDestinations} />
+      )}
       {connectionError && (
         <div className="inline-error connection-error" role="alert">
           <span>{connectionError}</span>
@@ -69,7 +78,9 @@ export function ConnectionsPage() {
           <>
             <section className="settings-section">
               <div className="settings-description">
-                <h3>Local endpoint</h3>
+                <h3 id="connection-endpoint" className="section-jump-target" tabIndex={-1}>
+                  Local endpoint
+                </h3>
                 <p>Use this service address from agents running on this device.</p>
               </div>
               <div className="settings-controls">
@@ -95,7 +106,9 @@ export function ConnectionsPage() {
             <ClientConnection onConnected={() => setClientRevision((value) => value + 1)} />
             <section className="settings-section">
               <div className="settings-description">
-                <h3>HTTP API</h3>
+                <h3 id="connection-http" className="section-jump-target" tabIndex={-1}>
+                  HTTP API
+                </h3>
                 <p>
                   This default token grants admin access. Use the client connection above for a
                   separate scoped credential.
@@ -123,7 +136,9 @@ export function ConnectionsPage() {
             </section>
             <section className="settings-section">
               <div className="settings-description">
-                <h3>Command line</h3>
+                <h3 id="connection-cli" className="section-jump-target" tabIndex={-1}>
+                  Command line
+                </h3>
                 <p>Run browser commands from a terminal or an existing automation.</p>
               </div>
               <div className="settings-controls">
@@ -135,7 +150,15 @@ export function ConnectionsPage() {
                 />
               </div>
             </section>
-            <AccessTokens notify={notify} onChange={reload} refreshKey={clientRevision} />
+            <div
+              id="connection-access"
+              className="section-jump-target"
+              tabIndex={-1}
+              role="group"
+              aria-labelledby="agent-access-title"
+            >
+              <AccessTokens notify={notify} onChange={reload} refreshKey={clientRevision} />
+            </div>
             <section className="connection-principles">
               <LockKeyhole size={17} />
               <p>
@@ -191,7 +214,9 @@ function ClientConnection({ onConnected }: { onConnected: () => void }) {
   return (
     <section className="settings-section" aria-labelledby="connect-client-title">
       <div className="settings-description">
-        <h3 id="connect-client-title">Connect a client</h3>
+        <h3 id="connect-client-title" className="section-jump-target" tabIndex={-1}>
+          Connect a client
+        </h3>
         <p>
           Choose your client and access level. Aperture keeps its token in a private file and copies
           the configuration for you to install. Reconnecting reuses that token.

@@ -36,6 +36,10 @@ test("live workspace events replace background polling and fall back cleanly whe
       input: { name, startUrl: "https://example.test" },
     });
     profileId = created.profile!.id;
+    // An external profile creation must not steal an existing selection.
+    const profile = page.locator(".profile-select").filter({ hasText: name });
+    await expect(profile).toBeVisible({ timeout: 5000 });
+    await profile.click();
     await expect(page.getByRole("heading", { name })).toBeVisible({ timeout: 5000 });
 
     const started = await workspace.command({
@@ -55,6 +59,8 @@ test("live workspace events replace background polling and fall back cleanly whe
     // When /api/events fails, 2.5s fallback polling resumes automatically.
     await page.route("**/api/events", (route) => route.abort());
     await page.reload();
+    await expect(profile).toBeVisible();
+    await profile.click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
     await page.waitForTimeout(400);
     stateRequests = 0;
