@@ -17,7 +17,7 @@ The [expansion decisions](../.scratch/aperture-expansion/decisions.md) own detai
 
 ## Optimize the approved collection journey
 
-The user selected lower supervision for signed-in portal collection, comparison and export. The [blueprint](BLUEPRINT.md#improve-the-recurring-journey) and [October 23 research](../.scratch/product-optimization-2026-10-23/research.md) describe the recommendations.
+The user selected lower supervision for signed-in portal collection, comparison and export. The [blueprint](BLUEPRINT.md#improve-the-recurring-journey) describes the recommendations from the local-only October 23 research (`.scratch/product-optimization-2026-10-23/research.md`).
 
 - Complete installation and actual-client qualification, then guide first use through a correct exported collection.
 - Measure a changed second Run and comparison, including setup, authentication and recovery effort.

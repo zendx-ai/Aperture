@@ -1,4 +1,6 @@
 import { expect, test as setup } from "@playwright/test";
+import { stat, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { launchState } from "../../playwright.config";
 
 setup("only the launch URL grants the trusted interface", async ({ browser, page, baseURL }) => {
@@ -16,5 +18,10 @@ setup("only the launch URL grants the trusted interface", async ({ browser, page
   await page.goto(`/#bootstrap=${process.env.APERTURE_UI_SECRET}`);
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30_000 });
   expect(new URL(page.url()).hash).toBe("");
-  await page.context().storageState({ path: launchState });
+  expect((await stat(dirname(launchState))).mode & 0o777).toBe(0o700);
+  await writeFile(launchState, JSON.stringify(await page.context().storageState()), {
+    mode: 0o600,
+    flag: "wx",
+  });
+  expect((await stat(launchState)).mode & 0o777).toBe(0o600);
 });

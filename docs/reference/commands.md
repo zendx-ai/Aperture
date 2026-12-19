@@ -25,6 +25,8 @@ Authenticated agents share a workspace. Client names coordinate input ownership;
 
 ## Commands
 
+Use the exact field names shown here. Repeated command or action fields are rejected, including equivalent escaped names. Profile, saved connection, template and workspace settings also reject duplicate or miscapitalized configuration fields. An omitted field in a partial edit leaves that setting untouched. Send a documented clear value to remove it.
+
 Every command requires `type` and optionally accepts `omitState?: boolean`. Supply only the listed fields. `?` marks an optional field. Unknown fields, fields from a different variant, null top-level fields and multiple JSON objects are rejected. Command IDs (`profileId`, `sessionId`, `proposalId`, `collectionId`, `checkpointId`) and `owner` have a 120-byte wire limit. `requestId`, when supplied, must be nonempty and at most 200 bytes. Use IDs returned by the service.
 
 **Control required** means an agent supplies a current Lease, or a human has taken control. A profile is **inactive** only when no starting/running session, incomplete cleanup or profile maintenance operation reserves it.
@@ -105,7 +107,7 @@ Commands below declare the Wave 3 proxy, group, bulk, template, deletion, transf
 | `group.create` | `input: {name, color?, order?}` | Admin. Creates a workspace profile group with server-allocated ID. |
 | `group.update` | `groupId`, `input: {name?, color?, order?}` | Admin. Updates a profile group. |
 | `group.delete` | `groupId` | Admin. Deletes a group and clears `groupId` on referencing profiles and templates in one transaction. |
-| `profile.bulk` | `input: {action, profileIds, params?}`, `requestId` | Admin (`start`/`stop` actions require `human`). Runs bounded concurrent per-item `addTags`, `removeTags`, `setGroup`, `assignProxies`, `start`, `stop`, `trash`, `cookieExport` or `cookieImport` over 1–200 unique profiles, checking item state and credential revocation (`request_conflict` on changed payload replay). Group and proxy assignments commit with the per-item receipt, so a failed receipt rolls back the assignment. |
+| `profile.bulk` | `input: {action, profileIds, params?}`, `requestId` | Admin (`start`/`stop` actions require `human`). Runs bounded concurrent per-item `addTags`, `removeTags`, `setGroup`, `assignProxies`, `start`, `stop`, `trash`, `cookieExport` or `cookieImport` over 1–200 unique profiles, checking item state and credential revocation (`request_conflict` on changed payload replay). For `setGroup`, supply `groupId` or explicit `null` to clear the group. For `assignProxies`, supply exactly one of `proxyId` or `proxyIds`. An explicit empty `proxyIds` array clears the assignment. Missing or ambiguous selections and invalid start options are rejected before scheduling. Group and proxy assignments commit with the per-item receipt, so a failed receipt rolls back the assignment. |
 | `bulk.get` | `operationId` | Read. Returns `bulk` operation status, counts and per-item redacted outcomes. |
 | `template.create` | `input: {name, fromProfileId? \| settings?}` | Admin. Saves allowlisted reusable settings (engine, viewport, locale, timezone, interaction, startUrl, groupId, tags, geolocation, strictProxy), excluding profile secrets, notes, seeds and strict-country acceptances. |
 | `template.update` | `templateId`, `input: TemplateInput` | Admin. Updates an allowlisted template. |

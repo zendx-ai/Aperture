@@ -59,3 +59,19 @@ func CheckGoAdvisories(output []byte) error {
 	}
 	return nil
 }
+
+func checkNPMAdvisories(output []byte) error {
+	var report struct {
+		Metadata struct {
+			Vulnerabilities struct{ Total *int }
+		}
+		Error json.RawMessage
+	}
+	if err := json.Unmarshal(output, &report); err != nil || report.Metadata.Vulnerabilities.Total == nil || len(report.Error) != 0 {
+		return fmt.Errorf("npm audit did not provide a complete report")
+	}
+	if *report.Metadata.Vulnerabilities.Total != 0 {
+		return fmt.Errorf("npm audit reported known dependency advisories")
+	}
+	return nil
+}

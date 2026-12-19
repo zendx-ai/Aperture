@@ -40,7 +40,7 @@ Aperture is the working product name selected under the user's delegated recomme
 
 The local Wayfinder research covers 29 candidate feature categories, 20 detailed competitors, community evidence and technical limits. Reference source checkouts live in `.references`; exact revisions and provenance are recorded in the research. No paying users, product-market fit, live platform pass rates or testimonials exist.
 
-The [October 23 comparison](.scratch/product-optimization-2026-10-23/research.md) checks close desktop, identity-browser, infrastructure and existing-browser substitutes against official sources. Documented competitor claims are not comparative runtime results.
+The local-only October 23 comparison (`.scratch/product-optimization-2026-10-23/research.md`) checks close desktop, identity-browser, infrastructure and existing-browser substitutes against official sources. Documented competitor claims are not comparative runtime results.
 
 ## Product Principles
 

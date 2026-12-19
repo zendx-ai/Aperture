@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"aperture/internal/domain"
+	"aperture/internal/proxyrelay"
 	"aperture/internal/workspace"
 )
 
@@ -219,6 +220,76 @@ func TestProxyCheckCloudflareJSONRedirectAndRevisionPin(t *testing.T) {
 	unk := run(t, w, domain.Command{Type: "proxy.check", ProxyID: px.ID}, human)
 	if unk.Data.Proxy.LastCheck == nil || unk.Data.Proxy.LastCheck.Country != "" || unk.Data.Suggestions != nil {
 		t.Fatalf("expected unknown country to clear Suggestions, got check=%+v sug=%+v", unk.Data.Proxy.LastCheck, unk.Data.Suggestions)
+	}
+}
+
+func TestProxyCheckDoesNotPublishReflectedAuthenticationSecrets(t *testing.T) {
+	const credential = "fixture-private-reflected-authentication"
+	var hits atomic.Int32
+	var mode atomic.Int32
+	challenges := []string{credential, `Digest realm="fixture", nonce="fixture", algorithm="` + credential + `"`}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Proxy-Authenticate", challenges[mode.Load()])
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	defer proxy.Close()
+	w, err := workspace.New(t.TempDir(), newFake())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	// The proxy rejects CONNECT locally; the echo destination is never dialed.
+	run(t, w, domain.Command{Type: "settings.update", Input: raw(map[string]any{"echoUrl": "https://echo.invalid/"})}, human)
+	px := run(t, w, domain.Command{Type: "proxy.create", RequestID: "reflected-auth", Input: raw(map[string]any{
+		"server": proxy.URL, "username": credential, "password": credential,
+	})}, human).Data.Proxy
+	for i := range challenges {
+		mode.Store(int32(i))
+		before := hits.Load()
+		checked := run(t, w, domain.Command{Type: "proxy.check", ProxyID: px.ID}, human)
+		if hits.Load() == before || checked.Data.Proxy.LastCheck == nil || checked.Data.Proxy.LastCheck.Error == "" {
+			t.Fatal("fixture did not exercise an upstream authentication refusal")
+		}
+		for _, result := range []domain.CommandResult{checked, run(t, w, domain.Command{Type: "proxy.list"}, human), run(t, w, domain.Command{Type: "operation.list"}, human)} {
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), credential) {
+				t.Fatal("proxy check published a credential reflected by the upstream challenge")
+			}
+		}
+	}
+}
+
+type reflectedProxyAuthLaunch struct{ *fakeBrowser }
+
+func (*reflectedProxyAuthLaunch) Launch(context.Context, domain.RuntimeLaunch) (domain.RuntimeSessionInfo, error) {
+	return domain.RuntimeSessionInfo{}, &proxyrelay.AuthUnsupportedError{Scheme: "fixture-private-launch-authentication"}
+}
+
+func TestSessionLaunchDoesNotPublishReflectedProxyAuthentication(t *testing.T) {
+	w, err := workspace.New(t.TempDir(), &reflectedProxyAuthLaunch{newFake()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	profile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Launch privacy fixture"})}, human).Data.Profile
+	_, err = w.Execute(context.Background(), domain.Command{Type: "session.start", ProfileID: profile.ID}, human)
+	if code(err) != "proxy_auth_unsupported" {
+		t.Fatal("launch did not retain the authentication failure category")
+	}
+	if strings.Contains(err.Error(), "fixture-private-launch-authentication") {
+		t.Fatal("session launch published reflected upstream authentication data")
+	}
+	result := run(t, w, domain.Command{Type: "operation.list"}, human)
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "fixture-private-launch-authentication") {
+		t.Fatal("session launch retained reflected upstream authentication data in public state/history")
 	}
 }
 

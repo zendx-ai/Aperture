@@ -1,10 +1,12 @@
 # External-control qualification
 
-Parent-run qualification suite. The two attachment tests open explicit **headless** Sessions through an already running, isolated Aperture service. Those clients attach without calling their browser launchers. The third test launches a separate Playwright browser for the trusted application UI.
+The release audit runs this suite against the exact candidate. The two attachment tests open explicit **headless** Sessions through an isolated Aperture service. Those clients attach without calling their browser launchers. The third test launches a separate Playwright browser for the trusted application UI.
 
 Pins: Playwright 1.63.0 from `package-lock.json`, Puppeteer Core 25.13.0. Installed with `npm install --save-dev --save-exact puppeteer-core@25.13.0 --ignore-scripts`.
 
-After the user's approval for the parent browser batch, provide:
+For standalone package verification, set `APERTURE_RELEASE_APP` to the absolute path of the executable inside the app bundle. The [setup fixture](packaged.setup.ts) starts it on loopback with a fresh private workspace and passes temporary credentials only to the tests. It requires clean shutdown before removing the workspace. Run under the logged-in macOS account, leaving `HOME` unchanged. Never supply an ordinary browsing workspace.
+
+To exercise a separately started test service, leave `APERTURE_RELEASE_APP` unset and provide these variables from that isolated service.
 
 - `APERTURE_EXTERNAL_TEST_URL`: an isolated service's loopback URL.
 - `APERTURE_TOKEN_FILE`: that service's admin token file.
@@ -32,6 +34,6 @@ npx tsc --ignoreConfig --noEmit --moduleResolution bundler --module esnext --tar
 
 ## Retained qualification result
 
-The [parent run log](../../.scratch/aperture-expansion/qualification/wave2-external.txt) records **two failed attachment cases and one passed Browser desk case**, with exit status 1. Playwright failed when it requested a page CDP session outside the permitted browser context. Puppeteer failed when it requested a browser target. The log does not pin a full source snapshot, so the UI pass does not qualify the current tree.
+The October [validation record](../../docs/VALIDATION.md#retained-expansion-qualification) records **two failed attachment cases and one passed Browser desk case**, with exit status 1. Playwright failed when it requested a page CDP session outside the permitted browser context. Puppeteer failed when it requested a browser target. The log does not pin a full source snapshot, so the UI pass does not qualify the current tree.
 
-The [October 11 browser repair record](../../.scratch/aperture-expansion/qualification/wave2-fixes.md) explicitly excludes an external-suite rerun. A passing rerun of both clients is still required. Service-worker identity, other engines/display modes and proxy interception remain unqualified until their relevant gates run. See [the API contract](../../docs/API.md#external-control).
+The local October 11 browser repair record explicitly excludes an external-suite rerun. A passing rerun of both clients is still required. Service-worker identity, other engines/display modes and proxy interception remain unqualified until their relevant gates run. See [the API contract](../../docs/API.md#external-control).

@@ -2,7 +2,7 @@
 
 The current implementation uses Go for the controller and Wails 3 for the desktop shell. Target websites run in separate native Chromium or Linux fingerprint Chromium processes. The desktop webview does not determine website fingerprint behavior.
 
-The retained [stable gate report](../release/stable/gates.json) was generated on 2026-10-03 and records `productionReady: false`. It does not qualify the current working tree. Source coverage and older passing checks below are dated evidence, not a fresh release assessment.
+The historical gate report retained locally at `release/stable/gates.json` was generated on 2026-10-03 and records `productionReady: false`. It does not qualify the current working tree. Source coverage and older passing checks below are dated evidence, not a fresh release assessment.
 
 ## Environment matrix
 
@@ -37,6 +37,8 @@ The commands identify repeatable checks; a row is not a claim that every command
 Read the [backlog](BACKLOG.md) for release gates: signed distribution, engine rights/updates, external workflow validation and commercial work. Automatic CAPTCHA providers remain backlog-only; manual attention and resume are available now.
 
 ## Distribution and updates
+
+The [engineering acceptance criteria](RELEASE.md#engineering-acceptance) require independent evidence for private data handling, profile separation, configuration integrity and client control. A known unresolved defect in those categories blocks a release recommendation. The external Apple and clean-install gates remain mandatory.
 
 The release gate emits `PASS`, `FAIL` or `BLOCKED(external)` and exits nonzero unless all required gates pass. It verifies complete candidate hashes, exact source/build identity, retained private source snapshot, notices, required native test execution, vulnerability results, final candidate smoke, Developer ID signing, notarization, Gatekeeper and identified clean-machine installation evidence. A zero scanner exit code, absent test match or skipped engine test cannot substitute for its actual result. Optional experimental-engine tests are kept separate and do not establish support when unrun.
 

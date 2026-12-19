@@ -929,6 +929,9 @@ func strict(raw json.RawMessage, out any) error {
 	if err := domain.DecodeStrict(bytes.NewReader(raw), out); err != nil {
 		return fail("validation_error", "Command settings are invalid.", 400)
 	}
+	if err := domain.CheckConfigFields(raw, out); err != nil {
+		return fail("validation_error", "Use each setting once with its documented spelling.", 400)
+	}
 	return nil
 }
 func (w *Workspace) Preview(ctx context.Context, sessionID string, p domain.Principal) ([]byte, error) {

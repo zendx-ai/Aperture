@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "docs:check": "node scripts/check-docs.mjs",
     "docs:test": "node scripts/test-docs-explorer.mjs",
-    "check": "node scripts/check-theme.mjs && vp check src/ui src/shared tests/e2e index.html vite.config.ts playwright.config.ts",
+    "check": "node scripts/check-theme.mjs && vp check src/ui src/shared tests/e2e tests/external index.html vite.config.ts playwright.config.ts",
     "test": "go test ./cmd/... ./desktop/... ./internal/...",
     "test:engine-tools": "python3 -m unittest discover -s engine/tools -p 'test_*.py'",
     "test:browser": "go test ./internal/browser -run 'TestRealNativeBrowserWorkspaceFlow|TestRealPagesAndUpload' -count=1",

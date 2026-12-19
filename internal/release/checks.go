@@ -1,0 +1,87 @@
+package release
+
+import (
+	"os"
+	"path/filepath"
+	"time"
+)
+
+type check struct {
+	id      string
+	cmd     []string
+	tests   []string
+	verify  func([]byte) error
+	timeout time.Duration
+}
+
+// Deliberately re-run named acceptance cases. A zero exit from a broad go test
+// command is also possible when a required case is skipped or removed.
+func focusedCheck(id string, packages []string, tests ...string) check {
+	cmd := []string{"env", "APERTURE_TEST_DISPLAY=headless", "APERTURE_TEST_DISPATCH_CLASSIFICATION=1", "go", "test", "-json", "-p", "1", "-count=1"}
+	return check{id: id, cmd: append(cmd, packages...), tests: tests}
+}
+
+func acceptanceChecks() []check {
+	return []check{
+		focusedCheck("private_data", []string{"./internal/api", "./internal/workspace", "./internal/proxyrelay"},
+			"TestTokenScopesRotationAndDiagnostics", "TestRejectsUnsafePrivateTokenFiles",
+			"TestAPIRejectsExposedDirectoryWithoutRepairingItSilently", "TestRepeatedAuthenticationRemainsDeniedUntilTokenPersistenceRecovers",
+			"TestSavedProxySecretsStayPrivateAcrossHTTPInterfaces", "TestProxyPasteDuplicatesAndPrivacy",
+			"TestProxyCheckDoesNotPublishReflectedAuthenticationSecrets", "TestSessionLaunchDoesNotPublishReflectedProxyAuthentication",
+			"TestUnsupportedChallengeDoesNotEnterLogs", "TestCDPOriginPeerAndCredentialFences"),
+		focusedCheck("profile_isolation", []string{"./internal/browser", "./internal/workspace"},
+			"TestDuplicateProfileSeparatesOriginStorage", "TestConcurrentProfilesSeparateOriginStorageAcrossRestartAndRestore",
+			"TestQuickSessionsSeparateOriginStorageAndDiscardOnStop", "TestArchiveImportWithPortableCookiesInNativeChrome",
+			"TestArchiveRecoveryBeforeRuntimeLaunch", "TestArchiveImportCleanupSurvivesLaunchAndShutdownFailure"),
+		focusedCheck("configuration_integrity", []string{"./internal/api", "./internal/workspace", "./internal/browser"},
+			"TestStrictJSONRoutesPreserveErrorBodies", "TestProfileConfigurationRejectsAmbiguousFields",
+			"TestAmbiguousConfigurationCannotCreateOrReplaceState", "TestTaskConfigurationRejectsAmbiguousRowsAndBindings",
+			"TestProfileConfigurationRoundTripAndOmittedFields", "TestWorkspaceConfigurationRejectsAmbiguousSettings",
+			"TestWorkspaceConfigurationRejectsAmbiguousProxyAndTemplate", "TestWorkspaceConfigurationCanonicalRoundTrip",
+			"TestBulkConfigurationRejectsAmbiguityBeforeScheduling", "TestBulkConfigurationExplicitClearOnlyAffectsSelectedProfile",
+			"TestStrictProxyLaunchAcceptanceAndProvenance", "TestDisplayConflictRejectedBeforeLaunch",
+			"TestEnginePolicyRejectsDowngradeAndMissingPinnedBinary", "TestNativeAuthenticatedProxyNoDirectFallback"),
+	}
+}
+
+func broadGoCheck(race bool) check {
+	id := "go_tests"
+	args := []string{"env", "APERTURE_TEST_DISPLAY=headless", "APERTURE_TEST_DISPATCH_CLASSIFICATION=1", "go", "test", "-p", "1", "-count=1", "-json", "-timeout=60m"}
+	if race {
+		id = "race"
+		args = append(args, "-race")
+	}
+	// Packages share the host browser and display. Keep them serial and allow
+	// for multiple complete package runs instead of Go's 10-minute default.
+	args = append(args, "./cmd/...", "./desktop/...", "./internal/...", "./engine/...")
+	return check{id: id, cmd: args, timeout: 100 * time.Minute}
+}
+
+func requiredChecks(binary, logDir string) []check {
+	checks := []check{
+		{id: "docs_explorer", cmd: []string{"npm", "run", "docs:test"}},
+		{id: "docs", cmd: []string{"npm", "run", "docs:check"}},
+		{id: "types", cmd: []string{"npm", "run", "typecheck"}},
+		{id: "lint", cmd: []string{"npm", "run", "check"}},
+		{id: "engine_tools", cmd: []string{"npm", "run", "-s", "test:engine-tools"}, verify: func(output []byte) error {
+			stderr, err := os.ReadFile(filepath.Join(logDir, "engine_tools.stderr.log"))
+			if err != nil {
+				return err
+			}
+			return requiredPythonTestsPassed(append(output, stderr...))
+		}},
+		broadGoCheck(false),
+		broadGoCheck(true),
+		{id: "vet", cmd: []string{"go", "vet", "./cmd/...", "./desktop/...", "./internal/...", "./engine/..."}},
+		{id: "native_browser", cmd: []string{"go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestRealNativeBrowserWorkspaceFlow"}},
+		{id: "native_pages_upload", cmd: []string{"go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestRealPagesAndUpload/chromium"}},
+		{id: "browser_security", cmd: []string{"go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestNativeLaunchKeepsBrowserSecurityDefaults", "TestRestartCleansNativeLaunchBeforeOwnerPublication", "TestLegacyProfileRequiresExplicitEnginePolicy", "TestCaptureRenderedFieldsAndExactBinding", "TestNativeCrossSiteFramesRemainIsolated", "TestExplicitLegacyKeychainRecoveryPreservesCookie"}},
+		{id: "headed_browser", cmd: []string{"env", "APERTURE_TEST_HEADED=1", "APERTURE_TEST_DISPLAY=", "APERTURE_TEST_DISPLAY_VISIBLE=1", "go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestHeadedScopedNativeLaunch", "TestHeadedWorkspaceLoadMorePreservesDetailBudgetAndProvenance", "TestHeadedWorkspaceSequentialRunsWithStatePolling", "TestNaturalSequentialPracticeFieldsHeaded", "TestBackgroundPageSelectionDoesNotActivateNativeWindow"}},
+		{id: "recording", cmd: []string{"env", "APERTURE_TEST_RECORDING=1", "go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestRealNativeBrowserWorkspaceFlow"}},
+		{id: "npm_advisories", cmd: []string{"npm", "audit", "--audit-level=low", "--json"}, verify: checkNPMAdvisories},
+		{id: "go_advisories", cmd: []string{"go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.8.0", "-json", "./cmd/...", "./desktop/...", "./internal/..."}, verify: CheckGoAdvisories},
+		{id: "binary_advisories", cmd: []string{"go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.8.0", "-mode=binary", "-json", binary}, verify: CheckGoAdvisories},
+	}
+	checks = append(checks, acceptanceChecks()...)
+	return append(checks, playwrightChecks(binary, logDir)...)
+}

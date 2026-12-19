@@ -6,7 +6,7 @@ Updated: 2026-10-23. Product and evaluation direction; capability status is main
 
 Aperture serves developers whose existing agents need persistent browser profiles first, and multi-account operators second. The accepted scope is all four [expansion waves](../.scratch/aperture-expansion/spec.md), in dependency order. [ADR 0005](adr/0005-agent-first-scope.md) supersedes the October 3 demand-gated feature cut and same-portal cohort requirement. Payment, repeat use, correctness and support cost still govern commercial claims.
 
-The user confirmed the next optimization goal on October 23: complete recurring work with less setup and human supervision. The first workflow is collection, comparison and export from signed-in portals. The [competitive research](../.scratch/product-optimization-2026-10-23/research.md) and [decision record](../.scratch/product-optimization-2026-10-23/decisions.md) contain the evidence and consultation status.
+The user confirmed the next optimization goal on October 23: complete recurring work with less setup and human supervision. The first workflow is collection, comparison and export from signed-in portals. The local-only competitive research and decision record (`research.md` and `decisions.md` under `.scratch/product-optimization-2026-10-23/`) contain the dated evidence and consultation status; those records are not included in a clean checkout.
 
 The product hypothesis is that one local workspace reduces recurring setup, diagnosis, interruption and result-verification effort. Profiles, MCP, live view, handoff and replay have close substitutes. No comparative advantage, paying cohort or product-market fit is established.
 
@@ -41,7 +41,7 @@ These are optimization priorities, not a claim that the proposed guided journey 
 
 ## Compare with the alternatives
 
-BrowserOS neo and Browser Use are close alternatives for a local browser driven by an existing agent. AdsPower and GoLogin bring agents to persistent profiles. Browserbase with Stagehand and Skyvern compete on infrastructure or completed portal jobs. Playwright MCP and Chrome DevTools MCP provide a simpler existing-browser alternative. Primary sources and limits are in the [research comparison](../.scratch/product-optimization-2026-10-23/research.md#similar-products-and-what-to-learn).
+BrowserOS neo and Browser Use are close alternatives for a local browser driven by an existing agent. AdsPower and GoLogin bring agents to persistent profiles. Browserbase with Stagehand and Skyvern compete on infrastructure or completed portal jobs. Playwright MCP and Chrome DevTools MCP provide a simpler existing-browser alternative. Primary sources and limits were recorded in the local-only October 23 research comparison (`.scratch/product-optimization-2026-10-23/research.md`); this paragraph summarizes that dated research.
 
 Compare exported results using the same external agent where possible. Include a changed second Run, authentication expiry, wrong-account evidence, capped lists, reordered pagination and interrupted progress. Count failed attempts and setup/support work. Measure verified success and operator minutes per correct recurring result together. Report versions and engine differences; five repetitions are exploratory evidence.
 

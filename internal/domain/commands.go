@@ -169,30 +169,30 @@ var actionFields = map[string]string{
 	"wait": "condition timeoutMs", "hover": "ref selector frames shadow revision", "select": "ref selector frames shadow revision values labels", "dialog": "policy",
 }
 
-func taggedFields(data []byte, kind, fields string, known bool, required string) error {
+func taggedFields(data []byte, kind, fields string, known bool, required string) (map[string]json.RawMessage, error) {
 	if !known {
-		return fmt.Errorf("unsupported type %q", kind)
+		return nil, fmt.Errorf("unsupported type %q", kind)
 	}
-	var values map[string]json.RawMessage
-	if err := json.Unmarshal(data, &values); err != nil {
-		return err
+	values, err := objectFields(data)
+	if err != nil {
+		return nil, err
 	}
 	names := " type " + fields + " "
 	for key, value := range values {
 		if !strings.Contains(names, " "+key+" ") {
-			return fmt.Errorf("field %q is not valid for %s", key, kind)
+			return nil, fmt.Errorf("field %q is not valid for %s", key, kind)
 		}
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return fmt.Errorf("field %q cannot be null", key)
+			return nil, fmt.Errorf("field %q cannot be null", key)
 		}
 	}
 	for _, key := range strings.Fields(required) {
 		value, ok := values[key]
 		if !ok || key != "text" && bytes.Equal(value, []byte(`""`)) {
-			return fmt.Errorf("field %q is required", key)
+			return nil, fmt.Errorf("field %q is required", key)
 		}
 	}
-	return nil
+	return values, nil
 }
 func (c *Command) UnmarshalJSON(data []byte) error {
 	type wire Command
@@ -201,7 +201,8 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	spec, known := commandSpecs[value.Type]
-	if err := taggedFields(data, value.Type, spec.Fields+" omitState", known, spec.Required); err != nil {
+	fields, err := taggedFields(data, value.Type, spec.Fields+" omitState", known, spec.Required)
+	if err != nil {
 		return err
 	}
 	for _, id := range []string{value.TaskID, value.RunID, value.ProfileID, value.SessionID, value.ProposalID, value.CollectionID, value.CheckpointID, value.Owner} {
@@ -215,8 +216,6 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 	if value.InputMode != "" && !ValidInputMode(value.InputMode) {
 		return fmt.Errorf("choose rules, instant, or natural inputMode")
 	}
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(data, &fields)
 	if _, present := fields["requestId"]; present && value.RequestID == "" {
 		return fmt.Errorf("request ID cannot be empty")
 	}
@@ -295,7 +294,7 @@ func (a *BrowserAction) UnmarshalJSON(data []byte) error {
 	}
 	required := map[string]string{"navigate": "url", "fill": "text", "type": "text", "press": "key", "scroll": "y", "switchPage": "pageId", "closePage": "pageId", "pointer": "x y", "upload": "fileId", "wait": "condition timeoutMs", "dialog": "policy"}[value.Type]
 	fields, known := actionFields[value.Type]
-	if err := taggedFields(data, value.Type, fields, known, required); err != nil {
+	if _, err := taggedFields(data, value.Type, fields, known, required); err != nil {
 		return err
 	}
 	if err := validateWave2Action(BrowserAction(value)); err != nil {

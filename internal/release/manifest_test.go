@@ -74,7 +74,34 @@ func TestUnsignedCandidateCannotPassReleaseAudit(t *testing.T) {
 	if err = release.WriteJSON(release.ManifestPath(root), manifest); err != nil {
 		t.Fatal(err)
 	}
-	report := release.Audit(context.Background(), root, release.AuditOptions{OutputDir: t.TempDir()})
+	logDir := t.TempDir()
+	if err := os.Chmod(logDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(logDir, "developer_id.log")
+	if err := os.WriteFile(logPath, []byte("old evidence"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(logPath, 0644); err != nil {
+		t.Fatal(err)
+	}
+	report := release.Audit(context.Background(), root, release.AuditOptions{OutputDir: logDir})
+	if info, err := os.Lstat(logPath); err != nil || info.Mode().Perm() != 0600 {
+		t.Error("rewritten private evidence inherited unsafe access")
+	}
+	t.Run("reject shared evidence directory", func(t *testing.T) {
+		shared := t.TempDir()
+		if err := os.Chmod(shared, 0755); err != nil {
+			t.Fatal(err)
+		}
+		rejected := release.Audit(context.Background(), root, release.AuditOptions{OutputDir: shared})
+		for _, gate := range rejected.Gates {
+			if gate.ID == "evidence_directory" && gate.Status == "FAIL" {
+				return
+			}
+		}
+		t.Fatal("accepted unsafe evidence directory")
+	})
 	if report.ProductionReady {
 		t.Fatal("unsigned candidate passed release audit")
 	}

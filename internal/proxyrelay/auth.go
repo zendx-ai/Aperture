@@ -31,14 +31,20 @@ type AuthUnsupportedError struct {
 }
 
 func (e *AuthUnsupportedError) Error() string {
-	if e.Scheme == "" {
-		return "Upstream proxy requested an unsupported authentication scheme."
+	// Keep useful standard labels for local diagnostics. A peer can put
+	// arbitrary text, including credentials, in a scheme or algorithm name.
+	switch e.Scheme {
+	case "NTLM", "Negotiate", "SOCKS5":
+		return fmt.Sprintf("Upstream proxy requested unsupported authentication scheme %q.", e.Scheme)
 	}
-	return fmt.Sprintf("Upstream proxy requested unsupported authentication scheme %q.", e.Scheme)
+	return e.MessageValue()
 }
-func (e *AuthUnsupportedError) CodeValue() string    { return "proxy_auth_unsupported" }
-func (e *AuthUnsupportedError) MessageValue() string { return e.Error() }
-func (e *AuthUnsupportedError) StatusValue() int     { return 400 }
+
+func (e *AuthUnsupportedError) CodeValue() string { return "proxy_auth_unsupported" }
+func (e *AuthUnsupportedError) MessageValue() string {
+	return "Upstream proxy requested an unsupported authentication scheme."
+}
+func (e *AuthUnsupportedError) StatusValue() int { return 400 }
 
 type AuthFailedError struct {
 	Message string

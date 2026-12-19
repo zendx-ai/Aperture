@@ -113,7 +113,13 @@ func TestRejectsUnsafePrivateTokenFiles(t *testing.T) {
 			path := filepath.Join(dir, "agent-token")
 			switch kind {
 			case "permissions":
-				os.WriteFile(path, []byte(strings.Repeat("x", 32)), 0644)
+				if err := os.WriteFile(path, []byte(strings.Repeat("x", 32)), 0600); err != nil {
+					t.Fatal(err)
+				}
+				// A private umask must not turn this intentionally unsafe fixture into a safe file.
+				if err := os.Chmod(path, 0644); err != nil {
+					t.Fatal(err)
+				}
 			case "symlink":
 				target := filepath.Join(t.TempDir(), "token")
 				os.WriteFile(target, []byte(strings.Repeat("x", 32)), 0600)

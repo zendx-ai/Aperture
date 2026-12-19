@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"aperture/internal/domain"
 )
 
 type Gate struct {
@@ -84,6 +86,11 @@ func Audit(ctx context.Context, root string, options AuditOptions) Report {
 		add("evidence_directory", err, "")
 		return report
 	}
+	logDir, dirErr := os.Lstat(options.OutputDir)
+	if dirErr != nil || !logDir.IsDir() || logDir.Mode().Perm() != 0700 {
+		add("evidence_directory", fmt.Errorf("release evidence requires a private directory with mode 0700"), "")
+		return report
+	}
 	commandGate := func(id string, timeout time.Duration, name string, args ...string) Gate {
 		deadline, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -94,15 +101,18 @@ func Audit(ctx context.Context, root string, options AuditOptions) Report {
 		cmd.Stderr = &stderr
 		err := cmd.Run()
 		output := stdout.Bytes()
-		_ = os.WriteFile(filepath.Join(options.OutputDir, id+".stderr.log"), stderr.Bytes(), 0600)
+		stderrErr := domain.WritePrivateFile(filepath.Join(options.OutputDir, id+".stderr.log"), stderr.Bytes())
 		log := filepath.Join(options.OutputDir, id+".log")
-		writeErr := os.WriteFile(log, output, 0600)
+		writeErr := domain.WritePrivateFile(log, output)
 		gate := Gate{ID: id, Status: "PASS", Detail: "Command completed successfully.", Log: filepath.Base(log)}
 		if err != nil {
 			gate.Status = "FAIL"
 			gate.Detail = "Required command failed; inspect the private local log."
 		}
-		if writeErr != nil {
+		if deadline.Err() != nil {
+			gate.Status, gate.Detail = "FAIL", "Required command did not finish before its deadline."
+		}
+		if writeErr != nil || stderrErr != nil {
 			gate.Status = "FAIL"
 			gate.Detail = "Could not preserve command evidence."
 		}
@@ -119,31 +129,7 @@ func Audit(ctx context.Context, root string, options AuditOptions) Report {
 	}
 	add("binary_metadata", versionErr, "Packaged executable agrees with the candidate manifest.")
 	if options.Checks && sourceErr == nil {
-		checks := []check{
-			{id: "docs", cmd: []string{"npm", "run", "docs:check"}},
-			{id: "types", cmd: []string{"npm", "run", "typecheck"}},
-			{id: "lint", cmd: []string{"npm", "run", "check"}},
-			{id: "engine_tools", cmd: []string{"npm", "run", "-s", "test:engine-tools"}, verify: func(output []byte) error {
-				stderr, err := os.ReadFile(filepath.Join(options.OutputDir, "engine_tools.stderr.log"))
-				if err != nil {
-					return err
-				}
-				return requiredPythonTestsPassed(append(output, stderr...))
-			}},
-			{id: "go_tests", cmd: []string{"go", "test", "./cmd/...", "./desktop/...", "./internal/..."}},
-			{id: "race", cmd: []string{"go", "test", "-race", "./internal/..."}},
-			{id: "vet", cmd: []string{"go", "vet", "./cmd/...", "./desktop/...", "./internal/..."}},
-			{id: "native_browser", cmd: []string{"go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestRealNativeBrowserWorkspaceFlow"}},
-			{id: "native_pages_upload", cmd: []string{"go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestRealPagesAndUpload/chromium"}},
-			{id: "browser_security", cmd: []string{"go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestNativeLaunchKeepsBrowserSecurityDefaults", "TestRestartCleansNativeLaunchBeforeOwnerPublication", "TestLegacyProfileRequiresExplicitEnginePolicy", "TestCaptureRenderedFieldsAndExactBinding", "TestNativeCrossSiteFramesRemainIsolated", "TestExplicitLegacyKeychainRecoveryPreservesCookie"}},
-			{id: "headed_browser", cmd: []string{"env", "APERTURE_TEST_HEADED=1", "go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestHeadedScopedNativeLaunch", "TestHeadedWorkspaceLoadMorePreservesDetailBudgetAndProvenance"}},
-			{id: "recording", cmd: []string{"env", "APERTURE_TEST_RECORDING=1", "go", "test", "-json", "./internal/browser", "-count=1"}, tests: []string{"TestRealNativeBrowserWorkspaceFlow"}},
-			{id: "ui", cmd: []string{"npm", "run", "test:e2e"}},
-			{id: "npm_advisories", cmd: []string{"npm", "audit", "--audit-level=low", "--json"}},
-			{id: "go_advisories", cmd: []string{"go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.8.0", "-json", "./cmd/...", "./desktop/...", "./internal/..."}, verify: CheckGoAdvisories},
-			{id: "binary_advisories", cmd: []string{"go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.8.0", "-mode=binary", "-json", binary}, verify: CheckGoAdvisories},
-		}
-		for _, check := range checks {
+		for _, check := range requiredChecks(binary, options.OutputDir) {
 			command := append([]string(nil), check.cmd...)
 			if len(check.tests) > 0 {
 				pattern, err := runPattern(check.tests)
@@ -153,7 +139,11 @@ func Audit(ctx context.Context, root string, options AuditOptions) Report {
 				}
 				command = append(command, "-run", pattern)
 			}
-			gate := commandGate(check.id, 15*time.Minute, command[0], command[1:]...)
+			timeout := check.timeout
+			if timeout == 0 {
+				timeout = 15 * time.Minute
+			}
+			gate := commandGate(check.id, timeout, command[0], command[1:]...)
 			if gate.Status == "PASS" && (len(check.tests) > 0 || check.verify != nil) {
 				output, err := os.ReadFile(filepath.Join(options.OutputDir, gate.Log))
 				if err == nil && len(check.tests) > 0 {
@@ -179,7 +169,7 @@ func Audit(ctx context.Context, root string, options AuditOptions) Report {
 	var signingGates []Gate
 	_ = VerifyDeveloperID(ctx, root, func(gate Gate, output []byte) {
 		log := filepath.Join(options.OutputDir, gate.ID+".log")
-		if err := os.WriteFile(log, output, 0600); err != nil {
+		if err := domain.WritePrivateFile(log, output); err != nil {
 			gate.Status, gate.Detail = "FAIL", "Could not preserve command evidence."
 		}
 		gate.Log = filepath.Base(log)
@@ -232,6 +222,9 @@ func RequiredTestsPassed(output []byte, names []string) error {
 		if err != nil {
 			return fmt.Errorf("required test evidence is not valid Go test JSON")
 		}
+		if event.Action == "fail" {
+			return fmt.Errorf("required test failed")
+		}
 		if event.Action == "skip" {
 			return fmt.Errorf("required test skipped: %s", event.Test)
 		}
@@ -245,13 +238,6 @@ func RequiredTestsPassed(output []byte, names []string) error {
 		}
 	}
 	return nil
-}
-
-type check struct {
-	id     string
-	cmd    []string
-	tests  []string
-	verify func([]byte) error
 }
 
 func runPattern(tests []string) (string, error) {
@@ -279,7 +265,7 @@ func runPattern(tests []string) (string, error) {
 	return strings.Join(patterns, "/"), nil
 }
 
-var pythonTestSummary = regexp.MustCompile(`(?m)^Ran ([0-9]+) tests? in `)
+var pythonTestSummary = regexp.MustCompile(`(?m)^Ran ([0-9]+) tests? in [^\r\n]+\r?\n\s*OK\s*\z`)
 
 func requiredPythonTestsPassed(output []byte) error {
 	for _, match := range pythonTestSummary.FindAllSubmatch(output, -1) {

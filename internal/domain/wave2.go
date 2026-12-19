@@ -85,6 +85,9 @@ func (l *Locator) UnmarshalJSON(data []byte) error {
 	if err := DecodeStrict(bytes.NewReader(data), &v); err != nil {
 		return err
 	}
+	if err := CheckConfigFields(data, v); err != nil {
+		return err
+	}
 	if err := Locator(v).Validate(); err != nil {
 		return err
 	}
@@ -101,6 +104,9 @@ func (s *ObservationScope) UnmarshalJSON(data []byte) error {
 	type wire ObservationScope
 	var v wire
 	if err := DecodeStrict(bytes.NewReader(data), &v); err != nil {
+		return err
+	}
+	if err := CheckConfigFields(data, v); err != nil {
 		return err
 	}
 	if err := (Locator{Ref: v.Ref, Selector: v.Selector}).Validate(); err != nil {
@@ -168,6 +174,9 @@ func (c *WaitCondition) UnmarshalJSON(data []byte) error {
 	type wire WaitCondition
 	var v wire
 	if err := DecodeStrict(bytes.NewReader(data), &v); err != nil {
+		return err
+	}
+	if err := CheckConfigFields(data, v); err != nil {
 		return err
 	}
 	if err := WaitCondition(v).Validate(); err != nil {

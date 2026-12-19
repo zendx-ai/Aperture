@@ -2,11 +2,13 @@
 
 ## 23 October 2026: current-source documentation audit
 
+This dated entry records the original audit results. Its local-only ticket, snapshots and reviews are not included in a clean checkout; the reported checks do not qualify later source changes.
+
 Status: corrections and scoped checks complete; independent Standards and Spec reviews passed.
 
-The [audit ticket](../.scratch/aperture-documentation/issues/05-current-source-audit.md) covers the user's request to check and fix the project's documentation. It audits the current instructions and preserves historical research, screenshots and qualification records within their original scope.
+The audit ticket (local-only `.scratch/aperture-documentation/issues/05-current-source-audit.md`) covers the user's request to check and fix the project's documentation. It audits the current instructions and preserves historical research, screenshots and qualification records within their original scope.
 
-The [source snapshot](../.scratch/aperture-documentation/audit-2026-10-23/source-snapshot.json) pins base `234ae8ae65785e1a76c24febdf62a417f26f7b3b` and 392 source/manifest files, including pre-existing expansion work. Its aggregate SHA-256 is `7a7226c0469de56d5960ad6be9e6364d94bb455d62ff58530079b23fe73ca84a`. All application source hashes match the earlier same-day snapshot below; this audit changes only the documentation checker among those source paths. [Baseline hashes](../.scratch/aperture-documentation/audit-2026-10-23/documentation-baseline.json) and private copies preserve the task's edit boundary.
+The source snapshot (local-only `.scratch/aperture-documentation/audit-2026-10-23/source-snapshot.json`) pins base `234ae8ae65785e1a76c24febdf62a417f26f7b3b` and 392 source/manifest files, including pre-existing expansion work. Its aggregate SHA-256 is `7a7226c0469de56d5960ad6be9e6364d94bb455d62ff58530079b23fe73ca84a`. All application source hashes match the earlier same-day snapshot below; this audit changes only the documentation checker among those source paths. Baseline hashes (local-only `.scratch/aperture-documentation/audit-2026-10-23/documentation-baseline.json`) and private copies preserve the task's edit boundary.
 
 Confirmed corrections:
 
@@ -23,25 +25,27 @@ Validation:
 - `npm run docs:check` passed on 61 maintained files after review bookkeeping. The targeted Go command/action/MCP coverage tests, `node --check scripts/check-docs.mjs` and scoped `git diff --check` passed. Final rehashing found no changes in the 392 source-snapshot entries.
 - `npm run docs:test` passed with Chromium 153.0.8010.12. It covered the three scenarios, verification without replay, reset, keyboard/focus, 1280px and 390px widths, reduced motion, and no external requests or browser errors. Both generated screenshots were visually inspected.
 - The changed prerequisites and Verification table were rendered with Marked and inspected at 1280px and 390px. All seven field rows rendered in two columns. This was a local Markdown preview, not a claim about every repository viewer.
-- Independent `gpt-6.1-sol` [Standards](../.scratch/aperture-documentation/audit-2026-10-23/standards-review.md) and [Spec](../.scratch/aperture-documentation/audit-2026-10-23/spec-review.md) reviews passed on the pinned task diff. Both rechecked the final two-line correction to locator byte limits. Later edits record completion and review provenance.
+- Independent `gpt-6.1-sol` Standards (local-only `.scratch/aperture-documentation/audit-2026-10-23/standards-review.md`) and Spec (local-only `.scratch/aperture-documentation/audit-2026-10-23/spec-review.md`) reviews passed on the pinned task diff. Both rechecked the final two-line correction to locator byte limits. Later edits record completion and review provenance.
 
 Three `gpt-6.1-sol` audit agents independently checked user guides, agent/API contracts and runtime/release guidance. The primary agent verified findings and retained qualification logs. This task does not rerun application integration, external clients, signing or release gates, and it does not refresh external research. Those limits remain explicit in [Support](SUPPORT.md).
 
 ## 23 October 2026: feature coverage and product optimization
 
+This dated entry records the original research and documentation work. Its detailed evidence and review artifacts remain local-only; they are not shipped with the repository.
+
 Status: documentation checks passed; independent Standards and Spec reviews passed.
 
-The user requested competitor research, agreement with Opus 5.5 and documentation covering all features. The [agreement](../.scratch/product-optimization-2026-10-23/decisions.md) records three completed consultations and the corrections accepted in the final round. Opus evaluated supplied evidence with tools disabled; it did not independently inspect code or run the product.
+The user requested competitor research, agreement with Opus 5.5 and documentation covering all features. The agreement (local-only `.scratch/product-optimization-2026-10-23/decisions.md`) records three completed consultations and the corrections accepted in the final round. Opus evaluated supplied evidence with tools disabled; it did not independently inspect code or run the product.
 
-The [source snapshot](../.scratch/product-optimization-2026-10-23/source-snapshot.json) pins base `234ae8ae65785e1a76c24febdf62a417f26f7b3b`, 392 source/manifest files and aggregate SHA-256 `5efa538b3034c66e16f820017af4bb5af6f37d615d26afe918e2100ff121447a`. The tree includes pre-existing uncommitted expansion work. [Document baseline hashes](../.scratch/product-optimization-2026-10-23/documentation-baseline.json) and locally retained copies distinguish this task's edits from earlier changes. The baseline includes this task's earlier Website account addition, reviewed separately in the full CONTEXT delta.
+The source snapshot (local-only `.scratch/product-optimization-2026-10-23/source-snapshot.json`) pins base `234ae8ae65785e1a76c24febdf62a417f26f7b3b`, 392 source/manifest files and aggregate SHA-256 `5efa538b3034c66e16f820017af4bb5af6f37d615d26afe918e2100ff121447a`. The tree includes pre-existing uncommitted expansion work. Document baseline hashes (local-only `.scratch/product-optimization-2026-10-23/documentation-baseline.json`) and locally retained copies distinguish this task's edits from earlier changes. The baseline includes this task's earlier Website account addition, reviewed separately in the full CONTEXT delta.
 
 Completed checks:
 
 - `npm run docs:check` passed on 52 maintained files, checking local links/fragments and npm script references. Review bookkeeping receives a final rerun.
 - `go test ./internal/domain ./internal/agent -run '^(TestEveryCommandAndActionIsDocumented|TestMCPToolsHaveCommandReferenceRows)$' -count=1` passed. It covers the 63 command, 18 action and 27 MCP-tool reference rows from the inspected registries.
-- Source audits enumerated all nine UI views, CLI conveniences and HTTP-only routes. These semantic inventories are retained for [user guides](../.scratch/product-optimization-2026-10-23/coverage-user-guide.md), [agent/API](../.scratch/product-optimization-2026-10-23/coverage-agent-api.md) and [runtime/release](../.scratch/product-optimization-2026-10-23/coverage-runtime-release.md). Registry-name tests alone do not prove prose accuracy.
+- Source audits enumerated all nine UI views, CLI conveniences and HTTP-only routes. These semantic inventories are retained for user guides (local-only `.scratch/product-optimization-2026-10-23/coverage-user-guide.md`), agent/API (local-only `.scratch/product-optimization-2026-10-23/coverage-agent-api.md`) and runtime/release (local-only `.scratch/product-optimization-2026-10-23/coverage-runtime-release.md`). Registry-name tests alone do not prove prose accuracy.
 - Mermaid CLI 12.0.0 rendered the architecture diagram and four control/recovery diagrams with Chrome 155.0.8059.81. Visual inspection caught stray nodes caused by semicolons in state-transition labels. The two labels were corrected, all four control diagrams rerendered, and the corrected images inspected.
-- Fresh independent `gpt-6.1-sol` [Standards](../.scratch/product-optimization-2026-10-23/standards-review.md) and [Spec](../.scratch/product-optimization-2026-10-23/spec-review.md) reviews passed without material findings against the pinned 30-file task delta. Final changes after review are validation/provenance bookkeeping.
+- Fresh independent `gpt-6.1-sol` Standards (local-only `.scratch/product-optimization-2026-10-23/standards-review.md`) and Spec (local-only `.scratch/product-optimization-2026-10-23/spec-review.md`) reviews passed without material findings against the pinned 30-file task delta. Final changes after review are validation/provenance bookkeeping.
 - `git diff --check` passed for the maintained documentation. Rehashing all 392 source snapshot entries found no changes after the targeted tests.
 
 The [feature inventory](FEATURES.md) maps capability families to their owning guides and separates In source, Planned and Deferred from dated qualification. The blueprint/backlog now follow ADR 0005; the October 3 roadmap is marked historical. Source fields, authority, client recovery, evaluation, files, Attention and external-control guidance were reconciled against the current implementation.

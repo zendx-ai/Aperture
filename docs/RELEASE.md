@@ -2,9 +2,22 @@
 
 The current distribution target is **macOS 15+ on Intel**. Packaging produces an **unsigned developer candidate**. It becomes a releasable artifact only after every required gate passes. Apple Silicon, Windows and Linux desktop require their own native implementation and qualification evidence. The experimental fingerprint worker and optional FFmpeg remain separate installations; the application does not bundle their executables.
 
-The host inspected on 2026-10-03 has **zero valid code-signing identities**. Developer ID signing, notarization, Gatekeeper and a clean-user installation cannot be reported as passed from this host's unsigned smoke. The [support matrix](SUPPORT.md) owns the supported-environment claims.
+The release host reported **zero valid code-signing identities** when checked again on 19 December 2026. Developer ID signing, notarization, Gatekeeper and a clean-user installation cannot be reported as passed from this host's unsigned smoke. The [support matrix](SUPPORT.md) owns the supported-environment claims.
 
-The retained [stable gate report](../release/stable/gates.json), generated on 2026-10-03, records `productionReady: false`. The current expanded tree has not been qualified by that report. Preserve its candidate identity and dated findings; generate new evidence for newly built bytes.
+The local historical report at `release/stable/gates.json`, generated on 2026-10-03, records `productionReady: false`. The current expanded tree has not been qualified by that report. Preserve its candidate identity and dated findings; generate new evidence for newly built bytes.
+
+## Engineering acceptance
+
+Aperture targets **zero known privacy leaks, zero cross-profile contamination, zero silent configuration failures and comprehensive regression coverage**. Any confirmed unresolved defect in these categories blocks release. Record the affected versions, a controlled reproduction, a regression test and evidence of repair. Code review still has to account for known issues outside the suites.
+
+| Gate | Required evidence |
+| --- | --- |
+| `private_data` | Credential files, authorization, revocation, private diagnostics and error redaction with synthetic connection credentials. |
+| `profile_isolation` | Same-origin HTTP-only cookies, local storage and IndexedDB in duplicated, simultaneous and disposable profiles. Explicit archive import and recovery are checked separately from ordinary profile separation. |
+| `configuration_integrity` | Ambiguous requests fail before work starts. Valid edits retain omitted values. Explicit clearing affects only the selected profiles. |
+| `ui` and `external_clients` | The real UI suite includes bootstrap, access, profile editing and disposable sessions. Both pinned clients and the desk takeover run against the candidate executable in a new private workspace. Required cases must pass on their first attempt. |
+
+The named Go groups run independently of the uncached Go and race suites. The [acceptance lists](../internal/release/checks.go) and [UI evidence checks](../internal/release/playwright.go) identify the cases. Maintain these lists alongside the tests. A skip, missing case or inconsistent result cannot establish required coverage. The optional installed Canvas UI case may skip only when no export was supplied. Qualify any optional engine separately before advertising support for it. These controls concern application behavior. See the [privacy boundaries](privacy-boundaries.md) for the limits of site identification and correlation claims.
 
 ## Create a reviewable candidate
 
@@ -34,7 +47,9 @@ The package includes the Go executable, UI assets, explicit worker build inputs,
 
 `release:audit` writes `release/gates.json`, prints JSON and exits nonzero if any gate fails or remains blocked. Each gate reports `PASS`, `FAIL` or `BLOCKED(external)`. Missing tools, skipped required browser tests, zero discovered Python tests, stale source, changed bytes and unexecuted checks cannot pass. Native browser, browser-security, recording, UI, Go race/vet/tests, engine-tool Python tests, documentation, types/lint and source plus exact-binary dependency vulnerability checks are included when `--checks` is supplied. Exact desktop smoke is included with `--smoke`.
 
-Raw command logs stay under ignored `release/gate-logs` with private permissions. They may contain synthetic test output and local paths. Share the safe gate report and inventory; do not upload arbitrary private workspace files or raw logs as diagnostics.
+Run the full check in a logged-in macOS session with a non-Chrome application in front. It opens temporary native windows, checks focus and performs an explicit foreground handoff. Leave the operating system home directory intact. The external-client fixture assigns the application an isolated data directory and operating system port. The [external test guide](../tests/external/README.md) covers the standalone test. The broad browser packages run serially to limit contention and can take over an hour with the race detector.
+
+Raw command logs stay under ignored `release/gate-logs` with private permissions. A pre-existing log directory must be a real directory with mode `0700`. Logs are replaced with mode `0600`. They may contain synthetic test output and local paths. Share the safe gate report and inventory; do not upload arbitrary private workspace files or raw logs as diagnostics.
 
 ## Sign and notarize the exact candidate
 
@@ -53,7 +68,7 @@ All smoke and qualification evidence must identify the final signed candidate. R
 
 On a separate clean macOS Intel user/machine, obtain the exact final ZIP through the intended download path so quarantine is retained. Verify the checksum, assess it with Gatekeeper, install it, and test startup, manual upgrade with saved profile/task data, and recovery from the documented backup. Record the actual outcome; do not infer it from source tests or a development machine.
 
-The release command accepts `--qualification` with a JSON attestation from that verifier. Required fields are `schemaVersion: 1`, `candidateSHA256` (the final executable hash), `platform: "darwin/amd64"`, `verifiedAt` (RFC3339), `verifiedBy`, `osVersion`, and true values for `quarantinedInstall`, `freshUserStartup`, `upgradePreservesData` and `recoveryVerified`. Unknown fields, a different candidate/platform, a future date or an incomplete result fail the gate. An attestation is explicitly human evidence; it is not an automated test result.
+The release command accepts `--qualification` with a JSON attestation from that verifier. Required fields are `schemaVersion: 1`, `candidateSHA256` (the final executable hash), `platform: "darwin/amd64"`, `verifiedAt` (RFC3339), `verifiedBy`, `osVersion`, and true values for `quarantinedInstall`, `freshUserStartup`, `upgradePreservesData` and `recoveryVerified`. Use a single record of at most 32 KiB with exact, unique field names and a numeric macOS release such as `15.7.5`. A different candidate or platform, an unsupported OS version, a future verification date, a blank verifier or an incomplete result fails the gate. An attestation is explicitly human evidence; it is not an automated test result.
 
 ## Update manually and retain a recovery path
 

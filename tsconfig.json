@@ -13,6 +13,6 @@
     "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "tests/e2e", "vite.config.ts", "playwright.config.ts"],
+  "include": ["src", "tests/e2e", "tests/external", "vite.config.ts", "playwright.config.ts"],
   "exclude": ["node_modules", ".references", ".scratch", "dist", "release"]
 }

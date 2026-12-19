@@ -69,12 +69,13 @@ func (w *Workspace) validateBulkPlan(in domain.BulkInput) (validatedBulkPlan, er
 		var p struct {
 			GroupID *string `json:"groupId"`
 		}
-		var fields map[string]json.RawMessage
-		_ = json.Unmarshal(params, &fields)
-		if err := strictRawParams(params, &p, map[string]bool{"groupId": true}); err != nil {
+		if err := bulkAssignment(params, &p); err != nil {
 			return plan, err
 		}
-		if p.GroupID != nil && *p.GroupID != "" {
+		if p.GroupID != nil {
+			if *p.GroupID == "" {
+				return plan, fail("validation_error", "Choose a group or use null to clear the group.", 400)
+			}
 			if _, err := get[domain.Group](w.store, "group", *p.GroupID, "Group not found."); err != nil {
 				return plan, err
 			}
@@ -85,14 +86,16 @@ func (w *Workspace) validateBulkPlan(in domain.BulkInput) (validatedBulkPlan, er
 			ProxyID  *string  `json:"proxyId,omitempty"`
 			ProxyIDs []string `json:"proxyIds,omitempty"`
 		}
-		if err := strictRawParams(params, &p, map[string]bool{"proxyId": true}); err != nil {
+		if err := bulkAssignment(params, &p); err != nil {
 			return plan, err
 		}
 		var pool []string
-		if p.ProxyID != nil && *p.ProxyID != "" {
+		if p.ProxyID != nil {
 			pool = []string{*p.ProxyID}
-		} else if len(p.ProxyIDs) > 0 {
+		} else if p.ProxyIDs != nil {
 			pool = p.ProxyIDs
+		} else {
+			return plan, fail("validation_error", "Choose a saved connection or provide an empty proxyIds list to clear it.", 400)
 		}
 		plan.assignments = make(map[string]string, len(in.ProfileIDs))
 		for _, pid := range pool {
@@ -111,10 +114,25 @@ func (w *Workspace) validateBulkPlan(in domain.BulkInput) (validatedBulkPlan, er
 			}
 		}
 	case "start":
-		if string(params) != "{}" {
-			if err := strict(params, &plan.startOpts); err != nil {
-				return plan, err
+		if err := strict(params, &plan.startOpts); err != nil {
+			return plan, err
+		}
+		// Explicit empty policies must not become defaults when the single
+		// session command below is marshaled with omitempty.
+		var supplied map[string]json.RawMessage
+		_ = json.Unmarshal(params, &supplied)
+		for _, value := range supplied {
+			if bytes.Equal(value, []byte(`""`)) {
+				return plan, fail("validation_error", "Choose a value for each supplied session setting.", 400)
 			}
+		}
+		opts := plan.startOpts
+		start := domain.Command{Type: "session.start", ProfileID: in.ProfileIDs[0], Display: opts.Display, InputMode: opts.InputMode, Dialogs: opts.Dialogs}
+		if opts.AllowedOrigins != nil {
+			start.AllowedOrigins = &opts.AllowedOrigins
+		}
+		if err := domain.ValidateCommand(start); err != nil {
+			return plan, fail("validation_error", "Invalid bulk start settings. "+err.Error(), 400)
 		}
 	case "stop", "trash":
 		if string(params) != "{}" {
@@ -161,19 +179,14 @@ func (w *Workspace) validateBulkPlan(in domain.BulkInput) (validatedBulkPlan, er
 	return plan, nil
 }
 
-func strictRawParams(raw json.RawMessage, out any, allowedNull map[string]bool) error {
-	var shape map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &shape); err != nil || shape == nil {
-		return fail("validation_error", "Bulk parameters must be a JSON object.", 400)
+// An empty assignment must never be mistaken for an explicit clear.
+// The enclosing BulkInput has already checked the permitted null paths.
+func bulkAssignment(raw json.RawMessage, out any) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 1 {
+		return fail("validation_error", "Supply exactly one assignment field.", 400)
 	}
-	for k, v := range shape {
-		if string(v) == "null" && !allowedNull[k] {
-			return fail("validation_error", "Command settings cannot contain null values.", 400)
-		}
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
+	if err := domain.DecodeStrict(bytes.NewReader(raw), out); err != nil || domain.CheckConfigFields(raw, out) != nil {
 		return fail("validation_error", "Bulk parameters are invalid.", 400)
 	}
 	return nil

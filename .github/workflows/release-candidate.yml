@@ -10,7 +10,7 @@ concurrency:
 jobs:
   macos-intel:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -24,11 +24,14 @@ jobs:
           node-version: '26.5.0'
           cache: npm
       - run: npm ci
+      - run: npx playwright install chromium
       - name: Inspect native tools
         run: |
           test -x '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
           command -v ffmpeg
       - run: npm run package:desktop
+      - name: Archive the unsigned app with executable permissions
+        run: ditto -c -k --keepParent release/Aperture.app release/Aperture-unsigned.zip
       - name: Strict release audit
         run: npm run release:audit -- --checks --smoke
       - name: Preserve exact candidate and safe evidence
@@ -37,7 +40,7 @@ jobs:
         with:
           name: aperture-macos-intel-candidate
           path: |
-            release/Aperture.app
+            release/Aperture-unsigned.zip
             release/Aperture.manifest.json
             release/gates.json
           if-no-files-found: error

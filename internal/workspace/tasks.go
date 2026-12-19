@@ -582,9 +582,6 @@ func (w *Workspace) previewTask(ctx context.Context, c domain.Command, p domain.
 		if e := strict(c.Input, &in); e != nil {
 			return d, e
 		}
-		if e := validateStrictConfigCollection(c.Input, "config"); e != nil {
-			return d, e
-		}
 		config = in.Config
 	}
 	if e := w.validateTaskConfig(&config); e != nil {
@@ -612,9 +609,6 @@ func (w *Workspace) saveTaskLocked(c domain.Command, p domain.Principal) (domain
 	var d domain.CommandData
 	var in taskSaveInput
 	if e := strict(c.Input, &in); e != nil {
-		return d, e
-	}
-	if e := validateStrictConfigCollection(c.Input, "config"); e != nil {
 		return d, e
 	}
 	if strings.TrimSpace(in.Name) == "" || textLength(in.Name) > 120 || textLength(in.Description) > 4000 {
@@ -654,28 +648,4 @@ func (w *Workspace) saveTaskLocked(c domain.Command, p domain.Principal) (domain
 	})
 	d.Task = &t
 	return d, e
-}
-
-func validateStrictConfigCollection(raw json.RawMessage, configField string) error {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return nil
-	}
-	cfgRaw := raw
-	if configField != "" {
-		cfgRaw = top[configField]
-	}
-	if len(cfgRaw) == 0 {
-		return nil
-	}
-	var cfgMap map[string]json.RawMessage
-	if err := json.Unmarshal(cfgRaw, &cfgMap); err != nil {
-		return nil
-	}
-	if colRaw := cfgMap["collection"]; len(colRaw) > 0 {
-		if err := domain.ValidateStrictCollectionJSON(colRaw); err != nil {
-			return fail("validation_error", "Command settings are invalid: "+err.Error(), 400)
-		}
-	}
-	return nil
 }

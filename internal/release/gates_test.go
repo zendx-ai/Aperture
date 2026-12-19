@@ -48,3 +48,22 @@ func TestPythonGateRequiresDiscoveredTests(t *testing.T) {
 		}
 	}
 }
+
+func TestPythonGateRequiresCompletedSuite(t *testing.T) {
+	for _, data := range []string{"Ran 1 test in 0.100s\n", "Ran 1 test in 0.100s\n\nOK (skipped=1)\n", "Ran 2 tests in 0.200s\nFAILED (errors=1)\n"} {
+		if err := requiredPythonTestsPassed([]byte(data)); err == nil {
+			t.Error("incomplete or skipped suite accepted")
+		}
+	}
+}
+
+func TestNPMAuditRequiresZeroKnownFindings(t *testing.T) {
+	for _, sample := range []string{"", "{}", `{"metadata":{"vulnerabilities":{"total":1}}}`, `{"error":"incomplete","metadata":{"vulnerabilities":{"total":0}}}`} {
+		if checkNPMAdvisories([]byte(sample)) == nil {
+			t.Error("incomplete or nonzero report was accepted")
+		}
+	}
+	if err := checkNPMAdvisories([]byte(`{"metadata":{"vulnerabilities":{"total":0}}}`)); err != nil {
+		t.Fatal(err)
+	}
+}

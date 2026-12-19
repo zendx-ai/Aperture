@@ -161,15 +161,17 @@ func (c CollectionSpec) MarshalJSON() ([]byte, error) {
 	})
 }
 
+type collectionSpecInput struct {
+	Rows     json.RawMessage `json:"rows"`
+	Identity []string        `json:"identity"`
+	Fields   []FieldSpec     `json:"fields"`
+	Next     PaginationSpec  `json:"next"`
+	Detail   *DetailSpec     `json:"detail,omitempty"`
+	Empty    *PageCondition  `json:"empty,omitempty"`
+}
+
 func (c *CollectionSpec) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		Rows     json.RawMessage `json:"rows"`
-		Identity []string        `json:"identity"`
-		Fields   []FieldSpec     `json:"fields"`
-		Next     PaginationSpec  `json:"next"`
-		Detail   *DetailSpec     `json:"detail,omitempty"`
-		Empty    *PageCondition  `json:"empty,omitempty"`
-	}
+	var raw collectionSpecInput
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
@@ -214,15 +216,11 @@ func (c *CollectionSpec) UnmarshalJSON(data []byte) error {
 // ValidateStrictCollectionJSON enforces strict unknown-field checks on incoming
 // task/preview commands without breaking reads of legacy persisted Task records.
 func ValidateStrictCollectionJSON(data []byte) error {
-	var raw struct {
-		Rows     json.RawMessage `json:"rows"`
-		Identity []string        `json:"identity"`
-		Fields   []FieldSpec     `json:"fields"`
-		Next     PaginationSpec  `json:"next"`
-		Detail   *DetailSpec     `json:"detail,omitempty"`
-		Empty    *PageCondition  `json:"empty,omitempty"`
-	}
+	var raw collectionSpecInput
 	if err := DecodeStrict(bytes.NewReader(data), &raw); err != nil {
+		return err
+	}
+	if err := CheckConfigFields(data, raw); err != nil {
 		return err
 	}
 	trimmed := bytes.TrimSpace(raw.Rows)
@@ -231,6 +229,7 @@ func ValidateStrictCollectionJSON(data []byte) error {
 		if err := DecodeStrict(bytes.NewReader(trimmed), &loc); err != nil {
 			return err
 		}
+		return CheckConfigFields(trimmed, loc)
 	}
 	return nil
 }
@@ -536,9 +535,9 @@ func (v *ValueRef) UnmarshalJSON(data []byte) error {
 	if !ok {
 		return fmt.Errorf("unsupported binding kind")
 	}
-	var fields map[string]json.RawMessage
-	if e := json.Unmarshal(data, &fields); e != nil {
-		return e
+	fields, err := objectFields(data)
+	if err != nil {
+		return err
 	}
 	for name, raw := range fields {
 		if !strings.Contains(" "+names+" ", " "+name+" ") || string(raw) == "null" {

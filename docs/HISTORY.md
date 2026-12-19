@@ -4,7 +4,7 @@ Use the [documentation index](index.md) for current instructions. These records 
 
 | Record | Scope |
 | --- | --- |
-| [October 23 competitive optimization](../.scratch/product-optimization-2026-10-23/research.md) and [decisions](../.scratch/product-optimization-2026-10-23/decisions.md) | Current research into lower-supervision portal collection/comparison; consultation provenance and documentation reconciliation. |
+| [October 23 optimization summary](BLUEPRINT.md) and [verification record](documentation-validation.md#23-october-2026-feature-coverage-and-product-optimization) | Dated research into lower-supervision portal collection/comparison. Detailed research and consultation records under `.scratch/product-optimization-2026-10-23/` are local-only and are not included in a clean checkout. |
 | [ADR 0005](adr/0005-agent-first-scope.md) and [expansion decisions](../.scratch/aperture-expansion/decisions.md) | October 10 agent-first, four-wave scope; supersedes the older demand-gated feature cut. |
 | [October 3 feature roadmap](feature-roadmap-2026-10-03.md) | Historical feature/commercial hypotheses; current status is in [Features](FEATURES.md). |
 | [ADR 0001](adr/0001-wails-go-runtime.md) | Accepted decision to move the controller and desktop to Go/Wails. |

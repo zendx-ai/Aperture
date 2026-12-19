@@ -37,7 +37,7 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 
 go build -o "$test_dir/aperture" ./cmd/aperture
-APERTURE_TEST_DISPLAY="${APERTURE_TEST_DISPLAY-headless}" "$test_dir/aperture" serve --data-dir "$test_dir/data" --port 4320 &
+APERTURE_TEST_DISPLAY="${APERTURE_TEST_DISPLAY-headless}" "$test_dir/aperture" serve --data-dir "$test_dir/data" --port 4320 > >(node -e 'require("node:readline").createInterface({ input: process.stdin }).on("line", line => console.log(line.replace(/#bootstrap=\S+/g, "#bootstrap=[redacted]")))') &
 controller_pid=$!
 wait_for_controller
 exit "$controller_status"

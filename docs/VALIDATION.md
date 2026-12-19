@@ -1,5 +1,11 @@
 # Validation record
 
+## Release acceptance regressions · 2026-12-19
+
+These checks use the [privacy and configuration ticket](../.scratch/aperture-production/issues/06-privacy-release-criteria.md) based on `cc5c85f`. On Intel macOS 15.7.5, tests reproduced ambiguous command targets, silent bulk edits, reflected private authentication text and a readable Playwright launch file. Regression runs then verified rejection before scheduling, explicit clearing, sanitized errors and private launch-state cleanup. After review, all 22 focused race checks and all five visible-window cases passed on source tree `d5b18b45d1552427c805d8534feaec8ddd8ac829`. The [commands and outcomes](../.scratch/aperture-production/issues/06-privacy-release-criteria.md#commands-and-outcomes) record the preflight scope and diff digest. The final package gate report remains the source for a candidate-specific verdict.
+
+The earlier external-client failure reproduced with a temporary, empty `HOME` on the logged-in Mac. Navigation stalled after successful attachment. The same controller, local website and unchanged client deadlines passed when the service inherited the normal home and only Aperture data used a temporary workspace. This isolates an environment dependency. The operating system cause is unresolved. A real clean-user test is still required.
+
 ## Profile separation and recovery · 2026-12-19
 
 This work follows the [reliability ticket](../.scratch/aperture-reliability/issues/01-correctness-and-recovery.md) from baseline `7a3b991`. The [privacy guide](privacy-boundaries.md) distinguishes configured policy, observed browser state and decisions made by websites. Engine pins and browser identity behavior were unchanged.
@@ -183,14 +189,16 @@ The [documentation audit](documentation-validation.md#23-october-2026-current-so
 
 ## Retained expansion qualification
 
+The filenames below refer to local historical evidence in `.scratch/aperture-expansion/qualification/`. The logs are excluded from the source distribution.
+
 The October 23 documentation audit found parent-run logs that supersede earlier implementer notes saying the Wave 2 tests were only written. These are retained evidence, not checks rerun by the documentation audit. The logs do not identify a complete source snapshot and cannot qualify the current tree.
 
 | Retained evidence | Recorded outcome and limit |
 | --- | --- |
-| [External-client suite](../.scratch/aperture-expansion/qualification/wave2-external.txt) | Two attachment cases failed; the Browser desk case passed. Exit 1. Playwright was refused a page CDP session, and Puppeteer could not find a browser target. Download checks did not complete. |
-| [UI suite](../.scratch/aperture-expansion/qualification/wave2-e2e.txt) | 36 passed, six failed and one skipped. Failures cover Attention reconciliation, practice feedback, collection paging, pending-save behavior, Task recovery and uncertain-write recovery. |
-| [Browser package](../.scratch/aperture-expansion/qualification/wave2-browser.txt) | Failed with multiple test failures and a nil-pointer panic. The [October 11 repair record](../.scratch/aperture-expansion/qualification/wave2-fixes.md) reports targeted fixes and passing individual reruns, explicitly excluding a complete package, UI or external-client rerun. |
-| [Workspace, agent and API packages](../.scratch/aperture-expansion/qualification/wave2-workspace-real.txt) | All three packages passed in that recorded run. This does not replace browser or client qualification. |
+| External-client suite (`wave2-external.txt`) | Two attachment cases failed; the Browser desk case passed. Exit 1. Playwright was refused a page CDP session, and Puppeteer could not find a browser target. Download checks did not complete. |
+| UI suite (`wave2-e2e.txt`) | 36 passed, six failed and one skipped. Failures cover Attention reconciliation, practice feedback, collection paging, pending-save behavior, Task recovery and uncertain-write recovery. |
+| Browser package (`wave2-browser.txt`) | Failed with multiple test failures and a nil-pointer panic. The October 11 repair record (`wave2-fixes.md`) reports targeted fixes and passing individual reruns, explicitly excluding a complete package, UI or external-client rerun. |
+| Workspace, agent and API packages (`wave2-workspace-real.txt`) | All three packages passed in that recorded run. This does not replace browser or client qualification. |
 
 A final passing suite and exact candidate identity are still required. Keep the older native, UI and packaged evidence below within its original scope.
 

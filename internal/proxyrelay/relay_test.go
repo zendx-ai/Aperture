@@ -194,6 +194,15 @@ func TestRelayHTTPBasicAndHeaderPreservation(t *testing.T) {
 	}
 }
 
+func TestUnsupportedChallengeDoesNotEnterLogs(t *testing.T) {
+	for _, scheme := range []string{"fixture-private", "Digest(fixture-private)"} {
+		err := &AuthUnsupportedError{Scheme: scheme}
+		if strings.Contains(err.Error(), "fixture-private") || strings.Contains(err.MessageValue(), "fixture-private") {
+			t.Error("untrusted challenge text entered a loggable or public error")
+		}
+	}
+}
+
 func TestRelayDigestSHA256AndUnsupportedNTLM(t *testing.T) {
 	targetLn, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
