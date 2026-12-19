@@ -1,8 +1,11 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"os"
 	"os/exec"
@@ -17,17 +20,58 @@ import (
 	"github.com/google/uuid"
 )
 
-func ffmpegBinary() string {
-	if path := os.Getenv("APERTURE_FFMPEG_PATH"); path != "" {
-		if s, e := os.Stat(path); e == nil && runnable(s) {
-			return path
-		}
-	}
-	if path, e := exec.LookPath("ffmpeg"); e == nil {
-		return path
-	}
-	return ""
+func recordingArgs(destination string) []string {
+	return []string{"-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", "5", "-i", "pipe:0", "-an", "-vf", "scale=min(1280\\,iw):-2", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "900k", "-fs", fmt.Sprint(100 * 1024 * 1024), "-f", "webm", destination}
 }
+
+var encoderCheck struct {
+	sync.Mutex
+	path      string
+	file      os.FileInfo
+	supported bool
+}
+
+// Some FFmpeg builds ship VP9 only. Exercise the actual JPEG-to-WebM pipeline
+// with one synthetic frame, without creating files or reading any page data.
+func probeRecordingEncoder(path string) bool {
+	var input bytes.Buffer
+	if err := jpeg.Encode(&input, image.NewRGBA(image.Rect(0, 0, 16, 16)), nil); err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, recordingArgs("pipe:1")...)
+	cmd.Stdin = &input
+	cmd.WaitDelay = 250 * time.Millisecond
+	out, err := cmd.Output()
+	return err == nil && bytes.HasPrefix(out, []byte{0x1a, 0x45, 0xdf, 0xa3})
+}
+
+func ffmpegBinary() string {
+	path := os.Getenv("APERTURE_FFMPEG_PATH")
+	if path == "" {
+		path, _ = exec.LookPath("ffmpeg")
+	}
+	if path == "" {
+		return ""
+	}
+	file, err := os.Stat(path)
+	if err != nil || !runnable(file) {
+		return ""
+	}
+	encoderCheck.Lock()
+	defer encoderCheck.Unlock()
+	if encoderCheck.path != path || encoderCheck.file == nil || !os.SameFile(file, encoderCheck.file) || encoderCheck.file.Size() != file.Size() || !encoderCheck.file.ModTime().Equal(file.ModTime()) {
+		encoderCheck.supported = probeRecordingEncoder(path)
+		encoderCheck.path = path
+		encoderCheck.file = file
+	}
+	if !encoderCheck.supported {
+		return ""
+	}
+	return path
+}
+
 func recordingAvailable() bool { return ffmpegBinary() != "" }
 func (r *Runtime) Screenshot(ctx context.Context, id string) ([]byte, error) {
 	return r.screenshot(ctx, id, true, proto.PageCaptureScreenshotFormatPng, nil)
@@ -150,7 +194,7 @@ type recorder struct {
 func startRecording(directory string, getPage func() (*rod.Page, error)) (*recorder, error) {
 	bin := ffmpegBinary()
 	if bin == "" {
-		return nil, failure("RECORDING_ERROR", "Recording is unavailable. Install ffmpeg or set APERTURE_FFMPEG_PATH.")
+		return nil, failure("RECORDING_ERROR", "Recording requires FFmpeg with JPEG input, libvpx VP8 and WebM support. Check APERTURE_FFMPEG_PATH.")
 	}
 	if e := os.MkdirAll(directory, 0700); e != nil {
 		return nil, e
@@ -159,7 +203,7 @@ func startRecording(directory string, getPage func() (*rod.Page, error)) (*recor
 	path := filepath.Join(directory, name)
 	rec := &recorder{stopCh: make(chan struct{}), done: make(chan struct{}), path: path, getPage: getPage}
 	rec.active.Store(true)
-	cmd := exec.Command(bin, "-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", "5", "-i", "pipe:0", "-an", "-vf", "scale=min(1280\\,iw):-2", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "900k", "-fs", fmt.Sprint(100*1024*1024), "-f", "webm", path)
+	cmd := exec.Command(bin, recordingArgs(path)...)
 	pipe, e := cmd.StdinPipe()
 	if e != nil {
 		return nil, failure("RECORDING_ERROR", "The video encoder pipe could not open.")

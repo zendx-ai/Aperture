@@ -18,6 +18,19 @@ func IsHumanInput(ctx context.Context) bool {
 	return human
 }
 
+// ClickCheck is an in-process precondition. It cannot be supplied over
+// the command wire or serialized with a task, operation or proposal.
+type ClickCheck func(context.Context, string) error
+type clickCheckKey struct{}
+
+func WithClickCheck(ctx context.Context, check ClickCheck) context.Context {
+	return context.WithValue(ctx, clickCheckKey{}, check)
+}
+func ClickCheckFromContext(ctx context.Context) ClickCheck {
+	check, _ := ctx.Value(clickCheckKey{}).(ClickCheck)
+	return check
+}
+
 const (
 	ObservationMaxFrames        = 20
 	ObservationMaxFrameDepth    = 5

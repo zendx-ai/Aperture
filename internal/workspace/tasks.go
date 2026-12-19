@@ -321,6 +321,7 @@ type taskRequest struct {
 	Added           *int                        `json:"added,omitempty"`
 	Duplicates      *int                        `json:"duplicates,omitempty"`
 	CookieImport    *domain.CookieImportResult  `json:"cookieImport,omitempty"`
+	RotationProxy   *domain.Proxy               `json:"rotationProxy,omitempty"`
 	Rotation        *domain.RotationOutcome     `json:"rotation,omitempty"`
 	Suggestions     *domain.IdentitySuggestions `json:"suggestions,omitempty"`
 	PrunedAt        string                      `json:"prunedAt,omitempty"`
@@ -391,7 +392,11 @@ func (w *Workspace) taskRequestResult(r taskRequest) (domain.CommandData, error)
 		d.Bulk = v
 		d.OperationID = v.ID
 	}
-	if r.ProxyID != "" {
+	if r.RotationProxy != nil {
+		// The follow-up check is historical evidence. Never substitute the
+		// current route after another check, edit or deletion.
+		d.Proxy = new(publicProxy(*r.RotationProxy))
+	} else if r.ProxyID != "" && r.Rotation == nil {
 		v, e := get[domain.Proxy](w.store, "proxy", r.ProxyID, "Proxy not found.")
 		if e != nil {
 			return d, e
@@ -452,6 +457,7 @@ func (w *Workspace) taskRequestResult(r taskRequest) (domain.CommandData, error)
 	}
 	if r.Rotation != nil {
 		rot := *r.Rotation
+		rot.HistoricalCheckUnavailable = r.RotationProxy == nil
 		d.Rotation = &rot
 	}
 	if r.Suggestions != nil {

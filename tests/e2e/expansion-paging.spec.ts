@@ -46,9 +46,13 @@ test("Collections and Activity load 1,000 rows through opaque HTTP cursors and k
   };
   const recordCursors = new Map<string, number>();
   const operationCursors = new Map<string, string>();
+  let slowRefresh = false;
+  let refreshRevision = 0;
   let fixtureState: WorkspaceState;
   await page.route("**/api/state", async (route) => {
     const response = await route.fetch();
+    if (slowRefresh)
+      collection.updatedAt = new Date(Date.UTC(2026, 9, 10, 0, 2, refreshRevision++)).toISOString();
     fixtureState = {
       ...(await response.json()),
       collections: [collection],
@@ -67,6 +71,7 @@ test("Collections and Activity load 1,000 rows through opaque HTTP cursors and k
   await page.route("**/api/command", async (route) => {
     const command = route.request().postDataJSON();
     if (command.type === "collection.records") {
+      if (slowRefresh) await new Promise((resolve) => setTimeout(resolve, 1600));
       const start = command.input?.cursor ? recordCursors.get(command.input?.cursor) : 0;
       if (start === undefined) throw new Error("Unknown collection cursor.");
       const limit = command.input?.limit ?? 100;
@@ -110,19 +115,44 @@ test("Collections and Activity load 1,000 rows through opaque HTTP cursors and k
     if (count < 1000) await page.getByRole("button", { name: "Load more", exact: true }).click();
   }
   await expect(page.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
+  slowRefresh = true;
   records[10].text = "Updated loaded research";
   records.push({ ...records[0], id: "live-record", text: "New live research" });
   collection.recordCount = records.length;
   collection.updatedAt = "2026-10-10T00:01:00Z";
   await expect(page.getByText("1000 of 1001 shown", { exact: true })).toBeVisible();
-  await expect(page.getByText("Updated loaded research", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Load more", exact: true }).click();
-  await expect(page.locator(".records-table tbody tr")).toHaveCount(1001);
+  // Refreshes take longer than the fallback poll interval. Repeated summary
+  // revisions must queue another refresh instead of aborting every in-flight page.
+  await expect(page.getByText("Updated loaded research", { exact: true })).toBeVisible({
+    timeout: 12_000,
+  });
+  // Continuous background updates must not disable explicit pagination.
+  const loadMore = page.getByRole("button", { name: "Load more", exact: true });
+  await expect(loadMore).toBeEnabled();
+  await loadMore.click();
+  await expect(page.locator(".records-table tbody tr")).toHaveCount(1001, { timeout: 15_000 });
+  slowRefresh = false;
   await expect(page.getByText("New live research", { exact: true })).toBeVisible();
+
+  records.splice(10, 1);
+  collection.recordCount = records.length;
+  collection.updatedAt = "2026-10-11T00:00:00Z";
+  await expect(page.locator(".records-table tbody tr")).toHaveCount(1000);
+  await expect(page.getByText("Updated loaded research", { exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Activity", exact: true }).click();
   for (let count = 100; count <= 1000; count += 100) {
     await expect(page.locator(".timeline-item")).toHaveCount(count === 100 ? 101 : count);
+    if (count === 200) {
+      // Replace a loaded row without changing the total. A merge-only
+      // refresh can incorrectly keep the deleted item on a partial page.
+      const removed = operations[10];
+      operations[10] = { ...removed, id: "replacement", summary: "Replacement activity" };
+      await expect(page.getByText("Activity row 10", { exact: true })).toHaveCount(0);
+      await expect(page.getByText("Replacement activity", { exact: true })).toBeVisible();
+      operations[10] = removed;
+      await expect(page.getByText("Activity row 10", { exact: true })).toBeVisible();
+    }
     if (count < 1000) await page.getByRole("button", { name: "Load more", exact: true }).click();
   }
   operations[150].status = "succeeded";

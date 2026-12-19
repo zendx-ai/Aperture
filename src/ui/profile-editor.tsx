@@ -17,7 +17,8 @@ import type {
   WorkspaceSettings,
 } from "../shared/types";
 import { COMMAND_LIMITS as limits, PROFILE_NAME_MAX_LENGTH } from "../shared/limits";
-import { ClientContext } from "./client";
+import { ClientContext, query } from "./client";
+import { errorMessage } from "./common";
 import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { resolveProfileEngine } from "./profile-engine";
 import "./profile-editor.css";
@@ -55,8 +56,15 @@ export function ProfileEditor({
   const client = useContext(ClientContext);
   const groups = client?.state?.groups ?? [];
   const dialog = useRef<HTMLDialogElement>(null);
+  const [resolvedProxy, setResolvedProxy] = useState<Proxy>();
+  const [proxyLoadError, setProxyLoadError] = useState("");
+  const [proxyReload, setProxyReload] = useState(0);
+  const availableProxies =
+    resolvedProxy && !proxies.some((item) => item.id === resolvedProxy.id)
+      ? [...proxies, resolvedProxy]
+      : proxies;
   const currentProxy = profile?.proxyId
-    ? proxies.find((item) => item.id === profile.proxyId)
+    ? availableProxies.find((item) => item.id === profile.proxyId)
     : undefined;
   const currentProxyServer = formatProxyServer(currentProxy);
   const [name, setName] = useState(profile?.name ?? "");
@@ -108,7 +116,7 @@ export function ProfileEditor({
   const [selectedProxyId, setSelectedProxyId] = useState<string>(profile?.proxyId ?? "__new__");
   const activeProxy =
     selectedProxyId && selectedProxyId !== "__new__"
-      ? proxies.find((item) => item.id === selectedProxyId)
+      ? availableProxies.find((item) => item.id === selectedProxyId)
       : undefined;
   const activeProxyServer = formatProxyServer(activeProxy);
   const [proxyServer, setProxyServer] = useState(currentProxyServer);
@@ -131,6 +139,46 @@ export function ProfileEditor({
       ? !!proxyServer.trim()
       : !!activeProxy && proxyServer.trim() !== activeProxyServer;
 
+  const proxyUnresolved = proxyEnabled && selectedProxyId !== "__new__" && !activeProxy;
+  useEffect(() => {
+    if (!proxyUnresolved) return;
+    const proxyId = selectedProxyId;
+    const controller = new AbortController();
+    setProxyLoadError("");
+    void (async () => {
+      try {
+        let cursor = "";
+        const seen = new Set<string>();
+        do {
+          const result = await query(
+            { type: "proxy.list", limit: 500, cursor: cursor || undefined },
+            controller.signal,
+          );
+          controller.signal.throwIfAborted();
+          const page = result.data.proxies;
+          if (!page) throw new Error("The service returned no saved proxies.");
+          const saved = page.items.find((item) => item.id === proxyId);
+          if (saved) {
+            setResolvedProxy(saved);
+            setProxyServer(formatProxyServer(saved));
+            return;
+          }
+          cursor = page.nextCursor;
+          if (cursor && seen.has(cursor))
+            throw new Error("The service returned a repeated proxy cursor.");
+          seen.add(cursor);
+        } while (cursor);
+        throw new Error(
+          "The saved proxy could not be found. Choose another proxy or turn the proxy off.",
+        );
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setProxyLoadError(errorMessage(error, "The saved proxy could not be loaded."));
+      }
+    })();
+    return () => controller.abort();
+  }, [proxyUnresolved, selectedProxyId, proxyReload]);
+
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -147,6 +195,10 @@ export function ProfileEditor({
     }
     if (!locale.trim() || !timezone.trim()) {
       setValidation("Set a locale and timezone for this profile.");
+      return;
+    }
+    if (proxyUnresolved) {
+      setValidation("Wait for the saved proxy to load, or choose another proxy.");
       return;
     }
     if (proxyEnabled && !proxyServer.trim()) {
@@ -244,7 +296,8 @@ export function ProfileEditor({
       selectedProxyId !== "__new__" &&
       activeProxy &&
       !proxyServerChanged &&
-      proxyCredentials === (activeProxy.hasUsername || activeProxy.hasPassword ? "keep" : "clear")
+      (proxyCredentials === "keep" ||
+        (proxyCredentials === "clear" && !activeProxy.hasUsername && !activeProxy.hasPassword))
     ) {
       if (!profile || profile.proxyId !== selectedProxyId) {
         input.proxyId = selectedProxyId;
@@ -629,14 +682,17 @@ export function ProfileEditor({
                           setProxyCredentials("clear");
                           return;
                         }
-                        const picked = proxies.find((item) => item.id === nextId);
+                        const picked = availableProxies.find((item) => item.id === nextId);
                         setProxyServer(formatProxyServer(picked));
                         setProxyCredentials(
                           picked && (picked.hasUsername || picked.hasPassword) ? "keep" : "clear",
                         );
                       }}
                     >
-                      {proxies.map((item) => (
+                      {proxyUnresolved && (
+                        <option value={selectedProxyId}>Loading saved proxy…</option>
+                      )}
+                      {availableProxies.map((item) => (
                         <option key={item.id} value={item.id}>
                           {item.name} · {formatProxyServer(item)}
                           {item.hasPassword || item.hasUsername ? " · Auth" : ""}
@@ -645,10 +701,23 @@ export function ProfileEditor({
                       <option value="__new__">Create from proxy line…</option>
                     </select>
                   </label>
+                  {proxyUnresolved && proxyLoadError && (
+                    <p className="inline-error" role="alert">
+                      {proxyLoadError}{" "}
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => setProxyReload((value) => value + 1)}
+                      >
+                        Retry loading
+                      </button>
+                    </p>
+                  )}
                   <label className="field">
                     Proxy server
                     <input
                       value={proxyServer}
+                      disabled={proxyUnresolved}
                       onChange={(event) => setProxyServer(event.target.value)}
                       placeholder="http://proxy.example:8080 or user:pass@host:port"
                       required={proxyEnabled}
@@ -659,15 +728,14 @@ export function ProfileEditor({
                     Proxy credentials
                     <select
                       value={proxyCredentials}
+                      disabled={proxyUnresolved}
                       onChange={(event) => {
                         const value = event.target.value;
                         if (value === "keep" || value === "replace" || value === "clear")
                           setProxyCredentials(value);
                       }}
                     >
-                      {activeProxy && (activeProxy.hasUsername || activeProxy.hasPassword) && (
-                        <option value="keep">Keep saved credentials</option>
-                      )}
+                      {activeProxy && <option value="keep">Keep saved credentials</option>}
                       <option value="replace">Replace credentials</option>
                       <option value="clear">Use no credentials</option>
                     </select>
@@ -904,7 +972,11 @@ export function ProfileEditor({
             <button type="button" className="button secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="button primary" disabled={busy || creationBlocked}>
+            <button
+              type="submit"
+              className="button primary"
+              disabled={busy || creationBlocked || proxyUnresolved}
+            >
               <PendingLabel
                 type={profile ? "profile.update" : "profile.create"}
                 target={profile ? { profileId: profile.id } : { newProfile: true }}

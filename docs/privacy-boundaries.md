@@ -1,0 +1,58 @@
+# What an Aperture profile separates
+
+A saved profile keeps its own website data. A new profile or a duplicate starts with fresh website state. Returning to an existing profile lets a site recognize its saved session. Two profiles can still share the same computer, network and website account.
+
+Three questions matter when reading a privacy report.
+
+- **Is the data separate?** A second profile should not inherit the first profile’s sign-in cookies or site storage. Checkpoints and portable archives deliberately transfer some state.
+- **Can a site observe common characteristics?** Yes. The browser, rendering system, network and device can expose characteristics shared by several profiles.
+- **Will a site associate two visits or classify an action as automated?** That depends on information and decisions held by the site. Aperture cannot measure that from the local workspace.
+
+## Reading What sites see
+
+Select a profile and open **Details → What sites see**. An inactive profile shows configuration. With a running browser, the inspector combines policy, observations and any reported gaps. These represent different kinds of evidence.
+
+| Indicator | What it establishes | What remains unknown |
+| --- | --- | --- |
+| Configured | A setting or launch policy was selected. This includes Canvas mode, geolocation policy and WebRTC policy. | What every request, frame or third party observed. |
+| Observed | Aperture obtained a value from a particular browser or page context at a specific time. | What other contexts exposed, or what a server retained. |
+| Complete coverage | The tracked settings have no recorded gaps for the contexts covered by this check. | Whether all browser characteristics were examined. |
+| Aligned | The limited consistency checks in the inspector found no contradiction. | Whether two profiles are distinguishable or linkable, or whether a service accepts them. |
+| Checked route | An echo request used a particular exit address at the time shown. | Where a later connection travelled or what a different service saw. |
+| Extension inventory | The local profile contains the listed software metadata. | Whether a site can observe any particular extension. |
+
+The [identity report implementation](../internal/browser/identity.go) labels values by source. The [display and identity contract](reference/commands.md#display-identity-and-geometry) describes the limits of context coverage and window measurements.
+
+## Engine boundaries
+
+| Engine | What the profile controls | What can remain observable |
+| --- | --- | --- |
+| Standard native Chromium | Separate site state, locale, timezone, viewport, permissions and supported hardware settings. | The installed engine, operating system, host graphics and fonts. Canvas uses the engine default. |
+| Native Chromium with Canvas privacy | The native controls plus stable variation in Canvas text drawing for a given seed and build. | Native text measurements, other drawing operations, image encoding and actual graphics behavior. Two profiles can share the same rendering environment. |
+| Experimental Linux worker | A separate Linux browser environment using its fixed preset. | Linux and software graphics characteristics. Broad Canvas variation is disabled because it broke rendering in the pinned build. This engine has a separate sandbox and qualification risk. |
+
+The optional same-class setting on native engines limits selected reported values to the host class and varies headless display configuration. It does not provide another physical computer. The [native rendering evidence](rendering-validation.md) covers particular builds and fixtures. See the [worker notice](../docker/ENGINE-NOTICE.md) for its separate limitations.
+
+## What remains observable or linkable
+
+| Area | Residual exposure |
+| --- | --- |
+| Browser and device | The engine family, version, supported features, OS behavior, architecture and underlying computation remain related to the real installation. Pinning a build for continuity does not keep it current. |
+| Graphics, display and fonts | Text layout, font availability, graphics capabilities, window state, display behavior and rendering performance can overlap across profiles. WebGPU and other host combinations are outside the published native rendering qualification. |
+| Audio, media and peripherals | The application does not provide a complete separate audio system, codec environment, camera, microphone, touch device or sensor inventory. Browser permission rules still apply. |
+| Language, location and time | Profile settings affect supported browser values. They cannot establish physical presence or agreement with a network operator’s location records. |
+| Network | The real route, its provider, connection behavior, latency and network history remain outside a profile’s control. A configured policy or single route check is limited evidence. |
+| Website state | Cookies, stored records, cache and session history can identify a returning profile. Restoring a checkpoint or importing an archive may restore those identifiers. |
+| Authentication and account activity | A website can recognize the same login in separate profiles and retain prior sessions, account relationships and transaction records. Some credentials are bound to hardware or the operating system. |
+| Input and use | Pacing options affect the movement and timing of supported actions. A site still observes what happened and when. No local input test establishes human identity or human equivalence. |
+| Automation and external control | A browser under programmatic control is still automated. Attaching an external framework also moves actions outside Aperture’s ordinary command review and receipt guarantees. |
+
+Whether a characteristic is available depends on the browser, permissions and website. A common characteristic by itself does not prove visits belong to one person. The W3C [browser fingerprinting guidance](https://www.w3.org/TR/fingerprinting-guidance/) explains the difference between observable characteristics, event correlation and stored identifiers.
+
+## Local trust and recovery
+
+The app runs target pages separately from the trusted interface. Agent credentials carry scopes, and a lease identifies who currently controls a session. Approval protects declared proposals. Low-level actions and unrestricted external clients can still affect websites. The browser cannot reverse a completed remote action.
+
+The private workspace contains sensitive data. The entire directory is not encrypted by Aperture. Protect access to the operating-system account, local files, profile copies and exports. A redacted diagnostics preview is a separate artifact with a narrower set of fields.
+
+A successful local test is evidence for the particular boundary it exercises. No detection percentage, guarantee of anonymity or account-safety claim follows. See [support and qualification](SUPPORT.md), [the command reference](reference/commands.md) and [validation history](VALIDATION.md).

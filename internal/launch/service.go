@@ -3,10 +3,13 @@ package launch
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -76,7 +79,36 @@ func Start(options api.Options, port int) (*Service, error) {
 	return service, nil
 }
 
-func ServeUntilSignal(service *Service) error {
+// Serve validates all arguments before opening storage in either executable.
+func Serve(args []string, options api.Options) error {
+	port, err := Port()
+	if err != nil {
+		return err
+	}
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	flags.StringVar(&options.DataDir, "data-dir", options.DataDir, "private workspace data directory")
+	flags.IntVar(&port, "port", port, "localhost service port")
+	flags.StringVar(&options.AssetDir, "asset-dir", options.AssetDir, "built UI directory")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected positional argument to serve")
+	}
+	if port < 0 || port > 65535 {
+		return fmt.Errorf("invalid port: %d", port)
+	}
+	if strings.TrimSpace(options.DataDir) == "" {
+		return errors.New("serve requires a non-empty data directory")
+	}
+	options.DataDir, err = filepath.Abs(options.DataDir)
+	if err != nil {
+		return err
+	}
+	service, err := Start(options, port)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	fmt.Println("Open Aperture:", service.Server.LaunchURL(service.URL))

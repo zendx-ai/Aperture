@@ -4,6 +4,8 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 
 [Feature coverage and status](FEATURES.md) maps all current capability families to their guides, qualification evidence and planned work. The [current blueprint](BLUEPRINT.md) explains the user-selected portal collection/comparison optimization.
 
+[What an Aperture profile separates](privacy-boundaries.md) explains identity reports, engine limits and information that websites can still observe.
+
 ## Use Aperture
 
 1. [Install and launch](../README.md#run-locally).

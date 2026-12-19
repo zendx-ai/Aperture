@@ -217,3 +217,40 @@ func TestNavigateClientRedirectAndDownload(t *testing.T) {
 		t.Fatalf("download navigate failed: %v", err)
 	}
 }
+
+func TestCheckedClickRevalidatesTheHitPoint(t *testing.T) {
+	for _, mode := range []domain.InteractionMode{"instant", "natural"} {
+		t.Run(string(mode), func(t *testing.T) {
+			rt, id, ctx := inputRegressionSession(t, mode, `<!doctype html>
+      <style>button{position:absolute;left:80px;top:100px;width:160px;height:50px}</style>
+      <button id="other">Other</button><button id="target">Approved</button>
+      <p id="receipt">untouched</p>
+      <script>window.onmousedown=event=>document.getElementById("receipt").textContent=event.target.id</script>`)
+			session, err := rt.get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked := false
+			ctx = domain.WithClickCheck(ctx, func(ctx context.Context, pageID string) error {
+				p, err := session.current(pageID)
+				if err != nil {
+					return err
+				}
+				checked = true
+				// Reflow during the last form read leaves the node in the same
+				// document but places a different button at the former coordinates.
+				_, err = p.page.Context(ctx).Eval(`() => document.getElementById("target").style.left = "400px"`)
+				return err
+			})
+			err = rt.Act(ctx, id, domain.BrowserAction{Type: "click", Selector: "#target"})
+			var coded interface{ CodeValue() string }
+			if !checked || !errors.As(err, &coded) || !strings.EqualFold(coded.CodeValue(), "target_not_found") {
+				t.Fatalf("moved target was not rejected after validation, checked=%v err=%v", checked, err)
+			}
+			rows, err := rt.Extract(ctx, id, domain.ExtractInput{Selector: "#receipt"})
+			if err != nil || len(rows) != 1 || rows[0].Text != "untouched" {
+				t.Fatalf("unexpected press after reflow: %v %v", rows, err)
+			}
+		})
+	}
+}

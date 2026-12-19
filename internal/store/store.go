@@ -313,6 +313,29 @@ func (t *Tx) SaveRequest(id, hash string, result any) error {
 	return err
 }
 
+// CompleteRequest replaces only the caller's outstanding reservation. A
+// duplicate completion cannot overwrite a final result or a replay tombstone.
+func (t *Tx) CompleteRequest(id, hash string, reservation, result any) error {
+	pending, err := json.Marshal(reservation)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	updated, err := t.tx.Exec("UPDATE requests SET result=? WHERE id=? AND hash=? AND result=?", string(data), id, hash, string(pending))
+	if err != nil {
+		return err
+	}
+	if n, err := updated.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return errors.New("request reservation changed before completion")
+	}
+	return nil
+}
+
 func (s *Store) EncryptedSecrets() ([]string, error) {
 	rows, e := s.reads.Query("SELECT secret FROM documents WHERE secret IS NOT NULL AND secret<>''")
 	if e != nil {
@@ -332,5 +355,10 @@ func (s *Store) EncryptedSecrets() ([]string, error) {
 
 func (t *Tx) RemoveSessionsForProfile(profileID string) error {
 	_, err := t.tx.Exec("DELETE FROM sessions WHERE profile_id=?", profileID)
+	return err
+}
+
+func (t *Tx) RemoveSession(id string) error {
+	_, err := t.tx.Exec("DELETE FROM sessions WHERE id=?", id)
 	return err
 }

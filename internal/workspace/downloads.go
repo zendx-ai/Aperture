@@ -54,7 +54,7 @@ func (w *Workspace) registerDownload(sid, profileID string, d domain.Download, s
 		}
 		artifact = &domain.Artifact{ID: d.ArtifactID, Name: d.SuggestedName, Kind: "download", ProfileID: new(profileID), Owner: &domain.ArtifactOwner{Kind: "session", ID: sid}, MIMEType: source.MIMEType, Bytes: d.Bytes, SHA256: d.SHA256, CreatedAt: now()}
 	}
-	return w.store.Transaction(func(tx *store.Tx) error {
+	err := w.store.Transaction(func(tx *store.Tx) error {
 		if artifact != nil {
 			if err := tx.Set("artifact", artifact.ID, artifact, nil); err != nil {
 				return err
@@ -68,6 +68,10 @@ func (w *Workspace) registerDownload(sid, profileID string, d domain.Download, s
 		}
 		return tx.Set("download:"+sid, d.ID, savedDownload{SessionID: sid, Download: d}, nil)
 	})
+	if err == nil {
+		w.events.Publish("state", map[string]any{"sessionId": sid})
+	}
+	return err
 }
 
 func (w *Workspace) sessionDownloads(ctx context.Context, id string) ([]domain.Download, error) {

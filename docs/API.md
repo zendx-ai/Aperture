@@ -13,7 +13,7 @@ Use the [complete command reference](reference/commands.md) for exact fields, de
 | `GET /api/whoami` | This token’s `{credentialId, name, scope, client, clientNote}`; `client` is caller-supplied |
 | `GET /api/state` | Profiles, engines, sessions, collection summaries, proposals, bounded operation history, artifacts, checkpoints and settings |
 | `GET /api/events` | Server-Sent Events stream for committed workspace changes (`Last-Event-ID`, bounded queue, 15s heartbeat, up to 8 streams/credential; `read` scope) |
-| `POST /api/command` | One typed workspace command; returns `{ data, state }` |
+| `POST /api/command` | One typed workspace command returning `data` and an optional `state` summary. |
 | `GET /api/sessions/:id/preview.jpg` | Current page image (PNG content type); requires `read` authority, like observation |
 | `GET /api/sessions/:id/screencast` | WebSocket interactive screencast for human-controlled worker sessions (`human` UI cookie only; admin tokens rejected; single viewer; serialized fenced input) |
 | `GET /api/artifacts/:id/file` | Stored kind determines authority: ordinary outputs read, checkpoint/cookie/archive payloads admin, unknown kinds rejected; supports byte ranges for video seeking |
@@ -90,6 +90,8 @@ Prepare consequential actions through `proposal.create`:
 ```
 
 The selectors above belong to the local practice site. Fill its title and content first, as shown in the [practice guide](guide.md). For another site, choose selectors and confirmation text from an actual observation. By default a human reviews the proposal in Activity. An explicit profile setting allows unattended declared writes. Approval validates the original page, document and editable-field snapshot. A pre-existing confirmation cannot prove a new write.
+
+A committed command can return success without a state summary when the summary read fails. Keep the returned receipt and refresh with `GET /api/state`. Never repeat a write just to refresh a view.
 
 `session.act` success data contains `operationId` and the original Session snapshot; failures identify `error.operationId`. `session.batch` executes 1–20 actions sequentially under one control grant and returns `data.batch: {completed, total}` alongside `operationId` (and optional trailing `observation`); partial failures preserve `data.batch` and `error.operationId` across HTTP, CLI and MCP. All `/api/command` envelopes accept `omitState?: boolean` (set automatically by CLI and MCP) to skip full workspace state enumeration while still refreshing `data.session` for session-returning commands. Replaying an identical request with the same ID and principal returns the original success data or error code, message and HTTP status, without dispatching again (stored `act-outcome` rows omit trailing observation text/element values from persistent storage). While it is running, replay returns `409 request_in_progress`. After a receipt write failure ends the attempt, replay returns `409 operation_uncertain` with the operation ID. Acts without `requestId` retain operation history without a replay snapshot. CLI and MCP errors retain the operation ID. IDs retain workspace-wide replay prevention. This reads the first outcome; inspect it before preparing another action.
 

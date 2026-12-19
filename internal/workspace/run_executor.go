@@ -89,11 +89,18 @@ func (rn *runner) stepContext() (context.Context, context.CancelFunc) {
 }
 
 func (rn *runner) act(a domain.BrowserAction) error {
+	return rn.actWithCheck(a, nil)
+}
+
+func (rn *runner) actWithCheck(a domain.BrowserAction, check domain.ClickCheck) error {
 	rn.step++
 	stepCtx, stop := rn.stepContext()
 	defer stop()
 	if e := rn.w.runFence(rn.r.ID, rn.r.Epoch); e != nil {
 		return e
+	}
+	if check != nil {
+		stepCtx = domain.WithClickCheck(stepCtx, check)
 	}
 	_, e := rn.w.executeData(stepCtx, domain.Command{Type: "session.act", SessionID: rn.session.ID, Lease: rn.lease, Action: &a, RequestID: fmt.Sprintf("run:%s:%d:%d", rn.r.ID, rn.r.Epoch, rn.step)}, rn.controller)
 	return e
@@ -258,8 +265,26 @@ func (rn *runner) openSource() *runStop {
 			return rn.fail(e)
 		}
 	}
+	if len(rn.r.Config.Source.Bindings) > 0 {
+		stepCtx, stop := rn.stepContext()
+		e = rn.w.verifyBindings(stepCtx, rn.session.ID, rn.lease, rn.controller, rn.r.Config.Source.Bindings, rn.r.Config.Parameters, observed.ID, observed.Revision)
+		stop()
+		if e != nil {
+			return rn.fail(e)
+		}
+	}
 	if f := rn.r.Config.Source.ApplyFilter; f != nil {
-		if e = rn.act(domain.BrowserAction{Type: "click", Selector: f.Selector, Frames: f.Frames, Shadow: f.Shadow}); e != nil {
+		var check domain.ClickCheck
+		if bindings := rn.r.Config.Source.Bindings; len(bindings) > 0 {
+			check = func(input context.Context, pageID string) error {
+				if pageID != observed.ID {
+					return fail("source_mismatch", "The active page changed before Apply.", 409)
+				}
+				return rn.w.checkBindingSet(input, rn.session.ID, rn.session.ProfileID, bindings, rn.r.Config.Parameters, pageID, observed.Revision)
+			}
+		}
+		apply := domain.BrowserAction{Type: "click", Selector: f.Selector, Frames: f.Frames, Shadow: f.Shadow}
+		if e = rn.actWithCheck(apply, check); e != nil {
 			return rn.fail(e)
 		}
 	}

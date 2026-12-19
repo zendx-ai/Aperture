@@ -99,11 +99,12 @@ type ProxyCountryAcceptance struct {
 }
 
 type RotationOutcome struct {
-	Method            string `json:"method"`
-	Dispatched        bool   `json:"dispatched"`
-	StatusCode        int    `json:"statusCode,omitempty"`
-	RoutesMarkedStale int    `json:"routesMarkedStale"`
-	Error             string `json:"error,omitempty"`
+	HistoricalCheckUnavailable bool   `json:"historicalCheckUnavailable,omitempty"`
+	Method                     string `json:"method"`
+	Dispatched                 bool   `json:"dispatched"`
+	StatusCode                 int    `json:"statusCode,omitempty"`
+	RoutesMarkedStale          int    `json:"routesMarkedStale"`
+	Error                      string `json:"error,omitempty"`
 }
 
 type IdentitySuggestions struct {

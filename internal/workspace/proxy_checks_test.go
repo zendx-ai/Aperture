@@ -3,12 +3,15 @@ package workspace_test
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,7 +237,12 @@ func TestProxyRotationSSRFRefusalRunningSessionStaleRoutesAndSeparation(t *testi
 	}))
 	defer rotSrv.Close()
 
+	var echoFails atomic.Bool
 	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if echoFails.Load() {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		_, _ = io.WriteString(w, "ip=198.51.100.22\nloc=US\n")
 	}))
 	defer echo.Close()
@@ -292,6 +300,7 @@ func TestProxyRotationSSRFRefusalRunningSessionStaleRoutesAndSeparation(t *testi
 	}
 	run(t, w, domain.Command{Type: "session.stop", SessionID: sess.ID}, human)
 
+	echoFails.Store(true)
 	rotRes := run(t, w, domain.Command{
 		Type:      "proxy.rotate",
 		ProxyID:   px.ID,
@@ -305,13 +314,24 @@ func TestProxyRotationSSRFRefusalRunningSessionStaleRoutesAndSeparation(t *testi
 	if strings.Contains(string(rotResJSON), "ROTATE_SECRET_BODY") || strings.Contains(string(rotResJSON), "secret-token") {
 		t.Fatalf("rotation response leaked body or URL secret: %s", rotResJSON)
 	}
-	// Replay same requestId must not re-hit rotSrv.
-	_ = run(t, w, domain.Command{
+	if check := rotRes.Data.Proxy.LastCheck; check == nil || check.Error == "" {
+		t.Fatal("missing failed follow-up check")
+	}
+	echoFails.Store(false)
+	newer := run(t, w, domain.Command{Type: "proxy.check", ProxyID: px.ID}, human)
+	if check := newer.Data.Proxy.LastCheck; check == nil || check.Error != "" {
+		t.Fatal("later check must succeed")
+	}
+	// A replay keeps the original failed check, even after a newer success.
+	replay := run(t, w, domain.Command{
 		Type:      "proxy.rotate",
 		ProxyID:   px.ID,
 		RequestID: "rot-post-1",
 		Input:     raw(map[string]any{"method": "POST"}),
 	}, human)
+	if !reflect.DeepEqual(replay.Data.Proxy, rotRes.Data.Proxy) || !reflect.DeepEqual(replay.Data.Rotation, rotRes.Data.Rotation) {
+		t.Fatal("replay substituted newer route evidence")
+	}
 	rotMu.Lock()
 	methodCount := len(rotMethods)
 	rotMu.Unlock()
@@ -445,4 +465,144 @@ func TestStrictProxyLaunchAcceptanceAndProvenance(t *testing.T) {
 		t.Fatalf("expected verified Route on strict session start: %+v", sess)
 	}
 	run(t, w, domain.Command{Type: "session.stop", SessionID: sess.ID}, human)
+}
+
+func TestRotationOutcomeWriteFailureCannotRedispatch(t *testing.T) {
+	dir := t.TempDir()
+	w, err := workspace.New(dir, newFake())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { calls.Add(1); rw.WriteHeader(204) }))
+	defer provider.Close()
+	echo := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(rw, "ip=198.51.100.22\nloc=US\n") }))
+	defer echo.Close()
+	target, _ := url.Parse(echo.URL)
+	scheme, host, port, _ := startForwardTestProxy(t, target.Host)
+	run(t, w, domain.Command{Type: "settings.update", Input: raw(map[string]any{"echoUrl": echo.URL})}, human)
+	px := run(t, w, domain.Command{Type: "proxy.create", RequestID: "px", Input: raw(map[string]any{"name": "Test", "scheme": scheme, "host": host, "port": port, "changeIpUrl": provider.URL})}, human).Data.Proxy
+	profile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Test", "proxyId": px.ID})}, human).Data.Profile
+	sess := run(t, w, domain.Command{Type: "session.start", ProfileID: profile.ID}, human).Data.Session
+	run(t, w, domain.Command{Type: "proxy.check", ProxyID: px.ID}, human)
+	run(t, w, domain.Command{Type: "session.stop", SessionID: sess.ID}, human)
+	dial := (&net.Dialer{Timeout: time.Second}).DialContext
+	workspace.SetRotationDialerForTest(w, dial)
+	db, err := sql.Open("sqlite", filepath.Join(dir, "workspace.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("CREATE TRIGGER reject_completion BEFORE UPDATE ON requests BEGIN SELECT RAISE(ABORT,'receipt error'); END"); err != nil {
+		t.Fatal(err)
+	}
+	c := domain.Command{Type: "proxy.rotate", ProxyID: px.ID, RequestID: "rotate", Input: raw(map[string]any{"method": "POST"})}
+	if _, err = w.Execute(context.Background(), c, human); code(err) != "rotation_uncertain" || calls.Load() != 1 {
+		t.Fatalf("first outcome=%v, calls=%d", err, calls.Load())
+	}
+	if err = w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("DROP TRIGGER reject_completion"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := workspace.New(dir, newFake())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	workspace.SetRotationDialerForTest(restored, dial)
+	st, err := restored.State(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Sessions) != 1 || st.Sessions[0].Route == nil || !st.Sessions[0].Route.Stale || st.Proxies[0].LastCheck != nil {
+		t.Fatal("rotation retained current-looking route evidence after restart")
+	}
+	if _, err = restored.Execute(context.Background(), c, human); code(err) != "rotation_uncertain" || calls.Load() != 1 {
+		t.Fatalf("replay=%v, calls=%d", err, calls.Load())
+	}
+	c.Input = nil
+	if _, err = restored.Execute(context.Background(), c, human); code(err) != "idempotency_conflict" || calls.Load() != 1 {
+		t.Fatalf("changed replay=%v, calls=%d", err, calls.Load())
+	}
+}
+
+func TestRotationSnapshotSurvivesConcurrentEditAndUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	w, err := workspace.New(dir, newFake())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer provider.Close()
+	entered, release := make(chan struct{}), make(chan struct{})
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, "ip=198.51.100.22\nloc=US\n")
+	}))
+	defer echo.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	target, _ := url.Parse(echo.URL)
+	scheme, host, port, _ := startForwardTestProxy(t, target.Host)
+	run(t, w, domain.Command{Type: "settings.update", Input: raw(map[string]any{"echoUrl": echo.URL})}, human)
+	px := run(t, w, domain.Command{Type: "proxy.create", RequestID: "initial", Input: raw(map[string]any{"name": "Initial", "scheme": scheme, "host": host, "port": port, "changeIpUrl": provider.URL})}, human).Data.Proxy
+	workspace.SetRotationDialerForTest(w, (&net.Dialer{Timeout: time.Second}).DialContext)
+	rotate := domain.Command{Type: "proxy.rotate", ProxyID: px.ID, RequestID: "pending"}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var result domain.CommandResult
+	done := make(chan error, 1)
+	go func() { r, e := w.Execute(ctx, rotate, human); result = r; done <- e }()
+	select {
+	case <-entered:
+	case e := <-done:
+		t.Fatalf("rotation finished without a check: %v", e)
+	case <-ctx.Done():
+		t.Fatal("follow-up check did not start")
+	}
+	newer := run(t, w, domain.Command{Type: "proxy.update", ProxyID: px.ID, Input: raw(map[string]any{"host": "updated.test"})}, human).Data.Proxy
+	unblock()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if newer.Revision == px.Revision || result.Data.Proxy == nil || result.Data.Proxy.Revision != px.Revision || result.Data.Proxy.LastCheck == nil || result.Data.Proxy.LastCheck.ExitIP != "198.51.100.22" {
+		t.Fatal("original check was attributed to a different revision")
+	}
+	if current := result.State.Proxies[0]; current.Host != "updated.test" || current.LastCheck != nil {
+		t.Fatal("a stale check overwrote the live endpoint")
+	}
+	run(t, w, domain.Command{Type: "proxy.delete", ProxyID: px.ID}, human)
+	replay := run(t, w, rotate, human)
+	if !reflect.DeepEqual(replay.Data.Proxy, result.Data.Proxy) || calls.Load() != 1 {
+		t.Fatal("lost saved evidence on replay after deletion")
+	}
+	// Receipts recorded before snapshots retained the provider outcome only.
+	db, err := sql.Open("sqlite", filepath.Join(dir, "workspace.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("UPDATE requests SET result=json_remove(result,'$.rotationProxy') WHERE id LIKE 'task:%:pending'"); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := w.Execute(ctx, rotate, human)
+	if err != nil || legacy.Data.Proxy != nil || legacy.Data.Rotation == nil || legacy.Data.Rotation.StatusCode != 204 || !legacy.Data.Rotation.HistoricalCheckUnavailable || calls.Load() != 1 {
+		t.Fatalf("legacy receipt lost its original outcome: %v", err)
+	}
 }

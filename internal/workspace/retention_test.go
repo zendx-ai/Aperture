@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -613,4 +614,94 @@ func TestRetentionReviewFixesSettledProposalsUpgradedDefaultsAndLegacyArtifacts(
 		t.Fatalf("reopen after settled proposal prune failed: %v", err)
 	}
 	_ = wsReopened.Close()
+}
+
+func TestRetentionReleasesStoppedSessionOperations(t *testing.T) {
+	w, _ := openRetentionWorkspace(t, time.Now().UTC().Add(110*24*time.Hour))
+	p := domain.Principal{Kind: "human", ID: "local-user"}
+	run := func(c domain.Command) domain.CommandResult {
+		d, err := w.Execute(context.Background(), c, p)
+		if err != nil {
+			t.Fatalf("%s: %v", c.Type, err)
+		}
+		return d
+	}
+	profile := run(domain.Command{Type: "profile.create", Input: json.RawMessage("{\"name\":\"Stopped\",\"engine\":\"chromium\"}")}).Data.Profile
+	s := run(domain.Command{Type: "session.start", ProfileID: profile.ID}).Data.Session
+	run(domain.Command{Type: "session.act", SessionID: s.ID, RequestID: "sample", Action: &domain.BrowserAction{Type: "reload"}})
+	if preview := run(domain.Command{Type: "retention.preview"}).Data.RetentionPreview; preview.Operations.EligibleCount != 0 {
+		t.Fatal("live session operation was eligible for deletion")
+	}
+	run(domain.Command{Type: "session.stop", SessionID: s.ID})
+	prev := run(domain.Command{Type: "retention.preview"}).Data.RetentionPreview
+	if prev.Operations.EligibleCount != 1 {
+		t.Error("expected old settled action to be eligible")
+	}
+}
+
+type summaryFailureBrowser struct {
+	retentionFakeBrowser
+	fail bool
+}
+
+func (b *summaryFailureBrowser) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
+	if b.fail {
+		return nil, errors.New("state unavailable")
+	}
+	return b.retentionFakeBrowser.Engines(ctx)
+}
+func TestCommittedActionSurvivesStateRefreshFailure(t *testing.T) {
+	b := &summaryFailureBrowser{}
+	w, err := New(t.TempDir(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	p := domain.Principal{Kind: "human", ID: "local-user"}
+	start, err := w.Execute(context.Background(), domain.Command{Type: "session.quick"}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := domain.Command{Type: "session.act", RequestID: "sample", SessionID: start.Data.Session.ID, Action: &domain.BrowserAction{Type: "reload"}}
+	b.fail = true
+	first, err := w.Execute(context.Background(), c, p)
+	if err != nil || first.State != nil || first.Data.OperationID == "" {
+		t.Fatalf("lost committed result during failed state refresh: %+v, %v", first, err)
+	}
+	b.fail = false
+	replay, err := w.Execute(context.Background(), c, p)
+	if err != nil || replay.State == nil || replay.Data.OperationID != first.Data.OperationID || b.actCalls != 1 {
+		t.Fatalf("replay changed outcome: calls %d, id %q, error %v", b.actCalls, replay.Data.OperationID, err)
+	}
+}
+
+func TestPendingCleanupNeverRemovesAnotherWorkspaceFile(t *testing.T) {
+	w, dir := openRetentionWorkspace(t, time.Now())
+	other := t.TempDir()
+	for _, root := range []string{dir, other} {
+		parent := filepath.Join(root, "artifacts")
+		if err := os.MkdirAll(parent, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(parent, "same-name"), []byte("owned"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := pendingFileDelete{ID: "copied", Path: filepath.Join(other, "artifacts", "same-name")}
+	if err := w.store.Set("pending-delete", record.ID, record, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(dir, &retentionFakeBrowser{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	for _, root := range []string{dir, other} {
+		if got, err := os.ReadFile(filepath.Join(root, "artifacts", "same-name")); err != nil || string(got) != "owned" {
+			t.Fatal("cleanup removed an unrelated file")
+		}
+	}
 }

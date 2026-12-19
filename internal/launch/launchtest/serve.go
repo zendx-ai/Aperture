@@ -20,15 +20,18 @@ func ServeCleanupExitStatus(t *testing.T, main func()) {
 	t.Helper()
 	if os.Getenv("APERTURE_TEST_SERVE_CHILD") == "1" {
 		os.Args = []string{"aperture", "serve"}
+		if override := os.Getenv("APERTURE_TEST_SERVE_OVERRIDE"); override != "" {
+			os.Args = append(os.Args, "--data-dir", override, "--port", "0")
+		}
 		main()
 		return
 	}
 	testName := t.Name()
-	for _, scenario := range []string{"clean", "shutdown_failure", "startup_failure"} {
+	for _, scenario := range []string{"clean", "flags", "shutdown_failure", "startup_failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
 			port := 0
-			if scenario == "startup_failure" {
+			if scenario == "startup_failure" || scenario == "flags" {
 				listener, err := net.Listen("tcp", "127.0.0.1:0")
 				if err != nil {
 					t.Fatal(err)
@@ -53,6 +56,10 @@ func ServeCleanupExitStatus(t *testing.T, main func()) {
 			defer cancel()
 			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(testName)+"$")
 			command.Env = append(os.Environ(), "APERTURE_TEST_SERVE_CHILD=1", "APERTURE_DATA_DIR="+dir, "APERTURE_PORT="+strconv.Itoa(port))
+			override := filepath.Join(t.TempDir(), "explicit")
+			if scenario == "flags" {
+				command.Env = append(command.Env, "APERTURE_TEST_SERVE_OVERRIDE="+override)
+			}
 			var stderr bytes.Buffer
 			command.Stderr = &stderr
 			stdout, err := command.StdoutPipe()
@@ -96,6 +103,18 @@ func ServeCleanupExitStatus(t *testing.T, main func()) {
 				}
 			}
 			err = command.Wait()
+			if scenario == "flags" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(filepath.Join(override, "workspace.sqlite")); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "workspace.sqlite")); !os.IsNotExist(err) {
+					t.Fatal("opened default workspace despite --data-dir")
+				}
+				return
+			}
 			if scenario == "clean" {
 				if err != nil {
 					t.Fatalf("clean shutdown: %v %s", err, stderr.String())

@@ -19,11 +19,23 @@ func (w *Workspace) recover(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := w.recoverArchiveImports(ctx); err != nil {
+		return err
+	}
 	sessions, err := w.sessions()
 	if err != nil {
 		return err
 	}
 	for _, s := range sessions {
+		if s.Purpose == domain.LaunchMaintenance {
+			var archiveCleanup archiveImportCleanup
+			if pending, err := w.store.Get("archive-import", s.ProfileID, &archiveCleanup); err != nil {
+				return err
+			} else if pending && archiveCleanup.SessionID == s.ID {
+				continue
+			}
+		}
+
 		if s.Dialog != nil {
 			s.Dialog = nil
 			if err := w.saveSession(s, nil); err != nil {

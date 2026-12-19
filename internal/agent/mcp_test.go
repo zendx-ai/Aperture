@@ -64,8 +64,14 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 		t.Fatalf("got %d MCP tools", len(listed.Tools))
 	}
 	for _, tool := range listed.Tools {
-		if tool.Name == "aperture_control" && strings.Contains(strings.ToLower(tool.Description), "resume") {
-			t.Fatalf("agent control still advertises human-only session resume: %q", tool.Description)
+		if tool.Name == "aperture_control" {
+			schema, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(strings.ToLower(tool.Description), "resume") || strings.Contains(string(schema), `"resume"`) {
+				t.Fatal("agent control advertises a human-only operation")
+			}
 		}
 	}
 	received = domain.Command{}
@@ -73,8 +79,8 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !resume.IsError || !strings.Contains(resume.Content[0].(*mcp.TextContent).Text, "person must resume") || received.Type != "" {
-		t.Fatalf("legacy resume did not fail locally with human guidance: result=%#v command=%#v", resume, received)
+	if !resume.IsError || len(resume.Content) != 1 || !strings.Contains(resume.Content[0].(*mcp.TextContent).Text, "enum") || received.Type != "" {
+		t.Fatalf("human-only resume did not fail at schema validation: result=%#v command=%#v", resume, received)
 	}
 	state, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_workspace", Arguments: map[string]any{}})
 	if err != nil {

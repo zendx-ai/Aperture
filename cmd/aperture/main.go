@@ -1,7 +1,6 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,31 +43,9 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	port, err := launch.Port()
-	if err != nil {
-		return err
-	}
 	assetDir := os.Getenv("APERTURE_ASSET_DIR")
 	if assetDir == "" {
 		assetDir = "dist"
-	}
-	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
-	flags.StringVar(&defaults, "data-dir", defaults, "private workspace data directory")
-	flags.IntVar(&port, "port", port, "localhost service port")
-	flags.StringVar(&assetDir, "asset-dir", assetDir, "built UI directory")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if len(flags.Args()) > 0 {
-		return fmt.Errorf("unexpected serve arguments: %v", flags.Args())
-	}
-	if port < 0 || port > 65535 {
-		return fmt.Errorf("invalid port: %d", port)
-	}
-	root, err := filepath.Abs(defaults)
-	if err != nil {
-		return err
 	}
 	workerDir, err := dockerDir()
 	if err != nil {
@@ -79,9 +56,5 @@ func serve(args []string) error {
 	} else {
 		workerDir = ""
 	}
-	service, err := launch.Start(api.Options{DataDir: root, AssetDir: assetDir, DockerDir: workerDir}, port)
-	if err != nil {
-		return err
-	}
-	return launch.ServeUntilSignal(service)
+	return launch.Serve(args, api.Options{DataDir: defaults, AssetDir: assetDir, DockerDir: workerDir})
 }

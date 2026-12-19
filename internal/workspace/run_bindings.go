@@ -221,14 +221,12 @@ func (w *Workspace) bindValue(ctx context.Context, sid string, lease *domain.Lea
 	if e = w.checkGeneration(sid, p, generation, lease); e != nil {
 		return failure(e, "uncertain")
 	}
-	matched := after.Value == text
 	if b.Value.Kind == "file" {
-		matched = len(after.Files) == 1 && after.Files[0].Name == fileName && after.Files[0].Size == b.Value.SizeBytes && after.Files[0].Digest == b.Value.Digest
 		receipt.Coverage = "Pinned local bytes and selected browser File bytes/name/size verified; remote server receipt is not verified."
 	} else {
 		receipt.Coverage = "Exact destination text value matched."
 	}
-	if !matched || after.PageID != before.PageID || after.Revision != before.Revision {
+	if !bindingMatches(b.Value, text, fileName, after) || after.PageID != before.PageID || after.Revision != before.Revision {
 		return failure(fail("binding_mismatch", "The destination did not retain the exact input value.", 409), "uncertain")
 	}
 	if e = w.finishOperation(op.ID, "succeeded", receipt.Coverage); e != nil {
@@ -236,4 +234,54 @@ func (w *Workspace) bindValue(ctx context.Context, sid string, lease *domain.Lea
 	}
 	receipt.Verified = true
 	return receipt, nil
+}
+
+func bindingMatches(source domain.ValueRef, text, fileName string, actual domain.BindingValue) bool {
+	if source.Kind != "file" {
+		return actual.Value == text
+	}
+	return len(actual.Files) == 1 && actual.Files[0].Name == fileName &&
+		actual.Files[0].Size == source.SizeBytes && actual.Files[0].Digest == source.Digest
+}
+
+// A subsequent edit can reset an earlier control. Read the complete set again
+// on the original document before the task is allowed to apply the filter.
+func (w *Workspace) verifyBindings(ctx context.Context, sid string, lease *domain.Lease, p domain.Principal, bindings []domain.FieldBinding, parameters map[string]string, pageID string, revision int) error {
+	generation, err := w.grant(sid, p, lease)
+	if err != nil {
+		return err
+	}
+	m := w.lock(sid)
+	m.Lock()
+	defer m.Unlock()
+	session, err := w.session(sid)
+	if err != nil {
+		return err
+	}
+	input, cancel, err := w.beginInput(ctx, sid, p, generation, lease)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	if err := w.checkBindingSet(input, sid, session.ProfileID, bindings, parameters, pageID, revision); err != nil {
+		return err
+	}
+	return w.checkGeneration(sid, p, generation, lease)
+}
+
+func (w *Workspace) checkBindingSet(input context.Context, sid, profileID string, bindings []domain.FieldBinding, parameters map[string]string, pageID string, revision int) error {
+	for _, binding := range bindings {
+		text, name, err := w.bindingSource(binding.Value, parameters, profileID)
+		if err != nil {
+			return err
+		}
+		value, err := w.runtime.ReadBindingTarget(input, sid, domain.BindingTarget{Ref: binding.Ref, Selector: binding.Selector, Frames: binding.Frames, Shadow: binding.Shadow, PageID: pageID, Revision: &revision})
+		if err != nil {
+			return err
+		}
+		if !bindingMatches(binding.Value, text, name, value) || value.PageID != pageID || value.Revision != revision {
+			return fail("binding_mismatch", "The complete destination input set no longer matches the pinned values.", 409)
+		}
+	}
+	return input.Err()
 }

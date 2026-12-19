@@ -348,6 +348,9 @@ func naturalClick(ctx context.Context, in *inputSession) error {
 	if e = p.inputCheck(ctx, guard, revision); e != nil {
 		return e
 	}
+	if e = guard.validateClick(ctx); e != nil {
+		return e
+	}
 	if e = hitTestActionPoint(ctx, guard, x, y); e != nil {
 		x, y = safePoint.X, safePoint.Y
 		global, e = locatorPagePoint(ctx, guard, x, y)
@@ -355,6 +358,9 @@ func naturalClick(ctx context.Context, in *inputSession) error {
 			return e
 		}
 		if e = p.moveWithPersona(ctx, guard, revision, global, elemWidth, in.persona); e != nil {
+			return e
+		}
+		if e = guard.validateClick(ctx); e != nil {
 			return e
 		}
 		if e = hitTestActionPoint(ctx, guard, x, y); e != nil {

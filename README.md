@@ -6,7 +6,7 @@ Start with the [documentation index](docs/index.md), check [feature coverage and
 
 ## Run locally
 
-Development needs Go 1.26+ with the repository-selected 1.26.8 toolchain, Node.js matching `^22.18.0 || ^24.11.0 || >=26.0.0`, npm 11.17.0, and installed regular Google Chrome. The Node.js range comes from the locked Vite+ dependency; npm is pinned in `package.json`. Node.js is a build tool; the controller and desktop app run in Go. Historical Wails 3 desktop validation covers Intel macOS 15+; later expansion changes need their own candidate qualification. Docker is needed only for the experimental fingerprint Chromium worker.
+Development needs Go 1.26+ with the repository-selected 1.27.5 toolchain, Node.js matching `^22.18.0 || ^24.11.0 || >=26.0.0`, npm 11.17.0, and installed regular Google Chrome. The Node.js range comes from the locked Vite+ dependency; npm is pinned in `package.json`. Node.js is a build tool; the controller and desktop app run in Go. Historical Wails 3 desktop validation covers Intel macOS 15+; later expansion changes need their own candidate qualification. Docker is needed only for the experimental fingerprint Chromium worker.
 
 ```sh
 npm ci
@@ -25,13 +25,13 @@ npm run package:desktop
 open release/Aperture.app
 ```
 
-The resulting `release/Aperture.app` is an unsigned candidate until the [release gates](docs/RELEASE.md) pass. The packager creates an inventory and exact file hashes; Chrome and optional FFmpeg are installed separately. The app preserves the former Electron app's `~/Library/Application Support/aperture-browser/workspace` data directory. Set `APERTURE_DATA_DIR` to use an isolated workspace.
+The resulting `release/Aperture.app` is an unsigned candidate until the [release gates](docs/RELEASE.md) pass. The packager creates an inventory and exact file hashes; Chrome and optional FFmpeg are installed separately. The app preserves the former Electron app's `~/Library/Application Support/aperture-browser/workspace` data directory. Set `APERTURE_DATA_DIR` to use an isolated workspace. Both executables accept `serve --data-dir <directory> --port <port> --asset-dir <directory>`. Each flag is optional. For tests, choose a separate data directory and port explicitly. Port `0` selects a free port. Invalid arguments stop startup before storage opens.
 
 ## Working scope
 
 - Persistent profiles with search, tags, duplication, proxy configuration, locale, timezone, viewport and stable seed; disposable quick sessions.
 - Maintained native Chrome, explicitly classified testing/legacy modes, an experimental Linux fingerprint worker and an explicit source-built native Canvas privacy option. Target websites run in separate browser processes, outside the Wails interface webview.
-- [Fast, Natural or website-based input pacing](docs/NATURAL_INPUT.md), multiple pages, live preview, Unicode text, file uploads, PNG screenshots and optional WebM recording. Recording requires `ffmpeg` on `PATH` or `APERTURE_FFMPEG_PATH`.
+- [Fast, Natural or website-based input pacing](docs/NATURAL_INPUT.md), multiple pages, live preview, Unicode text, file uploads, PNG screenshots and optional WebM recording. Recording requires FFmpeg with JPEG input, libvpx VP8 and WebM support on `PATH` or at `APERTURE_FFMPEG_PATH`.
 - Revocable agent leases, human takeover, manual login/challenge handoff, capacity limits, idle agent-session cleanup and measured resources.
 - Durable collections with source URLs, capture time, per-record query context, deduplication and JSON/CSV/Markdown export.
 - Versioned Tasks and durable Runs: configurable field schemas, exact-value bindings, pagination, detail pages, bounded progress, human recovery, partial results, baseline comparisons and exports.
@@ -44,7 +44,7 @@ The resulting `release/Aperture.app` is an unsigned candidate until the [release
 - Lease-controlled JavaScript evaluation, opt-in console capture and bounded redacted network metadata. Isolated-world evaluation does not provide origin or network isolation.
 - Attention inbox, human reconciliation, eligible macOS notices, open-in-profile and exclusive external framework attachment. Each retains its authority and qualification limits.
 
-The [feature inventory](docs/FEATURES.md) maps these capabilities to instructions and evidence. Approved proxy-fleet, bulk, template, Trash, transfer, picker, event-stream and retention work remains planned. [Backlog](docs/BACKLOG.md) identifies deferred work.
+The [feature inventory](docs/FEATURES.md) maps these capabilities to instructions and evidence. See [profile privacy boundaries](docs/privacy-boundaries.md) for what stays separate and what websites may still observe. [Backlog](docs/BACKLOG.md) identifies deferred work.
 
 ## Fingerprint engine
 

@@ -13,7 +13,7 @@ Run from the repository root in an interactive Intel macOS 15+ session. Install 
 - The [development toolchain](../README.md#run-locally) and Xcode command-line tools.
 - Python 3.14 or later for the [engine-tool fixture suite](../engine/BUILDING.md#check-the-exporter-tools).
 - Regular Google Chrome for the native and headed browser checks.
-- FFmpeg on `PATH`, or its executable path in `APERTURE_FFMPEG_PATH`. Recording is optional for ordinary use but required by the release recording gate.
+- FFmpeg with JPEG input, libvpx VP8 and WebM support on `PATH`, or its executable path in `APERTURE_FFMPEG_PATH`. Recording is optional for ordinary use but required by the release recording gate.
 - Playwright's UI browser, installed after `npm ci` with `npx playwright install chromium`.
 
 Build and check the candidate:
@@ -78,7 +78,7 @@ The [production release ticket](../.scratch/aperture-production/issues/03-releas
 
 ## Toolchain security baseline
 
-The initial local Go 1.26.5 scan reported eight affected standard-library advisories, including six reachable findings. The repository now selects Go 1.26.8 through `go.mod` and pins the same patch in CI; final validation must use that toolchain. Go's [official release history](https://go.dev/doc/devel/release#go1.26.6) records the fixes in 1.26.6 and subsequent 1.26.7/1.26.8 maintenance patches. The release gate parses actual JSON findings even when `govulncheck` exits zero, and scans the final executable as well as source. The updated scan's actual result belongs in the release report; installing a fixed version alone does not prove that the candidate was rebuilt with it.
+The repository selects Go 1.27.5 in `go.mod` and CI. Check the toolchain reported by the final executable. The release gate parses JSON findings even when `govulncheck` exits zero, and scans the final executable as well as source. Record both results for the exact candidate.
 
 
 ## Reconstruct candidate source

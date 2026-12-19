@@ -107,6 +107,15 @@ type sessionStartOptions struct {
 	Purpose        domain.LaunchPurpose
 }
 
+// A persistent runtime must establish the pre-launch state before the
+// reservation becomes visible to startup recovery.
+func (w *Workspace) reserveLaunch(id string) error {
+	if journal, ok := w.runtime.(interface{ ReserveLaunch(string) error }); ok {
+		return journal.ReserveLaunch(id)
+	}
+	return nil
+}
+
 func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.Principal, display domain.DisplayMode, inputMode domain.InputMode, origins []string, expectedProfileDigest string, options ...sessionStartOptions) (domain.CommandData, error) {
 	return w.startReserved(ctx, profileID, p, display, inputMode, origins, expectedProfileDigest, false, options...)
 }
@@ -393,6 +402,11 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 	if startOptions.Purpose != domain.LaunchMaintenance && p.Kind == "agent" {
 		h = hash([]byte(leaseToken))
 	}
+	if err = w.reserveLaunch(session.ID); err != nil {
+		unlockProxy()
+		w.lifecycleMu.Unlock()
+		return data, asError(err)
+	}
 	if err = w.saveSession(session, &h); err != nil {
 		unlockProxy()
 		w.lifecycleMu.Unlock()
@@ -621,6 +635,24 @@ func (w *Workspace) stopWithLifetime(ctx context.Context, id string, p *domain.P
 	m := w.lock(id)
 	m.Lock()
 	defer m.Unlock()
+	if s.Purpose == domain.LaunchMaintenance {
+		var record archiveImportCleanup
+		if pending, e := w.store.Get("archive-import", s.ProfileID, &record); e != nil {
+			return nil, e
+		} else if pending && record.SessionID == id {
+			if err := w.finishArchiveSession(ctx, record); err != nil {
+				return nil, err
+			}
+			record.SessionID = ""
+			if err := w.discardArchiveImport(record); err != nil {
+				return nil, err
+			}
+			s.Status = "stopped"
+			s.CleanupPending = false
+			s.StoppedAt = new(now())
+			return &s, nil
+		}
+	}
 	artifacts, err := w.runtime.Stop(ctx, id)
 	if err != nil {
 		w.cleanupFailed(id)

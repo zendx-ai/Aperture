@@ -1,6 +1,6 @@
 # Feature coverage and status
 
-Reviewed: 2026-10-23. This inventory describes the inspected working tree and links every capability family to its owning instructions. The [documentation validation record](documentation-validation.md) identifies the source snapshot and checks. Exact fields, limits, authority and transport mappings live in the [command reference](reference/commands.md) and [API guide](API.md).
+Updated 2026-12-19. This inventory links current capabilities to their owning guides. The [documentation validation record](documentation-validation.md) describes earlier snapshots. Exact fields, limits, authority and transport mappings live in the [command reference](reference/commands.md) and [API guide](API.md).
 
 ## Read the status correctly
 
@@ -10,12 +10,12 @@ Qualification is separate. A feature is qualified only for the dated candidate, 
 
 ## Current capabilities
 
-All rows below are in source. The guide map covers Browser, Tasks, Attention, Collections, Activity, Artifacts, Checkpoints, Connections and Settings. Agent access is within Connections. The exhaustive reference covers **63 commands, 18 browser actions and 27 MCP tools**. HTTP routes and CLI conveniences have separate mappings in the API/reference guides.
+The guide covers all twelve main pages. Use the [command reference](reference/commands.md) for the 97 registered commands and 28 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
 
 | Capability | What the user or agent can do | Owning instructions and limits |
 | --- | --- | --- |
 | Installation | Run the local service, development UI or Wails app; select a private workspace | [README](../README.md#run-locally), [Release](RELEASE.md); unsigned candidate and platform gates are explicit |
-| Profile lifecycle | Create/edit, search/filter, tag, duplicate/delete, retain a Quick session as a Profile | [Practice guide](guide.md), [commands](reference/commands.md); deletion has no Trash, duplication copies configuration without website state |
+| Profile lifecycle | Create, edit, search, tag, group, duplicate, move to Trash, restore or purge. Save a Quick session as a profile. | [Practice guide](guide.md), [commands](reference/commands.md). Duplication copies settings into fresh website state. |
 | Engines and identity | Select native Chrome, explicit testing/legacy modes, optional native Canvas or experimental Linux worker; configure `hardwareMode` (`native` or `same-class`) and inspect capabilities | [Support](SUPPORT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md), [native engine](../engine/README.md), [worker notice](../docker/ENGINE-NOTICE.md); separate state or same-class alignment is not a universal persona |
 | Identity settings | Configure locale, timezone, viewport, seed, `hardwareMode`, and reusable proxy (HTTP/HTTPS/SOCKS5); inspect geometry and hardware coherence diagnostics | [Practice guide](guide.md), [API](API.md); Linux worker accurately reports `--disable-spoofing=canvas` |
 | Session lifecycle/display | Start/stop saved or Quick sessions, show a window, reopen in a display mode | [Commands](reference/commands.md), [recovery](diagrams/control-and-recovery.md); cleanup must finish before reuse |
@@ -43,7 +43,7 @@ All rows below are in source. The guide map covers Browser, Tasks, Attention, Co
 | Checkpoints | Save an inactive Profile with an integrity/coverage manifest; restore a new Profile | [Practice guide](guide.md), [Support](SUPPORT.md); original retained, authentication portability unguaranteed |
 | Connections/doctor | Generate scoped configurations for five clients, diagnose health/auth/MCP/configuration, use CLI skill | [Client setup](agents-setup.md); documented formats differ from live-client qualification |
 | Tokens/authority | Create read/run/admin credentials, replace/revoke and inspect access | [API](API.md), [reference](reference/commands.md); bearer tokens cannot claim human authority |
-| State/activity/resources | Read summary state and paged records/operations/events; inspect capacity, idle policy and measurements | [API](API.md), [guide](guide.md); server-sent events and retention settings are planned |
+| State/activity/resources | Read summary state and paged records/operations/events; inspect capacity, idle policy and measurements | [API](API.md), [guide](guide.md); live events refresh views and retention requires an explicit policy or confirmed prune |
 | Storage/support export | Keep private browser/client/artifact data, encrypted proxy secrets and keys; preview redacted diagnostics | [Trust](../README.md#state-and-trust), [Troubleshooting](TROUBLESHOOTING.md); the complete database/files are not encrypted by default |
 | Practice/accessibility | Exercise synthetic collection/write/restore; keyboard focus, reduced motion and Unicode paths | [Guide](guide.md), [Design](../DESIGN.md), [dated validation](VALIDATION.md); local fixtures do not certify external sites |
 
@@ -60,9 +60,9 @@ The [API authority matrix](API.md) owns each operation's permission contract. Sc
 | Files/recordings/checkpoints/exports | Private staging, artifact and profile storage | Content remains sensitive; export/agent access is a separate transfer. Restoring files cannot guarantee login |
 | External CDP | Admin-authorized external client | It can act outside mediated commands; mediated scope and outcome guarantees do not cover its work |
 
-## Approved planned features
+## Additional workspace tools
 
-Wave 3 covers Proxy entities/revisions, authenticated native relay, paste/check/change-IP, suggested identity and strict country checks, groups/views/bulk operations, templates, Trash/restore/purge, cookies, portable encrypted archives, CSV import and the site-observation panel. Wave 4 covers the element picker, server-sent events, retention and takeover display. These have accepted tickets; they are not current instructions. [Expansion specification](../.scratch/aperture-expansion/spec.md#tickets).
+The current workspace includes shared proxies, groups, bulk actions, templates, Trash, cookies, portable archives, CSV import, the identity inspector, element picker, live events, retention settings and takeover display. See the [operator guide](guide.md) and [expansion decisions](../.scratch/aperture-expansion/spec.md#tickets).
 
 The [blueprint](BLUEPRINT.md#improve-the-recurring-journey) adds proposed activation/readiness/recovery improvements for the selected portal workflow. They need scoped implementation work and are distinct from current capabilities.
 

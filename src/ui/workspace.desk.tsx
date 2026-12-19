@@ -716,6 +716,17 @@ function DeskEmpty({
     pendingFor((command) => command.type === "session.stop" && command.sessionId === sessionId);
   const controlPending = (sessionId: string) =>
     pendingFor((command) => controlPendingFor(command, sessionId));
+  // Session events can report cleanup before the Stop response arrives.
+  // Keep progress on the original button until we know a retry is needed.
+  if (session?.cleanupPending && stopping(session.id)) {
+    return (
+      <div className="desk-empty" role="status">
+        <Monitor size={40} strokeWidth={1.3} />
+        <h2>Closing the browser</h2>
+        <p>Waiting for the session to finish cleanup.</p>
+      </div>
+    );
+  }
   return (
     <div className="desk-empty">
       {session?.cleanupPending || session?.status === "crashed" ? (
@@ -748,10 +759,9 @@ function DeskEmpty({
             className="button primary"
             disabled={controlPending(session.id)}
             onClick={() => void execute({ type: "session.stop", sessionId: session.id })}
-            aria-label={stopping(session.id) ? "Stopping browser…" : undefined}
           >
             <Square size={14} />
-            {stopping(session.id) ? "Stopping…" : "Retry stop"}
+            Retry stop
           </button>
         ) : profile ? (
           <button

@@ -33,6 +33,8 @@ Create a persistent profile first. Sign in using its browser when the source req
 
 **Preview open page** reads a running Session for this Profile. It does not navigate to the source or apply filters. Open and prepare the page from Browser before using Preview. Agents need the Session's current control grant.
 
+A Run rechecks the bound values after all edits and again after moving the pointer to Apply. It checks that the press location still belongs to the intended control. A changed field or displaced target stops the click. These reads are sequential, so a page can still change after the checks.
+
 Values stay strings, including decimal values, Unicode, punctuation and whitespace. Trimming is explicit. A decimal field does not convert `0007.50` into a floating-point number. Source URL, capture time, page identity and revision accompany each record.
 
 Expand a record's **Page source** to inspect its URL. Choose **Open in profile** to revisit it in the collecting identity, or **Copy link** to retain the address. A stopped profile offers **Start** first. Busy, attention, Run-owned, or externally controlled sessions explain why opening is unavailable. The trusted desktop interface does not navigate into collected website content.

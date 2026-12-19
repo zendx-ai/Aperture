@@ -144,7 +144,7 @@ func NewMCPServer(client *Client) *mcp.Server {
 		return domain.Command{Type: "profile.create", Input: raw}, nil
 	}))
 	mcp.AddTool(server, tool("aperture_start", "Start a saved profile or a disposable quick session. display defaults to headless; window and background are explicit choices. Background popups may bring Chrome forward. Legacy headless maps true to headless and false to window. Optional inputMode: rules, instant or natural. Returns identity coverage, geometry and a control grant retained by this connection.", false), call(client, startCommand))
-	mcp.AddTool(server, tool("aperture_control", "Acquire, recover, release or stop a session, or request human attention. Attach and detach external control require admin scope; attachment returns a private single-use ticket and fences mediated work. Recovery requires the same credential and client without attention or external control. It rotates the grant and never retries an action. Acquire accepts optional inputMode: rules, instant or natural. Acquisition fails when another controller owns it. Takeover and approval are human UI actions.", false), call(client, controlCommand(client.Owner)))
+	mcp.AddTool(server, tool("aperture_control", "Acquire, recover, release or stop a session, or request human attention. Attach and detach external control require admin scope; attachment returns a private single-use ticket and fences mediated work. Recovery requires the same credential and client without attention or external control. It rotates the grant and never retries an action. Acquire accepts optional inputMode: rules, instant or natural. Acquisition fails when another controller owns it. Returning control after a pause, takeover and approval require a person in the UI.", false), call(client, controlCommand(client.Owner)))
 	mcp.AddTool(server, tool("aperture_set_input_mode", "Choose input pacing for this connection's current control grant: rules follows website/profile defaults, instant is Fast, natural adds paced mouse and keyboard input. Applies between actions, preserves browser identity and resets when control changes. Restore rules or release control when the task ends.", false), call(client, func(input pacingInput) (domain.Command, error) {
 		return domain.Command{Type: "session.pacing", SessionID: input.SessionID, InputMode: input.InputMode}, nil
 	}))
@@ -231,7 +231,7 @@ func tool(name, description string, readOnly bool) *mcp.Tool {
 		if err != nil {
 			panic(err)
 		}
-		schema.Properties["operation"].Enum = []any{"acquire", "recover", "attach", "detach", "release", "stop", "attention", "resume"}
+		schema.Properties["operation"].Enum = []any{"acquire", "recover", "attach", "detach", "release", "stop", "attention"}
 		t.InputSchema = schema
 	}
 	if name == "aperture_start" {

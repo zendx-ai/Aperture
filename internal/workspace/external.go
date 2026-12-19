@@ -429,7 +429,11 @@ func (w *Workspace) rejectExternalCommand(c domain.Command) error {
 	if e != nil {
 		return nil
 	}
-	if s.Control != "external" && w.externalClosingLocked(id) {
+	return w.rejectExternalSessionLocked(s)
+}
+
+func (w *Workspace) rejectExternalSessionLocked(s domain.Session) error {
+	if s.Control != "external" && w.externalClosingLocked(s.ID) {
 		return fail("control_busy", "External control is still disconnecting.", 409)
 	}
 	if s.Control == "external" {

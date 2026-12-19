@@ -456,6 +456,70 @@ func safePublicDialContext(ctx context.Context, network, addr string) (net.Conn,
 	return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
 }
 
+const rotationUncertain = "rotation_uncertain"
+
+func uncertainRotationError() error {
+	return fail(rotationUncertain, "The provider may have received this request. Check the proxy before deciding whether to request another change. This request ID will not run again.", 409)
+}
+
+// Reserve the request and invalidate the old route evidence before the
+// provider can receive anything. A crash from here on leaves an explicit
+// unknown outcome. Never turn a missing completion into permission to resend.
+func (w *Workspace) reserveRotation(c domain.Command, principal domain.Principal, revision int, target string) (int, error) {
+	w.lifecycleMu.Lock()
+	defer w.lifecycleMu.Unlock()
+	mu := w.proxyLock(c.ProxyID)
+	mu.Lock()
+	defer mu.Unlock()
+	cur, secret, err := w.readProxySecret(c.ProxyID)
+	if err != nil {
+		return 0, err
+	}
+	if cur.Revision != revision || secret.ChangeIPURL != target {
+		return 0, fail("proxy_changed", "The proxy changed before dispatch. Review the current settings.", 409)
+	}
+	w.controlMu.Lock()
+	defer w.controlMu.Unlock()
+	count := 0
+	err = w.store.Transaction(func(tx *store.Tx) error {
+		var sessions []domain.Session
+		if e := tx.Sessions(&sessions); e != nil {
+			return e
+		}
+		var blockers []domain.Blocker
+		for _, session := range sessions {
+			if reserved(session) && session.ProxyID == c.ProxyID {
+				blockers = append(blockers, domain.Blocker{Kind: "session", ID: session.ID, Label: session.ProfileID, Reason: session.Status})
+			}
+		}
+		if len(blockers) > 0 {
+			return &Error{Code: "proxy_in_use", Message: "Stop active sessions using this proxy before rotating its IP.", StatusCode: 409, Details: &domain.ValidationDetails{Blockers: blockers}}
+		}
+		if e := w.saveTaskRequestLocked(tx, c, principal, taskRequest{ProxyID: c.ProxyID, OutcomeCode: rotationUncertain}); e != nil {
+			return e
+		}
+		if cur.LastCheck != nil {
+			cur.LastCheck = nil
+			cur.UpdatedAt = now()
+			if e := tx.Set("proxy", cur.ID, cur, nil); e != nil {
+				return e
+			}
+		}
+		for _, session := range sessions {
+			if session.Route == nil || session.Route.ProxyID != c.ProxyID || session.Route.Stale {
+				continue
+			}
+			session.Route.Stale = true
+			if e := tx.SaveSession(session.ID, session.ProfileID, session.Status, session, nil); e != nil {
+				return e
+			}
+			count++
+		}
+		return nil
+	})
+	return count, err
+}
+
 func (w *Workspace) rotateProxy(ctx context.Context, c domain.Command, principal domain.Principal) (domain.CommandData, error) {
 	method := http.MethodGet
 	if len(c.Input) > 0 && string(c.Input) != "null" {
@@ -482,6 +546,9 @@ func (w *Workspace) rotateProxy(ctx context.Context, c domain.Command, principal
 		return domain.CommandData{}, e
 	} else if retry != nil {
 		w.lifecycleMu.Unlock()
+		if retry.OutcomeCode == rotationUncertain {
+			return domain.CommandData{}, uncertainRotationError()
+		}
 		return w.taskRequestResult(*retry)
 	}
 	proxyMu := w.proxyLock(c.ProxyID)
@@ -490,39 +557,16 @@ func (w *Workspace) rotateProxy(ctx context.Context, c domain.Command, principal
 	if err == nil && ps.ChangeIPURL == "" {
 		err = fail("missing_rotation_url", "Configure a Change-IP URL on this proxy before rotating.", 400)
 	}
-	if err == nil {
-		sessions, sErr := w.sessions()
-		if sErr != nil {
-			err = sErr
-		} else {
-			var blockers []domain.Blocker
-			for _, s := range sessions {
-				if reserved(s) && s.ProxyID == c.ProxyID {
-					blockers = append(blockers, domain.Blocker{
-						Kind:   "session",
-						ID:     s.ID,
-						Label:  s.ProfileID,
-						Reason: s.Status,
-					})
-				}
-			}
-			if len(blockers) > 0 {
-				err = &Error{
-					Code:       "proxy_in_use",
-					Message:    "Stop active sessions using this proxy before rotating its IP.",
-					StatusCode: 409,
-					Details:    &domain.ValidationDetails{Blockers: blockers},
-				}
-			}
-		}
-	}
-	settings, _ := w.settings()
 	proxyMu.Unlock()
 	w.lifecycleMu.Unlock()
 	if err != nil {
 		return domain.CommandData{}, err
 	}
 
+	settings, err := w.settings()
+	if err != nil {
+		return domain.CommandData{}, err
+	}
 	u, err := url.Parse(ps.ChangeIPURL)
 	if err != nil || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return domain.CommandData{}, fail("invalid_url", "Stored Change-IP URL is invalid.", 400)
@@ -560,23 +604,29 @@ func (w *Workspace) rotateProxy(ctx context.Context, c domain.Command, principal
 	rotCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(rotCtx, method, ps.ChangeIPURL, nil)
-	rotOutcome := domain.RotationOutcome{Method: method}
 	if err != nil {
-		rotOutcome.Error = "Change-IP URL is invalid."
+		return domain.CommandData{}, fail("invalid_url", "Stored Change-IP URL is invalid.", 400)
+	}
+	if err := rotCtx.Err(); err != nil {
+		return domain.CommandData{}, asError(err)
+	}
+	count, err := w.reserveRotation(c, principal, pr.Revision, ps.ChangeIPURL)
+	if err != nil {
+		return domain.CommandData{}, err
+	}
+	w.events.Publish("state", map[string]any{"command": c.Type})
+	rotOutcome := domain.RotationOutcome{Method: method, Dispatched: true, RoutesMarkedStale: count}
+	resp, reqErr := client.Do(req)
+	if reqErr != nil {
+		rotOutcome.Error = sanitizeProxyNetError(reqErr, "Rotation request failed.")
 	} else {
-		resp, reqErr := client.Do(req)
-		rotOutcome.Dispatched = true
-		if reqErr != nil {
-			rotOutcome.Error = sanitizeProxyNetError(reqErr, "Rotation request failed.")
-		} else {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			_ = resp.Body.Close()
-			rotOutcome.StatusCode = resp.StatusCode
-			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-				rotOutcome.Error = "Rotation endpoint attempted a redirect, which is rejected."
-			} else if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				rotOutcome.Error = fmt.Sprintf("Rotation endpoint returned HTTP %d.", resp.StatusCode)
-			}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		rotOutcome.StatusCode = resp.StatusCode
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			rotOutcome.Error = "Rotation endpoint attempted a redirect, which is rejected."
+		} else if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			rotOutcome.Error = fmt.Sprintf("Rotation endpoint returned HTTP %d.", resp.StatusCode)
 		}
 	}
 	client.CloseIdleConnections()
@@ -586,67 +636,40 @@ func (w *Workspace) rotateProxy(ctx context.Context, c domain.Command, principal
 
 	w.lifecycleMu.Lock()
 	proxyMu.Lock()
-	cur, err := get[domain.Proxy](w.store, "proxy", c.ProxyID, "Proxy not found.")
-	var applied bool
-	if err == nil && cur.Revision == pr.Revision {
-		cur.LastCheck = &check
-		cur.UpdatedAt = now()
-		applied = true
-	}
-	if !applied || check.Error != "" {
-		suggestions = nil
-	}
-	w.controlMu.Lock()
-	var updatedSessions []domain.Session
-	var hashes []string
-	if rotOutcome.Dispatched {
-		sessions, sErr := w.sessions()
-		if sErr == nil {
-			for _, listed := range sessions {
-				if listed.Route != nil && listed.Route.ProxyID == c.ProxyID && !listed.Route.Stale {
-					var live domain.Session
-					ok, h, getErr := w.store.Session(listed.ID, &live)
-					if ok && getErr == nil && live.Route != nil && live.Route.ProxyID == c.ProxyID && !live.Route.Stale {
-						route := *live.Route
-						route.Stale = true
-						live.Route = &route
-						updatedSessions = append(updatedSessions, live)
-						hashes = append(hashes, h)
-					}
-				}
-			}
+	// A concurrent edit or deletion may have replaced the checked revision.
+	// Preserve the original evidence without overwriting the current proxy.
+	snapshot := publicProxy(pr)
+	snapshot.LastCheck = &check
+	snapshot.UpdatedAt = now()
+	err = w.store.Transaction(func(tx *store.Tx) error {
+		var current domain.Proxy
+		exists, e := tx.Get("proxy", c.ProxyID, &current)
+		if e != nil {
+			return e
 		}
-	}
-	rotOutcome.RoutesMarkedStale = len(updatedSessions)
-	if err == nil {
-		err = w.store.Transaction(func(tx *store.Tx) error {
-			if e := tx.Set("proxy", c.ProxyID, cur, nil); e != nil {
+		if exists && current.Revision == pr.Revision {
+			current.LastCheck = &check
+			current.UpdatedAt = snapshot.UpdatedAt
+			if e = tx.Set("proxy", c.ProxyID, current, nil); e != nil {
 				return e
 			}
-			for i, s := range updatedSessions {
-				h := hashes[i]
-				if e := tx.SaveSession(s.ID, s.ProfileID, s.Status, s, &h); e != nil {
-					return e
-				}
-			}
-			return w.saveTaskRequestLocked(tx, c, principal, taskRequest{
-				ProxyID:     c.ProxyID,
-				Rotation:    &rotOutcome,
-				Suggestions: suggestions,
-			})
-		})
-	}
-	w.controlMu.Unlock()
+		} else {
+			suggestions = nil
+		}
+		if check.Error != "" {
+			suggestions = nil
+		}
+		return tx.CompleteRequest(requestKey(c, principal), w.requestFingerprint(c),
+			taskRequest{ProxyID: c.ProxyID, OutcomeCode: rotationUncertain},
+			taskRequest{ProxyID: c.ProxyID, RotationProxy: &snapshot, Rotation: &rotOutcome, Suggestions: suggestions})
+	})
 	proxyMu.Unlock()
 	w.lifecycleMu.Unlock()
 	if err != nil {
-		return domain.CommandData{}, err
-	}
-	for _, s := range updatedSessions {
-		w.publishSession(s)
+		return domain.CommandData{}, uncertainRotationError()
 	}
 	return domain.CommandData{
-		Proxy:       new(publicProxy(cur)),
+		Proxy:       &snapshot,
 		Rotation:    &rotOutcome,
 		Suggestions: suggestions,
 	}, nil

@@ -319,6 +319,16 @@ func (r *Runtime) intentPath(id string) string {
 	return filepath.Join(r.ownerDir, sha256Hex([]byte(id))+".intent.json")
 }
 
+// ReserveLaunch records that a new session has no processes yet. This must
+// precede the workspace reservation. beginLaunch replaces the marker with a
+// live intent before the runtime can spawn a browser.
+func (r *Runtime) ReserveLaunch(id string) error {
+	if _, err := os.Lstat(r.intentPath(id)); !os.IsNotExist(err) {
+		return failure("CLEANUP_UNCONFIRMED", "A launch record already exists or could not be checked.")
+	}
+	return privateJSON(r.intentPath(id), launchIntent{SessionID: id, Engine: "none", ProfileDirectory: r.dataDir, Nonce: uuid.NewString(), Completed: true})
+}
+
 func (r *Runtime) beginLaunch(id, engine, profile, executable, uploads string) (launchIntent, error) {
 	abs, err := filepath.Abs(uploads)
 	if err != nil {
@@ -331,7 +341,7 @@ func (r *Runtime) beginLaunch(id, engine, profile, executable, uploads string) (
 func (r *Runtime) finishLaunch(id string) error {
 	b, err := os.ReadFile(r.intentPath(id))
 	if os.IsNotExist(err) {
-		return privateJSON(r.intentPath(id), launchIntent{SessionID: id, Engine: "none", ProfileDirectory: r.dataDir, Nonce: uuid.NewString(), Completed: true})
+		return r.ReserveLaunch(id)
 	}
 	if err != nil {
 		return err

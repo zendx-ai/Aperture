@@ -14,10 +14,18 @@ import (
 )
 
 func (w *Workspace) trashProfile(ctx context.Context, id string) (*domain.Profile, error) {
-	return w.trashProfileWithReceipt(ctx, id, "", "", domain.ItemOutcome{})
+	return w.trashProfileWithReceipt(ctx, id, nil)
 }
 
-func (w *Workspace) trashProfileWithReceipt(ctx context.Context, id, receiptKey, receiptHash string, receiptOutcome domain.ItemOutcome) (*domain.Profile, error) {
+func (w *Workspace) trashProfileWithReceipt(ctx context.Context, id string, saveReceipt func(*store.Tx) error) (*domain.Profile, error) {
+	alreadyTrashed := func(p domain.Profile) (*domain.Profile, error) {
+		if saveReceipt != nil {
+			if err := w.store.Transaction(saveReceipt); err != nil {
+				return nil, err
+			}
+		}
+		return &p, nil
+	}
 	w.runMu.Lock()
 	pending, err := w.store.ActiveRuns()
 	if err != nil {
@@ -43,9 +51,10 @@ func (w *Workspace) trashProfileWithReceipt(ctx context.Context, id, receiptKey,
 		return nil, fail("profile_purging", "Profile is being permanently deleted.", 409)
 	}
 	if p.TrashedAt != nil {
+		saved, err := alreadyTrashed(p)
 		w.lifecycleMu.Unlock()
 		w.runMu.Unlock()
-		return &p, nil
+		return saved, err
 	}
 	if err := w.inactive(id); err != nil {
 		w.lifecycleMu.Unlock()
@@ -81,23 +90,20 @@ func (w *Workspace) trashProfileWithReceipt(ctx context.Context, id, receiptKey,
 		return nil, fail("profile_purging", "Profile is being permanently deleted.", 409)
 	}
 	if p.TrashedAt != nil {
-		return &p, nil
+		return alreadyTrashed(p)
 	}
 	ts := now()
 	p.TrashedAt = &ts
 	p.UpdatedAt = ts
-	if receiptKey != "" {
-		if err := w.store.Transaction(func(tx *store.Tx) error {
-			if e := tx.Set("profile", id, p, nil); e != nil {
-				return e
-			}
-			return tx.SaveRequest(receiptKey, receiptHash, receiptOutcome)
-		}); err != nil {
-			return nil, err
+	if err := w.store.Transaction(func(tx *store.Tx) error {
+		if err := tx.Set("profile", id, p, nil); err != nil {
+			return err
 		}
-		return &p, nil
-	}
-	if err := w.store.Set("profile", id, p, nil); err != nil {
+		if saveReceipt != nil {
+			return saveReceipt(tx)
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return &p, nil
@@ -429,7 +435,7 @@ type pendingFileDelete struct {
 	IsDir bool   `json:"isDir,omitempty"`
 }
 
-func queuePendingDeletesInTx(tx *store.Tx, entries []pendingFileDelete) error {
+func queuePendingDeletesInTx(tx *store.Tx, entries ...pendingFileDelete) error {
 	for _, entry := range entries {
 		if strings.TrimSpace(entry.Path) == "" {
 			continue
@@ -441,31 +447,46 @@ func queuePendingDeletesInTx(tx *store.Tx, entries []pendingFileDelete) error {
 	return nil
 }
 
+// A copied workspace can contain old absolute paths. Never follow a deletion
+// record into a different workspace, even when its original files still exist.
 func (w *Workspace) flushPendingDeletes(entries []pendingFileDelete) error {
-	var firstErr error
-	for _, entry := range entries {
-		if strings.TrimSpace(entry.Path) == "" {
-			continue
-		}
-		var rmErr error
-		if entry.IsDir {
-			rmErr = os.RemoveAll(entry.Path)
-		} else {
-			rmErr = os.Remove(entry.Path)
-			if os.IsNotExist(rmErr) {
-				rmErr = nil
-			}
-		}
-		if rmErr != nil {
-			if firstErr == nil {
-				firstErr = rmErr
-			}
-			continue
-		}
-		_ = w.store.Remove("pending-delete", entry.ID)
+	if len(entries) == 0 {
+		return nil
 	}
-	if firstErr != nil {
-		return fail("cleanup_pending", "Deleted workspace records, but local files could not be removed yet; close open file handles and restart or retry cleanup.", 500)
+	root, err := os.OpenRoot(w.dataDir)
+	if err == nil {
+		defer root.Close()
+	}
+	resolved, _ := filepath.EvalSymlinks(w.dataDir)
+	pending := false
+	for _, entry := range entries {
+		dir := "artifacts"
+		if entry.IsDir {
+			dir = "checkpoints"
+		}
+		parent := filepath.Dir(entry.Path)
+		if root == nil || (parent != filepath.Join(w.dataDir, dir) && (resolved == "" || parent != filepath.Join(resolved, dir))) || entry.Path != filepath.Clean(entry.Path) {
+			pending = true
+			continue
+		}
+		relative := filepath.Join(dir, filepath.Base(entry.Path))
+		var removeErr error
+		if entry.IsDir {
+			removeErr = root.RemoveAll(relative)
+		} else {
+			removeErr = root.Remove(relative)
+		}
+		if removeErr != nil && !os.IsNotExist(removeErr) {
+			pending = true
+			continue
+		}
+		if err := w.store.Remove("pending-delete", entry.ID); err != nil {
+			pending = true
+		}
+	}
+	if pending {
+		w.events.Publish("state", nil)
+		return fail("cleanup_pending", "Workspace records were deleted. Local file cleanup is pending and will be retried at startup.", 500)
 	}
 	return nil
 }
@@ -480,36 +501,40 @@ func (w *Workspace) sweepPendingDeletes() {
 	}
 }
 
-func removeMatchingArtifactsInTx(w *Workspace, tx *store.Tx, match func(domain.Artifact) bool) ([]string, error) {
-	var all []domain.Artifact
-	if err := w.store.List("artifact", &all); err != nil {
-		return nil, err
+// Record the private file and drop its metadata in one transaction. The
+// caller may attempt unlink only after commit. Startup retries any leftovers.
+func removeArtifactInTx(tx *store.Tx, id string, pending *[]pendingFileDelete) error {
+	var path string
+	found, err := tx.Get("artifact-path", id, &path)
+	if err != nil {
+		return err
 	}
-	var paths []string
-	for _, a := range all {
-		if !match(a) {
-			continue
+	if found && path != "" {
+		entry := pendingFileDelete{ID: newID(), Path: path}
+		if err := queuePendingDeletesInTx(tx, entry); err != nil {
+			return err
 		}
-		var path string
-		if found, err := w.store.Get("artifact-path", a.ID, &path); err == nil && found && path != "" {
-			paths = append(paths, path)
-		}
-		if err := tx.Remove("artifact", a.ID); err != nil {
-			return nil, err
-		}
-		if err := tx.Remove("artifact-path", a.ID); err != nil {
-			return nil, err
-		}
+		*pending = append(*pending, entry)
 	}
-	return paths, nil
+	if err := tx.Remove("artifact", id); err != nil {
+		return err
+	}
+	return tx.Remove("artifact-path", id)
 }
 
-func removeFilesBestEffort(paths []string) {
-	for _, path := range paths {
-		if path != "" {
-			_ = os.Remove(path)
+func removeMatchingArtifactsInTx(tx *store.Tx, pending *[]pendingFileDelete, match func(domain.Artifact) bool) error {
+	var all []domain.Artifact
+	if err := tx.List("artifact", &all); err != nil {
+		return err
+	}
+	for _, a := range all {
+		if match(a) {
+			if err := removeArtifactInTx(tx, a.ID, pending); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }
 
 func (w *Workspace) deleteTask(taskID string) error {
@@ -560,16 +585,15 @@ func (w *Workspace) deleteTask(taskID string) error {
 		return err
 	}
 
-	var pathsToDelete []string
+	var pending []pendingFileDelete
 	err = w.withUploadReferences(func() error {
 		return w.store.Transaction(func(tx *store.Tx) error {
-			paths, e := removeMatchingArtifactsInTx(w, tx, func(a domain.Artifact) bool {
+			e := removeMatchingArtifactsInTx(tx, &pending, func(a domain.Artifact) bool {
 				return a.Owner != nil && a.Owner.Kind == "run" && taskRuns[a.Owner.ID]
 			})
 			if e != nil {
 				return e
 			}
-			pathsToDelete = paths
 			for _, runID := range taskRunIDs {
 				if e := tx.RemoveRunData(runID); e != nil {
 					return e
@@ -584,16 +608,18 @@ func (w *Workspace) deleteTask(taskID string) error {
 					Revision int    `json:"revision"`
 				}
 				if json.Unmarshal(rawRev, &meta) == nil && meta.ID == taskID {
-					_ = tx.Remove("task-revision", taskID+":"+fmtInt(meta.Revision))
+					if e := tx.Remove("task-revision", taskID+":"+fmtInt(meta.Revision)); e != nil {
+						return e
+					}
 				}
 			}
 			return tx.Remove("task", taskID)
 		})
 	})
-	if err == nil {
-		removeFilesBestEffort(pathsToDelete)
+	if err != nil {
+		return err
 	}
-	return err
+	return w.flushPendingDeletes(pending)
 }
 
 func (w *Workspace) deleteRun(runID string) error {
@@ -625,24 +651,23 @@ func (w *Workspace) deleteRun(runID string) error {
 		}
 	}
 
-	var pathsToDelete []string
+	var pending []pendingFileDelete
 	err = w.store.Transaction(func(tx *store.Tx) error {
-		paths, e := removeMatchingArtifactsInTx(w, tx, func(a domain.Artifact) bool {
+		e := removeMatchingArtifactsInTx(tx, &pending, func(a domain.Artifact) bool {
 			return a.Owner != nil && a.Owner.Kind == "run" && a.Owner.ID == runID
 		})
 		if e != nil {
 			return e
 		}
-		pathsToDelete = paths
 		if e := tx.RemoveRunData(runID); e != nil {
 			return e
 		}
 		return tx.Remove("run", runID)
 	})
-	if err == nil {
-		removeFilesBestEffort(pathsToDelete)
+	if err != nil {
+		return err
 	}
-	return err
+	return w.flushPendingDeletes(pending)
 }
 
 func (w *Workspace) unacceptRun(runID string) (*domain.Run, error) {
@@ -687,17 +712,15 @@ func (w *Workspace) deleteCheckpoint(checkpointID string) error {
 	}
 	var pending []pendingFileDelete
 	err := w.store.Transaction(func(tx *store.Tx) error {
-		paths, e := removeMatchingArtifactsInTx(w, tx, func(a domain.Artifact) bool {
+		e := removeMatchingArtifactsInTx(tx, &pending, func(a domain.Artifact) bool {
 			return a.Owner != nil && a.Owner.Kind == "checkpoint" && a.Owner.ID == checkpointID
 		})
 		if e != nil {
 			return e
 		}
-		for _, p := range paths {
-			pending = append(pending, pendingFileDelete{ID: newID(), Path: p})
-		}
-		pending = append(pending, pendingFileDelete{ID: newID(), Path: filepath.Join(w.dataDir, "checkpoints", checkpointID), IsDir: true})
-		if e := queuePendingDeletesInTx(tx, pending); e != nil {
+		entry := pendingFileDelete{ID: newID(), Path: filepath.Join(w.dataDir, "checkpoints", checkpointID), IsDir: true}
+		pending = append(pending, entry)
+		if e := queuePendingDeletesInTx(tx, entry); e != nil {
 			return e
 		}
 		return tx.Remove("checkpoint", checkpointID)
@@ -722,22 +745,9 @@ func (w *Workspace) deleteArtifact(artifactID string) error {
 	if a.Owner == nil && a.Kind == "run-result" {
 		return fail("artifact_owned", "Delete the owning run instead of this artifact directly.", 409)
 	}
-	var path string
-	if found, e := w.store.Get("artifact-path", artifactID, &path); e != nil || !found {
-		path = ""
-	}
 	var pending []pendingFileDelete
 	err = w.store.Transaction(func(tx *store.Tx) error {
-		if strings.TrimSpace(path) != "" {
-			pending = append(pending, pendingFileDelete{ID: newID(), Path: path})
-			if e := queuePendingDeletesInTx(tx, pending); e != nil {
-				return e
-			}
-		}
-		if e := tx.Remove("artifact", artifactID); e != nil {
-			return e
-		}
-		return tx.Remove("artifact-path", artifactID)
+		return removeArtifactInTx(tx, artifactID, &pending)
 	})
 	if err != nil {
 		return err
@@ -754,16 +764,10 @@ func (w *Workspace) deleteCollection(collectionID string) error {
 	}
 	var pending []pendingFileDelete
 	err := w.store.Transaction(func(tx *store.Tx) error {
-		paths, e := removeMatchingArtifactsInTx(w, tx, func(a domain.Artifact) bool {
+		e := removeMatchingArtifactsInTx(tx, &pending, func(a domain.Artifact) bool {
 			return a.Owner != nil && a.Owner.Kind == "collection" && a.Owner.ID == collectionID
 		})
 		if e != nil {
-			return e
-		}
-		for _, p := range paths {
-			pending = append(pending, pendingFileDelete{ID: newID(), Path: p})
-		}
-		if e := queuePendingDeletesInTx(tx, pending); e != nil {
 			return e
 		}
 		return tx.Remove("collection", collectionID)

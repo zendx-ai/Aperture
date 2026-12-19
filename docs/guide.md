@@ -35,6 +35,8 @@ In **Proxies**, create or bulk-paste reusable HTTP, HTTPS, or SOCKS5 proxies (`p
 
 Use **Notes & operation policy** for notes and **Allow unattended declared writes**. Enabling this permits agents to dispatch declared operations without separate human review. It does not confirm a website's outcome.
 
+If a change-IP request reports an uncertain outcome, check the current route before deciding on any new request. Repeating the same request ID will not send another provider call. Replay shows the check from that request. Older receipts may lack a saved check, even when a current route is available.
+
 Search the profile list, organize profiles into **Groups** (`group.create`, `group.update`, `group.delete`), filter by group, tag, in-use state, or engine, toggle extra metadata columns (`group`, `tags`, `proxy`, `lastUsedAt`), or sort by name/recent activity; view filters persist in browser local storage. Select multiple active profiles to run tracked **Bulk actions** (`profile.bulk` / `bulk.get`: add/remove tags, assign a group, assign a single proxy or round-robin proxies, start up to workspace capacity, stop running sessions, or move inactive profiles to Trash) with per-item outcomes and retry for failures.
 
 Under **Templates** (or via **Save as template** in the profile editor), save allowlisted reusable browser configurations (excluding proxy secrets, strict country acceptances, seeds, notes, and cookies) and instantiate `1..100` numbered profiles (`template.instantiate`) with unattended writes off by default.
@@ -43,7 +45,11 @@ Stop a profile before editing, duplicating, moving to Trash, checkpointing, expo
 
 Under **Details → Cookies & portable archive** (on a stopped profile), export cookies in **JSON** (keeping `partitionKey`, `sameSite`, `priority`, and security flags) or **Netscape** format (reporting attribute loss counts), or import cookies in **merge** or rollback-protected **replace** mode via temporary headless maintenance sessions (`cookie.export`, `cookie.import`, or in bulk via `profile.bulk`). Export a password-protected portable ZIP archive (`POST /api/archives/{profileId}`, STREAM-encrypted with PBKDF2-SHA256 600,000 iterations and 64 KiB AES-256-GCM chunks); proxy credentials are excluded unless **Include proxy credentials** is checked by a local human operator. Use **Import profiles** (`Upload` button in the Profiles header) to restore portable encrypted archives (`POST /api/archives`) into fresh identities or import CSV batches (`profile.importCsv`) with live row preview and explicit duplicate-proxy policies (`error`, `reuse` without silently reusing saved credentials, or `create`).
 
+During a portable import, a temporary browser used for cookies counts against the session limit. If Aperture cannot confirm that it stopped, the profile stays unpublished and the files stay reserved. Restart the workspace to retry cleanup.
+
 Under **Details → What sites see**, inspect browser/engine identity, User-Agent, client hints, languages, `Accept-Language`, timezone, screen & geometry with identity coverage/gaps, WebGL vendor/renderer, Canvas seed mode, `navigator.webdriver`, configured WebRTC policy, proxy exit route check timing, and read-only local extension inventory (explicitly labeled as local software metadata rather than directly website-visible traits). Stopped profiles label configured values as `configured, not observed`; active sessions refresh live traits through an isolated context respecting origin scope and refusing externally controlled (`session.attach`) sessions.
+
+See [profile privacy boundaries](privacy-boundaries.md) for how to read the labels and what a website can still observe.
 
 In **Settings → Local capacity**, set **Maximum sessions** and the agent **Idle timeout**. Zero disables idle expiry. Human control and attention remain open until stopped. Inspect session memory, traffic, requests, failures, and action counts in **Details**. These measurements do not establish task correctness.
 

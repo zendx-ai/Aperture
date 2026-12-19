@@ -78,19 +78,10 @@ func FindDockerDir() (string, error) {
 	return "", errors.New("fingerprint worker build files are missing from this installation")
 }
 
-func startService(requireAssets bool, openExternal func(string) error) (*launch.Service, error) {
-	dataDir, err := DataDir()
+func startService(dataDir string, openExternal func(string) error) (*launch.Service, error) {
+	assets, err := FindAssetDir()
 	if err != nil {
 		return nil, err
-	}
-	var assets string
-	if requireAssets {
-		assets, err = FindAssetDir()
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		assets, _ = FindAssetDir()
 	}
 	dockerDir, _ := FindDockerDir()
 	port, err := launch.Port()
@@ -100,12 +91,14 @@ func startService(requireAssets bool, openExternal func(string) error) (*launch.
 	return launch.Start(api.Options{DataDir: dataDir, AssetDir: assets, DockerDir: dockerDir, OpenExternal: openExternal}, port)
 }
 
-func Serve() error {
-	service, err := startService(false, nil)
+func Serve(args []string) error {
+	dataDir, err := DataDir()
 	if err != nil {
 		return err
 	}
-	return launch.ServeUntilSignal(service)
+	assets, _ := FindAssetDir()
+	dockerDir, _ := FindDockerDir()
+	return launch.Serve(args, api.Options{DataDir: dataDir, AssetDir: assets, DockerDir: dockerDir})
 }
 
 func Run() error {
@@ -152,7 +145,7 @@ func Run() error {
 			window.ExecJS("sessionStorage.setItem('aperture.attention'," + string(encoded) + ");window.dispatchEvent(new CustomEvent('aperture:attention',{detail:" + string(encoded) + "}));")
 		})
 	})
-	service, err = startService(true, openExternal(app.Browser.OpenURL))
+	service, err = startService(dataDir, openExternal(app.Browser.OpenURL))
 	if err != nil {
 		return showStartupError(app, err)
 	}

@@ -353,6 +353,8 @@ export function ProxiesPage({
                       {rotState.rotation.error
                         ? rotState.rotation.error
                         : `HTTP ${rotState.rotation.statusCode || 200}`}
+                      {rotState.rotation.historicalCheckUnavailable &&
+                        " · Original route check unavailable"}
                       {rotState.rotation.routesMarkedStale > 0
                         ? ` · Marked ${rotState.rotation.routesMarkedStale} route(s) stale`
                         : ""}

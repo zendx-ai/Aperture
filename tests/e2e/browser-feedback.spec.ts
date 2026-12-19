@@ -264,6 +264,16 @@ test("browser start and stop feedback stays on the initiating controls", async (
   const releaseStart = signal();
   const stopPending = signal();
   const releaseStop = signal();
+  // Deliver the transient cleanup snapshot while the response is held open.
+  let closing = false;
+  await page.route("**/api/events", (route) => route.abort());
+  await page.route("**/api/state", async (route) => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as Awaited<ReturnType<typeof state>>;
+    const current = snapshot.sessions.find((item) => item.profileId === profile.id);
+    if (closing && current) current.cleanupPending = true;
+    await route.fulfill({ response, json: snapshot });
+  });
   await page.route("**/api/command", async (route) => {
     const type = route.request().postDataJSON()?.type;
     if (type === "session.start") {
@@ -304,6 +314,13 @@ test("browser start and stop feedback stays on the initiating controls", async (
     await expect(stopping).toHaveText("Stopping…");
     expect(await workspace.boundingBox()).toEqual(beforeStop);
     await expect(page.getByText("Working…", { exact: true })).toHaveCount(0);
+    closing = true;
+    await expect(viewer.getByRole("heading", { name: "Closing the browser" })).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(stopping).toHaveCount(1);
+    await expect(viewer.getByText("Browser cleanup needs another attempt")).not.toBeVisible();
+    closing = false;
     releaseStop.resolve();
     await expect(stopping).not.toBeVisible({ timeout: 30_000 });
     await expect(

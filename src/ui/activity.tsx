@@ -33,6 +33,7 @@ export function ActivityPage({
     },
     JSON.stringify([state.operations, state.operationCount]),
     "Activity could not be loaded. Retry loading.",
+    state.operationCount,
   );
   const proposals = state.proposals.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
   const operations = [

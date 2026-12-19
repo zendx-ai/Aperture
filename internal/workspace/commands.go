@@ -52,21 +52,28 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 		}
 		return out, err
 	}
+	// The mutation is committed. A failed summary refresh must never invite
+	// another dispatch or discard the original operation ID or private grant.
 	if !c.OmitState {
 		state, stateErr := w.state(ctx, p)
-		err = stateErr
-		out.State = &state
-		if data.Session != nil && c.Type != "session.act" && c.Type != "session.batch" {
-			for _, session := range state.Sessions {
+		if stateErr == nil {
+			out.State = &state
+		} else if domain.CommandAuthorityFor(c) == domain.AuthorityRead {
+			return out, stateErr
+		}
+	}
+	if data.Session != nil && c.Type != "session.act" && c.Type != "session.batch" {
+		if out.State != nil {
+			for _, session := range out.State.Sessions {
 				if session.ID == data.Session.ID {
 					data.Session = new(session)
 					break
 				}
 			}
-		}
-	} else if data.Session != nil && c.Type != "session.act" && c.Type != "session.batch" {
-		if refreshErr := w.refreshLiveSession(ctx, data.Session); refreshErr != nil {
-			return out, refreshErr
+		} else if c.OmitState {
+			if e := w.refreshLiveSession(ctx, data.Session); e != nil && domain.CommandAuthorityFor(c) == domain.AuthorityRead {
+				return out, e
+			}
 		}
 	}
 	if !replayed {
@@ -125,7 +132,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "profile.update":
 		var input domain.ProfileInput
 		if err = strict(c.Input, &input); err == nil {
-			data.Profile, err = w.updateProfile(c.ProfileID, input, c.Input, p)
+			data.Profile, err = w.updateProfile(c.ProfileID, input, c.Input, p, nil)
 		}
 	case "profile.keep":
 		data.Profile, err = w.keepProfile(c, p)

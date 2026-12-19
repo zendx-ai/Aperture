@@ -22,7 +22,7 @@ type proposalTarget struct {
 
 func proposalLocators(a domain.BrowserAction) []domain.Locator {
 	switch a.Type {
-	case "click", "fill", "type", "upload":
+	case "click", "fill", "type", "upload", "select", "hover":
 		return []domain.Locator{{Ref: a.Ref, Selector: a.Selector, Frames: a.Frames, Shadow: a.Shadow}}
 	}
 	return nil
@@ -253,13 +253,6 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 	if observation.ID != payload.Target.PageID || observation.Revision != payload.Target.Revision || observation.URL != payload.Target.URL {
 		return failure(fail("stale_proposal", "The proposal page or document changed. Prepare a new proposal after inspection.", 409))
 	}
-	digest, err := w.runtime.DraftDigest(ctx, proposal.SessionID, proposalLocators(payload.Action)...)
-	if err != nil {
-		return failure(err)
-	}
-	if digest != payload.Target.DraftDigest {
-		return failure(fail("draft_changed", "Draft inputs changed after preparation. Review the current content and prepare a new proposal.", 409))
-	}
 	before := payload.Verification
 	before.TimeoutMS = new(100)
 	result, err := w.verifyResult(ctx, proposal.SessionID, before)
@@ -268,6 +261,22 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 	}
 	if result.Confirmed {
 		return failure(fail("preexisting_confirmation", "The requested confirmation was already present before dispatch. Use a new, distinguishable receipt condition.", 409))
+	}
+	checkDraft := func(ctx context.Context, pageID string) error {
+		if pageID != payload.Target.PageID {
+			return fail("stale_proposal", "The page changed before confirmation.", 409)
+		}
+		digest, e := w.runtime.DraftDigest(ctx, proposal.SessionID, proposalLocators(payload.Action)...)
+		if e != nil {
+			return e
+		}
+		if digest != payload.Target.DraftDigest {
+			return fail("draft_changed", "Draft inputs changed after preparation. Review the current content and prepare a new proposal.", 409)
+		}
+		return nil
+	}
+	if err = checkDraft(ctx, observation.ID); err != nil {
+		return failure(err)
 	}
 	if err = w.checkGeneration(proposal.SessionID, p, generation, lease); err != nil {
 		return failure(err)
@@ -281,6 +290,9 @@ func (w *Workspace) dispatchProposal(ctx context.Context, id string, p domain.Pr
 		return failure(err)
 	}
 	defer cancel()
+	if payload.Action.Type == "click" {
+		inputCtx = domain.WithClickCheck(inputCtx, checkDraft)
+	}
 	dispatched = true
 	w.rememberDiagnosticCommand(domain.Command{SessionID: proposal.SessionID, Action: &payload.Action})
 	err = w.runtime.Act(inputCtx, proposal.SessionID, payload.Action, policy)
@@ -360,7 +372,10 @@ func (w *Workspace) verifyProposal(ctx context.Context, id string) (*domain.Prop
 	if proposal.Status != "uncertain" {
 		return nil, fail("proposal_not_uncertain", "Only an uncertain operation can be reconciled.", 409)
 	}
-	sessions, _ := w.sessions()
+	sessions, err := w.sessions()
+	if err != nil {
+		return nil, err
+	}
 	sessionID := ""
 	for _, s := range sessions {
 		if s.ID == proposal.SessionID && s.Status == "running" {
@@ -379,9 +394,37 @@ func (w *Workspace) verifyProposal(ctx context.Context, id string) (*domain.Prop
 	if sessionID == "" {
 		return nil, fail("session_not_running", "Open this profile to inspect the operation outcome.", 409)
 	}
+	// The original queue serializes changes to the proposal. A replacement
+	// has a different queue, which takeover and external attachment drain.
+	if sessionID != proposal.SessionID {
+		currentQueue := w.lock(sessionID)
+		currentQueue.Lock()
+		defer currentQueue.Unlock()
+	}
+	w.controlMu.Lock()
+	actual, err := w.running(sessionID)
+	if err == nil {
+		err = w.rejectExternalSessionLocked(actual)
+	}
+	w.controlMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	result, err := w.verifyResult(ctx, sessionID, proposal.Verification)
 	if err != nil {
 		return nil, asError(err)
+	}
+	w.controlMu.Lock()
+	defer w.controlMu.Unlock()
+	current, err := w.running(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if err = w.rejectExternalSessionLocked(current); err != nil {
+		return nil, err
+	}
+	if current.Generation != actual.Generation {
+		return nil, fail("stale_lease", "Control changed while inspecting the operation outcome.", 409)
 	}
 	if result.Confirmed {
 		proposal.Status = "confirmed"

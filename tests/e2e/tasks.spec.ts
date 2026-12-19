@@ -241,7 +241,8 @@ test("late task mutations stay with their original selection and run-list retry 
   await page.route("**/api/command", async (route) => {
     const value = route.request().postDataJSON() as Command;
     if (value.type === "run.list" && value.input?.taskId === second.id && failRunList) {
-      failRunList = false;
+      // A late state event can trigger a replacement read. Keep the fixture
+      // unavailable until the operator actually sees an error and retries.
       rejectRunList();
       return route.fulfill({
         status: 500,
@@ -258,6 +259,13 @@ test("late task mutations stay with their original selection and run-list retry 
   await runListRejected;
   const loadError = page.locator(".task-detail .form-error");
   await expect(loadError).toContainText("Runs could not be loaded.");
+  const response = page.waitForResponse((reply) => {
+    if (!reply.url().endsWith("/api/command") || !reply.ok()) return false;
+    const cmd = reply.request().postDataJSON() as Command;
+    return cmd.type === "run.list" && cmd.input?.taskId === second.id;
+  });
+  failRunList = false;
   await loadError.getByRole("button", { name: "Retry loading", exact: true }).click();
+  await response;
   await expect(loadError).not.toBeVisible();
 });

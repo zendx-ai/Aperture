@@ -10,55 +10,88 @@ export function usePagedCommand<T extends { id: string }>(
   ) => Promise<ResourcePage<T>>,
   revision: string,
   fallback: string,
+  newestFirstTotal?: number,
 ) {
   const [items, setItems] = useState<T[]>([]);
-  const loaded = useRef(100);
+  const loaded = useRef(0);
+  const previousTotal = useRef(newestFirstTotal);
   const [limit, setLimit] = useState(100);
   const [nextCursor, setNextCursor] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [settledLimit, setSettledLimit] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [reload, setReload] = useState(0);
   const client = useContext(ClientContext);
+  const active = useRef<AbortController | null>(null);
+  const refreshPending = useRef(false);
+  const latest = useRef({ read, limit, newestFirstTotal });
+  useEffect(() => () => active.current?.abort(), []);
   useEffect(() => {
     if (!client) return;
     return client.subscribeEvent((event) => {
       if (event.type !== "reset") return;
+      active.current?.abort();
+      active.current = null;
       setItems([]);
-      loaded.current = 100;
+      loaded.current = 0;
+      previousTotal.current = undefined;
+      setSettledLimit(0);
+      setLoadError("");
       setLimit(100);
       setNextCursor("");
       setReload((value) => value + 1);
     });
   }, [client]);
   useEffect(() => {
+    latest.current = { read, limit, newestFirstTotal };
+    refreshPending.current = true;
+    // Polls and stream updates can arrive faster than a multi-page refresh.
+    // Finish that read and coalesce updates into one follow-up read; restarting
+    // on every revision can otherwise leave the loaded rows stale forever.
+    if (active.current && !active.current.signal.aborted) return;
     const controller = new AbortController();
+    active.current = controller;
     const { signal } = controller;
-    setLoading(true);
     void (async () => {
       try {
-        const page = await readLoadedPages(read, Math.max(limit, loaded.current), signal);
-        if (signal.aborted) return;
-        setItems((current) => {
-          const next = [
-            ...new Map([...current, ...page.items].map((item) => [item.id, item])).values(),
-          ];
-          loaded.current = next.length;
-          return next;
-        });
-        setNextCursor(page.nextCursor);
-        setLoadError("");
-      } catch (error) {
-        if (!signal.aborted) setLoadError(errorMessage(error, fallback));
+        do {
+          refreshPending.current = false;
+          const request = latest.current;
+          // When Activity prepends rows, keep the prior tail in view while
+          // fetching at most one extra page of live additions per refresh.
+          const added =
+            request.newestFirstTotal !== undefined && previousTotal.current !== undefined
+              ? Math.min(100, Math.max(0, request.newestFirstTotal - previousTotal.current))
+              : 0;
+          try {
+            const page = await readLoadedPages(
+              request.read,
+              Math.max(request.limit, loaded.current + added),
+              signal,
+            );
+            if (signal.aborted) return;
+            // Each read starts at the head. Replace the prefix, including when
+            // there is a cursor, so deleted history cannot survive a refresh.
+            const next = [...new Map(page.items.map((item) => [item.id, item])).values()];
+            previousTotal.current = request.newestFirstTotal;
+            loaded.current = next.length;
+            setItems(next);
+            setNextCursor(page.nextCursor);
+            setLoadError("");
+          } catch (error) {
+            if (signal.aborted) return;
+            setLoadError(errorMessage(error, fallback));
+          }
+          setSettledLimit(request.limit);
+        } while (refreshPending.current && !signal.aborted);
       } finally {
-        if (!signal.aborted) setLoading(false);
+        if (active.current === controller) active.current = null;
       }
     })();
-    return () => controller.abort();
-  }, [revision, limit, reload]);
+  }, [revision, limit, reload, newestFirstTotal]);
   return {
     items,
     nextCursor,
-    loading,
+    loading: settledLimit < limit,
     loadError,
     loadMore: () => setLimit(Math.max(limit, loaded.current) + 100),
     retry: () => setReload((value) => value + 1),

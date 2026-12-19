@@ -278,7 +278,7 @@ func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]j
 		}
 	}
 }
-func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []byte, principal domain.Principal) (*domain.Profile, error) {
+func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []byte, principal domain.Principal, saveReceipt func(*store.Tx) error) (*domain.Profile, error) {
 	w.lifecycleMu.Lock()
 	defer w.lifecycleMu.Unlock()
 	if err := w.inactive(id); err != nil {
@@ -357,7 +357,13 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 				return e
 			}
 		}
-		return tx.Set("profile", id, p, new(""))
+		if err := tx.Set("profile", id, p, new("")); err != nil {
+			return err
+		}
+		if saveReceipt != nil {
+			return saveReceipt(tx)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

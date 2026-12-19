@@ -253,7 +253,7 @@ func evaluateRetentionInTx(tx *store.Tx, cutoffNow time.Time, policy domain.Rete
 
 	activeSessions := map[string]bool{}
 	for _, s := range sessions {
-		if reserved(s) || s.Recording || (s.Control == "attention" && !resolvedAttention["session:"+s.ID][attentionRevision(s)]) {
+		if reserved(s) || s.Recording {
 			activeSessions[s.ID] = true
 		}
 	}
@@ -337,7 +337,9 @@ func evaluateRetentionInTx(tx *store.Tx, cutoffNow time.Time, policy domain.Rete
 	for _, a := range artifacts {
 		artifactsByID[a.ID] = a
 		var p string
-		if found, _ := tx.Get("artifact-path", a.ID, &p); found && strings.TrimSpace(p) != "" {
+		if found, err := tx.Get("artifact-path", a.ID, &p); err != nil {
+			return nil, err
+		} else if found && strings.TrimSpace(p) != "" {
 			artifactPaths[a.ID] = p
 		}
 		if a.Owner != nil {
@@ -920,7 +922,7 @@ func (w *Workspace) executePrunePlan(ctx context.Context, plan retentionPlanDoc)
 				}
 
 			case len(plan.RemainingOps) > 0:
-				// Batch settled operations per transaction so large histories prune in O(N).
+				// Bound each write transaction and recheck protection before the next batch.
 				n := min(len(plan.RemainingOps), retentionBatchSize)
 				batch := plan.RemainingOps[:n]
 				plan.RemainingOps = plan.RemainingOps[n:]
@@ -970,7 +972,7 @@ func (w *Workspace) executePrunePlan(ctx context.Context, plan retentionPlanDoc)
 				}
 			}
 
-			if err := queuePendingDeletesInTx(tx, pendingDeletes); err != nil {
+			if err := queuePendingDeletesInTx(tx, pendingDeletes...); err != nil {
 				return err
 			}
 			return tx.Set("retention-plan", "active", plan, nil)

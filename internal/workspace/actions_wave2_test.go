@@ -46,8 +46,21 @@ func TestWave2DownloadArtifactsSurviveQuickSessionStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := domain.Download{ID: id, PageID: "page-1", SuggestedName: "report.txt", Status: "completed", Bytes: int64(len(payload)), SHA256: hex.EncodeToString(sum[:]), ArtifactID: id}
+	sub := w.SubscribeEvents("", human, nil)
+	defer sub.Close()
 	if err = b.launches[0].RegisterDownload(d, domain.RuntimeArtifact{Path: path, Name: "report.txt", MIMEType: "text/plain", Bytes: int64(len(payload))}); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case event := <-sub.Events():
+		if event.Type != "state" {
+			t.Fatalf("expected download invalidation, got %s", event.Type)
+		}
+		if _, _, _, err = w.ArtifactFile(id); err != nil {
+			t.Fatal("download unavailable on notification", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("download persisted without notifying live clients")
 	}
 	run(t, w, domain.Command{Type: "session.stop", SessionID: started.Data.Session.ID}, human)
 	listed := run(t, w, domain.Command{Type: "session.downloads", SessionID: started.Data.Session.ID}, agent)

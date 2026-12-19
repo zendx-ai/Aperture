@@ -372,6 +372,7 @@ export interface RotationOutcome {
   dispatched: boolean;
   statusCode?: number;
   routesMarkedStale: number;
+  historicalCheckUnavailable?: boolean;
   error?: string;
 }
 

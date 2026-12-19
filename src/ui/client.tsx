@@ -39,6 +39,7 @@ type QueryCommand = Extract<
       | "attention.list"
       | "session.observe"
       | "bulk.get"
+      | "proxy.list"
       | "profile.identity";
   }
 >;
@@ -434,12 +435,12 @@ export function useWorkspaceClient(notify: Notify) {
           result.state
         ) {
           setState(result.state);
+          setConnectionError(null);
           appliedState = true;
         } else {
           await refresh();
           appliedState = true;
         }
-        setConnectionError(null);
         if (success) notify(success);
         return result;
       } catch (error) {

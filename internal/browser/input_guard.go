@@ -12,9 +12,19 @@ import (
 )
 
 type targetGuard struct {
-	page     *pageState
-	node     locatedNode
-	revision int
+	beforePress func(context.Context) error
+	page        *pageState
+	node        locatedNode
+	revision    int
+}
+
+// Pointer entry can change the form. The check can also take long enough
+// for the target to move, so hit testing and frame mapping must follow it.
+func (g *targetGuard) validateClick(ctx context.Context) error {
+	if g.beforePress == nil {
+		return nil
+	}
+	return g.beforePress(ctx)
 }
 
 func newTargetGuard(p *pageState, node locatedNode, revision int) *targetGuard {

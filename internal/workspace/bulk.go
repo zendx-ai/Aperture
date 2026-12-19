@@ -423,6 +423,7 @@ func (w *Workspace) executeBulkItem(ctx context.Context, idx int, profileID stri
 		}
 	}
 
+	saveReceipt := func(tx *store.Tx) error { return tx.SaveRequest(itemReqKey, opID, out) }
 	var itemErr error
 	switch plan.input.Action {
 	case "addTags", "removeTags":
@@ -469,30 +470,34 @@ func (w *Workspace) executeBulkItem(ctx context.Context, idx int, profileID stri
 					if e := tx.Set("profile", p.ID, p, nil); e != nil {
 						return e
 					}
-					return tx.SaveRequest(itemReqKey, opID, out)
+					return saveReceipt(tx)
 				})
 			}
 		}
 		w.lifecycleMu.Unlock()
-	case "setGroup":
-		gid := ""
-		if plan.groupID != nil {
-			gid = *plan.groupID
+		if itemErr == nil {
+			return out
 		}
-		rawPatch, _ := json.Marshal(map[string]any{"groupId": plan.groupID})
-		var gidPtr *string
-		if gid != "" {
-			gidPtr = &gid
+	case "setGroup", "assignProxies":
+		var input domain.ProfileInput
+		field := "groupId"
+		value := plan.groupID
+		if plan.input.Action == "assignProxies" {
+			field = "proxyId"
+			value = nil
+			if id := plan.assignments[profileID]; id != "" {
+				value = &id
+			}
+			input.ProxyID = value
+		} else {
+			input.GroupID = value
 		}
-		_, itemErr = w.updateProfile(profileID, domain.ProfileInput{GroupID: gidPtr}, rawPatch, principal)
-	case "assignProxies":
-		assignedProxy := plan.assignments[profileID]
-		var proxyPtr *string
-		if assignedProxy != "" {
-			proxyPtr = &assignedProxy
+		// Include explicit nulls when clearing an assignment.
+		rawPatch, _ := json.Marshal(map[string]*string{field: value})
+		_, itemErr = w.updateProfile(profileID, input, rawPatch, principal, saveReceipt)
+		if itemErr == nil {
+			return out
 		}
-		rawPatch, _ := json.Marshal(map[string]any{"proxyId": proxyPtr})
-		_, itemErr = w.updateProfile(profileID, domain.ProfileInput{ProxyID: proxyPtr}, rawPatch, principal)
 	case "start":
 		display := plan.startOpts.Display
 		if display == "" {
@@ -533,7 +538,10 @@ func (w *Workspace) executeBulkItem(ctx context.Context, idx int, profileID stri
 			}
 		}
 	case "trash":
-		_, itemErr = w.trashProfileWithReceipt(ctx, profileID, itemReqKey, opID, out)
+		_, itemErr = w.trashProfileWithReceipt(ctx, profileID, saveReceipt)
+		if itemErr == nil {
+			return out
+		}
 	case "cookieExport":
 		res, e := w.exportCookies(ctx, profileID, plan.cookieFormat, principal)
 		itemErr = e
@@ -566,9 +574,9 @@ func (w *Workspace) executeBulkItem(ctx context.Context, idx int, profileID stri
 	if out.ID == "" {
 		out.ID = profileID
 	}
-	_ = w.store.Transaction(func(tx *store.Tx) error {
-		return tx.SaveRequest(itemReqKey, opID, out)
-	})
+	if err := w.store.Transaction(saveReceipt); err != nil {
+		log.Printf("bulk %s[%d]: could not save a separate receipt", opID, idx)
+	}
 	return out
 }
 
@@ -581,19 +589,23 @@ func (w *Workspace) recoverInterruptedBulkOps() error {
 		if op.Status != "running" && op.Status != "pending" {
 			continue
 		}
+		interrupted := false
 		for i := range op.Items {
 			if op.Items[i].Status == "pending" || op.Items[i].Status == "" {
 				if saved, ok := w.loadBulkItemReceipt(op.ID, op.Items[i].Key); ok {
 					op.Items[i] = saved
 					continue
 				}
+				interrupted = true
 				op.Items[i].Status = "failed"
 				op.Items[i].Code = "workspace_restarted"
 				op.Items[i].Message = "Workspace restarted before this item finished."
 			}
 		}
 		recomputeBulkCounts(&op)
-		op.Status = "interrupted"
+		if interrupted {
+			op.Status = "interrupted"
+		}
 		op.UpdatedAt = now()
 		if err := w.store.Set("bulk", op.ID, op, nil); err != nil {
 			return err

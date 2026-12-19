@@ -158,6 +158,9 @@ func (in *inputSession) clickElement(ctx context.Context) error {
 	if err := p.movePointerInstant(ctx, guard, global.x, global.y); err != nil {
 		return fmt.Errorf("move pointer to click target: %w", err)
 	}
+	if err := guard.validateClick(ctx); err != nil {
+		return err
+	}
 	if err := hitTestActionPoint(ctx, guard, point.X, point.Y); err != nil {
 		return fmt.Errorf("recheck click target: %w", err)
 	}

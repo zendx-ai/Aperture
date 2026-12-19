@@ -28,7 +28,7 @@ func TestRecordingCapabilityRequiresExecutable(t *testing.T) {
 	}
 	root := t.TempDir()
 	path := filepath.Join(root, "ffmpeg")
-	if e := os.WriteFile(path, []byte("encoder"), 0600); e != nil {
+	if e := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
 	t.Setenv("APERTURE_FFMPEG_PATH", path)
@@ -39,8 +39,14 @@ func TestRecordingCapabilityRequiresExecutable(t *testing.T) {
 	if e := os.Chmod(path, 0700); e != nil {
 		t.Fatal(e)
 	}
+	if recordingAvailable() {
+		t.Fatal("executable without a working WebM encoder was advertised")
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '\\032\\105\\337\\243'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if !recordingAvailable() {
-		t.Fatal("executable FFmpeg was not advertised")
+		t.Fatal("replaced encoder was not rechecked")
 	}
 }
 
@@ -53,7 +59,7 @@ func TestRecordingStopInterruptsHungEncoderWrite(t *testing.T) {
 	t.Setenv("APERTURE_ENCODER_TEST_BINARY", bin)
 	t.Setenv("APERTURE_HUNG_ENCODER_HELPER", "1")
 	shim := filepath.Join(t.TempDir(), "hung-encoder")
-	if e = os.WriteFile(shim, []byte("#!/bin/sh\nexec \"$APERTURE_ENCODER_TEST_BINARY\" -test.run=TestHungEncoderHelper -test.timeout=2m\n"), 0700); e != nil {
+	if e = os.WriteFile(shim, []byte("#!/bin/sh\nfor last; do :; done\nif [ \"$last\" = pipe:1 ]; then printf '\\032\\105\\337\\243'; exit 0; fi\nexec \"$APERTURE_ENCODER_TEST_BINARY\" -test.run=TestHungEncoderHelper -test.timeout=2m\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	t.Setenv("APERTURE_FFMPEG_PATH", shim)

@@ -15,7 +15,7 @@ The retained [stable gate report](../release/stable/gates.json) was generated on
 | Native Canvas privacy | Historical Intel Mac evidence: source build, 5,278 rendering checks, installed lifecycle and UI | Intel macOS source build only. Canvas text variation retains actual host identity and GPU; see [native engine](../engine/README.md). |
 | Native trusted UI boundary | Real WebKit fixtures blocked script/form/popup/redirect/direct and lab navigation; native artifact/blob downloads and cancellation were exercised on the evolving source | Wails beta.27 native delegate adapter fails closed if its expected native surface changes. Repeat exact-candidate smoke after final build/signing. |
 | API access and support diagnostics | Real HTTP scope/rotation/revocation persistence tests, input cancellation/lease fencing, privacy allowlist and UI error/export journey | Local-user trust: scoped tokens do not sandbox arbitrary code already running as the workspace owner. Remote hosting and multi-user isolation are unsupported. |
-| Recording | Opt-in WebM checks with an external FFmpeg executable | FFmpeg must be available; it is not bundled. Availability is shown by the running engine. |
+| Recording | Opt-in WebM checks with an external FFmpeg executable | The app checks a synthetic JPEG frame through the VP8/WebM encoder before advertising recording. FFmpeg is installed separately. |
 | External platforms | Generic browsing capability | Account-specific Reddit, REDnote, BOSS直聘 and Taobao workflows have no certification from local fixture tests. |
 
 ## Find the evidence for a workflow

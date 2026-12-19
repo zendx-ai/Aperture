@@ -234,10 +234,21 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 			}
 			defer guard.node.element.Release()
 		}
+		var refused error
+		if check := domain.ClickCheckFromContext(ctx); a.Type == "click" && check != nil {
+			guard.beforePress = func(ctx context.Context) error {
+				refused = check(ctx, p.id)
+				return refused
+			}
+		}
 		if mode == "natural" {
 			e = naturalAction(ctx, s, p, guard, a)
 		} else {
 			e = instantAction(ctx, s, p, guard, a)
+		}
+		// Preserve the workspace's typed refusal, including binding_mismatch.
+		if refused != nil {
+			return refused
 		}
 	default:
 		return failure("BROWSER_ACTION_FAILED", "Unsupported browser action.")

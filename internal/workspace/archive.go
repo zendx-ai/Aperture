@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"aperture/internal/domain"
 	"aperture/internal/store"
@@ -365,6 +366,11 @@ func writeTarBytes(tw *tar.Writer, name string, data []byte) error {
 
 // ImportArchiveFile verifies and imports a staged encrypted archive ZIP file on disk.
 func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphrase string, principal domain.Principal) (*domain.Profile, *domain.Proxy, error) {
+	ctx, done, callErr := w.beginCall(ctx)
+	if callErr != nil {
+		return nil, nil, callErr
+	}
+	defer done()
 	if len(passphrase) < 8 || len(passphrase) > 1024 {
 		return nil, nil, fail("validation_error", "Archive passphrase must be 8 to 1024 bytes.", 400)
 	}
@@ -577,22 +583,36 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 	w.lifecycleMu.Unlock()
 	defer release()
 
+	// A crash after the rename must leave a recoverable owner even when the
+	// archive has no cookies and will never need a maintenance browser.
+	record := archiveImportCleanup{ProfileID: newProfile.ID}
+	if err := w.store.Set("archive-import", newProfile.ID, record, nil); err != nil {
+		return nil, nil, err
+	}
+	published := false
+	defer func() {
+		if published {
+			return
+		}
+		var pending archiveImportCleanup
+		found, e := w.store.Get("archive-import", newProfile.ID, &pending)
+		if e == nil && found && pending.SessionID == "" {
+			if err := w.discardArchiveImport(pending); err != nil {
+				log.Print("archive cleanup deferred until restart")
+			}
+		}
+	}()
 	if err := os.Rename(stageDir, finalDir); err != nil {
 		return nil, nil, err
 	}
 	cleanupStage = false
-	published := false
-	defer func() {
-		if !published {
-			_ = os.RemoveAll(finalDir)
-		}
-	}()
-
-	// Verify and apply portable cookies BEFORE publishing the profile/proxy to SQLite.
 	if len(cookies) > 0 {
-		if err := w.applyArchiveCookiesToDir(ctx, newProfile, finalDir, cookies, principal); err != nil {
+		if err := w.applyArchiveCookiesToDir(ctx, newProfile, finalDir, cookies); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 
 	w.lifecycleMu.Lock()
@@ -602,7 +622,10 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 				return e
 			}
 		}
-		return tx.Set("profile", newProfile.ID, newProfile, new(""))
+		if err := tx.Set("profile", newProfile.ID, newProfile, new("")); err != nil {
+			return err
+		}
+		return tx.Remove("archive-import", newProfile.ID)
 	})
 	w.lifecycleMu.Unlock()
 	if err != nil {
@@ -615,9 +638,88 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 	return &newProfile, newProxy, nil
 }
 
-func (w *Workspace) applyArchiveCookiesToDir(ctx context.Context, profile domain.Profile, dir string, cookies []domain.Cookie, principal domain.Principal) error {
-	_ = principal
-	_, implementsMaint := w.runtime.(domain.MaintenanceRuntime)
+// A nonempty SessionID means cleanup has not been confirmed. The session
+// counts against the same capacity limit as normal launches.
+type archiveImportCleanup struct {
+	ProfileID string `json:"profileId"`
+	SessionID string `json:"sessionId,omitempty"`
+}
+
+func (w *Workspace) finishArchiveSession(ctx context.Context, record archiveImportCleanup) error {
+	s, err := w.session(record.SessionID)
+	if err != nil {
+		return err
+	}
+	if s.Purpose != domain.LaunchMaintenance || s.ProfileID != record.ProfileID || !managedFileID.MatchString(record.ProfileID) {
+		return errors.New("archive maintenance reservation mismatch")
+	}
+	_, stopErr := w.runtime.Stop(ctx, s.ID)
+	if inspector, ok := w.runtime.(domain.ProfileInspectionRuntime); ok {
+		err := inspector.ConfirmProfileProcessesAbsent(ctx, filepath.Join(w.dataDir, "profiles", s.ProfileID))
+		if err != nil && !errors.Is(err, domain.ErrNotImplemented) {
+			stopErr = err
+		}
+	}
+	if stopErr != nil {
+		s.Status = "crashed"
+		s.CleanupPending = true
+		s.StoppedAt = nil
+		s.AttentionReason = new("Portable archive cleanup is incomplete. Restart the workspace to retry cleanup.")
+		if err := w.saveSession(s, nil); err != nil {
+			return err
+		}
+		return fail("browser_stop_failed", "Portable archive browser cleanup is incomplete. The import was not published. Restart the workspace to retry cleanup.", 502)
+	}
+	record.SessionID = ""
+	return w.store.Transaction(func(tx *store.Tx) error {
+		if err := tx.RemoveSession(s.ID); err != nil {
+			return err
+		}
+		return tx.Set("archive-import", record.ProfileID, record, nil)
+	})
+}
+
+// Only unpublished directories with proven browser shutdown can be removed.
+func (w *Workspace) discardArchiveImport(record archiveImportCleanup) error {
+	if record.SessionID != "" || !managedFileID.MatchString(record.ProfileID) {
+		return errors.New("invalid archive cleanup reservation")
+	}
+	var existing domain.Profile
+	if found, err := w.store.Get("profile", record.ProfileID, &existing); err != nil {
+		return err
+	} else if found {
+		return errors.New("cannot remove an existing profile during archive cleanup")
+	}
+	if err := os.RemoveAll(filepath.Join(w.dataDir, "profiles", record.ProfileID)); err != nil {
+		return err
+	}
+	return w.store.Remove("archive-import", record.ProfileID)
+}
+
+func (w *Workspace) recoverArchiveImports(ctx context.Context) error {
+	var records []archiveImportCleanup
+	if err := w.store.List("archive-import", &records); err != nil {
+		return err
+	}
+	for _, record := range records {
+		if record.SessionID != "" {
+			cleanupCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			err := w.finishArchiveSession(cleanupCtx, record)
+			cancel()
+			if err != nil {
+				log.Print("archive browser cleanup is still pending")
+				continue
+			}
+			record.SessionID = ""
+		}
+		if err := w.discardArchiveImport(record); err != nil {
+			log.Print("archive directory cleanup is still pending")
+		}
+	}
+	return nil
+}
+
+func (w *Workspace) applyArchiveCookiesToDir(ctx context.Context, profile domain.Profile, dir string, cookies []domain.Cookie) (resultErr error) {
 	w.lifecycleMu.Lock()
 	settings, err := w.settings()
 	if err != nil {
@@ -639,44 +741,51 @@ func (w *Workspace) applyArchiveCookiesToDir(ctx context.Context, profile domain
 		w.lifecycleMu.Unlock()
 		return fail("capacity_exceeded", "All browser slots are in use. Stop a session before importing portable archive cookies.", 409)
 	}
-	w.lifecycleMu.Unlock()
-
 	sid := newID()
+	if err := w.reserveLaunch(sid); err != nil {
+		w.lifecycleMu.Unlock()
+		return asError(err)
+	}
+	record := archiveImportCleanup{ProfileID: profile.ID, SessionID: sid}
+	session := domain.Session{ID: sid, ProfileID: profile.ID, Engine: profile.Engine, Status: "starting", Control: "maintenance", Purpose: domain.LaunchMaintenance, Display: domain.DisplayHeadless, StartedAt: now(), Generation: 1, Pages: []domain.PageInfo{}}
+	err = w.store.Transaction(func(tx *store.Tx) error {
+		if err := tx.SaveSession(sid, profile.ID, session.Status, session, new("")); err != nil {
+			return err
+		}
+		return tx.Set("archive-import", profile.ID, record, nil)
+	})
+	w.lifecycleMu.Unlock()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := w.finishArchiveSession(stopCtx, record); err != nil {
+			resultErr = err
+		}
+	}()
+	profile.StartURL = "about:blank"
 	if _, err := w.runtime.Launch(ctx, domain.RuntimeLaunch{
-		SessionID: sid,
-		Profile:   profile,
-		DataDir:   dir,
-		UploadDir: filepath.Join(w.dataDir, "uploads"),
-		Display:   domain.DisplayHeadless,
-		Purpose:   domain.LaunchMaintenance,
+		SessionID: sid, Profile: profile, DataDir: dir,
+		ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads"),
+		Display: domain.DisplayHeadless, Purpose: domain.LaunchMaintenance,
 	}); err != nil {
 		return asError(err)
 	}
-	defer func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 15_000_000_000)
-		defer cancel()
-		_, _ = w.runtime.Stop(stopCtx, sid)
-		if inspector, ok := w.runtime.(domain.ProfileInspectionRuntime); ok {
-			_ = inspector.ConfirmProfileProcessesAbsent(stopCtx, dir)
-		}
-	}()
-
 	if err := w.runtime.ClearCookies(ctx, sid); err != nil {
-		if !implementsMaint && hasErrorCode(err, "not_implemented") {
-			return nil
-		}
 		return asError(err)
 	}
 	outcomes, err := w.runtime.SetCookies(ctx, sid, cookies)
 	if err != nil {
-		if !implementsMaint && hasErrorCode(err, "not_implemented") {
-			return nil
-		}
 		return asError(err)
+	}
+	if len(outcomes) != len(cookies) {
+		return fail("cookie_rejected", "Some portable cookies could not be verified.", 400)
 	}
 	for _, it := range outcomes {
 		if it.Status != "applied" && it.Status != "succeeded" {
-			return fail("cookie_rejected", "Portable cookie import failed on "+it.Key+": "+it.Message, 400)
+			return fail("cookie_rejected", "A portable cookie could not be imported.", 400)
 		}
 	}
 	return nil
