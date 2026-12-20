@@ -7,8 +7,63 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 )
+
+type bundleVersionCache struct {
+	path    string
+	size    int64
+	modTime time.Time
+	version string
+}
+
+var plistShortVersionPattern = regexp.MustCompile(`<key>CFBundleShortVersionString</key>\s*<string>([0-9]+(?:\.[0-9]+){1,3})</string>`)
+
+func (r *Runtime) readBundleVersionCached(executable string) string {
+	if executable == "" {
+		return ""
+	}
+	// On macOS, <App>.app/Contents/MacOS/<bin> sits next to Contents/Info.plist.
+	plistPath := filepath.Join(filepath.Dir(filepath.Dir(executable)), "Info.plist")
+	stat, err := os.Stat(plistPath)
+	if err != nil || stat.IsDir() || stat.Size() > 1<<20 {
+		return ""
+	}
+	r.nativeDiscoveryMu.Lock()
+	cached := r.bundleVersion
+	r.nativeDiscoveryMu.Unlock()
+	if cached.path == plistPath && cached.size == stat.Size() && cached.modTime.Equal(stat.ModTime()) {
+		return cached.version
+	}
+	data, err := os.ReadFile(plistPath)
+	if err != nil {
+		return ""
+	}
+	m := plistShortVersionPattern.FindSubmatch(data)
+	version := ""
+	if len(m) >= 2 {
+		version = strings.TrimSpace(string(m[1]))
+	}
+	r.nativeDiscoveryMu.Lock()
+	r.bundleVersion = bundleVersionCache{path: plistPath, size: stat.Size(), modTime: stat.ModTime(), version: version}
+	r.nativeDiscoveryMu.Unlock()
+	return version
+}
+
+func (r *Runtime) referenceChromeVersion() string {
+	paths := r.nativeCandidates("new")
+	if len(paths) > 0 {
+		if version := r.readBundleVersionCached(paths[0]); version != "" {
+			return version
+		}
+	}
+	r.mu.Lock()
+	version := r.nativeVersion
+	r.mu.Unlock()
+	return version
+}
 
 type nativeDiscovery struct {
 	manifestHash [32]byte
@@ -55,6 +110,7 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 		capture = append(capture, "recording")
 	}
 	status := make([]domain.EngineStatus, 0, len(engineSpecs))
+	refVersion := r.referenceChromeVersion()
 	for _, kind := range []domain.EngineKind{"chromium", "fingerprint", "native-fingerprint"} {
 		spec := engineSpecs[kind]
 		card := domain.EngineStatus{DisplayModes: kind.DisplayModes(), ID: kind, Name: spec.name, Description: spec.description, EngineFamily: spec.family, Qualification: spec.qualification, KeychainMode: spec.keychain, Capabilities: append(append([]string{}, spec.capabilities...), capture...)}
@@ -68,9 +124,7 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 			} else {
 				card.Reason = "Install regular Google Chrome for new profiles, or set APERTURE_CHROMIUM_PATH. Chrome for Testing requires explicit testing recovery."
 			}
-			r.mu.Lock()
-			version := r.nativeVersion
-			r.mu.Unlock()
+			version := refVersion
 			if version != "" {
 				card.Version = &version
 			}
@@ -80,6 +134,9 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 			if card.Available {
 				version := fingerprintVersion
 				card.Version = &version
+				if warn := domain.EngineStalenessWarning(version, refVersion); warn != "" {
+					card.Description += " " + warn
+				}
 			}
 		case "native-fingerprint":
 			_, err := inspectNativeCanvasPath(ctx, r.dataDir)
@@ -87,6 +144,9 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 			if err == nil {
 				version := nativeCanvasVersion
 				card.Version = &version
+				if warn := domain.EngineStalenessWarning(version, refVersion); warn != "" {
+					card.Description += " " + warn
+				}
 			} else {
 				card.Reason = err.Error()
 			}

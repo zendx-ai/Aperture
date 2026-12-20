@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"testing"
 	"time"
 )
 
@@ -398,7 +397,7 @@ func (r *Runtime) reconcileIntent(ctx context.Context, id string) (bool, error) 
 	}
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	procs, err := enumerateProcessCommands(probe)
+	procs, err := r.listProcesses(probe)
 	if err != nil {
 		return true, failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
 	}
@@ -475,12 +474,11 @@ type processCommand struct {
 	command string
 }
 
-func shimmedPS() bool {
-	if !testing.Testing() {
-		return false
+func (r *Runtime) listProcesses(ctx context.Context) ([]processCommand, error) {
+	if r != nil && r.processInspector != nil {
+		return r.processInspector(ctx)
 	}
-	psPath, err := exec.LookPath("ps")
-	return err != nil || (psPath != "/bin/ps" && psPath != "/usr/bin/ps")
+	return enumerateProcessCommands(ctx)
 }
 
 func enumeratePSProcesses(ctx context.Context) ([]processCommand, error) {
@@ -512,16 +510,13 @@ func (r *Runtime) ConfirmProfileProcessesAbsent(ctx context.Context, dataDir str
 	if err != nil {
 		return failure("CLEANUP_UNCONFIRMED", "The private profile path could not be resolved; preserve it.")
 	}
-	deadline := time.Now()
-	if !shimmedPS() {
-		deadline = deadline.Add(2 * time.Second)
-	}
+	deadline := time.Now().Add(2 * time.Second)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		procs, err := enumerateProcessCommands(checkCtx)
+		procs, err := r.listProcesses(checkCtx)
 		cancel()
 		if err != nil {
 			return failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
@@ -552,13 +547,10 @@ func (r *Runtime) confirmProfileProcessesAbsent(profiles map[string]bool) error 
 	if err != nil {
 		return failure("CLEANUP_UNCONFIRMED", "The private workspace path could not be checked; preserve it.")
 	}
-	deadline := time.Now()
-	if !shimmedPS() {
-		deadline = deadline.Add(2 * time.Second)
-	}
+	deadline := time.Now().Add(2 * time.Second)
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		procs, err := enumerateProcessCommands(ctx)
+		procs, err := r.listProcesses(ctx)
 		cancel()
 		if err != nil {
 			return failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")

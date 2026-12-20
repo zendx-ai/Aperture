@@ -16,10 +16,6 @@ const (
 	sseWriteTimeout            = 5 * time.Second
 )
 
-type eventStreamSubscriber interface {
-	SubscribeEvents(lastEventID string, p domain.Principal, authorize func(workspace.WorkspaceEvent, domain.Principal) (workspace.WorkspaceEvent, bool)) *workspace.EventSubscription
-}
-
 func (s *Server) closeSSEConnections() {
 	if s.sseDone == nil {
 		return
@@ -128,11 +124,6 @@ func (s *Server) eventsRoute(w http.ResponseWriter, r *http.Request, principal d
 		writeError(w, 400, "INVALID_COMMAND", "Supply bearer credentials in the Authorization header, never in URL query parameters.", "token")
 		return
 	}
-	source, ok := s.workspace.(eventStreamSubscriber)
-	if !ok {
-		writeError(w, 501, "not_implemented", "Workspace event streaming is unavailable.", "")
-		return
-	}
 	credKey := "ui"
 	accessID := ""
 	if access, hasAccess := r.Context().Value(tokenContextKey{}).(tokenAccess); hasAccess {
@@ -160,7 +151,11 @@ func (s *Server) eventsRoute(w http.ResponseWriter, r *http.Request, principal d
 		return ev, true
 	}
 
-	sub := source.SubscribeEvents(r.Header.Get("Last-Event-ID"), principal, authorizeEvent)
+	sub := s.workspace.SubscribeEvents(r.Header.Get("Last-Event-ID"), principal, authorizeEvent)
+	if sub == nil {
+		writeError(w, 501, "not_implemented", "Workspace event streaming is unavailable.", "")
+		return
+	}
 	defer sub.Close()
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")

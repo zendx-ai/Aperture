@@ -35,7 +35,7 @@ func TestEveryCommandAndActionIsDocumented(t *testing.T) {
 
 func TestCommandSpecsAreConsistent(t *testing.T) {
 	for kind, spec := range commandSpecs {
-		for _, field := range regexp.MustCompile(`\S+`).FindAllString(spec.Required, -1) {
+		for _, field := range spec.Required {
 			if !CommandAccepts(kind, field) {
 				t.Errorf("%s requires %q but does not accept it", kind, field)
 			}

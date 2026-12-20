@@ -457,9 +457,26 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 			return fail("settings_conflict", "Website rules changed elsewhere; review and save again.", 409)
 		}
 	}
+	if rawAll, hasAll := input["enableAllEnhancedDefaults"]; hasAll {
+		var enabled bool
+		if err := strict(rawAll, &enabled); err != nil {
+			return fail("validation_error", "enableAllEnhancedDefaults must be a boolean.", 400)
+		}
+		if enabled {
+			s.DefaultHardwareMode = domain.HardwareSameClass
+			s.DefaultBehaviorMode = domain.BehaviorHuman
+			s.DefaultMatchProxyTimezone = true
+			s.DefaultMatchProxyLocale = true
+		} else {
+			s.DefaultHardwareMode = domain.HardwareNative
+			s.DefaultBehaviorMode = domain.BehaviorStandard
+			s.DefaultMatchProxyTimezone = false
+			s.DefaultMatchProxyLocale = false
+		}
+	}
 	for key, raw := range input {
 		switch key {
-		case "expectedInputRules":
+		case "expectedInputRules", "enableAllEnhancedDefaults":
 			continue
 		case "maxSessions":
 			var n int
@@ -485,6 +502,30 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 				return fail("validation_error", "Workspace settings are invalid.", 400)
 			}
 			s.DefaultInteraction = v
+		case "defaultHardwareMode":
+			var v domain.HardwareMode
+			if err := strict(raw, &v); err != nil || (v != "" && v != domain.HardwareNative && v != domain.HardwareSameClass) {
+				return fail("validation_error", "defaultHardwareMode must be native or same-class.", 400)
+			}
+			s.DefaultHardwareMode = v
+		case "defaultBehaviorMode":
+			var v domain.BehaviorMode
+			if err := strict(raw, &v); err != nil || (v != "" && v != domain.BehaviorStandard && v != domain.BehaviorHuman) {
+				return fail("validation_error", "defaultBehaviorMode must be standard or human.", 400)
+			}
+			s.DefaultBehaviorMode = v
+		case "defaultMatchProxyTimezone":
+			var v bool
+			if err := strict(raw, &v); err != nil {
+				return fail("validation_error", "defaultMatchProxyTimezone must be a boolean.", 400)
+			}
+			s.DefaultMatchProxyTimezone = v
+		case "defaultMatchProxyLocale":
+			var v bool
+			if err := strict(raw, &v); err != nil {
+				return fail("validation_error", "defaultMatchProxyLocale must be a boolean.", 400)
+			}
+			s.DefaultMatchProxyLocale = v
 		case "inputRules":
 			var rules []domain.InputRule
 			if err := strict(raw, &rules); err != nil || rules == nil {
@@ -540,11 +581,36 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 				return fail("validation_error", "Workspace settings are invalid.", 400)
 			}
 			s.EchoCountryField = strings.TrimSpace(v)
+		case "echoTimezoneField":
+			if string(raw) == "null" {
+				s.EchoTimezoneField = ""
+				continue
+			}
+			var v string
+			if json.Unmarshal(raw, &v) != nil || len(strings.TrimSpace(v)) > 100 {
+				return fail("validation_error", "Workspace settings are invalid.", 400)
+			}
+			trimmed := strings.TrimSpace(v)
+			if strings.Contains(trimmed, "=") {
+				return fail("validation_error", "echoTimezoneField cannot contain '='.", 400)
+			}
+			s.EchoTimezoneField = trimmed
 		case "retention":
 			return fail("validation_error", "Use retention.update to configure workspace retention.", 400)
 		default:
 			return fail("validation_error", "Workspace settings are invalid.", 400)
 		}
+	}
+	effIP := s.EchoIPField
+	if effIP == "" {
+		effIP = "ip"
+	}
+	effCountry := s.EchoCountryField
+	if effCountry == "" {
+		effCountry = "loc"
+	}
+	if s.EchoTimezoneField != "" && (s.EchoTimezoneField == effIP || s.EchoTimezoneField == effCountry) {
+		return fail("validation_error", "echoTimezoneField must differ from echoIpField and echoCountryField.", 400)
 	}
 	return w.store.Set("settings", "default", s, nil)
 }

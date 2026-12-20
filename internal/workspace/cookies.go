@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"path/filepath"
 	"strconv"
@@ -20,8 +21,20 @@ import (
 
 const maxCookieFileBytes = 20 << 20
 
+func maintenanceDisplayFor(engine domain.EngineKind) domain.DisplayMode {
+	if engine.SupportsDisplay(domain.DisplayHeadless) {
+		return domain.DisplayHeadless
+	}
+	modes := engine.DisplayModes()
+	if len(modes) > 0 {
+		return modes[0]
+	}
+	return domain.DisplayWindow
+}
+
 func (w *Workspace) withMaintenanceSession(ctx context.Context, profileID string, principal domain.Principal, fn func(sessionID string) error) error {
-	data, err := w.startScoped(ctx, profileID, principal, domain.DisplayHeadless, "rules", nil, "", sessionStartOptions{
+	// Pass an empty display mode so startReserved selects the supported mode from the admitted profile snapshot.
+	data, err := w.startScoped(ctx, profileID, principal, "", "rules", nil, "", sessionStartOptions{
 		Purpose:      domain.LaunchMaintenance,
 		OpenStartURL: false,
 	})
@@ -135,34 +148,113 @@ func (w *Workspace) importCookies(ctx context.Context, c domain.Command, princip
 		return nil, fail("validation_error", "fileId is required.", 400)
 	}
 
-	w.lifecycleMu.Lock()
-	if retry, e := w.taskRetry(c, principal); e != nil {
-		w.lifecycleMu.Unlock()
-		return nil, e
-	} else if retry != nil && retry.CookieImport != nil {
-		w.lifecycleMu.Unlock()
-		res := *retry.CookieImport
-		return &res, nil
+	pending := taskRequest{ProfileID: c.ProfileID, OutcomeCode: "cookie_import_in_progress"}
+	replayErr := func(r *taskRequest) error {
+		switch r.OutcomeCode {
+		case "cookie_import_in_progress":
+			return fail("request_in_progress", "This cookie import request is already running. Wait for it to finish before retrying.", 409)
+		case "operation_uncertain":
+			return fail("operation_uncertain", "Cookie import outcome is uncertain. Inspect profile cookies before retrying.", 409)
+		default:
+			return nil
+		}
 	}
-	w.lifecycleMu.Unlock()
+	if c.RequestID != "" {
+		w.lifecycleMu.Lock()
+		if retry, e := w.taskRetry(c, principal); e != nil {
+			w.lifecycleMu.Unlock()
+			return nil, e
+		} else if retry != nil {
+			w.lifecycleMu.Unlock()
+			if err := replayErr(retry); err != nil {
+				return nil, err
+			}
+			if retry.CookieImport != nil {
+				res := *retry.CookieImport
+				return &res, nil
+			}
+			return nil, fail("operation_uncertain", "Cookie import receipt is incomplete. Inspect profile cookies before retrying.", 409)
+		}
+		reserveErr := w.store.Transaction(func(tx *store.Tx) error {
+			return w.saveTaskRequestLocked(tx, c, principal, pending)
+		})
+		if reserveErr != nil {
+			retry, retryErr := w.taskRetry(c, principal)
+			w.lifecycleMu.Unlock()
+			if retryErr != nil {
+				return nil, retryErr
+			}
+			if retry != nil {
+				if err := replayErr(retry); err != nil {
+					return nil, err
+				}
+				if retry.CookieImport != nil {
+					res := *retry.CookieImport
+					return &res, nil
+				}
+			}
+			return nil, reserveErr
+		}
+		w.lifecycleMu.Unlock()
+	}
+	releaseReservation := func() error {
+		if c.RequestID == "" {
+			return nil
+		}
+		err := w.store.Transaction(func(tx *store.Tx) error {
+			return tx.RemoveRequest(requestKey(c, principal), w.requestFingerprint(c), pending)
+		})
+		if err != nil {
+			log.Print("cookie import reservation release failed; reservation will recover on restart")
+		}
+		return err
+	}
+	markUncertain := func() {
+		if c.RequestID == "" {
+			return
+		}
+		if err := w.store.Transaction(func(tx *store.Tx) error {
+			return tx.CompleteRequest(requestKey(c, principal), w.requestFingerprint(c), pending, taskRequest{ProfileID: c.ProfileID, OutcomeCode: "operation_uncertain"})
+		}); err != nil {
+			log.Print("cookie import uncertain marker write failed; reservation will recover on restart")
+		}
+	}
 
 	raw, err := w.readStagedUploadBytes(in.FileID)
 	if err != nil {
+		if relErr := releaseReservation(); relErr != nil {
+			return nil, fail("storage_error", "Cookie import made no changes, but its request reservation could not be cleared. Restart the workspace before retrying.", 500)
+		}
 		return nil, err
 	}
-	defer func() {
-		_ = uploads.Consume(filepath.Join(w.dataDir, "uploads"), in.FileID)
-	}()
 
-	res, err := w.importCookiesFromBytes(ctx, c.ProfileID, in.Format, in.Mode, raw, principal)
+	var mutated bool
+	res, err := w.importCookiesFromBytes(ctx, c.ProfileID, in.Format, in.Mode, raw, principal, &mutated)
 	if err != nil {
+		if !mutated {
+			if relErr := releaseReservation(); relErr != nil {
+				return nil, fail("storage_error", "Cookie import made no changes, but its request reservation could not be cleared. Restart the workspace before retrying.", 500)
+			}
+		} else {
+			markUncertain()
+		}
 		return nil, err
 	}
 	if c.RequestID != "" {
-		_ = w.store.Transaction(func(tx *store.Tx) error {
-			return w.saveTaskRequestLocked(tx, c, principal, taskRequest{CookieImport: res})
-		})
+		if txErr := w.store.Transaction(func(tx *store.Tx) error {
+			return tx.CompleteRequest(requestKey(c, principal), w.requestFingerprint(c), pending, taskRequest{CookieImport: res})
+		}); txErr != nil {
+			if !mutated {
+				if relErr := releaseReservation(); relErr != nil {
+					return nil, fail("storage_error", "Cookie import made no changes, but its request reservation could not be cleared. Restart the workspace before retrying.", 500)
+				}
+				return nil, fail("storage_error", "Cookie import made no changes, and its replay receipt could not be saved. Retry the request.", 500)
+			}
+			markUncertain()
+			return nil, fail("operation_uncertain", "Cookie import finished, but its replay receipt could not be saved. Inspect profile cookies before retrying.", 409)
+		}
 	}
+	_ = uploads.Consume(filepath.Join(w.dataDir, "uploads"), in.FileID)
 	return res, nil
 }
 
@@ -182,7 +274,7 @@ func (w *Workspace) readStagedUploadBytes(fileID string) ([]byte, error) {
 	return raw, nil
 }
 
-func (w *Workspace) importCookiesFromBytes(ctx context.Context, profileID, format, mode string, raw []byte, principal domain.Principal) (*domain.CookieImportResult, error) {
+func (w *Workspace) importCookiesFromBytes(ctx context.Context, profileID, format, mode string, raw []byte, principal domain.Principal, mutated *bool) (*domain.CookieImportResult, error) {
 	cookies, parseOutcomes, fatalErr := parseCookiesPayload(format, raw)
 	if fatalErr != nil {
 		return nil, fatalErr
@@ -241,6 +333,9 @@ func (w *Workspace) importCookiesFromBytes(ctx context.Context, profileID, forma
 				}
 				return nil
 			}
+			if mutated != nil {
+				*mutated = true
+			}
 			if clearErr := w.runtime.ClearCookies(ctx, sid); clearErr != nil {
 				return asError(clearErr)
 			}
@@ -248,6 +343,9 @@ func (w *Workspace) importCookiesFromBytes(ctx context.Context, profileID, forma
 
 		var setOutcomes []domain.ItemOutcome
 		if len(cookies) > 0 {
+			if mutated != nil {
+				*mutated = true
+			}
 			var setErr error
 			setOutcomes, setErr = w.runtime.SetCookies(ctx, sid, cookies)
 			if setErr != nil {

@@ -18,8 +18,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+type nilBaseRuntime struct{ domain.BrowserRuntime }
+
 type openRuntime struct {
-	domain.BrowserRuntime
+	nilBaseRuntime
+	domain.UnimplementedWave3Runtime
 	mu      sync.Mutex
 	actions []domain.BrowserAction
 }

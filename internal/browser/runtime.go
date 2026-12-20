@@ -61,10 +61,10 @@ func markDispatch(ctx context.Context) {
 }
 
 type Runtime struct {
-	domain.UnimplementedWave3Runtime
 	downloadsMu       sync.Mutex
 	downloads         map[string]*trackedDownload
 	hostDisplay       func(context.Context) domain.DisplayConfiguration
+	processInspector  func(context.Context) ([]processCommand, error)
 	mu                sync.Mutex
 	controllers       map[string]string
 	dialogTotals      map[string]int
@@ -84,6 +84,7 @@ type Runtime struct {
 	runtimeCancel     context.CancelFunc
 	nativeDiscoveryMu sync.Mutex
 	nativeDiscovery   nativeDiscovery
+	bundleVersion     bundleVersionCache
 }
 
 func New(dataDir string) *Runtime {

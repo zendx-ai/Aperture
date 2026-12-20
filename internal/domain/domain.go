@@ -185,6 +185,8 @@ type Profile struct {
 	TrashedAt             *string             `json:"trashedAt"`
 	Purging               bool                `json:"purging"`
 	StrictProxy           bool                `json:"strictProxy"`
+	MatchProxyTimezone    bool                `json:"matchProxyTimezone,omitempty"`
+	MatchProxyLocale      bool                `json:"matchProxyLocale,omitempty"`
 	Geolocation           *GeolocationPolicy  `json:"geolocation,omitempty"`
 	IdentitySources       *IdentityProvenance `json:"identitySources,omitempty"`
 	StartURL              string              `json:"startUrl"`
@@ -225,6 +227,8 @@ type ProfileInput struct {
 	ProxyLine             *string             `json:"proxyLine,omitempty"`
 	GroupID               *string             `json:"groupId,omitempty"`
 	StrictProxy           *bool               `json:"strictProxy,omitempty"`
+	MatchProxyTimezone    *bool               `json:"matchProxyTimezone,omitempty"`
+	MatchProxyLocale      *bool               `json:"matchProxyLocale,omitempty"`
 	Geolocation           *GeolocationPolicy  `json:"geolocation,omitempty"`
 	IdentitySources       *IdentityProvenance `json:"identitySources,omitempty"`
 	StartURL              *string             `json:"startUrl,omitempty"`
@@ -248,6 +252,8 @@ type Session struct {
 	RuntimeEnabled       bool                 `json:"runtimeEnabled"`
 	RuntimeEnabledReason RuntimeEnabledReason `json:"runtimeEnabledReason,omitempty"`
 	ConsoleCapture       bool                 `json:"consoleCapture"`
+	EffectiveLocale      string               `json:"effectiveLocale,omitempty"`
+	EffectiveTimezone    string               `json:"effectiveTimezone,omitempty"`
 	AttentionStartedAt   string               `json:"attentionStartedAt,omitempty"`
 	Dialog               *Dialog              `json:"dialog,omitempty"`
 	Dialogs              DialogPolicy         `json:"dialogs,omitempty"`
@@ -535,16 +541,21 @@ type EngineStatus struct {
 	Capabilities  []string      `json:"capabilities"`
 }
 type WorkspaceSettings struct {
-	DownloadMaxBytes   int64             `json:"downloadMaxBytes"`
-	MaxSessions        int               `json:"maxSessions"`
-	DefaultEngine      EngineKind        `json:"defaultEngine"`
-	DefaultInteraction InteractionMode   `json:"defaultInteraction"`
-	IdleTimeoutMinutes int               `json:"idleTimeoutMinutes"`
-	InputRules         []InputRule       `json:"inputRules"`
-	EchoURL            string            `json:"echoUrl,omitempty"`
-	EchoIPField        string            `json:"echoIpField,omitempty"`
-	EchoCountryField   string            `json:"echoCountryField,omitempty"`
-	Retention          RetentionSettings `json:"retention"`
+	DownloadMaxBytes          int64             `json:"downloadMaxBytes"`
+	MaxSessions               int               `json:"maxSessions"`
+	DefaultEngine             EngineKind        `json:"defaultEngine"`
+	DefaultInteraction        InteractionMode   `json:"defaultInteraction"`
+	DefaultHardwareMode       HardwareMode      `json:"defaultHardwareMode,omitempty"`
+	DefaultBehaviorMode       BehaviorMode      `json:"defaultBehaviorMode,omitempty"`
+	DefaultMatchProxyTimezone bool              `json:"defaultMatchProxyTimezone,omitempty"`
+	DefaultMatchProxyLocale   bool              `json:"defaultMatchProxyLocale,omitempty"`
+	IdleTimeoutMinutes        int               `json:"idleTimeoutMinutes"`
+	InputRules                []InputRule       `json:"inputRules"`
+	EchoURL                   string            `json:"echoUrl,omitempty"`
+	EchoIPField               string            `json:"echoIpField,omitempty"`
+	EchoCountryField          string            `json:"echoCountryField,omitempty"`
+	EchoTimezoneField         string            `json:"echoTimezoneField,omitempty"`
+	Retention                 RetentionSettings `json:"retention"`
 }
 type WorkspaceState struct {
 	WorkspaceID         string                        `json:"workspaceId,omitempty"`
@@ -782,6 +793,20 @@ type BrowserRuntime interface {
 	ConfigureProfileEngine(context.Context, string, ProfileEnginePolicy) error
 	MaintenanceRuntime
 	ProfileInspectionRuntime
+	SessionWindowRuntime
+	PickerRuntime
+	ScreencastRuntime
+	PreviewMetadataRuntime
+	Preview(context.Context, string) ([]byte, error)
+	ActBatch(context.Context, string, []BrowserAction, ...InputPolicy) (int, error)
+	DialogHistory(context.Context, string) ([]DialogEvent, error)
+	ReserveLaunch(string) error
+	ControlChanged(string, string)
+	WindowTakenOver(string)
+	DialogAttentionResolved(string)
+	RememberDiagnosticSecrets(string, ...string)
+	ExternalCDPPolicy(string) (string, bool, error)
+	InvalidateExternalReferences(string)
 	Close() error
 }
 

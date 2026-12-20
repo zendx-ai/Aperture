@@ -64,4 +64,4 @@ _Avoid_: Session when referring to the work rather than its running browser.
 
 **Hardware profile (`hardwareMode`)**: A profile setting (`native` or `same-class`) controlling whether Aperture exposes host hardware directly or applies host-bounded logical CPU buckets and seeded headless display buckets within the same OS/GPU class. It does not claim cross-architecture spoofing or universal undetectability.
 
-**Motor persona (`behaviorMode`)**: A per-profile deterministic movement, scroll, keyboard rollover, IME composition and gated-typo cadence (`standard` or `human`) layered onto `natural` pacing. It reduces repetitive automation tells while leaving server-side IP/account graph signals outside browser guarantees.
+**Motor persona (`behaviorMode`)**: A per-profile movement, scroll, keyboard rollover, IME composition and gated-typo cadence (`standard` or `human`) layered onto `natural` pacing. Persona parameters are seeded per profile, while individual gesture draws mix `time.Now().UnixNano()`. It reduces repetitive automation tells while leaving server-side IP/account graph signals outside browser guarantees.

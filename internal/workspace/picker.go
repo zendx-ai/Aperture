@@ -19,10 +19,6 @@ func (w *Workspace) pickCommand(ctx context.Context, c domain.Command, p domain.
 	if err != nil {
 		return data, err
 	}
-	pr, ok := w.runtime.(domain.PickerRuntime)
-	if !ok {
-		return data, fail("not_implemented", "Element picking is unavailable in this browser runtime.", 501)
-	}
 	call, cancel, err := w.beginInput(ctx, c.SessionID, p, generation, c.Lease)
 	if err != nil {
 		return data, err
@@ -42,7 +38,7 @@ func (w *Workspace) pickCommand(ctx context.Context, c domain.Command, p domain.
 		Revision:       c.Revision,
 		AllowedOrigins: origins,
 	}
-	res, err := pr.Pick(domain.HumanInputContext(call), c.SessionID, input)
+	res, err := w.runtime.Pick(domain.HumanInputContext(call), c.SessionID, input)
 	if err == nil {
 		err = call.Err()
 	}

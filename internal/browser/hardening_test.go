@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -154,6 +155,26 @@ func TestVerifyIdentityIsolatedWorldAndPreResumeWorker(t *testing.T) {
 		}
 		if err := s.verifyIdentity(targetSession{s, target.session, context.Background()}, "worker"); err == nil {
 			t.Fatal("expected worker hardware_concurrency verification mismatch error, got nil")
+		}
+	})
+
+	t.Run("page_and_iframe_override_preserve_hardware_concurrency_field", func(t *testing.T) {
+		for _, kind := range []proto.TargetTargetInfoType{"page", "iframe"} {
+			peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+				if method == "Emulation.setHardwareConcurrencyOverride" {
+					return nil, fmt.Errorf("override unsupported")
+				}
+				return []byte(`{}`), nil
+			}}
+			s, target := coordinatorFixture(t, peer, string(kind), "https://example.test/")
+			s.input.Profile.Engine = "chromium"
+			s.input.Profile.HardwareMode = domain.HardwareSameClass
+			s.input.Profile.Seed = 4242
+			err := s.sendIdentityOverrides(targetSession{s, target.session, context.Background()}, kind)(context.Background())
+			var idErr *identityError
+			if !errors.As(err, &idErr) || idErr.field != "hardware_concurrency" || idErr.reason != "override_failed" {
+				t.Fatalf("%s: expected identityError(hardware_concurrency, override_failed), got %#v", kind, err)
+			}
 		}
 	})
 }

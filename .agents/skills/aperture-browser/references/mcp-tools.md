@@ -1,0 +1,47 @@
+# Aperture MCP Tools Reference (All 28 Tools)
+
+Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `npm run -s mcp`). MCP holds the credential/client owner lock for the process lifetime and attaches private leases automatically.
+
+| MCP Tool | Scope | Primary Mapping & Key Defaults |
+| --- | --- | --- |
+| `aperture_workspace` | `read` | Compact workspace state (omits Task/Run lists and collection rows). |
+| `aperture_open` | `run` | `profile.open` (`profileId`, `url`, `requestId?`). |
+| `aperture_create_profile` | `admin` | `profile.create` (full `ProfileInput`, incl. `hardwareMode`, `behaviorMode`, `matchProxyTimezone`, `matchProxyLocale`, `strictProxy`, `proxyId`/`proxyLine`). |
+| `aperture_start` | `run` | `session.start` (with `profileId`) or `session.quick` (without); defaults `display: "headless"` (pass `"window"` for `fingerprint`). Accepts `dialogs`, `allowedOrigins`, `consoleCapture`, `inputMode`. |
+| `aperture_control` | `run` (`admin` for `attach`/`detach`) | `acquire` (accepts `inputMode`), `recover` (`requestId?`), `attach` (`requestId?`), `detach`, `release`, `stop`, `attention` (`reason?`). |
+| `aperture_set_input_mode` | `run` | `session.pacing` (`rules` \| `instant` \| `natural`). |
+| `aperture_observe` | `run` | `session.observe` (defaults `interactiveOnly: true`; supports `pageId`, `find`, `scope`, `maxElements`, `diff`, `toFile`). |
+| `aperture_evaluate` | `run` | `session.evaluate` (defaults `world: "isolated"`, `timeoutMs: 5000`; `world: "page"` enables Runtime discovery until stop). |
+| `aperture_console` | `read` | `session.console` (requires `--console-capture` at launch; `pageId?`, `cursor?`, `limit?`). |
+| `aperture_network` | `read` | `session.network` (metadata only, no headers/bodies; `pageId?`, `cursor?`, `limit?`). |
+| `aperture_act` | `run` | `session.act` (all 18 `BrowserAction` types; `requestId?`). |
+| `aperture_batch` | `run` | `session.batch` (1–20 actions, optional trailing `observe`, `requestId?`). |
+| `aperture_collect` | `run` | `session.extract` (returns summary, `added`, `duplicates`). |
+| `aperture_collection_records` | `read` | `collection.records` (paged with `cursor`). |
+| `aperture_operations` | `read` | `operation.list` (`status?`, `sessionId?`, `cursor?`, `limit?`). |
+| `aperture_attention` | `read` | `attention.list` (exact count, stable IDs, links, allowed actions). |
+| `aperture_propose_write` | `run` | `proposal.create` (`title`, `action`, `verification`, `requestId?`). |
+| `aperture_verify_write` | `run` | `proposal.verify` (`proposalId`). |
+| `aperture_export` | `read` | `collection.export` (`json` \| `csv` \| `markdown`). |
+| `aperture_screenshot` | `run` | `session.screenshot` (saved PNG; `image: true` returns inline JPEG content). |
+| `aperture_upload` | `run` | `POST /api/uploads` (absolute local regular-file path, max 20 MiB → `fileId`). |
+| `aperture_downloads` | `read` | `session.downloads` (verified bytes, SHA-256, artifact ID). |
+| `aperture_checkpoint` | `admin` | `checkpoint.create` (`profileId`) or `checkpoint.restore` (`checkpointId`, `name?`). |
+| `aperture_tasks` | `read` (`admin` for `archive`) | `defaults`, `list`, `get`, `preview`, `archive`. |
+| `aperture_save_task` | `admin` | `task.save` (full typed `TaskConfig`, `id?`, `expectedRevision?`, `description?`, `requestId?`). |
+| `aperture_run` | `run` | `start`, `repeat`, `pause`, `cancel`, `resume`, `export`. |
+| `aperture_run_output` | `read` | `list`, `get`, `records`, `events`, `compare` (use CLI `command` for `run.list` `status` filtering). |
+| `aperture_bind` | `run` | `session.bind` (exact `text`, `record`, or `file` binding with readback verification). |
+
+## Operations Outside MCP (Use CLI `command` or HTTP)
+
+There is no arbitrary command-dispatch MCP tool. Use `aperture cli command '<json>'` or `POST /api/command` for:
+- `profile.update`, `profile.duplicate`, `profile.keep`, `profile.trash`, `profile.restore`, `profile.purge`, `profile.importCsv`, `profile.identity`, `profile.bulk`, `bulk.get`
+- `proxy.list`, `proxy.create`, `proxy.update`, `proxy.delete`, `proxy.paste`, `proxy.check`, `proxy.rotate`
+- `group.create`, `group.update`, `group.delete`
+- `template.create`, `template.update`, `template.delete`, `template.instantiate`
+- `cookie.export`, `cookie.import`
+- `collection.delete`, `checkpoint.delete`, `artifact.delete`, `task.delete`, `run.delete`
+- `retention.update`, `retention.preview`, `retention.prune`
+- `run.list` with `status` filter, and inline `task.preview` configuration
+- Encrypted archives (`POST /api/archives/:id`, `POST /api/archives`) and diagnostics bundles (`/api/diagnostics/*`)

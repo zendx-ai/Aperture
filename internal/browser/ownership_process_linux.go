@@ -12,9 +12,6 @@ import (
 )
 
 func enumerateProcessCommands(ctx context.Context) ([]processCommand, error) {
-	if shimmedPS() {
-		return enumeratePSProcesses(ctx)
-	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return enumeratePSProcesses(ctx)

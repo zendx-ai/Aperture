@@ -247,15 +247,13 @@ func (w *Workspace) diagnosticCommand(ctx context.Context, c domain.Command) (*d
 }
 
 func (w *Workspace) rememberDiagnosticSecrets(id string, values ...string) {
-	if runtime, ok := w.runtime.(interface{ RememberDiagnosticSecrets(string, ...string) }); ok {
-		filtered := make([]string, 0, len(values))
-		for _, value := range values {
-			if len(value) >= 6 {
-				filtered = append(filtered, value)
-			}
+	filtered := make([]string, 0, len(values))
+	for _, value := range values {
+		if len(value) >= 6 {
+			filtered = append(filtered, value)
 		}
-		runtime.RememberDiagnosticSecrets(id, filtered...)
 	}
+	w.runtime.RememberDiagnosticSecrets(id, filtered...)
 }
 func (w *Workspace) rememberDiagnosticUpload(id, fileID string) {
 	file, release, err := uploads.Open(filepath.Join(w.dataDir, "uploads"), fileID)
@@ -265,9 +263,7 @@ func (w *Workspace) rememberDiagnosticUpload(id, fileID string) {
 	defer release()
 	data, err := io.ReadAll(io.LimitReader(file, 4097))
 	if err == nil && len(data) <= 4096 && strings.HasPrefix(http.DetectContentType(data), "text/") {
-		if runtime, ok := w.runtime.(interface{ RememberDiagnosticSecrets(string, ...string) }); ok {
-			runtime.RememberDiagnosticSecrets(id, string(data))
-		}
+		w.runtime.RememberDiagnosticSecrets(id, string(data))
 	}
 	raw, err := os.ReadFile(filepath.Join(w.dataDir, "uploads", fileID+".json"))
 	if err != nil {

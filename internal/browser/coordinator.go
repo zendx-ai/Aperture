@@ -495,12 +495,7 @@ func (s *running) sendIdentityOverrides(c targetSession, kind proto.TargetTarget
 		locale = c.send(proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale})
 	}
 	geo := effectiveGeolocationPolicy(s.input)
-	mode := "auto"
-	if geo != nil && geo.Mode == "manual" && geo.Latitude != nil && geo.Longitude != nil {
-		mode = "manual"
-	} else if s.input.Proxy != nil || (geo != nil && geo.Mode == "deny") {
-		mode = "deny"
-	}
+	mode := resolveGeolocationMode(s.input.Proxy != nil, geo)
 	var geoOverride, geoPerm func(context.Context) error
 	switch mode {
 	case "deny":
@@ -573,15 +568,8 @@ func (s *running) sendWorkerIdentity(c targetSession) func(context.Context) erro
 	if s.input.Profile.Locale != "" {
 		locale = c.send(proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale})
 	}
-	var concurrency func(context.Context) error
-	if s.input.Profile.Engine.IsNative() && s.input.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
-		concurrency = c.send(proto.EmulationSetHardwareConcurrencyOverride{HardwareConcurrency: sameClassHardwareConcurrency(s.input.Profile.Seed)})
-	}
-	var uaString, platform string
-	var metadata *proto.EmulationUserAgentMetadata
-	if s.identity != nil {
-		uaString, platform, metadata = s.identity.ua, s.identity.platform, s.identity.metadata
-	}
+	concurrency := sendHardwareConcurrencyOverride(c, s.input.Profile)
+	uaString, platform, metadata := resolveIdentityUA(s.identity)
 	agent := c.send(proto.NetworkSetUserAgentOverride{UserAgent: uaString, AcceptLanguage: s.input.Profile.Locale, Platform: platform, UserAgentMetadata: metadata})
 	return func(ctx context.Context) error {
 		zoneErr := timezone(ctx)
@@ -597,7 +585,7 @@ func (s *running) sendWorkerIdentity(c targetSession) func(context.Context) erro
 			return &identityError{zoneErr, "timezone", "override_failed"}
 		}
 		if hcErr != nil {
-			return &identityError{hcErr, "hardware_concurrency", "override_failed"}
+			return hcErr
 		}
 		return nil
 	}

@@ -13,10 +13,12 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"aperture/internal/api/apitest"
 	"aperture/internal/buildinfo"
 	"aperture/internal/domain"
+	"aperture/internal/workspace"
 )
 
 type fakeWorkspace struct {
@@ -37,8 +39,30 @@ func (f *fakeWorkspace) Preview(_ context.Context, _ string, p domain.Principal)
 	f.principal = p
 	return []byte("\x89PNG\r\n\x1a\n"), nil
 }
+func (f *fakeWorkspace) PreviewWithMeta(context.Context, string, domain.Principal) (domain.PreviewFrame, error) {
+	return domain.PreviewFrame{}, domain.ErrNotImplemented
+}
 func (f *fakeWorkspace) ArtifactFile(string) (string, string, string, error) {
 	return f.artifactPath, "clip.webm", "video/webm", nil
+}
+func (f *fakeWorkspace) SubscribeEvents(string, domain.Principal, func(workspace.WorkspaceEvent, domain.Principal) (workspace.WorkspaceEvent, bool)) *workspace.EventSubscription {
+	return nil
+}
+func (f *fakeWorkspace) ExternalTicket(context.Context, string, bool, time.Time, func(string) bool) (workspace.ExternalCDPAccess, error) {
+	return workspace.ExternalCDPAccess{}, domain.ErrNotImplemented
+}
+func (f *fakeWorkspace) EndExternal(context.Context, string, int, string) error {
+	return domain.ErrNotImplemented
+}
+func (f *fakeWorkspace) EndExternalAttachments(context.Context) error { return nil }
+func (f *fakeWorkspace) PrepareArchiveWriter(context.Context, string, string, bool, domain.Principal) (func(io.Writer) error, error) {
+	return nil, domain.ErrNotImplemented
+}
+func (f *fakeWorkspace) ImportArchiveFile(context.Context, string, string, domain.Principal) (*domain.Profile, *domain.Proxy, error) {
+	return nil, nil, domain.ErrNotImplemented
+}
+func (f *fakeWorkspace) OpenScreencast(context.Context, string, domain.Principal) (*workspace.ScreencastSession, error) {
+	return nil, domain.ErrNotImplemented
 }
 func (f *fakeWorkspace) Close() error { return nil }
 

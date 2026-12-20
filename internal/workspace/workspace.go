@@ -262,10 +262,13 @@ func (h *authorityScheduling) atExportStage() {
 	}
 }
 
-// When nested, locks follow Session queue -> runMu -> lifecycleMu or controlMu
-// -> mu. runMu guards worker clocks/maps and serializes Run documents and task
-// request replay/commit. Takeover releases controlMu before acquiring runMu;
-// browser work and file streaming must not hold runMu.
+// When nested, locks follow a strict DAG:
+//
+//	sessionLock -> pruneMu -> runMu -> lifecycleMu -> (collectionMu | proxyLock) -> controlMu -> (screencastMu | repliesMu) -> mu
+//
+// runMu guards worker clocks/maps and serializes Run documents and task request
+// replay/commit. Takeover releases controlMu before acquiring runMu; browser
+// work and file streaming must not hold runMu.
 type bulkWorker struct {
 	credentialID string
 	cancel       context.CancelFunc
@@ -638,9 +641,7 @@ func (w *Workspace) saveSession(s domain.Session, leaseHash *string) (err error)
 	return w.store.SaveSession(s.ID, s.ProfileID, s.Status, s, leaseHash)
 }
 func (w *Workspace) notifyControl(s domain.Session) {
-	if runtime, ok := w.runtime.(interface{ ControlChanged(string, string) }); ok {
-		runtime.ControlChanged(s.ID, s.Control)
-	}
+	w.runtime.ControlChanged(s.ID, s.Control)
 	w.syncScreencastControl(s)
 	w.publishSession(s)
 }
@@ -842,18 +843,8 @@ func (w *Workspace) readProxySecret(proxyID string) (domain.Proxy, domain.ProxyS
 	}
 	return proxy, ps, nil
 }
-func (w *Workspace) resolveRuntimeProxy(p domain.Profile) (*domain.Proxy, *domain.RuntimeProxy, error) {
-	if p.ProxyID == nil || *p.ProxyID == "" {
-		return nil, nil, nil
-	}
-	proxy, ps, err := w.readProxySecret(*p.ProxyID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err = p.Engine.AcceptsProxy(proxy.Scheme, ps.Username != "" || ps.Password != ""); err != nil {
-		return nil, nil, err
-	}
-	return &proxy, &domain.RuntimeProxy{
+func runtimeProxyFrom(proxy domain.Proxy, ps domain.ProxySecret) *domain.RuntimeProxy {
+	return &domain.RuntimeProxy{
 		ID:       proxy.ID,
 		Revision: proxy.Revision,
 		Scheme:   proxy.Scheme,
@@ -862,7 +853,40 @@ func (w *Workspace) resolveRuntimeProxy(p domain.Profile) (*domain.Proxy, *domai
 		Server:   proxy.String(),
 		Username: ps.Username,
 		Password: ps.Password,
-	}, nil
+	}
+}
+func (w *Workspace) resolveRuntimeProxyWithSecret(p domain.Profile) (*domain.Proxy, *domain.RuntimeProxy, domain.ProxySecret, error) {
+	if p.ProxyID == nil || *p.ProxyID == "" {
+		return nil, nil, domain.ProxySecret{}, nil
+	}
+	proxy, ps, err := w.readProxySecret(*p.ProxyID)
+	if err != nil {
+		return nil, nil, domain.ProxySecret{}, err
+	}
+	if err = p.Engine.AcceptsProxy(proxy.Scheme, ps.Username != "" || ps.Password != ""); err != nil {
+		return nil, nil, domain.ProxySecret{}, asCodedWorkspaceError(err, "proxy_unsupported", 400)
+	}
+	return &proxy, runtimeProxyFrom(proxy, ps), ps, nil
+}
+func (w *Workspace) resolveRuntimeProxy(p domain.Profile) (*domain.Proxy, *domain.RuntimeProxy, error) {
+	proxy, runtimeProxy, _, err := w.resolveRuntimeProxyWithSecret(p)
+	return proxy, runtimeProxy, err
+}
+func (w *Workspace) stoppedActiveProfileLocked(id string) (domain.Profile, error) {
+	profile, err := w.profile(id)
+	if err != nil {
+		return domain.Profile{}, err
+	}
+	if profile.Purging {
+		return domain.Profile{}, fail("profile_purging", "Profile is being permanently deleted.", 409)
+	}
+	if profile.TrashedAt != nil {
+		return domain.Profile{}, fail("profile_trashed", "Restore this trashed profile before continuing.", 409)
+	}
+	if err = w.inactive(id); err != nil {
+		return domain.Profile{}, err
+	}
+	return profile, nil
 }
 func validURL(v string) error {
 	u, err := url.Parse(v)
@@ -893,7 +917,7 @@ func strict(raw json.RawMessage, out any) error {
 		case *domain.BulkInput:
 			return path == "params.groupId"
 		case *map[string]json.RawMessage:
-			return path == "echoUrl" || path == "echoIpField" || path == "echoCountryField"
+			return path == "echoUrl" || path == "echoIpField" || path == "echoCountryField" || path == "echoTimezoneField"
 		default:
 			return false
 		}
@@ -963,18 +987,16 @@ func (w *Workspace) PreviewWithMeta(ctx context.Context, sessionID string, p dom
 		runtimeCtx = domain.HumanInputContext(ctx)
 	}
 	var frame domain.PreviewFrame
-	if metaRuntime, ok := w.runtime.(domain.PreviewMetadataRuntime); ok {
-		frame, err = metaRuntime.PreviewWithMeta(runtimeCtx, sessionID)
-	} else if previewRuntime, ok := w.runtime.(interface {
-		Preview(context.Context, string) ([]byte, error)
-	}); ok {
+	frame, err = w.runtime.PreviewWithMeta(runtimeCtx, sessionID)
+	if errors.Is(err, domain.ErrNotImplemented) {
 		var data []byte
-		data, err = previewRuntime.Preview(runtimeCtx, sessionID)
-		frame = domain.PreviewFrame{Data: data, MIMEType: "image/jpeg"}
-	} else {
-		var data []byte
-		data, err = w.runtime.Screenshot(runtimeCtx, sessionID)
-		frame = domain.PreviewFrame{Data: data, MIMEType: "image/png"}
+		data, err = w.runtime.Preview(runtimeCtx, sessionID)
+		if err == nil {
+			frame = domain.PreviewFrame{Data: data, MIMEType: "image/jpeg"}
+		} else if errors.Is(err, domain.ErrNotImplemented) {
+			data, err = w.runtime.Screenshot(runtimeCtx, sessionID)
+			frame = domain.PreviewFrame{Data: data, MIMEType: "image/png"}
+		}
 	}
 	if err != nil {
 		if scopeErr := w.attentionForScopeError(sessionID, err); scopeErr != nil {

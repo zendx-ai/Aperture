@@ -8,10 +8,6 @@ import (
 	"aperture/internal/store"
 )
 
-type batchActor interface {
-	ActBatch(ctx context.Context, id string, actions []domain.BrowserAction, policies ...domain.InputPolicy) (int, error)
-}
-
 type inputOpSpec struct {
 	kind          string
 	summary       string
@@ -160,14 +156,16 @@ func (w *Workspace) executeInputOp(ctx context.Context, c domain.Command, p doma
 		if err == nil {
 			completed = 1
 		}
-	} else if actor, ok := w.runtime.(batchActor); ok {
-		completed, err = actor.ActBatch(inputCtx, c.SessionID, spec.actions, policy)
 	} else {
-		for _, action := range spec.actions {
-			if err = w.runtime.Act(inputCtx, c.SessionID, action, policy); err != nil {
-				break
+		completed, err = w.runtime.ActBatch(inputCtx, c.SessionID, spec.actions, policy)
+		if errors.Is(err, domain.ErrNotImplemented) && completed == 0 {
+			err = nil
+			for _, action := range spec.actions {
+				if err = w.runtime.Act(inputCtx, c.SessionID, action, policy); err != nil {
+					break
+				}
+				completed++
 			}
-			completed++
 		}
 	}
 	cancelled := inputCtx.Err() != nil

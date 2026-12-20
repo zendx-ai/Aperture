@@ -105,10 +105,6 @@ func (w *Workspace) OpenScreencast(ctx context.Context, sessionID string, p doma
 	if err := human(p); err != nil {
 		return nil, err
 	}
-	rt, ok := w.runtime.(domain.ScreencastRuntime)
-	if !ok {
-		return nil, fail("not_implemented", "Screencast viewer is not available on this runtime.", 501)
-	}
 
 	w.controlMu.Lock()
 	s, err := w.session(sessionID)
@@ -139,7 +135,7 @@ func (w *Workspace) OpenScreencast(ctx context.Context, sessionID string, p doma
 		sessionID:      sessionID,
 		generation:     s.Generation,
 		allowedOrigins: slices.Clone(s.AllowedOrigins),
-		rt:             rt,
+		rt:             w.runtime,
 		ctx:            viewCtx,
 		cancel:         viewCancel,
 	}
@@ -155,7 +151,7 @@ func (w *Workspace) OpenScreencast(ctx context.Context, sessionID string, p doma
 	w.screencastMu.Unlock()
 	w.controlMu.Unlock()
 
-	frames, stopRuntime, err := rt.StartScreencast(domain.HumanInputContext(ctx), sessionID, viewer.allowedOrigins)
+	frames, stopRuntime, err := w.runtime.StartScreencast(domain.HumanInputContext(ctx), sessionID, viewer.allowedOrigins)
 	if err != nil {
 		viewer.Close()
 		return nil, asError(err)

@@ -115,6 +115,8 @@ export interface Profile {
   trashedAt: string | null;
   purging: boolean;
   strictProxy: boolean;
+  matchProxyTimezone?: boolean;
+  matchProxyLocale?: boolean;
   geolocation?: GeolocationPolicy;
   identitySources?: IdentityProvenance;
   startUrl: string;
@@ -146,6 +148,8 @@ export interface Session extends EngineIdentity {
   runtimeEnabled: boolean;
   runtimeEnabledReason?: "console_capture" | "page_evaluation";
   consoleCapture: boolean;
+  effectiveLocale?: string;
+  effectiveTimezone?: string;
   attentionStartedAt?: string;
   dialog?: Dialog;
   dialogs?: DialogPolicy;
@@ -322,11 +326,16 @@ export interface WorkspaceSettings {
   maxSessions: number;
   defaultEngine: EngineKind;
   defaultInteraction: InteractionMode;
+  defaultHardwareMode?: HardwareMode;
+  defaultBehaviorMode?: BehaviorMode;
+  defaultMatchProxyTimezone?: boolean;
+  defaultMatchProxyLocale?: boolean;
   idleTimeoutMinutes: number;
   inputRules: InputRule[];
   echoUrl?: string;
   echoIpField?: string;
   echoCountryField?: string;
+  echoTimezoneField?: string;
   retention?: RetentionSettings;
 }
 export interface WorkspaceState {

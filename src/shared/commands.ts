@@ -66,6 +66,8 @@ export interface ProfileInput {
   proxyLine?: string | null;
   groupId?: string | null;
   strictProxy?: boolean;
+  matchProxyTimezone?: boolean;
+  matchProxyLocale?: boolean;
   geolocation?: GeolocationPolicy | null;
   identitySources?: IdentityProvenance | null;
   startUrl?: string;
@@ -252,6 +254,11 @@ export type Command = (
         downloadMaxBytes?: number;
         defaultEngine?: EngineKind;
         defaultInteraction?: "instant" | "natural";
+        defaultHardwareMode?: HardwareMode;
+        defaultBehaviorMode?: BehaviorMode;
+        defaultMatchProxyTimezone?: boolean;
+        defaultMatchProxyLocale?: boolean;
+        enableAllEnhancedDefaults?: boolean;
         idleTimeoutMinutes?: number;
         inputRules?: InputRule[];
         // Rejects the update with settings_conflict if the saved rules changed.
@@ -259,6 +266,7 @@ export type Command = (
         echoUrl?: string | null;
         echoIpField?: string | null;
         echoCountryField?: string | null;
+        echoTimezoneField?: string | null;
       };
     }
   | { type: "proxy.list"; cursor?: string; limit?: number }

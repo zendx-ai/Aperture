@@ -336,6 +336,64 @@ func (t *Tx) CompleteRequest(id, hash string, reservation, result any) error {
 	return nil
 }
 
+// RemoveRequest deletes only the caller's outstanding reservation.
+func (t *Tx) RemoveRequest(id, hash string, reservation any) error {
+	pending, err := json.Marshal(reservation)
+	if err != nil {
+		return err
+	}
+	_, err = t.tx.Exec("DELETE FROM requests WHERE id=? AND hash=? AND result=?", id, hash, string(pending))
+	return err
+}
+
+// RecoverRequestsByOutcome transitions abandoned in-progress request reservations
+// to a terminal uncertain outcome during workspace startup recovery.
+func (s *Store) RecoverRequestsByOutcome(fromOutcome, toOutcome string) error {
+	return s.Transaction(func(tx *Tx) error {
+		rows, err := tx.tx.Query("SELECT id, result FROM requests")
+		if err != nil {
+			return err
+		}
+		type pendingUpdate struct {
+			id   string
+			data string
+		}
+		var updates []pendingUpdate
+		for rows.Next() {
+			var id, raw string
+			if err := rows.Scan(&id, &raw); err != nil {
+				rows.Close()
+				return err
+			}
+			var rec map[string]any
+			if json.Unmarshal([]byte(raw), &rec) != nil {
+				continue
+			}
+			if rec["outcomeCode"] != fromOutcome {
+				continue
+			}
+			rec["outcomeCode"] = toOutcome
+			encoded, err := json.Marshal(rec)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			updates = append(updates, pendingUpdate{id: id, data: string(encoded)})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, u := range updates {
+			if _, err := tx.tx.Exec("UPDATE requests SET result=? WHERE id=?", u.data, u.id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Store) EncryptedSecrets() ([]string, error) {
 	rows, e := s.reads.Query("SELECT secret FROM documents WHERE secret IS NOT NULL AND secret<>''")
 	if e != nil {

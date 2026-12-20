@@ -397,8 +397,12 @@ func validateWave2Command(c Command, fields map[string]json.RawMessage) error {
 		}
 	}
 	if c.AllowedOrigins != nil {
-		if len(*c.AllowedOrigins) < 1 || len(*c.AllowedOrigins) > 32 {
-			return fmt.Errorf("allowedOrigins must contain 1 to 32 origins")
+		minOrigins := 1
+		if c.Type == "session.pick" {
+			minOrigins = 0
+		}
+		if len(*c.AllowedOrigins) < minOrigins || len(*c.AllowedOrigins) > 32 {
+			return fmt.Errorf("allowedOrigins must contain %d to 32 origins", minOrigins)
 		}
 		for i, v := range *c.AllowedOrigins {
 			u, err := url.Parse(v)

@@ -433,6 +433,12 @@ func (w *Workspace) importProfilesCSV(c domain.Command, principal domain.Princip
 		}
 		usedSeeds[s] = true
 
+		hwMode := settings.DefaultHardwareMode
+		if !settings.DefaultEngine.IsNative() && hwMode == domain.HardwareSameClass {
+			hwMode = domain.HardwareNative
+		}
+		matchTZ := rowProxyID != nil && *rowProxyID != "" && settings.DefaultMatchProxyTimezone
+		matchLoc := rowProxyID != nil && *rowProxyID != "" && settings.DefaultMatchProxyLocale
 		p := domain.Profile{
 			ID:                    newID(),
 			Name:                  name,
@@ -445,6 +451,10 @@ func (w *Workspace) importProfilesCSV(c domain.Command, principal domain.Princip
 			Viewport:              domain.Viewport{Width: 1365, Height: 900},
 			Seed:                  s,
 			Interaction:           settings.DefaultInteraction,
+			HardwareMode:          hwMode,
+			BehaviorMode:          settings.DefaultBehaviorMode,
+			MatchProxyTimezone:    matchTZ,
+			MatchProxyLocale:      matchLoc,
 			ProxyID:               rowProxyID,
 			GroupID:               groupID,
 			IdentitySources:       &domain.IdentityProvenance{Locale: "manual", Timezone: "manual"},

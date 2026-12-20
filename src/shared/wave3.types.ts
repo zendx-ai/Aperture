@@ -26,6 +26,7 @@ export interface ProxyCheck {
   revision: number;
   exitIp: string;
   country: string;
+  timezone?: string;
   checkedAt: string;
   latencyMs: number;
   error?: string;
@@ -78,6 +79,7 @@ export interface Route {
   revision: number;
   exitIp: string;
   country: string;
+  timezone?: string;
   checkedAt: string;
   stale: boolean;
 }

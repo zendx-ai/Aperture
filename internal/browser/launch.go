@@ -274,6 +274,16 @@ func effectiveGeolocationPolicy(in domain.RuntimeLaunch) *domain.GeolocationPoli
 	return in.Profile.Geolocation
 }
 
+func resolveGeolocationMode(proxied bool, geo *domain.GeolocationPolicy) string {
+	if geo != nil && geo.Mode == "manual" && geo.Latitude != nil && geo.Longitude != nil {
+		return "manual"
+	}
+	if proxied || (geo != nil && geo.Mode == "deny") {
+		return "deny"
+	}
+	return "auto"
+}
+
 func prepareProfilePreferences(dataDir string, proxied bool, geo *domain.GeolocationPolicy) error {
 	path := filepath.Join(dataDir, "Default", "Preferences")
 	prefs := map[string]json.RawMessage{}
@@ -314,12 +324,7 @@ func prepareProfilePreferences(dataDir string, proxied bool, geo *domain.Geoloca
 		}
 	}
 
-	geoMode := "auto"
-	if geo != nil && geo.Mode == "manual" && geo.Latitude != nil && geo.Longitude != nil {
-		geoMode = "manual"
-	} else if proxied || (geo != nil && geo.Mode == "deny") {
-		geoMode = "deny"
-	}
+	geoMode := resolveGeolocationMode(proxied, geo)
 	if geoMode != "auto" || prefs["profile"] != nil {
 		prof := map[string]json.RawMessage{}
 		if rawProf := prefs["profile"]; rawProf != nil {

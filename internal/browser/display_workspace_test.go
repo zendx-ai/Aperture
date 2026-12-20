@@ -15,8 +15,11 @@ import (
 
 // This boundary runtime never spawns a browser. Run this file alone to keep
 // workspace regressions separate from this directory's browser suites.
+type nilBaseRuntime struct{ domain.BrowserRuntime }
+
 type displayRuntime struct {
-	domain.BrowserRuntime
+	nilBaseRuntime
+	domain.UnimplementedWave3Runtime
 	mu             sync.Mutex
 	launches       []domain.RuntimeLaunch
 	captureStarted chan struct{}

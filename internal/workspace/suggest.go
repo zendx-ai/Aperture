@@ -9,12 +9,36 @@ import (
 )
 
 func suggestIdentityForCountry(country string) *domain.IdentitySuggestions {
+	return suggestIdentityForCheck(country, "")
+}
+
+func suggestIdentityForCheck(country, timezone string) *domain.IdentitySuggestions {
 	cc := strings.ToUpper(strings.TrimSpace(country))
+	tz := ""
+	if strings.TrimSpace(timezone) != "" {
+		if canon, err := domain.CanonicalTimezone(timezone); err == nil {
+			tz = canon
+		}
+	}
 	if !isValidISO2Country(cc) {
-		return nil
+		if tz == "" {
+			return nil
+		}
+		return &domain.IdentitySuggestions{
+			Timezones: []string{tz},
+		}
 	}
 	zones := tzdata.TimezonesForCountry(cc)
-	if zones == nil {
+	if tz != "" {
+		merged := make([]string, 0, len(zones)+1)
+		merged = append(merged, tz)
+		for _, z := range zones {
+			if z != tz {
+				merged = append(merged, z)
+			}
+		}
+		zones = merged
+	} else if zones == nil {
 		zones = []string{}
 	}
 	locale := tzdata.LikelyLocale(cc)

@@ -562,7 +562,7 @@ func (w *Workspace) executeBulkItem(ctx context.Context, idx int, profileID stri
 			out.ID = res.Artifact.ID
 		}
 	case "cookieImport":
-		res, e := w.importCookiesFromBytes(ctx, profileID, plan.cookieFormat, plan.cookieMode, plan.cookieBytes, principal)
+		res, e := w.importCookiesFromBytes(ctx, profileID, plan.cookieFormat, plan.cookieMode, plan.cookieBytes, principal, nil)
 		itemErr = e
 		if itemErr == nil && res != nil {
 			if res.BackupArtifactID != "" {

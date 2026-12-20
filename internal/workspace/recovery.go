@@ -22,6 +22,9 @@ func (w *Workspace) recover(ctx context.Context) error {
 	if err := w.recoverArchiveImports(ctx); err != nil {
 		return err
 	}
+	if err := w.store.RecoverRequestsByOutcome("cookie_import_in_progress", "operation_uncertain"); err != nil {
+		return err
+	}
 	sessions, err := w.sessions()
 	if err != nil {
 		return err

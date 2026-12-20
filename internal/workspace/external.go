@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"aperture/internal/domain"
@@ -268,23 +269,20 @@ func (w *Workspace) ExternalTicket(ctx context.Context, ticket string, consume b
 		return ExternalCDPAccess{}, asError(e)
 	}
 	access := ExternalCDPAccess{SessionID: s.ID, Generation: s.Generation, CredentialID: r.CredentialID, Endpoint: endpoint, Version: s.EngineVersion, Context: w.callContext}
-	if policy, ok := w.runtime.(interface {
-		ExternalCDPPolicy(string) (string, bool, error)
-	}); ok {
-		access.BrowserContextID, access.AuthenticatedProxy, e = policy.ExternalCDPPolicy(s.ID)
-		if e != nil {
-			return ExternalCDPAccess{}, asError(e)
-		}
-	} else {
+	access.BrowserContextID, access.AuthenticatedProxy, e = w.runtime.ExternalCDPPolicy(s.ID)
+	if errors.Is(e, domain.ErrNotImplemented) {
 		prof, err := w.profile(s.ProfileID)
 		if err != nil {
 			return ExternalCDPAccess{}, err
 		}
-		_, proxy, e := w.resolveRuntimeProxy(prof)
-		if e != nil {
-			return ExternalCDPAccess{}, e
+		_, proxy, err := w.resolveRuntimeProxy(prof)
+		if err != nil {
+			return ExternalCDPAccess{}, err
 		}
 		access.AuthenticatedProxy = proxy != nil && (proxy.Username != "" || proxy.Password != "")
+		e = nil
+	} else if e != nil {
+		return ExternalCDPAccess{}, asError(e)
 	}
 	if consume {
 		var record externalRecord
@@ -398,9 +396,7 @@ func (w *Workspace) EndExternal(ctx context.Context, id string, generation int, 
 func (w *Workspace) inspectAfterExternal(ctx context.Context, id string) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if runtime, ok := w.runtime.(interface{ InvalidateExternalReferences(string) }); ok {
-		runtime.InvalidateExternalReferences(id)
-	}
+	w.runtime.InvalidateExternalReferences(id)
 	// Inspection is evidence only; it never verifies an unknown third-party effect.
 	_, _ = w.runtime.Observe(ctx, id, "", domain.ObserveOptions{})
 }

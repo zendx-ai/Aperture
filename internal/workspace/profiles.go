@@ -113,11 +113,7 @@ func (w *Workspace) resolveProfileProxyInput(engine domain.EngineKind, input dom
 			return nil, true, nil, nil, fail("validation_error", parseErr.Error(), 400)
 		}
 		if accErr := engine.AcceptsProxy(ep.Scheme, user != "" || pass != ""); accErr != nil {
-			var coded *domain.CodedError
-			if errors.As(accErr, &coded) {
-				return nil, true, nil, nil, fail(coded.Code, coded.Message, coded.Status)
-			}
-			return nil, true, nil, nil, fail("proxy_unsupported", accErr.Error(), 400)
+			return nil, true, nil, nil, asCodedWorkspaceError(accErr, "proxy_unsupported", 400)
 		}
 		id := newID()
 		ts := now()
@@ -154,11 +150,7 @@ func (w *Workspace) resolveProfileProxyInput(engine domain.EngineKind, input dom
 		return nil, true, nil, nil, readErr
 	}
 	if accErr := engine.AcceptsProxy(pr.Scheme, ps.Username != "" || ps.Password != ""); accErr != nil {
-		var coded *domain.CodedError
-		if errors.As(accErr, &coded) {
-			return nil, true, nil, nil, fail(coded.Code, coded.Message, coded.Status)
-		}
-		return nil, true, nil, nil, fail("proxy_unsupported", accErr.Error(), 400)
+		return nil, true, nil, nil, asCodedWorkspaceError(accErr, "proxy_unsupported", 400)
 	}
 	return &pr.ID, true, nil, nil, nil
 }
@@ -186,14 +178,47 @@ func (w *Workspace) createProfileLocked(input domain.ProfileInput, fields map[st
 	}
 	at := now()
 	settings, _ := w.settings()
-	p := domain.Profile{Disposable: disposable, ID: newID(), Name: strings.TrimSpace(*input.Name), Notes: "", Tags: []string{}, Color: theme.ProfileDefault(), Engine: settings.DefaultEngine, Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1365, Height: 900}, Seed: seed(), Interaction: settings.DefaultInteraction, StartURL: "about:blank", CreatedAt: at, UpdatedAt: at}
+	p := domain.Profile{
+		Disposable:   disposable,
+		ID:           newID(),
+		Name:         strings.TrimSpace(*input.Name),
+		Notes:        "",
+		Tags:         []string{},
+		Color:        theme.ProfileDefault(),
+		Engine:       settings.DefaultEngine,
+		Locale:       "en-US",
+		Timezone:     "UTC",
+		Viewport:     domain.Viewport{Width: 1365, Height: 900},
+		Seed:         seed(),
+		Interaction:  settings.DefaultInteraction,
+		HardwareMode: settings.DefaultHardwareMode,
+		BehaviorMode: settings.DefaultBehaviorMode,
+		StartURL:     "about:blank",
+		CreatedAt:    at,
+		UpdatedAt:    at,
+	}
 	mergeProfile(&p, input, fields)
+	if !p.Engine.IsNative() && input.HardwareMode == nil && p.HardwareMode == domain.HardwareSameClass {
+		p.HardwareMode = domain.HardwareNative
+	}
 	proxyID, proxySet, newProxy, newProxySecret, err := w.resolveProfileProxyInput(p.Engine, input, fields)
 	if err != nil {
 		return nil, err
 	}
 	if proxySet {
 		p.ProxyID = proxyID
+	}
+	if p.ProxyID == nil || *p.ProxyID == "" {
+		if p.MatchProxyTimezone || p.MatchProxyLocale {
+			return nil, fail("validation_error", "Matching proxy timezone or locale requires an assigned proxy.", 400)
+		}
+	} else if !disposable {
+		if input.MatchProxyTimezone == nil {
+			p.MatchProxyTimezone = settings.DefaultMatchProxyTimezone
+		}
+		if input.MatchProxyLocale == nil {
+			p.MatchProxyLocale = settings.DefaultMatchProxyLocale
+		}
 	}
 	proxyRev := 0
 	if p.ProxyID != nil && *p.ProxyID != "" {
@@ -262,6 +287,8 @@ func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]j
 	setIf(&p.StartURL, input.StartURL)
 	setIf(&p.AllowUnattendedWrites, input.AllowUnattendedWrites)
 	setIf(&p.StrictProxy, input.StrictProxy)
+	setIf(&p.MatchProxyTimezone, input.MatchProxyTimezone)
+	setIf(&p.MatchProxyLocale, input.MatchProxyLocale)
 	if _, hasGroup := raw["groupId"]; hasGroup || input.GroupID != nil {
 		if input.GroupID == nil || strings.TrimSpace(*input.GroupID) == "" {
 			p.GroupID = nil
@@ -308,18 +335,25 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 	}
 	if proxySet {
 		p.ProxyID = proxyID
+		if p.ProxyID == nil || *p.ProxyID == "" {
+			if input.MatchProxyTimezone == nil {
+				p.MatchProxyTimezone = false
+			}
+			if input.MatchProxyLocale == nil {
+				p.MatchProxyLocale = false
+			}
+		}
 	} else if p.Engine != oldEngine && p.ProxyID != nil && *p.ProxyID != "" {
 		pr, ps, readErr := w.readProxySecret(*p.ProxyID)
 		if readErr != nil {
 			return nil, readErr
 		}
 		if accErr := p.Engine.AcceptsProxy(pr.Scheme, ps.Username != "" || ps.Password != ""); accErr != nil {
-			var coded *domain.CodedError
-			if errors.As(accErr, &coded) {
-				return nil, fail(coded.Code, coded.Message, coded.Status)
-			}
-			return nil, fail("proxy_unsupported", accErr.Error(), 400)
+			return nil, asCodedWorkspaceError(accErr, "proxy_unsupported", 400)
 		}
+	}
+	if (p.ProxyID == nil || *p.ProxyID == "") && (p.MatchProxyTimezone || p.MatchProxyLocale) {
+		return nil, fail("validation_error", "Matching proxy timezone or locale requires an assigned proxy.", 400)
 	}
 	proxyRev := 0
 	if p.ProxyID != nil && *p.ProxyID != "" {
@@ -393,12 +427,14 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 	hardwareMode, behaviorMode := p.EffectiveHardwareMode(), p.EffectiveBehaviorMode()
 	disabled := false
 	strictProxy := p.StrictProxy
+	matchProxyTimezone := p.MatchProxyTimezone
+	matchProxyLocale := p.MatchProxyLocale
 	var geo *domain.GeolocationPolicy
 	if p.Geolocation != nil {
 		g := *p.Geolocation
 		geo = &g
 	}
-	input := domain.ProfileInput{Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, HardwareMode: &hardwareMode, BehaviorMode: &behaviorMode, ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
+	input := domain.ProfileInput{Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, HardwareMode: &hardwareMode, BehaviorMode: &behaviorMode, ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, MatchProxyTimezone: &matchProxyTimezone, MatchProxyLocale: &matchProxyLocale, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
 	return w.createProfileLocked(input, nil, principal, false)
 }
 func (w *Workspace) deleteProfile(id string, disposableOnly bool) error {

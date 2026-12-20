@@ -166,6 +166,7 @@ export interface RunIdentity extends EngineIdentity {
   location: string;
   locale: string;
   timezone: string;
+  identityPinned?: boolean;
   viewport: { width: number; height: number };
   seed: number;
 }

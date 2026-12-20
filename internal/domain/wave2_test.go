@@ -53,4 +53,19 @@ func TestWave2RejectsInvalidSettings(t *testing.T) {
 			t.Errorf("invalid command accepted: %s", body)
 		}
 	}
+	var pick Command
+	if err := json.Unmarshal([]byte(`{"type":"session.pick","sessionId":"s","ref":"r1","allowedOrigins":[]}`), &pick); err != nil {
+		t.Errorf("session.pick with empty allowedOrigins was rejected: %v", err)
+	}
+	for _, body := range []string{
+		`{"type":"session.pick","sessionId":"s","ref":"r1","allowedOrigins":["https://example.test/private?x=1"]}`,
+		`{"type":"session.pick","sessionId":"s","ref":"r1","allowedOrigins":["https://example.test#frag"]}`,
+		`{"type":"session.pick","sessionId":"s","ref":"r1","allowedOrigins":["https://user:pass@example.test"]}`,
+		`{"type":"session.pick","sessionId":"s","ref":"r1","allowedOrigins":["https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test","https://a.test"]}`,
+	} {
+		var bad Command
+		if err := json.Unmarshal([]byte(body), &bad); err == nil {
+			t.Errorf("invalid session.pick allowedOrigins accepted: %s", body)
+		}
+	}
 }

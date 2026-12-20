@@ -418,7 +418,7 @@ func (w *Workspace) restore(id, name string, nameProvided bool) (*domain.Profile
 			return nil, fail("invalid_proxy", err.Error(), 400)
 		}
 		if err := p.Engine.AcceptsProxy(ep.Scheme, user != "" || pass != ""); err != nil {
-			return nil, fail("proxy_unsupported", err.Error(), 400)
+			return nil, asCodedWorkspaceError(err, "proxy_unsupported", 400)
 		}
 		v2ProxySpec = header.Version == 2 && v2ProxyMeta != nil && v2ProxyMeta.ID != ""
 	} else {

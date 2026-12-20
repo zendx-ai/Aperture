@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"aperture/internal/domain"
+	"aperture/internal/tzdata"
 )
 
 const extensionsInventoryNote = "Local software inventory; this list is not exposed to websites, though extensions can change what pages observe."
@@ -37,6 +38,7 @@ func (w *Workspace) profileIdentity(ctx context.Context, profileID string, princ
 					Revision:  px.LastCheck.Revision,
 					ExitIP:    px.LastCheck.ExitIP,
 					Country:   px.LastCheck.Country,
+					Timezone:  px.LastCheck.Timezone,
 					CheckedAt: px.LastCheck.CheckedAt,
 					Stale:     px.LastCheck.Revision != px.Revision || px.LastCheck.Error != "",
 				}
@@ -66,8 +68,22 @@ func (w *Workspace) profileIdentity(ctx context.Context, profileID string, princ
 		}
 	}
 
+	var referenceChromeVersion, selectedEngineVersion string
+	if profile.Engine == "fingerprint" || profile.Engine == "native-fingerprint" {
+		if engines, engErr := w.runtime.Engines(ctx); engErr == nil {
+			for _, eng := range engines {
+				if eng.ID == "chromium" && eng.Version != nil {
+					referenceChromeVersion = *eng.Version
+				}
+				if eng.ID == profile.Engine && eng.Version != nil {
+					selectedEngineVersion = *eng.Version
+				}
+			}
+		}
+	}
+
 	if live == nil {
-		return configuredIdentityReport(profile, proxyPtr, proxyObserved, routePtr, extensions), nil
+		return configuredIdentityReport(profile, proxyPtr, proxyObserved, routePtr, extensions, selectedEngineVersion, referenceChromeVersion), nil
 	}
 	sessionQueue := w.lock(live.ID)
 	sessionQueue.Lock()
@@ -77,7 +93,7 @@ func (w *Workspace) profileIdentity(ctx context.Context, profileID string, princ
 	current, curErr := w.session(live.ID)
 	if curErr != nil || current.Status != "running" || current.CleanupPending {
 		w.controlMu.Unlock()
-		return configuredIdentityReport(profile, proxyPtr, proxyObserved, routePtr, extensions), nil
+		return configuredIdentityReport(profile, proxyPtr, proxyObserved, routePtr, extensions, selectedEngineVersion, referenceChromeVersion), nil
 	}
 	if current.Purpose == domain.LaunchMaintenance {
 		w.controlMu.Unlock()
@@ -106,7 +122,78 @@ func (w *Workspace) profileIdentity(ctx context.Context, profileID string, princ
 	report.Route = routePtr
 	report.Extensions = extensions
 	report.ExtensionsNote = extensionsInventoryNote
+	effectiveTZ := profile.Timezone
+	if report.Timezone.Value != "" {
+		effectiveTZ = report.Timezone.Value
+	}
+	appendIdentityNotes(&report, identityHygieneNotes(profile.Engine, report.ActualEngine, referenceChromeVersion, effectiveTZ, routePtr, true))
 	return &report, nil
+}
+
+func timezoneCountryWarning(timezone, proxyCountry string, stale bool) string {
+	tz := strings.TrimSpace(timezone)
+	cc := strings.ToUpper(strings.TrimSpace(proxyCountry))
+	if tz == "" || !tzdata.IsAssignedCountry(cc) {
+		return ""
+	}
+	zones := tzdata.TimezonesForCountry(cc)
+	if len(zones) == 0 || tzdata.ZoneMatchesCountry(tz, cc) {
+		return ""
+	}
+	hint := zones[0]
+	suffix := ""
+	if stale {
+		suffix = " (from stale route check)"
+	}
+	return fmt.Sprintf("Configured timezone %s is outside representative proxy country %s zones%s (e.g. %s).", tz, cc, suffix, hint)
+}
+
+func identityHygieneNotes(engine domain.EngineKind, engineVersion, referenceVersion, timezone string, route *domain.Route, live bool) []string {
+	var notes []string
+	if engine == "fingerprint" || engine == "native-fingerprint" {
+		if warn := domain.EngineStalenessWarning(engineVersion, referenceVersion); warn != "" {
+			notes = append(notes, warn)
+		}
+	}
+	if route != nil {
+		if route.Timezone != "" && timezone != "" && tzdata.CanonicalZoneAlias(route.Timezone) != tzdata.CanonicalZoneAlias(timezone) {
+			suffix := ""
+			if route.Stale {
+				suffix = " (from stale route check)"
+			}
+			label := "Configured"
+			if live {
+				label = "Effective"
+			}
+			notes = append(notes, fmt.Sprintf("%s timezone %s differs from observed proxy IP timezone %s%s.", label, timezone, route.Timezone, suffix))
+		} else if route.Country != "" {
+			if warn := timezoneCountryWarning(timezone, route.Country, route.Stale); warn != "" {
+				notes = append(notes, warn)
+			}
+		}
+	}
+	return notes
+}
+
+func appendIdentityNotes(report *domain.IdentityReport, notes []string) {
+	if report == nil || len(notes) == 0 {
+		return
+	}
+	if report.HardwareCoherence == nil {
+		report.HardwareCoherence = &domain.ObservedValue[string]{Source: "configured"}
+	}
+	existing := report.HardwareCoherence.Value
+	for _, note := range notes {
+		if strings.Contains(existing, note) {
+			continue
+		}
+		if existing == "" {
+			existing = note
+		} else {
+			existing += " " + note
+		}
+	}
+	report.HardwareCoherence.Value = existing
 }
 
 func configuredIdentityReport(
@@ -115,6 +202,8 @@ func configuredIdentityReport(
 	proxyObserved *domain.ObservedValue[string],
 	route *domain.Route,
 	extensions []domain.ExtensionInfo,
+	selectedEngineVersion string,
+	referenceChromeVersion string,
 ) *domain.IdentityReport {
 	canvasMode := profile.Engine.DescribeCanvasMode(profile.Seed)
 	geo := "auto"
@@ -137,7 +226,7 @@ func configuredIdentityReport(
 	if base, _, ok := strings.Cut(profile.Locale, "-"); ok && base != "" {
 		acceptLang = profile.Locale + ", " + base
 	}
-	return &domain.IdentityReport{
+	report := &domain.IdentityReport{
 		ProfileID:    profile.ID,
 		ActualEngine: string(profile.Engine),
 		UserAgent: domain.ObservedValue[string]{
@@ -207,6 +296,8 @@ func configuredIdentityReport(
 		Extensions:     extensions,
 		ExtensionsNote: extensionsInventoryNote,
 	}
+	appendIdentityNotes(report, identityHygieneNotes(profile.Engine, selectedEngineVersion, referenceChromeVersion, profile.Timezone, route, false))
+	return report
 }
 
 func configuredHardwareLabel(p domain.Profile) string {

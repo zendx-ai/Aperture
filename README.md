@@ -54,7 +54,7 @@ For **Native Chromium · Canvas privacy**, use the separate [native engine build
 
 ## Agent connection
 
-Open **Connections → Connect a client**, choose your client and copy its configuration. Each instance receives a separate token with `run` scope by default. The configuration uses a private token-file path and contains no secret. Reconnect reuses that file; Replace and Revoke are explicit actions in Agent access. See the [client setup guide](docs/agents-setup.md) for five client formats, timeouts and the CLI skill.
+Open **Connections → Connect a client**, choose your client and copy its configuration. Each instance receives a separate token with `run` scope by default. The configuration uses a private token-file path and contains no secret. Reconnect reuses that file; Replace and Revoke are explicit actions in Agent access. See the [client setup guide](docs/agents-setup.md) for five client formats, timeouts and Agent Skills (bundled in [`.agents/skills/aperture-browser`](.agents/skills/aperture-browser/SKILL.md) and [`.agents/skills/aperture-tasks`](.agents/skills/aperture-tasks/SKILL.md)).
 
 Run `aperture doctor` with the generated environment to diagnose the connection without launching a browser. The CLI uses the same local API and retains its lease privately:
 

@@ -5,6 +5,7 @@ import (
 	"aperture/internal/store"
 	"context"
 	"fmt"
+	"log"
 	"net/url"
 	"slices"
 	"strings"
@@ -170,6 +171,55 @@ func (rn *runner) attachSession() *runStop {
 		}
 		return &runStop{To: domain.RunWaitingHuman, Reason: asError(e).Code, Cause: e}
 	}
+	effLocale := rn.session.EffectiveLocale
+	effTZ := rn.session.EffectiveTimezone
+	if rn.r.Identity.IdentityPinned && ((effLocale != "" && rn.r.Identity.Locale != "" && effLocale != rn.r.Identity.Locale) || (effTZ != "" && rn.r.Identity.Timezone != "" && effTZ != rn.r.Identity.Timezone)) {
+		prevSessionID := rn.r.SessionID
+		rn.w.runMu.Lock()
+		_, _, firstErr := rn.w.updateRunLocked(rn.r.ID, func(current domain.Run) bool {
+			return current.Epoch == rn.r.Epoch || !slices.Contains(current.SessionHistory, rn.session.ID)
+		}, func(r *domain.Run) error {
+			if !slices.Contains(r.SessionHistory, rn.session.ID) {
+				r.SessionHistory = append(r.SessionHistory, rn.session.ID)
+			}
+			if r.Epoch == rn.r.Epoch || r.SessionID == "" || r.SessionID == prevSessionID || r.SessionID == rn.session.ID {
+				r.SessionID = rn.session.ID
+				r.CleanupPending = true
+			}
+			return nil
+		}, nil)
+		rn.w.runMu.Unlock()
+		if firstErr != nil {
+			log.Print("failed to persist mismatch session association before stop")
+		}
+		_, stopErr := rn.w.stopAuthorized(context.Background(), rn.session.ID, &rn.controller, rn.lease, nil)
+		cleanupPending := stopErr != nil
+		epochChanged := false
+		rn.w.runMu.Lock()
+		_, _, secondErr := rn.w.updateRunLocked(rn.r.ID, func(current domain.Run) bool {
+			if current.Epoch != rn.r.Epoch {
+				epochChanged = true
+			}
+			return current.SessionID == rn.session.ID || current.Epoch == rn.r.Epoch || current.SessionID == "" || current.SessionID == prevSessionID
+		}, func(r *domain.Run) error {
+			if !slices.Contains(r.SessionHistory, rn.session.ID) {
+				r.SessionHistory = append(r.SessionHistory, rn.session.ID)
+			}
+			if r.SessionID == "" || r.SessionID == prevSessionID || r.Epoch == rn.r.Epoch {
+				r.SessionID = rn.session.ID
+			}
+			r.CleanupPending = cleanupPending
+			return nil
+		}, nil)
+		rn.w.runMu.Unlock()
+		if secondErr != nil {
+			log.Print("failed to persist mismatch session cleanup status")
+		}
+		if epochChanged {
+			return runYield
+		}
+		return &runStop{To: domain.RunWaitingHuman, Reason: "proxy_region_changed", Cause: fail("proxy_region_changed", "The matched proxy locale or timezone changed since this Run first launched. Review before resuming.", 409)}
+	}
 	rn.cleanup = true
 	rn.r.SessionID = rn.session.ID
 	rn.r.SessionHistory = append(rn.r.SessionHistory, rn.session.ID)
@@ -177,6 +227,13 @@ func (rn *runner) attachSession() *runStop {
 	rn.r.Identity.EngineFamily = rn.session.EngineFamily
 	rn.r.Identity.Qualification = rn.session.Qualification
 	rn.r.Identity.KeychainMode = rn.session.KeychainMode
+	if effLocale != "" {
+		rn.r.Identity.Locale = effLocale
+	}
+	if effTZ != "" {
+		rn.r.Identity.Timezone = effTZ
+	}
+	rn.r.Identity.IdentityPinned = true
 	rn.w.runMu.Lock()
 	_, updated, e := rn.w.updateRunLocked(rn.r.ID, atEpoch(rn.r.Epoch, domain.RunRunning), func(r *domain.Run) error {
 		r.SessionID = rn.r.SessionID
@@ -557,7 +614,7 @@ func (w *Workspace) profileExecutionDigestVersion(p domain.Profile, version int)
 func (w *Workspace) profileExecutionDigestWithSnapshot(p domain.Profile, version int, proxy *domain.Proxy, secret *domain.ProxySecret) (string, error) {
 	switch {
 	case version == 0 || version == 1:
-		if p.EffectiveHardwareMode() != domain.HardwareNative || p.EffectiveBehaviorMode() != domain.BehaviorStandard {
+		if p.EffectiveHardwareMode() != domain.HardwareNative || p.EffectiveBehaviorMode() != domain.BehaviorStandard || p.MatchProxyTimezone || p.MatchProxyLocale {
 			return "", fail("profile_changed", "Profile identity or connection changed after this Run was queued. Repeat with the reviewed profile.", 409)
 		}
 		var legacyProxy *domain.ProxyConfig
@@ -585,13 +642,15 @@ func (w *Workspace) profileExecutionDigestWithSnapshot(p domain.Profile, version
 		})), nil
 	case version == 2:
 		ident := domain.ProfileExecutionIdentity{
-			Engine:      p.Engine,
-			Locale:      p.Locale,
-			Timezone:    p.Timezone,
-			Viewport:    p.Viewport,
-			Seed:        p.Seed,
-			Geolocation: p.Geolocation,
-			StrictProxy: p.StrictProxy,
+			Engine:             p.Engine,
+			Locale:             p.Locale,
+			Timezone:           p.Timezone,
+			Viewport:           p.Viewport,
+			Seed:               p.Seed,
+			Geolocation:        p.Geolocation,
+			StrictProxy:        p.StrictProxy,
+			MatchProxyTimezone: p.MatchProxyTimezone,
+			MatchProxyLocale:   p.MatchProxyLocale,
 		}
 		if hw := p.EffectiveHardwareMode(); hw != domain.HardwareNative {
 			ident.HardwareMode = hw

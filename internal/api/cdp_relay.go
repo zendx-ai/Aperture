@@ -13,14 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"aperture/internal/domain"
 	"aperture/internal/workspace"
 	"github.com/coder/websocket"
 )
-
-type externalWorkspace interface {
-	ExternalTicket(context.Context, string, bool, time.Time, func(string) bool) (workspace.ExternalCDPAccess, error)
-	EndExternal(context.Context, string, int, string) error
-}
 
 type syncedWS struct {
 	*websocket.Conn
@@ -116,12 +112,11 @@ func (s *Server) cdpRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "websocket_required", "Connect using a WebSocket client.", "")
 		return
 	}
-	owner, ok := s.workspace.(externalWorkspace)
-	if !ok {
+	access, err := s.workspace.ExternalTicket(r.Context(), ticket, false, s.cdpTime(), s.externalCredentialLive)
+	if errors.Is(err, domain.ErrNotImplemented) {
 		writeError(w, 503, "unavailable", "External control is unavailable.", "")
 		return
 	}
-	access, err := owner.ExternalTicket(r.Context(), ticket, false, s.cdpTime(), s.externalCredentialLive)
 	if err != nil {
 		writeWorkspaceError(w, err)
 		return
@@ -182,12 +177,12 @@ func (s *Server) cdpRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 502, "cdp_unavailable", "Browser discovery failed.", "")
 		return
 	}
-	access, err = owner.ExternalTicket(r.Context(), ticket, true, s.cdpTime(), s.externalCredentialLive)
+	access, err = s.workspace.ExternalTicket(r.Context(), ticket, true, s.cdpTime(), s.externalCredentialLive)
 	if err != nil {
 		writeWorkspaceError(w, err)
 		return
 	}
-	defer owner.EndExternal(context.Background(), access.SessionID, access.Generation, "external_control_ended")
+	defer s.workspace.EndExternal(context.Background(), access.SessionID, access.Generation, "external_control_ended")
 	defer func() { upstream.CloseNow(); close(access.Closed) }()
 	ctx, done, live := s.watchExternalCredential(access.Context, access.CredentialID)
 	defer done()
@@ -324,9 +319,7 @@ func (s *Server) closeCDPConnections() {
 	for _, c := range connections {
 		<-c.ended
 	}
-	if owner, ok := s.workspace.(interface{ EndExternalAttachments(context.Context) error }); ok {
-		_ = owner.EndExternalAttachments(context.Background())
-	}
+	_ = s.workspace.EndExternalAttachments(context.Background())
 }
 
 type cdpMessage struct {

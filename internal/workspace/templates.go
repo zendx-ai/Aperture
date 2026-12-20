@@ -325,18 +325,20 @@ func (w *Workspace) instantiateTemplate(c domain.Command, principal domain.Princ
 		usedSeeds[s] = true
 
 		p := domain.Profile{
-			ID:          newID(),
-			Name:        name,
-			Tags:        append([]string{}, tpl.Settings.Tags...),
-			Color:       theme.ProfileDefault(),
-			Engine:      wsSettings.DefaultEngine,
-			Locale:      "en-US",
-			Timezone:    "UTC",
-			Viewport:    domain.Viewport{Width: 1365, Height: 900},
-			Seed:        s,
-			Interaction: wsSettings.DefaultInteraction,
-			StartURL:    "about:blank",
-			GroupID:     tpl.Settings.GroupID,
+			ID:           newID(),
+			Name:         name,
+			Tags:         append([]string{}, tpl.Settings.Tags...),
+			Color:        theme.ProfileDefault(),
+			Engine:       wsSettings.DefaultEngine,
+			Locale:       "en-US",
+			Timezone:     "UTC",
+			Viewport:     domain.Viewport{Width: 1365, Height: 900},
+			Seed:         s,
+			Interaction:  wsSettings.DefaultInteraction,
+			HardwareMode: wsSettings.DefaultHardwareMode,
+			BehaviorMode: wsSettings.DefaultBehaviorMode,
+			StartURL:     "about:blank",
+			GroupID:      tpl.Settings.GroupID,
 			IdentitySources: &domain.IdentityProvenance{
 				Locale:   "manual",
 				Timezone: "manual",
@@ -352,6 +354,9 @@ func (w *Workspace) instantiateTemplate(c domain.Command, principal domain.Princ
 		setIf(&p.Interaction, tpl.Settings.Interaction)
 		setIf(&p.HardwareMode, tpl.Settings.HardwareMode)
 		setIf(&p.BehaviorMode, tpl.Settings.BehaviorMode)
+		if !p.Engine.IsNative() && tpl.Settings.HardwareMode == nil && p.HardwareMode == domain.HardwareSameClass {
+			p.HardwareMode = domain.HardwareNative
+		}
 		setIf(&p.StartURL, tpl.Settings.StartURL)
 		setIf(&p.StrictProxy, tpl.Settings.StrictProxy)
 		if tpl.Settings.Geolocation != nil {

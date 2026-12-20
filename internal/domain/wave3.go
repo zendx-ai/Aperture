@@ -86,6 +86,7 @@ type ProxyCheck struct {
 	Revision  int    `json:"revision"`
 	ExitIP    string `json:"exitIp"`
 	Country   string `json:"country"`
+	Timezone  string `json:"timezone,omitempty"`
 	CheckedAt string `json:"checkedAt"`
 	LatencyMS int    `json:"latencyMs"`
 	Error     string `json:"error,omitempty"`
@@ -154,6 +155,7 @@ type Route struct {
 	Revision  int    `json:"revision"`
 	ExitIP    string `json:"exitIp"`
 	Country   string `json:"country"`
+	Timezone  string `json:"timezone,omitempty"`
 	CheckedAt string `json:"checkedAt"`
 	Stale     bool   `json:"stale"`
 }
@@ -229,17 +231,19 @@ type IdentityProvenance struct {
 }
 
 type ProfileExecutionIdentity struct {
-	Engine        EngineKind         `json:"engine"`
-	Locale        string             `json:"locale"`
-	Timezone      string             `json:"timezone"`
-	Viewport      Viewport           `json:"viewport"`
-	Seed          int                `json:"seed"`
-	ProxyID       string             `json:"proxyId,omitempty"`
-	ProxyRevision int                `json:"proxyRevision,omitempty"`
-	Geolocation   *GeolocationPolicy `json:"geolocation,omitempty"`
-	StrictProxy   bool               `json:"strictProxy"`
-	HardwareMode  HardwareMode       `json:"hardwareMode,omitempty"`
-	BehaviorMode  BehaviorMode       `json:"behaviorMode,omitempty"`
+	Engine             EngineKind         `json:"engine"`
+	Locale             string             `json:"locale"`
+	Timezone           string             `json:"timezone"`
+	Viewport           Viewport           `json:"viewport"`
+	Seed               int                `json:"seed"`
+	ProxyID            string             `json:"proxyId,omitempty"`
+	ProxyRevision      int                `json:"proxyRevision,omitempty"`
+	Geolocation        *GeolocationPolicy `json:"geolocation,omitempty"`
+	StrictProxy        bool               `json:"strictProxy"`
+	MatchProxyTimezone bool               `json:"matchProxyTimezone,omitempty"`
+	MatchProxyLocale   bool               `json:"matchProxyLocale,omitempty"`
+	HardwareMode       HardwareMode       `json:"hardwareMode,omitempty"`
+	BehaviorMode       BehaviorMode       `json:"behaviorMode,omitempty"`
 }
 
 type TemplateSettings struct {
@@ -447,7 +451,8 @@ type ProfileInspectionRuntime interface {
 	ConfirmProfileProcessesAbsent(ctx context.Context, dataDir string) error
 }
 
-// UnimplementedWave3Runtime gives test doubles default not_implemented Wave 3 methods.
+// UnimplementedWave3Runtime gives test doubles default not_implemented or no-op
+// implementations for optional BrowserRuntime methods.
 type UnimplementedWave3Runtime struct{}
 
 func (UnimplementedWave3Runtime) Cookies(context.Context, string) ([]Cookie, error) {
@@ -465,6 +470,40 @@ func (UnimplementedWave3Runtime) Identity(context.Context, string) (IdentityRepo
 func (UnimplementedWave3Runtime) ConfirmProfileProcessesAbsent(context.Context, string) error {
 	return ErrNotImplemented
 }
+func (UnimplementedWave3Runtime) Show(context.Context, string) (RuntimeSessionInfo, error) {
+	return RuntimeSessionInfo{}, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) Pick(context.Context, string, PickInput) (PickResult, error) {
+	return PickResult{}, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) StartScreencast(context.Context, string, []string) (<-chan ScreencastFrame, func(), error) {
+	return nil, nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) ScreencastInput(context.Context, string, []string, ScreencastInput) error {
+	return ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) ReleaseScreencastInputs(string) {}
+func (UnimplementedWave3Runtime) PreviewWithMeta(context.Context, string) (PreviewFrame, error) {
+	return PreviewFrame{}, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) Preview(context.Context, string) ([]byte, error) {
+	return nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) ActBatch(context.Context, string, []BrowserAction, ...InputPolicy) (int, error) {
+	return 0, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) DialogHistory(context.Context, string) ([]DialogEvent, error) {
+	return nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) ReserveLaunch(string) error                  { return nil }
+func (UnimplementedWave3Runtime) ControlChanged(string, string)               {}
+func (UnimplementedWave3Runtime) WindowTakenOver(string)                      {}
+func (UnimplementedWave3Runtime) DialogAttentionResolved(string)              {}
+func (UnimplementedWave3Runtime) RememberDiagnosticSecrets(string, ...string) {}
+func (UnimplementedWave3Runtime) ExternalCDPPolicy(string) (string, bool, error) {
+	return "", false, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) InvalidateExternalReferences(string) {}
 
 func (e EngineKind) AcceptsProxy(scheme string, _ bool) error {
 	switch strings.ToLower(strings.TrimSpace(scheme)) {

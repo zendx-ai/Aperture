@@ -37,8 +37,11 @@ func TestFreshProfileChoosesEngineBeforeCreatingPreferences(t *testing.T) {
 	}
 }
 
+type freshPolicyBaseRuntime struct{ domain.BrowserRuntime }
+
 type launchBoundaryRuntime struct {
-	domain.BrowserRuntime
+	freshPolicyBaseRuntime
+	domain.UnimplementedWave3Runtime
 	real *browser.Runtime
 }
 

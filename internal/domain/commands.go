@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strings"
+	"slices"
 )
 
 // Scope is a credential's token scope. Human authority is never a token scope.
@@ -30,115 +30,115 @@ func (a Authority) Valid() bool {
 }
 
 type CommandSpec struct {
-	Fields    string
-	Required  string
+	Fields    []string
+	Required  []string
 	Authority Authority
 }
 
 var commandSpecs = map[string]CommandSpec{
-	"collection.records":   {Fields: "collectionId input", Required: "collectionId", Authority: AuthorityRead},
-	"operation.list":       {Fields: "input", Authority: AuthorityRead},
-	"session.bind":         {Fields: "sessionId lease input requestId", Required: "sessionId input requestId", Authority: AuthorityRun},
-	"session.start":        {Fields: "profileId display headless inputMode allowedOrigins dialogs consoleCapture", Required: "profileId", Authority: AuthorityRun},
-	"session.quick":        {Fields: "url engine display headless inputMode allowedOrigins dialogs consoleCapture", Required: "", Authority: AuthorityRun},
-	"session.show":         {Fields: "sessionId", Required: "sessionId", Authority: AuthorityHuman},
-	"session.reopen":       {Fields: "sessionId display", Required: "sessionId display", Authority: AuthorityHuman},
-	"session.stop":         {Fields: "sessionId lease", Required: "sessionId", Authority: AuthorityRun},
-	"session.acquire":      {Fields: "sessionId owner inputMode", Required: "sessionId owner", Authority: AuthorityRun},
-	"session.pacing":       {Fields: "sessionId inputMode lease", Required: "sessionId inputMode", Authority: AuthorityRun},
-	"session.takeover":     {Fields: "sessionId", Required: "sessionId", Authority: AuthorityHuman},
-	"session.resume":       {Fields: "sessionId to note", Required: "sessionId", Authority: AuthorityHuman},
-	"session.release":      {Fields: "sessionId lease", Required: "sessionId", Authority: AuthorityRun},
-	"session.attention":    {Fields: "sessionId reason lease", Required: "sessionId reason", Authority: AuthorityRun},
-	"session.observe":      {Fields: "sessionId pageId find scope interactiveOnly maxElements diff toFile", Required: "sessionId", Authority: AuthorityRead},
-	"session.act":          {Fields: "sessionId action lease requestId", Required: "sessionId action", Authority: AuthorityRun},
-	"session.batch":        {Fields: "sessionId input lease requestId", Required: "sessionId input", Authority: AuthorityRun},
-	"session.extract":      {Fields: "sessionId input lease", Required: "sessionId input", Authority: AuthorityRun},
-	"session.screenshot":   {Fields: "sessionId image", Required: "sessionId", Authority: AuthorityRun},
-	"session.record":       {Fields: "sessionId enabled", Required: "sessionId enabled", Authority: AuthorityHuman},
-	"profile.enginePolicy": {Fields: "profileId input requestId", Required: "profileId input requestId", Authority: AuthorityHuman},
-	"profile.keep":         {Fields: "profileId name requestId", Required: "profileId name requestId", Authority: AuthorityAdmin},
-	"profile.create":       {Fields: "input", Required: "input", Authority: AuthorityAdmin},
-	"profile.update":       {Fields: "profileId input", Required: "profileId input", Authority: AuthorityAdmin},
-	"profile.duplicate":    {Fields: "profileId", Required: "profileId", Authority: AuthorityAdmin},
-	"profile.delete":       {Fields: "profileId", Required: "profileId", Authority: AuthorityAdmin},
-	"proposal.create":      {Fields: "sessionId title action verification lease requestId", Required: "sessionId title action verification", Authority: AuthorityRun},
-	"proposal.approve":     {Fields: "proposalId", Required: "proposalId", Authority: AuthorityHuman},
-	"proposal.reject":      {Fields: "proposalId", Required: "proposalId", Authority: AuthorityHuman},
-	"proposal.verify":      {Fields: "proposalId", Required: "proposalId", Authority: AuthorityRun},
-	"collection.export":    {Fields: "collectionId format", Required: "collectionId format", Authority: AuthorityRun},
-	"collection.delete":    {Fields: "collectionId", Required: "collectionId", Authority: AuthorityAdmin},
-	"checkpoint.create":    {Fields: "profileId", Required: "profileId", Authority: AuthorityAdmin},
-	"checkpoint.restore":   {Fields: "checkpointId name", Required: "checkpointId", Authority: AuthorityAdmin},
-	"settings.update":      {Fields: "input", Required: "input", Authority: AuthorityHuman},
-	"retention.update":     {Fields: "input", Required: "input", Authority: AuthorityAdmin},
-	"retention.preview":    {Fields: "", Required: "", Authority: AuthorityAdmin},
-	"retention.prune":      {Fields: "previewId requestId", Required: "previewId requestId", Authority: AuthorityAdmin},
-	"task.defaults":        {Fields: "", Required: "", Authority: AuthorityRead},
-	"task.list":            {Fields: "input", Required: "", Authority: AuthorityRead},
-	"task.get":             {Fields: "taskId", Required: "taskId", Authority: AuthorityRead},
-	"task.save":            {Fields: "input requestId", Required: "input requestId", Authority: AuthorityAdmin},
-	"task.archive":         {Fields: "taskId input requestId", Required: "taskId input requestId", Authority: AuthorityAdmin},
-	"task.preview":         {Fields: "taskId sessionId lease input", Required: "sessionId", Authority: AuthorityRun},
-	"run.start":            {Fields: "taskId input requestId", Required: "taskId requestId", Authority: AuthorityRun},
-	"run.repeat":           {Fields: "runId requestId", Required: "runId requestId", Authority: AuthorityRun},
-	"run.get":              {Fields: "runId", Required: "runId", Authority: AuthorityRead},
-	"run.list":             {Fields: "input", Required: "", Authority: AuthorityRead},
-	"run.records":          {Fields: "runId input", Required: "runId", Authority: AuthorityRead},
-	"run.events":           {Fields: "runId input", Required: "runId", Authority: AuthorityRead},
-	"run.compare":          {Fields: "runId input", Required: "runId", Authority: AuthorityRead},
-	"run.pause":            {Fields: "runId requestId", Required: "runId requestId", Authority: AuthorityRun},
-	"run.cancel":           {Fields: "runId requestId", Required: "runId requestId", Authority: AuthorityRun},
-	"run.resume":           {Fields: "runId input requestId", Required: "runId input requestId", Authority: AuthorityRun},
-	"run.accept":           {Fields: "runId input requestId", Required: "runId input requestId", Authority: AuthorityHuman},
-	"run.export":           {Fields: "runId format requestId", Required: "runId format requestId", Authority: AuthorityRun},
-	"session.recover":      {Fields: "sessionId requestId", Required: "sessionId requestId", Authority: AuthorityRun},
-	"session.dialog":       {Fields: "sessionId dialogId accept promptText", Required: "sessionId dialogId accept", Authority: AuthorityHuman},
-	"session.downloads":    {Fields: "sessionId", Required: "sessionId", Authority: AuthorityRead},
-	"session.pick":         {Fields: "sessionId pageId point ref within revision allowedOrigins requestId", Required: "sessionId", Authority: AuthorityHuman},
-	"session.evaluate":     {Fields: "sessionId pageId frame expression world timeoutMs requestId lease", Required: "sessionId expression requestId", Authority: AuthorityRun},
-	"session.console":      {Fields: "sessionId pageId cursor limit", Required: "sessionId", Authority: AuthorityRead},
-	"session.network":      {Fields: "sessionId pageId cursor limit", Required: "sessionId", Authority: AuthorityRead},
-	"session.attach":       {Fields: "sessionId requestId", Required: "sessionId requestId", Authority: AuthorityAdmin},
-	"session.detach":       {Fields: "sessionId", Required: "sessionId", Authority: AuthorityAdmin},
-	"profile.open":         {Fields: "profileId url requestId lease", Required: "profileId url requestId", Authority: AuthorityRun},
-	"attention.list":       {Fields: "cursor limit", Authority: AuthorityRead},
-	"outcome.reconcile":    {Fields: "kind id sessionId members outcome reason expectedRevision requestId", Required: "kind outcome reason requestId", Authority: AuthorityHuman},
-	"proxy.list":           {Fields: "cursor limit", Authority: AuthorityRead},
-	"proxy.check":          {Fields: "proxyId", Required: "proxyId", Authority: AuthorityRun},
-	"proxy.create":         {Fields: "input requestId", Required: "input requestId", Authority: AuthorityAdmin},
-	"proxy.update":         {Fields: "proxyId input", Required: "proxyId input", Authority: AuthorityAdmin},
-	"proxy.delete":         {Fields: "proxyId", Required: "proxyId", Authority: AuthorityAdmin},
-	"proxy.paste":          {Fields: "input requestId", Required: "input requestId", Authority: AuthorityAdmin},
-	"proxy.rotate":         {Fields: "proxyId input requestId", Required: "proxyId requestId", Authority: AuthorityAdmin},
-	"proxy.acceptCountry":  {Fields: "proxyId input", Required: "proxyId input", Authority: AuthorityHuman},
-	"group.create":         {Fields: "input", Required: "input", Authority: AuthorityAdmin},
-	"group.update":         {Fields: "groupId input", Required: "groupId input", Authority: AuthorityAdmin},
-	"group.delete":         {Fields: "groupId", Required: "groupId", Authority: AuthorityAdmin},
-	"profile.bulk":         {Fields: "input requestId", Required: "input requestId", Authority: AuthorityAdmin},
-	"bulk.get":             {Fields: "operationId", Required: "operationId", Authority: AuthorityRead},
-	"template.create":      {Fields: "input", Required: "input", Authority: AuthorityAdmin},
-	"template.update":      {Fields: "templateId input", Required: "templateId input", Authority: AuthorityAdmin},
-	"template.delete":      {Fields: "templateId", Required: "templateId", Authority: AuthorityAdmin},
-	"template.instantiate": {Fields: "templateId input requestId", Required: "templateId input requestId", Authority: AuthorityAdmin},
-	"profile.trash":        {Fields: "profileId", Required: "profileId", Authority: AuthorityAdmin},
-	"profile.restore":      {Fields: "profileId", Required: "profileId", Authority: AuthorityAdmin},
-	"profile.purge":        {Fields: "profileId requestId", Required: "profileId requestId", Authority: AuthorityAdmin},
-	"task.delete":          {Fields: "taskId", Required: "taskId", Authority: AuthorityAdmin},
-	"run.delete":           {Fields: "runId", Required: "runId", Authority: AuthorityAdmin},
-	"run.unaccept":         {Fields: "runId", Required: "runId", Authority: AuthorityHuman},
-	"checkpoint.delete":    {Fields: "checkpointId", Required: "checkpointId", Authority: AuthorityAdmin},
-	"artifact.delete":      {Fields: "artifactId", Required: "artifactId", Authority: AuthorityAdmin},
-	"cookie.export":        {Fields: "profileId format", Required: "profileId format", Authority: AuthorityAdmin},
-	"cookie.import":        {Fields: "profileId input requestId", Required: "profileId input requestId", Authority: AuthorityAdmin},
-	"profile.importCsv":    {Fields: "input requestId", Required: "input requestId", Authority: AuthorityAdmin},
-	"profile.identity":     {Fields: "profileId", Required: "profileId", Authority: AuthorityRead},
+	"collection.records":   {Fields: []string{"collectionId", "input"}, Required: []string{"collectionId"}, Authority: AuthorityRead},
+	"operation.list":       {Fields: []string{"input"}, Authority: AuthorityRead},
+	"session.bind":         {Fields: []string{"sessionId", "lease", "input", "requestId"}, Required: []string{"sessionId", "input", "requestId"}, Authority: AuthorityRun},
+	"session.start":        {Fields: []string{"profileId", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture"}, Required: []string{"profileId"}, Authority: AuthorityRun},
+	"session.quick":        {Fields: []string{"url", "engine", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture"}, Authority: AuthorityRun},
+	"session.show":         {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityHuman},
+	"session.reopen":       {Fields: []string{"sessionId", "display"}, Required: []string{"sessionId", "display"}, Authority: AuthorityHuman},
+	"session.stop":         {Fields: []string{"sessionId", "lease"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
+	"session.acquire":      {Fields: []string{"sessionId", "owner", "inputMode"}, Required: []string{"sessionId", "owner"}, Authority: AuthorityRun},
+	"session.pacing":       {Fields: []string{"sessionId", "inputMode", "lease"}, Required: []string{"sessionId", "inputMode"}, Authority: AuthorityRun},
+	"session.takeover":     {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityHuman},
+	"session.resume":       {Fields: []string{"sessionId", "to", "note"}, Required: []string{"sessionId"}, Authority: AuthorityHuman},
+	"session.release":      {Fields: []string{"sessionId", "lease"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
+	"session.attention":    {Fields: []string{"sessionId", "reason", "lease"}, Required: []string{"sessionId", "reason"}, Authority: AuthorityRun},
+	"session.observe":      {Fields: []string{"sessionId", "pageId", "find", "scope", "interactiveOnly", "maxElements", "diff", "toFile"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
+	"session.act":          {Fields: []string{"sessionId", "action", "lease", "requestId"}, Required: []string{"sessionId", "action"}, Authority: AuthorityRun},
+	"session.batch":        {Fields: []string{"sessionId", "input", "lease", "requestId"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
+	"session.extract":      {Fields: []string{"sessionId", "input", "lease"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
+	"session.screenshot":   {Fields: []string{"sessionId", "image"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
+	"session.record":       {Fields: []string{"sessionId", "enabled"}, Required: []string{"sessionId", "enabled"}, Authority: AuthorityHuman},
+	"profile.enginePolicy": {Fields: []string{"profileId", "input", "requestId"}, Required: []string{"profileId", "input", "requestId"}, Authority: AuthorityHuman},
+	"profile.keep":         {Fields: []string{"profileId", "name", "requestId"}, Required: []string{"profileId", "name", "requestId"}, Authority: AuthorityAdmin},
+	"profile.create":       {Fields: []string{"input"}, Required: []string{"input"}, Authority: AuthorityAdmin},
+	"profile.update":       {Fields: []string{"profileId", "input"}, Required: []string{"profileId", "input"}, Authority: AuthorityAdmin},
+	"profile.duplicate":    {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
+	"profile.delete":       {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
+	"proposal.create":      {Fields: []string{"sessionId", "title", "action", "verification", "lease", "requestId"}, Required: []string{"sessionId", "title", "action", "verification"}, Authority: AuthorityRun},
+	"proposal.approve":     {Fields: []string{"proposalId"}, Required: []string{"proposalId"}, Authority: AuthorityHuman},
+	"proposal.reject":      {Fields: []string{"proposalId"}, Required: []string{"proposalId"}, Authority: AuthorityHuman},
+	"proposal.verify":      {Fields: []string{"proposalId"}, Required: []string{"proposalId"}, Authority: AuthorityRun},
+	"collection.export":    {Fields: []string{"collectionId", "format"}, Required: []string{"collectionId", "format"}, Authority: AuthorityRun},
+	"collection.delete":    {Fields: []string{"collectionId"}, Required: []string{"collectionId"}, Authority: AuthorityAdmin},
+	"checkpoint.create":    {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
+	"checkpoint.restore":   {Fields: []string{"checkpointId", "name"}, Required: []string{"checkpointId"}, Authority: AuthorityAdmin},
+	"settings.update":      {Fields: []string{"input"}, Required: []string{"input"}, Authority: AuthorityHuman},
+	"retention.update":     {Fields: []string{"input"}, Required: []string{"input"}, Authority: AuthorityAdmin},
+	"retention.preview":    {Authority: AuthorityAdmin},
+	"retention.prune":      {Fields: []string{"previewId", "requestId"}, Required: []string{"previewId", "requestId"}, Authority: AuthorityAdmin},
+	"task.defaults":        {Authority: AuthorityRead},
+	"task.list":            {Fields: []string{"input"}, Authority: AuthorityRead},
+	"task.get":             {Fields: []string{"taskId"}, Required: []string{"taskId"}, Authority: AuthorityRead},
+	"task.save":            {Fields: []string{"input", "requestId"}, Required: []string{"input", "requestId"}, Authority: AuthorityAdmin},
+	"task.archive":         {Fields: []string{"taskId", "input", "requestId"}, Required: []string{"taskId", "input", "requestId"}, Authority: AuthorityAdmin},
+	"task.preview":         {Fields: []string{"taskId", "sessionId", "lease", "input"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
+	"run.start":            {Fields: []string{"taskId", "input", "requestId"}, Required: []string{"taskId", "requestId"}, Authority: AuthorityRun},
+	"run.repeat":           {Fields: []string{"runId", "requestId"}, Required: []string{"runId", "requestId"}, Authority: AuthorityRun},
+	"run.get":              {Fields: []string{"runId"}, Required: []string{"runId"}, Authority: AuthorityRead},
+	"run.list":             {Fields: []string{"input"}, Authority: AuthorityRead},
+	"run.records":          {Fields: []string{"runId", "input"}, Required: []string{"runId"}, Authority: AuthorityRead},
+	"run.events":           {Fields: []string{"runId", "input"}, Required: []string{"runId"}, Authority: AuthorityRead},
+	"run.compare":          {Fields: []string{"runId", "input"}, Required: []string{"runId"}, Authority: AuthorityRead},
+	"run.pause":            {Fields: []string{"runId", "requestId"}, Required: []string{"runId", "requestId"}, Authority: AuthorityRun},
+	"run.cancel":           {Fields: []string{"runId", "requestId"}, Required: []string{"runId", "requestId"}, Authority: AuthorityRun},
+	"run.resume":           {Fields: []string{"runId", "input", "requestId"}, Required: []string{"runId", "input", "requestId"}, Authority: AuthorityRun},
+	"run.accept":           {Fields: []string{"runId", "input", "requestId"}, Required: []string{"runId", "input", "requestId"}, Authority: AuthorityHuman},
+	"run.export":           {Fields: []string{"runId", "format", "requestId"}, Required: []string{"runId", "format", "requestId"}, Authority: AuthorityRun},
+	"session.recover":      {Fields: []string{"sessionId", "requestId"}, Required: []string{"sessionId", "requestId"}, Authority: AuthorityRun},
+	"session.dialog":       {Fields: []string{"sessionId", "dialogId", "accept", "promptText"}, Required: []string{"sessionId", "dialogId", "accept"}, Authority: AuthorityHuman},
+	"session.downloads":    {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
+	"session.pick":         {Fields: []string{"sessionId", "pageId", "point", "ref", "within", "revision", "allowedOrigins", "requestId"}, Required: []string{"sessionId"}, Authority: AuthorityHuman},
+	"session.evaluate":     {Fields: []string{"sessionId", "pageId", "frame", "expression", "world", "timeoutMs", "requestId", "lease"}, Required: []string{"sessionId", "expression", "requestId"}, Authority: AuthorityRun},
+	"session.console":      {Fields: []string{"sessionId", "pageId", "cursor", "limit"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
+	"session.network":      {Fields: []string{"sessionId", "pageId", "cursor", "limit"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
+	"session.attach":       {Fields: []string{"sessionId", "requestId"}, Required: []string{"sessionId", "requestId"}, Authority: AuthorityAdmin},
+	"session.detach":       {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityAdmin},
+	"profile.open":         {Fields: []string{"profileId", "url", "requestId", "lease"}, Required: []string{"profileId", "url", "requestId"}, Authority: AuthorityRun},
+	"attention.list":       {Fields: []string{"cursor", "limit"}, Authority: AuthorityRead},
+	"outcome.reconcile":    {Fields: []string{"kind", "id", "sessionId", "members", "outcome", "reason", "expectedRevision", "requestId"}, Required: []string{"kind", "outcome", "reason", "requestId"}, Authority: AuthorityHuman},
+	"proxy.list":           {Fields: []string{"cursor", "limit"}, Authority: AuthorityRead},
+	"proxy.check":          {Fields: []string{"proxyId"}, Required: []string{"proxyId"}, Authority: AuthorityRun},
+	"proxy.create":         {Fields: []string{"input", "requestId"}, Required: []string{"input", "requestId"}, Authority: AuthorityAdmin},
+	"proxy.update":         {Fields: []string{"proxyId", "input"}, Required: []string{"proxyId", "input"}, Authority: AuthorityAdmin},
+	"proxy.delete":         {Fields: []string{"proxyId"}, Required: []string{"proxyId"}, Authority: AuthorityAdmin},
+	"proxy.paste":          {Fields: []string{"input", "requestId"}, Required: []string{"input", "requestId"}, Authority: AuthorityAdmin},
+	"proxy.rotate":         {Fields: []string{"proxyId", "input", "requestId"}, Required: []string{"proxyId", "requestId"}, Authority: AuthorityAdmin},
+	"proxy.acceptCountry":  {Fields: []string{"proxyId", "input"}, Required: []string{"proxyId", "input"}, Authority: AuthorityHuman},
+	"group.create":         {Fields: []string{"input"}, Required: []string{"input"}, Authority: AuthorityAdmin},
+	"group.update":         {Fields: []string{"groupId", "input"}, Required: []string{"groupId", "input"}, Authority: AuthorityAdmin},
+	"group.delete":         {Fields: []string{"groupId"}, Required: []string{"groupId"}, Authority: AuthorityAdmin},
+	"profile.bulk":         {Fields: []string{"input", "requestId"}, Required: []string{"input", "requestId"}, Authority: AuthorityAdmin},
+	"bulk.get":             {Fields: []string{"operationId"}, Required: []string{"operationId"}, Authority: AuthorityRead},
+	"template.create":      {Fields: []string{"input"}, Required: []string{"input"}, Authority: AuthorityAdmin},
+	"template.update":      {Fields: []string{"templateId", "input"}, Required: []string{"templateId", "input"}, Authority: AuthorityAdmin},
+	"template.delete":      {Fields: []string{"templateId"}, Required: []string{"templateId"}, Authority: AuthorityAdmin},
+	"template.instantiate": {Fields: []string{"templateId", "input", "requestId"}, Required: []string{"templateId", "input", "requestId"}, Authority: AuthorityAdmin},
+	"profile.trash":        {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
+	"profile.restore":      {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
+	"profile.purge":        {Fields: []string{"profileId", "requestId"}, Required: []string{"profileId", "requestId"}, Authority: AuthorityAdmin},
+	"task.delete":          {Fields: []string{"taskId"}, Required: []string{"taskId"}, Authority: AuthorityAdmin},
+	"run.delete":           {Fields: []string{"runId"}, Required: []string{"runId"}, Authority: AuthorityAdmin},
+	"run.unaccept":         {Fields: []string{"runId"}, Required: []string{"runId"}, Authority: AuthorityHuman},
+	"checkpoint.delete":    {Fields: []string{"checkpointId"}, Required: []string{"checkpointId"}, Authority: AuthorityAdmin},
+	"artifact.delete":      {Fields: []string{"artifactId"}, Required: []string{"artifactId"}, Authority: AuthorityAdmin},
+	"cookie.export":        {Fields: []string{"profileId", "format"}, Required: []string{"profileId", "format"}, Authority: AuthorityAdmin},
+	"cookie.import":        {Fields: []string{"profileId", "input", "requestId"}, Required: []string{"profileId", "input", "requestId"}, Authority: AuthorityAdmin},
+	"profile.importCsv":    {Fields: []string{"input", "requestId"}, Required: []string{"input", "requestId"}, Authority: AuthorityAdmin},
+	"profile.identity":     {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityRead},
 }
 
 // CommandAccepts reports whether the command type accepts the named field.
 func CommandAccepts(kind, field string) bool {
 	spec, ok := commandSpecs[kind]
-	return ok && strings.Contains(" "+spec.Fields+" ", " "+field+" ")
+	return ok && slices.Contains(spec.Fields, field)
 }
 
 // CommandAuthority fails closed for unknown commands.
@@ -147,7 +147,11 @@ func CommandAuthority(kind string) Authority { return commandSpecs[kind].Authori
 func CommandSpecs() map[string]CommandSpec {
 	specs := make(map[string]CommandSpec, len(commandSpecs))
 	for kind, spec := range commandSpecs {
-		specs[kind] = spec
+		specs[kind] = CommandSpec{
+			Fields:    slices.Clone(spec.Fields),
+			Required:  slices.Clone(spec.Required),
+			Authority: spec.Authority,
+		}
 	}
 	return specs
 }
@@ -163,13 +167,42 @@ func ArtifactAuthority(kind string) Authority {
 	}
 }
 
-var actionFields = map[string]string{
-	"navigate": "url", "click": "ref selector frames shadow revision", "fill": "ref selector frames shadow revision text", "type": "ref selector frames shadow revision text", "press": "key", "scroll": "x y",
-	"back": "", "forward": "", "reload": "", "newPage": "url", "switchPage": "pageId", "closePage": "pageId", "pointer": "x y button", "upload": "ref selector frames shadow revision fileId",
-	"wait": "condition timeoutMs", "hover": "ref selector frames shadow revision", "select": "ref selector frames shadow revision values labels", "dialog": "policy",
+var actionFields = map[string][]string{
+	"navigate":   {"url"},
+	"click":      {"ref", "selector", "frames", "shadow", "revision"},
+	"fill":       {"ref", "selector", "frames", "shadow", "revision", "text"},
+	"type":       {"ref", "selector", "frames", "shadow", "revision", "text"},
+	"press":      {"key"},
+	"scroll":     {"x", "y"},
+	"back":       nil,
+	"forward":    nil,
+	"reload":     nil,
+	"newPage":    {"url"},
+	"switchPage": {"pageId"},
+	"closePage":  {"pageId"},
+	"pointer":    {"x", "y", "button"},
+	"upload":     {"ref", "selector", "frames", "shadow", "revision", "fileId"},
+	"wait":       {"condition", "timeoutMs"},
+	"hover":      {"ref", "selector", "frames", "shadow", "revision"},
+	"select":     {"ref", "selector", "frames", "shadow", "revision", "values", "labels"},
+	"dialog":     {"policy"},
 }
 
-func taggedFields(data []byte, kind, fields string, known bool, required string) (map[string]json.RawMessage, error) {
+var actionRequired = map[string][]string{
+	"navigate":   {"url"},
+	"fill":       {"text"},
+	"type":       {"text"},
+	"press":      {"key"},
+	"scroll":     {"y"},
+	"switchPage": {"pageId"},
+	"closePage":  {"pageId"},
+	"pointer":    {"x", "y"},
+	"upload":     {"fileId"},
+	"wait":       {"condition", "timeoutMs"},
+	"dialog":     {"policy"},
+}
+
+func taggedFields(data []byte, kind string, fields []string, known bool, required []string) (map[string]json.RawMessage, error) {
 	if !known {
 		return nil, fmt.Errorf("unsupported type %q", kind)
 	}
@@ -177,16 +210,15 @@ func taggedFields(data []byte, kind, fields string, known bool, required string)
 	if err != nil {
 		return nil, err
 	}
-	names := " type " + fields + " "
 	for key, value := range values {
-		if !strings.Contains(names, " "+key+" ") {
+		if key != "type" && !slices.Contains(fields, key) {
 			return nil, fmt.Errorf("field %q is not valid for %s", key, kind)
 		}
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			return nil, fmt.Errorf("field %q cannot be null", key)
 		}
 	}
-	for _, key := range strings.Fields(required) {
+	for _, key := range required {
 		value, ok := values[key]
 		if !ok || key != "text" && bytes.Equal(value, []byte(`""`)) {
 			return nil, fmt.Errorf("field %q is required", key)
@@ -201,7 +233,7 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	spec, known := commandSpecs[value.Type]
-	fields, err := taggedFields(data, value.Type, spec.Fields+" omitState", known, spec.Required)
+	fields, err := taggedFields(data, value.Type, slices.Concat(spec.Fields, []string{"omitState"}), known, spec.Required)
 	if err != nil {
 		return err
 	}
@@ -292,9 +324,8 @@ func (a *BrowserAction) UnmarshalJSON(data []byte) error {
 	if err := DecodeStrict(bytes.NewReader(data), &value); err != nil {
 		return err
 	}
-	required := map[string]string{"navigate": "url", "fill": "text", "type": "text", "press": "key", "scroll": "y", "switchPage": "pageId", "closePage": "pageId", "pointer": "x y", "upload": "fileId", "wait": "condition timeoutMs", "dialog": "policy"}[value.Type]
 	fields, known := actionFields[value.Type]
-	if _, err := taggedFields(data, value.Type, fields, known, required); err != nil {
+	if _, err := taggedFields(data, value.Type, fields, known, actionRequired[value.Type]); err != nil {
 		return err
 	}
 	if err := validateWave2Action(BrowserAction(value)); err != nil {

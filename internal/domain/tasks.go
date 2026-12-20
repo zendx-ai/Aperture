@@ -325,19 +325,20 @@ type RunResult struct {
 	Issues       []string `json:"issues"`
 }
 type RunIdentity struct {
-	EngineFamily  string     `json:"engineFamily,omitempty"`
-	Qualification string     `json:"qualification,omitempty"`
-	KeychainMode  string     `json:"keychainMode,omitempty"`
-	ProfileID     string     `json:"profileId"`
-	ProxyID       string     `json:"proxyId,omitempty"`
-	ProxyRevision int        `json:"proxyRevision,omitempty"`
-	Engine        EngineKind `json:"engine"`
-	EngineVersion string     `json:"engineVersion"`
-	Location      string     `json:"location"`
-	Locale        string     `json:"locale"`
-	Timezone      string     `json:"timezone"`
-	Viewport      Viewport   `json:"viewport"`
-	Seed          int        `json:"seed"`
+	EngineFamily   string     `json:"engineFamily,omitempty"`
+	Qualification  string     `json:"qualification,omitempty"`
+	KeychainMode   string     `json:"keychainMode,omitempty"`
+	ProfileID      string     `json:"profileId"`
+	ProxyID        string     `json:"proxyId,omitempty"`
+	ProxyRevision  int        `json:"proxyRevision,omitempty"`
+	Engine         EngineKind `json:"engine"`
+	EngineVersion  string     `json:"engineVersion"`
+	Location       string     `json:"location"`
+	Locale         string     `json:"locale"`
+	Timezone       string     `json:"timezone"`
+	IdentityPinned bool       `json:"identityPinned,omitempty"`
+	Viewport       Viewport   `json:"viewport"`
+	Seed           int        `json:"seed"`
 }
 type RunStatus string
 

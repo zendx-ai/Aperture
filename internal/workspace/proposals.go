@@ -63,8 +63,16 @@ func (w *Workspace) propose(ctx context.Context, c domain.Command, p domain.Prin
 	if title == "" || textLength(title) > 200 {
 		return data, fail("invalid_title", "Provide a short proposal title.", 400)
 	}
-	canonical := canonicalJSON(map[string]any{"type": c.Type, "sessionId": c.SessionID, "title": title, "action": c.Action, "verification": c.Verification})
-	h := hash(canonical)
+	canonical := canonicalJSON(map[string]any{
+		"type":         c.Type,
+		"sessionId":    c.SessionID,
+		"principalId":  p.ID,
+		"credentialId": p.CredentialID,
+		"title":        title,
+		"action":       c.Action,
+		"verification": c.Verification,
+	})
+	h := "v2:" + hash(canonical)
 	if c.RequestID != "" {
 		old, err := w.previousRequest(c.RequestID, h)
 		if err != nil {

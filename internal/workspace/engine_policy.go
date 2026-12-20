@@ -41,9 +41,14 @@ func (w *Workspace) configureEnginePolicy(ctx context.Context, c domain.Command,
 	}
 	d.Checkpoint = checkpoint
 	w.lifecycleMu.Lock()
-	if e = w.inactive(c.ProfileID); e != nil {
+	cur, e := w.stoppedActiveProfileLocked(c.ProfileID)
+	if e != nil {
 		w.lifecycleMu.Unlock()
 		return d, e
+	}
+	if cur.Engine != "chromium" || cur.Disposable {
+		w.lifecycleMu.Unlock()
+		return d, fail("engine_policy_unsupported", "Engine policy is supported for saved native Chromium profiles.", 409)
 	}
 	release := w.reserveProfile(c.ProfileID)
 	w.lifecycleMu.Unlock()
@@ -52,9 +57,9 @@ func (w *Workspace) configureEnginePolicy(ctx context.Context, c domain.Command,
 		return d, asError(e)
 	}
 	e = w.store.Transaction(func(tx *store.Tx) error {
-		return w.saveTaskRequestLocked(tx, c, p, taskRequest{ProfileID: profile.ID, CheckpointID: checkpoint.ID})
+		return w.saveTaskRequestLocked(tx, c, p, taskRequest{ProfileID: cur.ID, CheckpointID: checkpoint.ID})
 	})
-	d.Profile = &profile
+	d.Profile = &cur
 	return d, e
 }
 

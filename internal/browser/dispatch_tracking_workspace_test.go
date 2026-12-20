@@ -49,8 +49,11 @@ func TestBrowserDispatchErrorsDetermineWorkspaceOutcome(t *testing.T) {
 	}
 }
 
+type nilBaseRuntime struct{ domain.BrowserRuntime }
+
 type dispatchOutcomeRuntime struct {
-	domain.BrowserRuntime
+	nilBaseRuntime
+	domain.UnimplementedWave3Runtime
 	err error
 }
 

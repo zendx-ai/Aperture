@@ -20,7 +20,8 @@ The interactive page opens directly in a browser from this checkout. In a source
 ## Connect an agent
 
 - [Connection and API guide](API.md): HTTP authentication, CLI/MCP, ownership, observations and declared writes.
-- [Client setup guide](agents-setup.md): scoped token files, five client configurations, doctor and the CLI skill.
+- [Client setup guide](agents-setup.md): scoped token files, five client configurations, doctor and the Agent Skills.
+- [Aperture Browser skill](../.agents/skills/aperture-browser/SKILL.md) and [Tasks skill](../.agents/skills/aperture-tasks/SKILL.md): complete agent-operable CLI/MCP/HTTP recipes and explicit human-only boundaries.
 - [Complete command reference](reference/commands.md): every command and browser action, required fields and restrictions.
 - [Control and recovery diagrams](diagrams/control-and-recovery.md): sessions, leases, proposals and receipts.
 - [Natural input](NATURAL_INPUT.md): pacing, supported text behavior and cancellation.

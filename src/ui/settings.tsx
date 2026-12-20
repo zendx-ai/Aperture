@@ -1,8 +1,10 @@
 import { PendingLabel } from "./pending-label";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Copy, Globe2, LockKeyhole } from "lucide-react";
 import type {
+  BehaviorMode,
   EngineKind,
+  HardwareMode,
   InteractionMode,
   WorkspaceSettings,
   WorkspaceState,
@@ -34,10 +36,15 @@ type SettingsField =
   | "maxSessions"
   | "defaultEngine"
   | "defaultInteraction"
+  | "defaultHardwareMode"
+  | "defaultBehaviorMode"
+  | "defaultMatchProxyTimezone"
+  | "defaultMatchProxyLocale"
   | "idleTimeoutMinutes"
   | "echoUrl"
   | "echoIpField"
-  | "echoCountryField";
+  | "echoCountryField"
+  | "echoTimezoneField";
 type DirtySettings = Partial<Record<SettingsField, number>>;
 
 // Keep unsaved defaults in memory across page changes, without mounting the settings page in the background.
@@ -64,10 +71,35 @@ export function SettingsPage({
   const maxSessions = draft.maxSessions ?? state.settings.maxSessions;
   const defaultEngine = draft.defaultEngine ?? state.settings.defaultEngine;
   const interaction = draft.defaultInteraction ?? state.settings.defaultInteraction;
+  const defaultHardwareMode: HardwareMode =
+    draft.defaultHardwareMode ?? state.settings.defaultHardwareMode ?? "native";
+  const defaultBehaviorMode: BehaviorMode =
+    draft.defaultBehaviorMode ?? state.settings.defaultBehaviorMode ?? "standard";
+  const defaultMatchProxyTimezone =
+    draft.defaultMatchProxyTimezone ?? state.settings.defaultMatchProxyTimezone ?? false;
+  const defaultMatchProxyLocale =
+    draft.defaultMatchProxyLocale ?? state.settings.defaultMatchProxyLocale ?? false;
+  const allEnhancedEnabled =
+    defaultHardwareMode === "same-class" &&
+    defaultBehaviorMode === "human" &&
+    defaultMatchProxyTimezone &&
+    defaultMatchProxyLocale;
+  const someEnhancedEnabled =
+    defaultHardwareMode === "same-class" ||
+    defaultBehaviorMode === "human" ||
+    defaultMatchProxyTimezone ||
+    defaultMatchProxyLocale;
+  const enhancedMasterRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (enhancedMasterRef.current) {
+      enhancedMasterRef.current.indeterminate = someEnhancedEnabled && !allEnhancedEnabled;
+    }
+  }, [someEnhancedEnabled, allEnhancedEnabled]);
   const idle = draft.idleTimeoutMinutes ?? state.settings.idleTimeoutMinutes;
   const echoUrl = draft.echoUrl ?? state.settings.echoUrl ?? "";
   const echoIpField = draft.echoIpField ?? state.settings.echoIpField ?? "ip";
   const echoCountryField = draft.echoCountryField ?? state.settings.echoCountryField ?? "loc";
+  const echoTimezoneField = draft.echoTimezoneField ?? state.settings.echoTimezoneField ?? "";
   function update<K extends SettingsField>(field: K, value: WorkspaceSettings[K]) {
     edits.current[field] = (edits.current[field] ?? 0) + 1;
     setDraft((current) => ({ ...current, [field]: value }));
@@ -139,6 +171,86 @@ export function SettingsPage({
               <span id="default-pacing-help" className="field-help">
                 Fast skips added delays. Natural varies mouse and keyboard timing. Website rules can
                 override this default.
+              </span>
+            </label>
+            <label className="checkbox-field align-start">
+              <input
+                ref={enhancedMasterRef}
+                type="checkbox"
+                checked={allEnhancedEnabled}
+                aria-checked={
+                  someEnhancedEnabled && !allEnhancedEnabled ? "mixed" : allEnhancedEnabled
+                }
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  update("defaultHardwareMode", enabled ? "same-class" : "native");
+                  update("defaultBehaviorMode", enabled ? "human" : "standard");
+                  update("defaultMatchProxyTimezone", enabled);
+                  update("defaultMatchProxyLocale", enabled);
+                }}
+              />
+              <span>
+                Enable all enhanced defaults
+                <small>
+                  Toggles same-class hardware coherence (native engines), human motor persona
+                  (active only when input pacing is Natural), proxy timezone matching, and proxy
+                  locale matching together. Each option below remains independently configurable.
+                </small>
+              </span>
+            </label>
+            <div className="form-grid">
+              <label className="field">
+                Default hardware mode
+                <select
+                  value={defaultHardwareMode}
+                  onChange={(event) =>
+                    update("defaultHardwareMode", event.target.value as HardwareMode)
+                  }
+                >
+                  <option value="native">Native host hardware</option>
+                  <option value="same-class">Same-class coherence</option>
+                </select>
+              </label>
+              <label className="field">
+                Default behavioral simulation
+                <select
+                  value={defaultBehaviorMode}
+                  onChange={(event) =>
+                    update("defaultBehaviorMode", event.target.value as BehaviorMode)
+                  }
+                >
+                  <option value="standard">Standard natural cadence</option>
+                  <option value="human">Human persona (seeded motor kinematics)</option>
+                </select>
+              </label>
+            </div>
+            <label className="checkbox-field align-start">
+              <input
+                type="checkbox"
+                checked={defaultMatchProxyTimezone}
+                onChange={(event) => update("defaultMatchProxyTimezone", event.target.checked)}
+              />
+              <span>
+                Match proxy timezone at launch
+                <small>
+                  New proxied profiles use the echo endpoint’s timezone field when available, or the
+                  primary zone for the observed proxy country.
+                </small>
+              </span>
+            </label>
+            <label className="checkbox-field align-start">
+              <input
+                type="checkbox"
+                checked={defaultMatchProxyLocale}
+                onChange={(event) => update("defaultMatchProxyLocale", event.target.checked)}
+              />
+              <span>
+                Match proxy locale and Intl formatting at launch
+                <small>
+                  Sets navigator.language, Accept-Language, and Chromium Intl number, date,
+                  currency, and collation formatting from the observed proxy country. OS-installed
+                  fonts remain host-authentic (script fallback follows locale where fonts exist).
+                </small>
               </span>
             </label>
           </div>
@@ -223,7 +335,21 @@ export function SettingsPage({
                   spellCheck={false}
                 />
               </label>
+              <label className="field">
+                Timezone field name (optional)
+                <input
+                  value={echoTimezoneField}
+                  maxLength={100}
+                  onChange={(event) => update("echoTimezoneField", event.target.value)}
+                  placeholder="timezone"
+                  spellCheck={false}
+                />
+              </label>
             </div>
+            <p className="field-help">
+              Optional: set the JSON or trace field returning an IANA timezone for exact IP-level
+              matching in multi-zone countries.
+            </p>
           </div>
         </section>
       </form>

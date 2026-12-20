@@ -73,11 +73,9 @@ func (w *Workspace) trashProfileWithReceipt(ctx context.Context, id string, save
 	if err := w.stopCrashedSessions(ctx, sessions, id); err != nil {
 		return nil, err
 	}
-	if inspector, ok := w.runtime.(domain.ProfileInspectionRuntime); ok {
-		profileDir := filepath.Join(w.dataDir, "profiles", id)
-		if err := inspector.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
-			return nil, fail("cleanup_unconfirmed", err.Error(), 409)
-		}
+	profileDir := filepath.Join(w.dataDir, "profiles", id)
+	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
+		return nil, fail("cleanup_unconfirmed", err.Error(), 409)
 	}
 
 	w.lifecycleMu.Lock()
@@ -352,11 +350,9 @@ func (w *Workspace) purgeProfile(ctx context.Context, c domain.Command, principa
 		}
 	}
 
-	if inspector, ok := w.runtime.(domain.ProfileInspectionRuntime); ok {
-		profileDir := filepath.Join(w.dataDir, "profiles", c.ProfileID)
-		if err := inspector.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
-			return domain.CommandData{}, fail("cleanup_unconfirmed", err.Error(), 409)
-		}
+	profileDir := filepath.Join(w.dataDir, "profiles", c.ProfileID)
+	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
+		return domain.CommandData{}, fail("cleanup_unconfirmed", err.Error(), 409)
 	}
 
 	w.lifecycleMu.Lock()
@@ -384,11 +380,9 @@ func (w *Workspace) purgeProfile(ctx context.Context, c domain.Command, principa
 }
 
 func (w *Workspace) finishProfilePurge(ctx context.Context, profileID string, c *domain.Command, principal *domain.Principal) error {
-	if inspector, ok := w.runtime.(domain.ProfileInspectionRuntime); ok {
-		profileDir := filepath.Join(w.dataDir, "profiles", profileID)
-		if err := inspector.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
-			return fail("cleanup_unconfirmed", err.Error(), 409)
-		}
+	profileDir := filepath.Join(w.dataDir, "profiles", profileID)
+	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
+		return fail("cleanup_unconfirmed", err.Error(), 409)
 	}
 	if err := os.RemoveAll(filepath.Join(w.dataDir, "profiles", profileID)); err != nil {
 		return err

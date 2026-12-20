@@ -20,7 +20,8 @@ import (
 )
 
 type image11Runtime struct {
-	domain.BrowserRuntime
+	nilBaseRuntime
+	domain.UnimplementedWave3Runtime
 	png      []byte
 	captures int
 }

@@ -128,6 +128,7 @@ func (w *Workspace) finishRunControl(id string, epoch int, target domain.RunStat
 	if !valid {
 		return
 	}
+	sessionCleanupPending := false
 	if r.SessionID != "" {
 		if target == "cancelled" {
 			ctx, cancel := context.WithTimeout(w.callContext, 10*time.Second)
@@ -136,8 +137,11 @@ func (w *Workspace) finishRunControl(id string, epoch int, target domain.RunStat
 		} else {
 			w.controlMu.Lock()
 			s, se := w.session(r.SessionID)
-			if se == nil && runHoldsSession(s, r.ID) {
-				_, e = w.revokeLocked(s, "attention", nil, "Run paused. Inspect or explicitly resume.")
+			if se == nil {
+				sessionCleanupPending = s.CleanupPending
+				if runHoldsSession(s, r.ID) {
+					_, e = w.revokeLocked(s, "attention", nil, "Run paused. Inspect or explicitly resume.")
+				}
 			}
 			w.controlMu.Unlock()
 		}
@@ -146,7 +150,11 @@ func (w *Workspace) finishRunControl(id string, epoch int, target domain.RunStat
 	defer w.runMu.Unlock()
 	_, _, _ = w.updateRunLocked(id, atEpoch(epoch, domain.RunPausing, domain.RunCancelling), func(r *domain.Run) error {
 		w.applyStopLocked(r, runStop{To: target, Reason: string(target)})
-		r.CleanupPending = e != nil
+		if target == "cancelled" {
+			r.CleanupPending = e != nil
+		} else {
+			r.CleanupPending = sessionCleanupPending || e != nil
+		}
 		return nil
 	}, func(tx *store.Tx, r domain.Run) error {
 		return tx.AddRunEvent(runEvent(r, string(target), "Run "+string(target)+"; saved results are retained."))

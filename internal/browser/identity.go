@@ -358,8 +358,14 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 	if in.Profile.Engine.IsNative() && in.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
 		expectedHC = sameClassHardwareConcurrency(in.Profile.Seed)
 	}
+	coherence := evaluateLiveHardwareCoherence(in, live.Platform, live.Renderer, live.Webdriver, live.SW, live.SH, live.AW, live.AH, live.IW, live.IH, live.HC, expectedHC, coverage.Gaps)
+	if !in.Profile.Engine.IsNative() || in.Profile.Engine == "native-fingerprint" {
+		if warn := domain.EngineStalenessWarning(version, r.referenceChromeVersion()); warn != "" {
+			coherence += " " + warn
+		}
+	}
 	report.HardwareCoherence = &domain.ObservedValue[string]{
-		Value:      evaluateLiveHardwareCoherence(in, live.Platform, live.Renderer, live.Webdriver, live.SW, live.SH, live.AW, live.AH, live.IW, live.IH, live.HC, expectedHC, coverage.Gaps),
+		Value:      coherence,
 		Source:     "observed",
 		ObservedAt: observedAt,
 		Context:    ctxName,

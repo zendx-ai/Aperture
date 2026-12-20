@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,20 +99,21 @@ func commandOrigins(c domain.Command) []string {
 }
 
 type sessionStartOptions struct {
-	ConsoleCapture bool
-	Dialogs        domain.DialogPolicy
-	OpenStartURL   bool
-	DigestVersion  int
-	Purpose        domain.LaunchPurpose
+	ConsoleCapture      bool
+	Dialogs             domain.DialogPolicy
+	OpenStartURL        bool
+	DigestVersion       int
+	Purpose             domain.LaunchPurpose
+	PinnedLocale        string
+	PinnedTimezone      string
+	PinnedProxyID       string
+	PinnedProxyRevision int
 }
 
 // A persistent runtime must establish the pre-launch state before the
 // reservation becomes visible to startup recovery.
 func (w *Workspace) reserveLaunch(id string) error {
-	if journal, ok := w.runtime.(interface{ ReserveLaunch(string) error }); ok {
-		return journal.ReserveLaunch(id)
-	}
-	return nil
+	return w.runtime.ReserveLaunch(id)
 }
 
 func (w *Workspace) startScoped(ctx context.Context, profileID string, p domain.Principal, display domain.DisplayMode, inputMode domain.InputMode, origins []string, expectedProfileDigest string, options ...sessionStartOptions) (domain.CommandData, error) {
@@ -169,42 +169,14 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		}
 		break
 	}
-	var resolvedProxyEntity *domain.Proxy
-	var resolvedRuntimeProxy *domain.RuntimeProxy
-	var resolvedProxySecret domain.ProxySecret
-	if profile.ProxyID != nil && *profile.ProxyID != "" {
-		var pDoc domain.Proxy
-		var pSec domain.ProxySecret
-		if err = func() error {
-			var e error
-			pDoc, pSec, e = w.readProxySecret(*profile.ProxyID)
-			return e
-		}(); err != nil {
-			unlockProxy()
-			w.lifecycleMu.Unlock()
-			return data, err
-		}
-		if accErr := profile.Engine.AcceptsProxy(pDoc.Scheme, pSec.Username != "" || pSec.Password != ""); accErr != nil {
-			unlockProxy()
-			w.lifecycleMu.Unlock()
-			var coded *domain.CodedError
-			if errors.As(accErr, &coded) {
-				return data, fail(coded.Code, coded.Message, coded.Status)
-			}
-			return data, fail("proxy_unsupported", accErr.Error(), 400)
-		}
-		resolvedProxyEntity = &pDoc
-		resolvedProxySecret = pSec
-		resolvedRuntimeProxy = &domain.RuntimeProxy{
-			ID:       pDoc.ID,
-			Revision: pDoc.Revision,
-			Scheme:   pDoc.Scheme,
-			Host:     pDoc.Host,
-			Port:     pDoc.Port,
-			Server:   pDoc.String(),
-			Username: pSec.Username,
-			Password: pSec.Password,
-		}
+	if display == "" && startOptions.Purpose == domain.LaunchMaintenance {
+		display = maintenanceDisplayFor(profile.Engine)
+	}
+	resolvedProxyEntity, resolvedRuntimeProxy, resolvedProxySecret, err := w.resolveRuntimeProxyWithSecret(profile)
+	if err != nil {
+		unlockProxy()
+		w.lifecycleMu.Unlock()
+		return data, err
 	}
 	if startOptions.OpenStartURL && len(origins) > 0 && profile.StartURL != "" && profile.StartURL != "about:blank" {
 		origin, originErr := domain.CanonicalOrigin(profile.StartURL)
@@ -273,24 +245,41 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		w.lifecycleMu.Unlock()
 		return data, fail("capacity_exceeded", "Stop a session before starting another.", 409)
 	}
-	var strictRoute *domain.Route
-	if profile.StrictProxy && startOptions.Purpose != domain.LaunchMaintenance {
+	var launchRoute *domain.Route
+	var matchedTimezone, matchedLocale string
+	proxyUnchanged := reopening && ((startOptions.PinnedProxyID == "" && resolvedProxyEntity == nil) || (startOptions.PinnedProxyID != "" && resolvedProxyEntity != nil && resolvedProxyEntity.ID == startOptions.PinnedProxyID && resolvedProxyEntity.Revision == startOptions.PinnedProxyRevision))
+	pinTimezone := proxyUnchanged && startOptions.PinnedTimezone != ""
+	pinLocale := proxyUnchanged && startOptions.PinnedLocale != ""
+	if pinTimezone {
+		matchedTimezone = startOptions.PinnedTimezone
+	}
+	if pinLocale {
+		matchedLocale = startOptions.PinnedLocale
+	}
+	wantsRegionMatch := startOptions.Purpose != domain.LaunchMaintenance && ((profile.MatchProxyTimezone && !pinTimezone) || (profile.MatchProxyLocale && !pinLocale))
+	if (profile.StrictProxy || wantsRegionMatch) && startOptions.Purpose != domain.LaunchMaintenance {
 		if resolvedProxyEntity == nil {
 			unlockProxy()
 			w.lifecycleMu.Unlock()
-			return data, fail("strict_check_failed", "Strict proxy mode requires an assigned proxy.", 409)
+			if profile.StrictProxy {
+				return data, fail("strict_check_failed", "Strict proxy mode requires an assigned proxy.", 409)
+			}
+			return data, fail("proxy_match_failed", "Matching proxy timezone or locale requires an assigned proxy.", 409)
 		}
-		acc := resolvedProxyEntity.AcceptedProxyCountry
-		if acc == nil || acc.Revision != resolvedProxyEntity.Revision || !isValidISO2Country(acc.Country) {
-			unlockProxy()
-			w.lifecycleMu.Unlock()
-			return data, fail("strict_check_failed", "Accept the observed proxy exit country on the current revision before starting in strict mode.", 409)
+		var expectedCountry string
+		if profile.StrictProxy {
+			acc := resolvedProxyEntity.AcceptedProxyCountry
+			if acc == nil || acc.Revision != resolvedProxyEntity.Revision || !isValidISO2Country(acc.Country) {
+				unlockProxy()
+				w.lifecycleMu.Unlock()
+				return data, fail("strict_check_failed", "Accept the observed proxy exit country on the current revision before starting in strict mode.", 409)
+			}
+			expectedCountry = acc.Country
 		}
 		snapProxyID := resolvedProxyEntity.ID
 		snapRev := resolvedProxyEntity.Revision
 		snapEP := resolvedProxyEntity.ProxyEndpoint
 		snapPS := resolvedProxySecret
-		expectedCountry := acc.Country
 
 		releaseProfile := w.reserveProfile(profileID)
 		unlockProxy()
@@ -313,11 +302,20 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		releaseProfile()
 
 		curProfile, profErr := w.profile(profileID)
-		if profErr != nil || readErr != nil || curProfile.ProxyID == nil || *curProfile.ProxyID != snapProxyID || curProxy.Revision != snapRev || curProxy.AcceptedProxyCountry == nil || curProxy.AcceptedProxyCountry.Revision != snapRev || curProxy.AcceptedProxyCountry.Country != expectedCountry {
+		if profErr != nil || readErr != nil || curProfile.Purging || curProfile.TrashedAt != nil || curProfile.ProxyID == nil || *curProfile.ProxyID != snapProxyID || curProxy.Revision != snapRev || curProfile.StrictProxy != profile.StrictProxy || curProfile.MatchProxyTimezone != profile.MatchProxyTimezone || curProfile.MatchProxyLocale != profile.MatchProxyLocale || (curProfile.StrictProxy && (curProxy.AcceptedProxyCountry == nil || curProxy.AcceptedProxyCountry.Revision != snapRev || curProxy.AcceptedProxyCountry.Country != expectedCountry)) {
 			unlockProxy()
 			w.lifecycleMu.Unlock()
-			return data, fail("strict_check_failed", "Proxy configuration or country acceptance changed during strict launch verification.", 409)
+			if profile.StrictProxy {
+				return data, fail("strict_check_failed", "Proxy configuration or country acceptance changed during strict launch verification.", 409)
+			}
+			return data, fail("proxy_match_failed", "Proxy or profile configuration changed during launch region check.", 409)
 		}
+		if accErr := curProfile.Engine.AcceptsProxy(curProxy.Scheme, curSec.Username != "" || curSec.Password != ""); accErr != nil {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, asCodedWorkspaceError(accErr, "proxy_unsupported", 400)
+		}
+		settings, _ = w.settings()
 		allSessions, _ := w.sessions()
 		activeCount := 0
 		for _, s := range allSessions {
@@ -333,39 +331,60 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		profile = curProfile
 		resolvedProxyEntity = &curProxy
 		resolvedProxySecret = curSec
-		resolvedRuntimeProxy = &domain.RuntimeProxy{
-			ID:       curProxy.ID,
-			Revision: curProxy.Revision,
-			Scheme:   curProxy.Scheme,
-			Host:     curProxy.Host,
-			Port:     curProxy.Port,
-			Server:   curProxy.String(),
-			Username: curSec.Username,
-			Password: curSec.Password,
-		}
+		resolvedRuntimeProxy = runtimeProxyFrom(curProxy, curSec)
 		if check.Error != "" {
 			unlockProxy()
 			w.lifecycleMu.Unlock()
-			return data, fail("strict_check_failed", "Strict proxy check failed: "+check.Error, 409)
-		}
-		if check.Country == "" || check.Country != expectedCountry {
-			unlockProxy()
-			w.lifecycleMu.Unlock()
-			return data, fail("strict_check_failed", "Strict proxy country mismatch: expected "+expectedCountry+", got "+check.Country+".", 409)
-		}
-		strictRoute = &domain.Route{
-			ProxyID:   snapProxyID,
-			Revision:  snapRev,
-			ExitIP:    check.ExitIP,
-			Country:   check.Country,
-			CheckedAt: check.CheckedAt,
-			Stale:     false,
+			if profile.StrictProxy {
+				return data, fail("strict_check_failed", "Strict proxy check failed: "+check.Error, 409)
+			}
+			return data, fail("proxy_match_failed", "Proxy region check failed: "+check.Error, 409)
 		}
 		if !reopening {
 			if err = w.inactive(profileID); err != nil {
 				unlockProxy()
 				w.lifecycleMu.Unlock()
 				return data, err
+			}
+		}
+		if profile.StrictProxy && (check.Country == "" || check.Country != expectedCountry) {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, fail("strict_check_failed", "Strict proxy country mismatch: expected "+expectedCountry+", got "+check.Country+".", 409)
+		}
+		launchRoute = &domain.Route{
+			ProxyID:   snapProxyID,
+			Revision:  snapRev,
+			ExitIP:    check.ExitIP,
+			Country:   check.Country,
+			Timezone:  check.Timezone,
+			CheckedAt: check.CheckedAt,
+			Stale:     false,
+		}
+		if profile.MatchProxyTimezone && !pinTimezone {
+			if check.Timezone != "" {
+				canon, tzErr := domain.CanonicalTimezone(check.Timezone)
+				if tzErr != nil {
+					unlockProxy()
+					w.lifecycleMu.Unlock()
+					return data, fail("proxy_match_failed", "Proxy check returned an invalid timezone.", 409)
+				}
+				matchedTimezone = canon
+			} else if sug := suggestIdentityForCheck(check.Country, ""); sug != nil && len(sug.Timezones) > 0 {
+				matchedTimezone = sug.Timezones[0]
+			} else {
+				unlockProxy()
+				w.lifecycleMu.Unlock()
+				return data, fail("proxy_match_failed", "Could not resolve an IANA timezone from the proxy exit check.", 409)
+			}
+		}
+		if profile.MatchProxyLocale && !pinLocale {
+			if sug := suggestIdentityForCheck(check.Country, ""); sug != nil && sug.Locale != "" {
+				matchedLocale = sug.Locale
+			} else {
+				unlockProxy()
+				w.lifecycleMu.Unlock()
+				return data, fail("proxy_match_failed", "Could not resolve a locale from the proxy exit country.", 409)
 			}
 		}
 	}
@@ -385,8 +404,18 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		session.ProxyID = resolvedRuntimeProxy.ID
 		session.ProxyRevision = resolvedRuntimeProxy.Revision
 	}
-	if strictRoute != nil {
-		session.Route = strictRoute
+	if launchRoute != nil {
+		session.Route = launchRoute
+	}
+	if startOptions.Purpose != domain.LaunchMaintenance {
+		session.EffectiveLocale = profile.Locale
+		if matchedLocale != "" {
+			session.EffectiveLocale = matchedLocale
+		}
+		session.EffectiveTimezone = profile.Timezone
+		if matchedTimezone != "" {
+			session.EffectiveTimezone = matchedTimezone
+		}
 	}
 	session.ConsoleCapture = startOptions.ConsoleCapture
 	session.InputMode = inputMode
@@ -454,6 +483,12 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		diagSecrets = append(diagSecrets, resolvedRuntimeProxy.Username, resolvedRuntimeProxy.Password)
 	}
 	launchProfile := profile
+	if matchedTimezone != "" {
+		launchProfile.Timezone = matchedTimezone
+	}
+	if matchedLocale != "" {
+		launchProfile.Locale = matchedLocale
+	}
 	sessionID := session.ID
 	if (len(origins) > 0 || startOptions.Purpose == domain.LaunchMaintenance) && !startOptions.OpenStartURL {
 		launchProfile.StartURL = "about:blank"
@@ -615,7 +650,14 @@ func (w *Workspace) stopWithLifetime(ctx context.Context, id string, p *domain.P
 		w.controlMu.Unlock()
 		select {
 		case <-done:
-			return w.sessionPointer(id)
+			cur, e := w.sessionPointer(id)
+			if e != nil {
+				return nil, e
+			}
+			if cur != nil && cur.CleanupPending {
+				return nil, fail("browser_stop_failed", "Cleanup did not complete. Retry Stop before reopening this profile.", 502)
+			}
+			return cur, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -747,7 +789,14 @@ func (w *Workspace) reopen(ctx context.Context, c domain.Command, p domain.Princ
 	if err != nil {
 		return domain.CommandData{}, err
 	}
-	data, err := w.startReserved(ctx, s.ProfileID, p, c.Display, s.InputMode, s.AllowedOrigins, "", true, sessionStartOptions{Dialogs: s.Dialogs, OpenStartURL: true})
+	data, err := w.startReserved(ctx, s.ProfileID, p, c.Display, s.InputMode, s.AllowedOrigins, "", true, sessionStartOptions{
+		Dialogs:             s.Dialogs,
+		OpenStartURL:        true,
+		PinnedLocale:        s.EffectiveLocale,
+		PinnedTimezone:      s.EffectiveTimezone,
+		PinnedProxyID:       s.ProxyID,
+		PinnedProxyRevision: s.ProxyRevision,
+	})
 	if err != nil {
 		release()
 		release = nil
@@ -993,6 +1042,12 @@ func (w *Workspace) previousRequest(key, h string) (*requestRecord, error) {
 		return nil, nil
 	}
 	if stored != h {
+		if strings.HasPrefix(h, "v2:") && !strings.HasPrefix(stored, "v2:") {
+			var legacy requestRecord
+			if json.Unmarshal(result, &legacy) == nil && (legacy.ProposalID != "" || (legacy.PrunedAt != "" && (legacy.Command == "" || legacy.Command == "proposal.submit" || legacy.Command == "proposal.create"))) {
+				return nil, fail("replay_expired", "This legacy proposal receipt predates principal-scoped request IDs. Inspect state before retrying.", 409)
+			}
+		}
 		return nil, fail("request_conflict", "This request ID was already used with a different command.", 409)
 	}
 	var record requestRecord

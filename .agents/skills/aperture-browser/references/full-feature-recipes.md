@@ -1,0 +1,297 @@
+# Aperture Full-Feature Agent Recipes
+
+All commands below use `aperture cli …` (replace with `npm run cli -- …` from a source checkout). Every `command '<json>'` payload accepts optional `"omitState": true` (default in CLI/MCP) and `"requestId": "<unique-id>"` where idempotency applies. Replace ALL_CAPS placeholders with IDs returned by the service.
+
+Never pass secrets inside prompts or public logs. Keep `APERTURE_TOKEN_FILE` at mode `0600` inside a `0700` directory.
+
+---
+
+## 1. Profiles & Lifecycle (`admin` to mutate, `read` to inspect)
+
+```sh
+# Create a profile with full options (proxyId OR proxyLine, never both)
+aperture cli command '{
+  "type":"profile.create",
+  "input":{
+    "name":"DE Research",
+    "engine":"chromium",
+    "locale":"de-DE",
+    "timezone":"Europe/Berlin",
+    "viewport":{"width":1440,"height":900},
+    "interaction":"natural",
+    "hardwareMode":"same-class",
+    "behaviorMode":"human",
+    "proxyId":"PROXY_ID",
+    "matchProxyTimezone":true,
+    "matchProxyLocale":true,
+    "strictProxy":false,
+    "geolocation":{"mode":"auto"},
+    "tags":["research","de"],
+    "groupId":"GROUP_ID",
+    "notes":"Created by agent",
+    "startUrl":"https://example.test"
+  }
+}'
+
+# Partial update (profile must be inactive/stopped)
+aperture cli command '{"type":"profile.update","profileId":"PROFILE_ID","input":{"notes":"Updated","tags":["research"]}}'
+
+# Clear optional fields explicitly
+aperture cli command '{"type":"profile.update","profileId":"PROFILE_ID","input":{"proxyId":null,"groupId":null,"geolocation":null}}'
+
+# Duplicate config (website state is NOT copied; new seed; unattended writes disabled)
+aperture cli command '{"type":"profile.duplicate","profileId":"PROFILE_ID"}'
+
+# Promote a running disposable Quick session into a persistent profile before Stop
+aperture cli command '{"type":"profile.keep","profileId":"PROFILE_ID","name":"Kept profile","requestId":"keep-001"}'
+
+# Inspect identity traits, staleness warnings, timezone-vs-proxy-country checks, and extension inventory (read scope)
+aperture cli command '{"type":"profile.identity","profileId":"PROFILE_ID"}'
+
+# Trash, restore (clears allowUnattendedWrites), and permanent purge (requires trashed + no active dependents)
+aperture cli command '{"type":"profile.trash","profileId":"PROFILE_ID"}'
+aperture cli command '{"type":"profile.restore","profileId":"PROFILE_ID"}'
+aperture cli command '{"type":"profile.purge","profileId":"PROFILE_ID","requestId":"purge-001"}'
+
+# Open a URL in a profile's running session (run scope; acquires if unowned)
+aperture cli open PROFILE_ID https://example.test --request-id open-001
+
+# Bulk CSV import (stage file first; duplicates: error | create | reuse)
+aperture cli upload /absolute/profiles.csv
+aperture cli command '{"type":"profile.importCsv","requestId":"csv-001","input":{"fileId":"UPLOAD_FILE_ID","duplicates":"error"}}'
+```
+
+Notes:
+- `hardwareMode: "same-class"` is valid only on native engines (`chromium`, `native-fingerprint`); `fingerprint` worker rejects it.
+- `matchProxyTimezone` and `matchProxyLocale` require an assigned proxy and are cleared automatically on explicit `proxyId: null`.
+- `allowUnattendedWrites: true` and disabling `strictProxy` are **human-only**.
+
+---
+
+## 2. Proxies & Region Matching (`admin` to mutate, `run` to check, `read` to list)
+
+```sh
+# List saved proxies (paged)
+aperture cli command '{"type":"proxy.list","limit":100}'
+
+# Create one proxy (HTTP, HTTPS, or SOCKS5; credentials are sealed at rest)
+aperture cli command '{"type":"proxy.create","requestId":"px-001","input":{"name":"EU Sticky","line":"socks5://USER:PASS@proxy.example:1080"}}'
+
+# Bulk paste 1..1000 proxy lines (duplicates: skip | create)
+aperture cli command '{"type":"proxy.paste","requestId":"px-paste-001","input":{"lines":"http://u:p@h1:8080\nsocks5://h2:1080","duplicates":"skip"}}'
+
+# Update metadata or connection (connection edits fail with proxy_in_use while reserved sessions exist;
+# changing endpoint when credentials exist requires explicit credential choice)
+aperture cli command '{"type":"proxy.update","proxyId":"PROXY_ID","input":{"name":"EU Sticky 2","scheme":"http","host":"proxy2.example","port":8080,"username":"USER","password":"PASS"}}'
+
+# Run a fresh echo check (returns exit IP, country, optional timezone, and identity suggestions)
+aperture cli command '{"type":"proxy.check","proxyId":"PROXY_ID"}'
+
+# Trigger sealed rotation URL (GET | POST; refuses while sessions run; never auto-retries)
+aperture cli command '{"type":"proxy.rotate","proxyId":"PROXY_ID","requestId":"rot-001","input":{"method":"POST"}}'
+
+# Delete an unused proxy (returns proxy_in_use blockers if referenced by any profile or nonterminal Run)
+aperture cli command '{"type":"proxy.delete","proxyId":"PROXY_ID"}'
+```
+
+- **Strict exit-country pinning:** `proxy.acceptCountry` is **human-only**. After running `proxy.check`, ask the operator to review and accept the observed country on the current revision before enabling `strictProxy`.
+- **Rotation uncertainty:** If `proxy.rotate` returns `rotation_uncertain`, run `proxy.check` to observe the current route before issuing any new request.
+
+---
+
+## 3. Groups, Templates & Bulk Operations (`admin`)
+
+```sh
+# Groups
+aperture cli command '{"type":"group.create","input":{"name":"EMEA","color":"#4f8a70","order":1}}'
+aperture cli command '{"type":"group.update","groupId":"GROUP_ID","input":{"name":"EMEA Core"}}'
+aperture cli command '{"type":"group.delete","groupId":"GROUP_ID"}'
+
+# Templates (save allowlisted settings; secrets, seeds, notes, and country acceptances are excluded)
+aperture cli command '{"type":"template.create","input":{"name":"DE Native","fromProfileId":"PROFILE_ID"}}'
+aperture cli command '{"type":"template.create","input":{"name":"Base","settings":{"engine":"chromium","locale":"en-US","timezone":"UTC","startUrl":"about:blank"}}}'
+aperture cli command '{"type":"template.update","templateId":"TEMPLATE_ID","input":{"name":"Base v2","settings":{"tags":["batch"]}}}'
+aperture cli command '{"type":"template.instantiate","templateId":"TEMPLATE_ID","requestId":"tpl-inst-001","input":{"count":5}}'
+aperture cli command '{"type":"template.delete","templateId":"TEMPLATE_ID"}'
+
+# Bulk operations (1..200 unique profiles; actions: addTags | removeTags | setGroup | assignProxies | trash | cookieExport | cookieImport)
+# Note: bulk start and stop are human-only.
+aperture cli command '{"type":"profile.bulk","requestId":"bulk-001","input":{"action":"addTags","profileIds":["P1","P2"],"params":{"tags":["reviewed"]}}}'
+aperture cli command '{"type":"profile.bulk","requestId":"bulk-002","input":{"action":"setGroup","profileIds":["P1"],"params":{"groupId":null}}}'
+aperture cli command '{"type":"profile.bulk","requestId":"bulk-003","input":{"action":"assignProxies","profileIds":["P1"],"params":{"proxyId":"PROXY_ID"}}}'
+aperture cli command '{"type":"profile.bulk","requestId":"bulk-004","input":{"action":"assignProxies","profileIds":["P1"],"params":{"proxyIds":[]}}}'  # explicit clear
+aperture cli command '{"type":"bulk.get","operationId":"BULK_OP_ID"}'
+```
+
+---
+
+## 4. Cookies (`admin`, stopped profile)
+
+```sh
+# Export (json | netscape) -> returns artifact ID
+aperture cli command '{"type":"cookie.export","profileId":"PROFILE_ID","format":"json"}'
+
+# Import (merge | replace; replace saves a rollback artifact first)
+aperture cli upload /absolute/cookies.json
+aperture cli command '{"type":"cookie.import","profileId":"PROFILE_ID","requestId":"cookie-imp-001","input":{"format":"json","mode":"replace","fileId":"UPLOAD_FILE_ID"}}'
+```
+
+- Uses an internal maintenance session with a display mode supported by the profile's engine (including `window` inside Xvfb for `fingerprint`).
+- Pre-mutation failures and non-mutating empty merges release the reservation cleanly (`storage_error` if receipt write failed). Failures after cookie dispatch return `operation_uncertain` — inspect cookies before retrying with a new `requestId`.
+
+---
+
+## 5. Sessions, Control, Observation v2 & Actions (`run`)
+
+```sh
+# Start / Quick / Control
+aperture cli start PROFILE_ID --display headless --dialogs attention --console-capture --allowed-origin https://example.test
+aperture cli quick https://example.test --display headless
+aperture cli command '{"type":"session.quick","url":"https://example.test","engine":"fingerprint","display":"window","inputMode":"natural"}'
+aperture cli acquire SESSION_ID
+aperture cli recover SESSION_ID --request-id rec-001
+aperture cli release SESSION_ID
+aperture cli stop SESSION_ID
+
+# Change pacing between actions for the current lease (rules | instant | natural)
+aperture cli command '{"type":"session.pacing","sessionId":"SESSION_ID","inputMode":"natural"}'
+
+# Observation v2 (filters, frame/shadow metadata, diff baselines, snapshot artifact)
+aperture cli observe SESSION_ID --page PAGE_ID --find Continue --scope-selector main --interactive-only true --max-elements 100
+aperture cli observe SESSION_ID --page PAGE_ID --find Continue --scope-selector main --interactive-only true --max-elements 100 --diff --to-file
+
+# All 18 BrowserAction types
+aperture cli act SESSION_ID '{"type":"navigate","url":"https://example.test"}' --request-id a-01
+aperture cli act SESSION_ID '{"type":"click","ref":"REF_1"}' --request-id a-02
+aperture cli act SESSION_ID '{"type":"fill","selector":"#name","text":"Alice 日本語"}' --request-id a-03
+aperture cli act SESSION_ID '{"type":"type","selector":"#note","text":" appended"}' --request-id a-04
+aperture cli act SESSION_ID '{"type":"press","key":"ControlOrMeta+a"}' --request-id a-05
+aperture cli act SESSION_ID '{"type":"scroll","y":600,"x":0}' --request-id a-06
+aperture cli act SESSION_ID '{"type":"back"}' --request-id a-07
+aperture cli act SESSION_ID '{"type":"forward"}' --request-id a-08
+aperture cli act SESSION_ID '{"type":"reload"}' --request-id a-09
+aperture cli act SESSION_ID '{"type":"newPage","url":"https://example.test/page2"}' --request-id a-10
+aperture cli act SESSION_ID '{"type":"switchPage","pageId":"PAGE_ID"}' --request-id a-11
+aperture cli act SESSION_ID '{"type":"closePage","pageId":"PAGE_ID"}' --request-id a-12
+aperture cli act SESSION_ID '{"type":"pointer","x":320,"y":240,"button":"left"}' --request-id a-13
+aperture cli act SESSION_ID '{"type":"upload","selector":"input[type=file]","fileId":"UPLOAD_FILE_ID"}' --request-id a-14
+aperture cli act SESSION_ID '{"type":"wait","condition":{"selector":"#ready","state":"visible"},"timeoutMs":5000}' --request-id a-15
+aperture cli act SESSION_ID '{"type":"hover","selector":".menu","frames":["iframe#app"],"shadow":"open"}' --request-id a-16
+aperture cli act SESSION_ID '{"type":"select","selector":"#tier","labels":["Pro"]}' --request-id a-17
+aperture cli act SESSION_ID '{"type":"dialog","policy":"attention"}' --request-id a-18  # enabling "auto" is human-only
+
+# Batch (1..20 sequential actions + optional trailing observe)
+aperture cli batch SESSION_ID '{"actions":[{"type":"wait","condition":{"urlIncludes":"/form"},"timeoutMs":5000},{"type":"fill","selector":"#email","text":"a@example.test"}],"observe":{"maxElements":80}}' --request-id batch-001
+
+# Exact binding with readback verification (does not submit)
+aperture cli command '{"type":"session.bind","sessionId":"SESSION_ID","requestId":"bind-001","input":{"selector":"#code","value":{"kind":"text","text":"EXACT-00123"}}}'
+
+# Uploads, downloads, and screenshots (image: true adds JPEG inline payload)
+aperture cli upload /absolute/document.pdf
+aperture cli downloads SESSION_ID
+aperture cli command '{"type":"session.screenshot","sessionId":"SESSION_ID","image":true}'
+
+# Evaluate & buffered diagnostics (isolated leaves Runtime disabled; page enables it until stop)
+aperture cli evaluate SESSION_ID 'document.title' --world isolated --timeout 5000 --request-id eval-001
+aperture cli evaluate SESSION_ID 'window.__state' --page PAGE_ID --frame 'iframe#inner' --world page --request-id eval-002
+aperture cli console SESSION_ID --page PAGE_ID --limit 100
+aperture cli network SESSION_ID --page PAGE_ID --limit 100
+
+# Request human attention
+aperture cli command '{"type":"session.attention","sessionId":"SESSION_ID","reason":"Sign in required; use Return to agent once complete."}'
+```
+
+---
+
+## 6. Collections, Checkpoints, Encrypted Archives, Retention & Artifacts
+
+```sh
+# Collections (run to extract, read to page, delete to remove)
+aperture cli collect SESSION_ID article
+aperture cli command '{"type":"session.extract","sessionId":"SESSION_ID","input":{"selector":"[data-record]","name":"Search results","query":"q=test","limit":200,"expectedCount":50}}'
+aperture cli command '{"type":"collection.records","collectionId":"COLLECTION_ID","input":{"limit":100}}'
+aperture cli command '{"type":"collection.export","collectionId":"COLLECTION_ID","format":"json"}'   # json | csv | markdown
+aperture cli command '{"type":"collection.delete","collectionId":"COLLECTION_ID"}'
+
+# Checkpoints (admin; stopped profile)
+aperture cli command '{"type":"checkpoint.create","profileId":"PROFILE_ID"}'
+aperture cli command '{"type":"checkpoint.restore","checkpointId":"CHECKPOINT_ID","name":"Restored copy"}'
+aperture cli command '{"type":"checkpoint.delete","checkpointId":"CHECKPOINT_ID"}'
+
+# Delete standalone artifact (admin)
+aperture cli command '{"type":"artifact.delete","artifactId":"ARTIFACT_ID"}'
+
+# Retention policy & safe two-phase prune (admin; 1..3650 days)
+aperture cli command '{"type":"retention.update","input":{"enabled":true,"operationsDays":30,"runsDays":90,"artifactsDays":90}}'
+aperture cli command '{"type":"retention.preview"}'
+aperture cli command '{"type":"retention.prune","previewId":"PREVIEW_ID","requestId":"prune-001"}'
+
+# Encrypted profile archive export / import over HTTP (admin; max 2 GiB import)
+curl -fsS -H "Authorization: Bearer $(cat "$APERTURE_TOKEN_FILE")" \
+  -H "Content-Type: application/json" \
+  -X POST "$APERTURE_URL/api/archives/PROFILE_ID" \
+  -d '{"passphrase":"STRONG_PASSPHRASE","includeProxyCredentials":false}' \
+  -o profile-export.aperture.zip
+
+curl -fsS -H "Authorization: Bearer $(cat "$APERTURE_TOKEN_FILE")" \
+  -X POST "$APERTURE_URL/api/archives" \
+  -F "passphrase=STRONG_PASSPHRASE" \
+  -F "archive=@profile-export.aperture.zip"
+```
+
+Pre-existing archive note: `archive.go` currently excludes engine policy metadata, so restored native Chromium profiles containing browser state may require `profile.enginePolicy` review (`human-only`).
+
+---
+
+## 7. Proposals, History, Attention & External CDP Attachment
+
+```sh
+# Declared writes
+aperture cli command '{"type":"proposal.create","sessionId":"SESSION_ID","title":"Publish note","requestId":"prop-001","action":{"type":"click","selector":"#publish"},"verification":{"selector":"#status","text":"Published","timeoutMs":5000}}'
+aperture cli command '{"type":"proposal.verify","proposalId":"PROPOSAL_ID"}'
+
+# Paged history & attention inbox (read scope)
+aperture cli command '{"type":"operation.list","input":{"sessionId":"SESSION_ID","status":"uncertain","limit":100}}'
+aperture cli command '{"type":"attention.list","limit":100}'
+
+# Exclusive external Playwright/Puppeteer CDP attachment (admin)
+aperture cli attach SESSION_ID --request-id attach-001   # returns private 60s single-use ticket/wsUrl/httpUrl
+aperture cli detach SESSION_ID                           # leaves session in attention + uncertain receipt
+```
+
+---
+
+## 8. Loopback HTTP Endpoints
+
+| Endpoint | Method | Scope | Purpose |
+| --- | --- | --- | --- |
+| `/api/health` | `GET` | none | Liveness and version check. |
+| `/api/whoami` | `GET` | any token | Credential ID, name, scope, client label. |
+| `/api/state` | `GET` | `read` | Workspace summary state. |
+| `/api/events` | `GET` | `read` | SSE stream (`Last-Event-ID`; header auth only, no query token). |
+| `/api/command` | `POST` | command-dependent | Full tagged command dispatcher. |
+| `/api/uploads` | `POST` | `run` | Multipart file upload (`file`, max 20 MiB) → `fileId`. |
+| `/api/artifacts/:id/file` | `GET` | `read` (`admin` for checkpoints) | Download saved artifact bytes. |
+| `/api/archives/:id` | `POST` | `admin` | Stream encrypted `.aperture.zip` export. |
+| `/api/archives` | `POST` | `admin` | Multipart encrypted archive import (max 2 GiB). |
+| `/api/diagnostics/preview`, `/api/diagnostics/export` | `GET`/`POST` | `admin` | Preview or export redacted diagnostics bundle. |
+| `/api/sessions/:id/preview.jpg` | `GET` | `read` | Latest session preview JPEG. |
+| `/api/sessions/:id/screencast` | `GET` (WS) | human UI only | Interactive live screencast. |
+
+---
+
+## 9. Human-Only Boundaries (Cannot Be Automated by Any Bearer Token)
+
+When any of these is required, call `session.attention` (or wait for `waiting-human`) with a concise instruction naming the ID and what to verify, then recover/observe after the operator acts:
+
+- `proposal.approve`, `proposal.reject`
+- `session.takeover`, `session.resume`, `session.show`, `session.reopen`, `session.record`, `session.dialog`, `session.pick`
+- `settings.update` (including `enableAllEnhancedDefaults`, `echoTimezoneField`, `inputRules`, `maxSessions`)
+- `proxy.acceptCountry` (required before `strictProxy: true` launch)
+- `profile.enginePolicy`
+- Enabling `allowUnattendedWrites: true` or disabling `strictProxy: false`
+- `action: { type: "dialog", policy: "auto" }` on an agent-controlled session
+- `profile.bulk` actions `start` and `stop`
+- `run.accept`, `run.unaccept`
+- `outcome.reconcile`
+- Interactive logins, 2FA/passkeys, and CAPTCHA/anti-bot challenges

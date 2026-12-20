@@ -206,7 +206,7 @@ func sanitizeProxyNetError(err error, fallback string) string {
 	return fallback
 }
 
-func parseEchoResponse(body []byte, contentType, ipField, countryField string) (exitIP, country string, err error) {
+func parseEchoResponse(body []byte, contentType, ipField, countryField, timezoneField string) (exitIP, country, timezone string, err error) {
 	if ipField == "" {
 		ipField = "ip"
 	}
@@ -214,17 +214,26 @@ func parseEchoResponse(body []byte, contentType, ipField, countryField string) (
 		countryField = "loc"
 	}
 	trimmed := strings.TrimSpace(string(body))
-	var rawIP, rawCountry string
+	var rawIP, rawCountry, rawTimezone string
 	if strings.Contains(strings.ToLower(contentType), "json") || strings.HasPrefix(trimmed, "{") {
 		var obj map[string]any
 		if json.Unmarshal([]byte(trimmed), &obj) != nil || obj == nil {
-			return "", "", errors.New("Echo response returned malformed JSON.")
+			return "", "", "", errors.New("Echo response returned malformed JSON.")
 		}
 		if v, ok := obj[ipField].(string); ok {
 			rawIP = strings.TrimSpace(v)
 		}
 		if v, ok := obj[countryField].(string); ok {
 			rawCountry = strings.TrimSpace(v)
+		}
+		if timezoneField != "" {
+			if rawVal, exists := obj[timezoneField]; exists && rawVal != nil {
+				s, ok := rawVal.(string)
+				if !ok {
+					return "", "", "", errors.New("Echo response timezone field must be a string.")
+				}
+				rawTimezone = strings.TrimSpace(s)
+			}
 		}
 	} else {
 		for _, line := range strings.Split(trimmed, "\n") {
@@ -237,19 +246,30 @@ func parseEchoResponse(body []byte, contentType, ipField, countryField string) (
 				rawIP = strings.TrimSpace(v)
 			case countryField:
 				rawCountry = strings.TrimSpace(v)
+			case timezoneField:
+				if timezoneField != "" {
+					rawTimezone = strings.TrimSpace(v)
+				}
 			}
 		}
 	}
 	addr, addrErr := netip.ParseAddr(rawIP)
 	if addrErr != nil {
-		return "", "", errors.New("Echo response did not include a valid IP address.")
+		return "", "", "", errors.New("Echo response did not include a valid IP address.")
 	}
 	exitIP = addr.Unmap().String()
 	upper := strings.ToUpper(rawCountry)
 	if isValidISO2Country(upper) {
 		country = upper
 	}
-	return exitIP, country, nil
+	if rawTimezone != "" {
+		canon, tzErr := domain.CanonicalTimezone(rawTimezone)
+		if tzErr != nil {
+			return "", "", "", errors.New("Echo response included an invalid timezone.")
+		}
+		timezone = canon
+	}
+	return exitIP, country, timezone, nil
 }
 
 func (w *Workspace) performProxyCheck(ctx context.Context, rev int, ep domain.ProxyEndpoint, ps domain.ProxySecret, settings domain.WorkspaceSettings) domain.ProxyCheck {
@@ -302,13 +322,14 @@ func (w *Workspace) performProxyCheck(ctx context.Context, rev int, ep domain.Pr
 		check.Error = "Echo response exceeded size limit."
 		return check
 	}
-	exitIP, country, parseErr := parseEchoResponse(body, resp.Header.Get("Content-Type"), settings.EchoIPField, settings.EchoCountryField)
+	exitIP, country, timezone, parseErr := parseEchoResponse(body, resp.Header.Get("Content-Type"), settings.EchoIPField, settings.EchoCountryField, settings.EchoTimezoneField)
 	if parseErr != nil {
 		check.Error = parseErr.Error()
 		return check
 	}
 	check.ExitIP = exitIP
 	check.Country = country
+	check.Timezone = timezone
 	return check
 }
 
@@ -343,6 +364,7 @@ func (w *Workspace) saveProxyCheckAndRoutesLocked(proxyID string, rev int, check
 							Revision:  rev,
 							ExitIP:    check.ExitIP,
 							Country:   check.Country,
+							Timezone:  check.Timezone,
 							CheckedAt: check.CheckedAt,
 							Stale:     false,
 						}
@@ -403,7 +425,7 @@ func (w *Workspace) checkProxy(ctx context.Context, proxyID string) (domain.Comm
 	}
 	var sug *domain.IdentitySuggestions
 	if applied && check.Error == "" {
-		sug = suggestIdentityForCountry(check.Country)
+		sug = suggestIdentityForCheck(check.Country, check.Timezone)
 	}
 	return domain.CommandData{
 		Proxy:       new(publicProxy(saved)),
@@ -632,7 +654,7 @@ func (w *Workspace) rotateProxy(ctx context.Context, c domain.Command, principal
 	client.CloseIdleConnections()
 
 	check := w.performProxyCheck(ctx, pr.Revision, pr.ProxyEndpoint, ps, settings)
-	suggestions := suggestIdentityForCountry(check.Country)
+	suggestions := suggestIdentityForCheck(check.Country, check.Timezone)
 
 	w.lifecycleMu.Lock()
 	proxyMu.Lock()

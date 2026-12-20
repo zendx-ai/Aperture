@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -106,11 +107,10 @@ func (w *Workspace) show(ctx context.Context, id string, p domain.Principal) (*d
 	if s.Display == domain.DisplayHeadless {
 		return nil, fail("display_unsupported", "Reopen this headless session in a window to show it.", 409)
 	}
-	windows, ok := w.runtime.(domain.SessionWindowRuntime)
-	if !ok {
+	info, err := w.runtime.Show(ctx, id)
+	if errors.Is(err, domain.ErrNotImplemented) {
 		return nil, fail("display_unsupported", "This engine cannot show a native window.", 409)
 	}
-	info, err := windows.Show(ctx, id)
 	if err != nil {
 		return nil, asError(err)
 	}
@@ -260,9 +260,7 @@ func (w *Workspace) resumeAgentLocked(s domain.Session, c domain.Command) (*doma
 		cancel()
 	}
 	w.touch(s.ID)
-	if runtime, ok := w.runtime.(interface{ DialogAttentionResolved(string) }); ok {
-		runtime.DialogAttentionResolved(s.ID)
-	}
+	w.runtime.DialogAttentionResolved(s.ID)
 	w.notifyControl(s)
 	return &s, nil
 }
@@ -531,17 +529,11 @@ func (w *Workspace) changeControl(c domain.Command, p domain.Principal) (*domain
 		}
 		session, err := w.revokeLocked(s, "human", new(p.ID), "")
 		if err == nil && session.Control == "human" {
-			if windows, ok := w.runtime.(interface{ WindowTakenOver(string) }); ok {
-				windows.WindowTakenOver(s.ID)
-			}
+			w.runtime.WindowTakenOver(s.ID)
 			if session.Display != domain.DisplayHeadless {
-				if shower, ok := w.runtime.(interface {
-					Show(context.Context, string) (domain.RuntimeSessionInfo, error)
-				}); ok {
-					showCtx, showCancel := context.WithTimeout(context.Background(), 2*time.Second)
-					_, _ = shower.Show(showCtx, s.ID)
-					showCancel()
-				}
+				showCtx, showCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_, _ = w.runtime.Show(showCtx, s.ID)
+				showCancel()
 			}
 		}
 		return session, err == nil, err

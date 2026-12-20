@@ -159,11 +159,14 @@ func (w *Workspace) PrepareArchiveExport(ctx context.Context, profileID, passphr
 	var proxyCreds *domain.ProxySecret
 	if profile.ProxyID != nil && *profile.ProxyID != "" {
 		px, sec, pxErr := w.readProxySecret(*profile.ProxyID)
-		if pxErr == nil {
-			proxyPtr = &px
-			if includeProxyCreds {
-				proxyCreds = &sec
-			}
+		if pxErr != nil {
+			release()
+			w.lifecycleMu.Unlock()
+			return nil, pxErr
+		}
+		proxyPtr = &px
+		if includeProxyCreds {
+			proxyCreds = &sec
 		}
 	}
 	profileDir := filepath.Join(w.dataDir, "profiles", profile.ID)
@@ -555,7 +558,7 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 			return nil, nil, credErr
 		}
 		if err := newProfile.Engine.AcceptsProxy(ep.Scheme, user != "" || pass != ""); err != nil {
-			return nil, nil, fail("proxy_unsupported", err.Error(), 400)
+			return nil, nil, asCodedWorkspaceError(err, "proxy_unsupported", 400)
 		}
 		sec := domain.ProxySecret{
 			V:           2,
@@ -654,11 +657,8 @@ func (w *Workspace) finishArchiveSession(ctx context.Context, record archiveImpo
 		return errors.New("archive maintenance reservation mismatch")
 	}
 	_, stopErr := w.runtime.Stop(ctx, s.ID)
-	if inspector, ok := w.runtime.(domain.ProfileInspectionRuntime); ok {
-		err := inspector.ConfirmProfileProcessesAbsent(ctx, filepath.Join(w.dataDir, "profiles", s.ProfileID))
-		if err != nil && !errors.Is(err, domain.ErrNotImplemented) {
-			stopErr = err
-		}
+	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, filepath.Join(w.dataDir, "profiles", s.ProfileID)); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
+		stopErr = err
 	}
 	if stopErr != nil {
 		s.Status = "crashed"
@@ -747,7 +747,8 @@ func (w *Workspace) applyArchiveCookiesToDir(ctx context.Context, profile domain
 		return asError(err)
 	}
 	record := archiveImportCleanup{ProfileID: profile.ID, SessionID: sid}
-	session := domain.Session{ID: sid, ProfileID: profile.ID, Engine: profile.Engine, Status: "starting", Control: "maintenance", Purpose: domain.LaunchMaintenance, Display: domain.DisplayHeadless, StartedAt: now(), Generation: 1, Pages: []domain.PageInfo{}}
+	display := maintenanceDisplayFor(profile.Engine)
+	session := domain.Session{ID: sid, ProfileID: profile.ID, Engine: profile.Engine, Status: "starting", Control: "maintenance", Purpose: domain.LaunchMaintenance, Display: display, StartedAt: now(), Generation: 1, Pages: []domain.PageInfo{}}
 	err = w.store.Transaction(func(tx *store.Tx) error {
 		if err := tx.SaveSession(sid, profile.ID, session.Status, session, new("")); err != nil {
 			return err
@@ -769,7 +770,7 @@ func (w *Workspace) applyArchiveCookiesToDir(ctx context.Context, profile domain
 	if _, err := w.runtime.Launch(ctx, domain.RuntimeLaunch{
 		SessionID: sid, Profile: profile, DataDir: dir,
 		ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads"),
-		Display: domain.DisplayHeadless, Purpose: domain.LaunchMaintenance,
+		Display: display, Purpose: domain.LaunchMaintenance,
 	}); err != nil {
 		return asError(err)
 	}

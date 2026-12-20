@@ -38,11 +38,11 @@ Lines report `PASS`, `FAIL` or `SKIP`. Failures include `Fix:` and make the comm
 
 The project defaults to the current folder. Doctor checks standard user locations, including Claude Code's project-local entries in `.claude.json`, not arbitrary VS Code named profiles or remote-machine configurations. It accepts VS Code JSONC and literal Codex TOML, including comments, quoted keys, multiline arrays and inline environment tables. Configuration reads are capped at 1 MiB; TOML nesting and multiline values have diagnostic budgets. Use literal environment values from Connections; interpolation and custom launch wrappers require checking in that client.
 
-## Install the CLI skill
+## Install the Agent Skills
 
-Copy [the CLI skill](agents/aperture-cli/SKILL.md) to `~/.claude/skills/aperture-cli/SKILL.md` for Claude Code. Codex's documented user location is `~/.agents/skills/aperture-cli/SKILL.md`; a repository can use `.agents/skills/aperture-cli/SKILL.md`. Keep the frontmatter. [Claude Code skills](https://code.claude.com/docs/en/skills) and [official OpenAI skill locations](https://developers.openai.com/codex/skills) describe discovery.
+Copy [the Aperture Browser skill](../.agents/skills/aperture-browser/SKILL.md) (with its `references/` folder) and [the Tasks skill](../.agents/skills/aperture-tasks/SKILL.md) for complete end-to-end recipes across CLI, MCP, and HTTP — including profiles, proxies, region matching, groups, templates, bulk ops, cookies, CSV import, retention, encrypted archives, and human-only boundaries. For the compact CLI-only quick-start, copy [the CLI skill](agents/aperture-cli/SKILL.md) to `~/.claude/skills/aperture-cli/SKILL.md` for Claude Code or `~/.agents/skills/aperture-cli/SKILL.md` for Codex. Repositories cloned directly already expose `.agents/skills/aperture-browser/SKILL.md` and `.agents/skills/aperture-tasks/SKILL.md`. Keep the frontmatter. [Claude Code skills](https://code.claude.com/docs/en/skills) and [official OpenAI skill locations](https://developers.openai.com/codex/skills) describe discovery.
 
-The skill teaches observation, actions, request IDs, uncertainty and human handoff.
+The skills teach observation, actions, Wave 3 workspace operations, request IDs, uncertainty and human handoff.
 
 ## Observe before input
 

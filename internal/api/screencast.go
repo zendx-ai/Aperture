@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"aperture/internal/domain"
-	"aperture/internal/workspace"
 	"github.com/coder/websocket"
 )
 
@@ -18,10 +17,6 @@ const (
 	screencastInputQueue   = 32
 	screencastWriteTimeout = 5 * time.Second
 )
-
-type screencastWorkspace interface {
-	OpenScreencast(ctx context.Context, sessionID string, p domain.Principal) (*workspace.ScreencastSession, error)
-}
 
 func (s *Server) screencastRoute(w http.ResponseWriter, r *http.Request, principal domain.Principal, sessionID string) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -37,12 +32,7 @@ func (s *Server) screencastRoute(w http.ResponseWriter, r *http.Request, princip
 		writeError(w, 400, "websocket_required", "Connect using a WebSocket client.", "")
 		return
 	}
-	provider, ok := s.workspace.(screencastWorkspace)
-	if !ok {
-		writeError(w, 501, "not_implemented", "Screencast streaming is unavailable.", "")
-		return
-	}
-	viewer, err := provider.OpenScreencast(r.Context(), sessionID, principal)
+	viewer, err := s.workspace.OpenScreencast(r.Context(), sessionID, principal)
 	if err != nil {
 		writeWorkspaceError(w, err)
 		return

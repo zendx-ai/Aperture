@@ -18,9 +18,6 @@ import (
 )
 
 func enumerateProcessCommands(ctx context.Context) ([]processCommand, error) {
-	if shimmedPS() {
-		return enumeratePSProcesses(ctx)
-	}
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return nil, err

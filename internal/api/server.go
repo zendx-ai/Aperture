@@ -25,6 +25,7 @@ import (
 	"aperture/internal/buildinfo"
 	"aperture/internal/domain"
 	"aperture/internal/uploads"
+	"aperture/internal/workspace"
 
 	"github.com/google/uuid"
 )
@@ -35,8 +36,16 @@ type Workspace interface {
 	RevokeCredential(context.Context, string) error
 	Execute(context.Context, domain.Command, domain.Principal) (domain.CommandResult, error)
 	Preview(context.Context, string, domain.Principal) ([]byte, error)
+	PreviewWithMeta(context.Context, string, domain.Principal) (domain.PreviewFrame, error)
 	ArtifactFile(string) (path, name, mime string, err error)
 	ArtifactAuthority(string) (domain.Authority, error)
+	SubscribeEvents(lastEventID string, p domain.Principal, authorize func(workspace.WorkspaceEvent, domain.Principal) (workspace.WorkspaceEvent, bool)) *workspace.EventSubscription
+	ExternalTicket(context.Context, string, bool, time.Time, func(string) bool) (workspace.ExternalCDPAccess, error)
+	EndExternal(context.Context, string, int, string) error
+	EndExternalAttachments(context.Context) error
+	PrepareArchiveWriter(context.Context, string, string, bool, domain.Principal) (func(io.Writer) error, error)
+	ImportArchiveFile(context.Context, string, string, domain.Principal) (*domain.Profile, *domain.Proxy, error)
+	OpenScreencast(ctx context.Context, sessionID string, p domain.Principal) (*workspace.ScreencastSession, error)
 	Close() error
 }
 
@@ -347,10 +356,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		var frame domain.PreviewFrame
 		var err error
 		if r.URL.Query().Get("pick") == "1" && principal.Kind == "human" {
-			if metaWS, ok := s.workspace.(interface {
-				PreviewWithMeta(context.Context, string, domain.Principal) (domain.PreviewFrame, error)
-			}); ok {
-				frame, err = metaWS.PreviewWithMeta(r.Context(), id, principal)
+			frame, err = s.workspace.PreviewWithMeta(r.Context(), id, principal)
+			if errors.Is(err, domain.ErrNotImplemented) {
+				err = nil
 			}
 		}
 		if frame.Data == nil && err == nil {
@@ -503,17 +511,7 @@ func validPathID(id string) bool {
 
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 
-type archiveWorkspace interface {
-	PrepareArchiveWriter(context.Context, string, string, bool, domain.Principal) (func(io.Writer) error, error)
-	ImportArchiveFile(context.Context, string, string, domain.Principal) (*domain.Profile, *domain.Proxy, error)
-}
-
 func (s *Server) exportArchive(w http.ResponseWriter, r *http.Request, profileID string, principal domain.Principal) {
-	aw, ok := s.workspace.(archiveWorkspace)
-	if !ok {
-		writeWorkspaceError(w, domain.ErrNotImplemented)
-		return
-	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	var input struct {
 		Passphrase              string `json:"passphrase"`
@@ -523,7 +521,7 @@ func (s *Server) exportArchive(w http.ResponseWriter, r *http.Request, profileID
 		writeError(w, 400, "INVALID_REQUEST", "Provide a JSON passphrase request.", "")
 		return
 	}
-	writeArchive, err := aw.PrepareArchiveWriter(r.Context(), profileID, input.Passphrase, input.IncludeProxyCredentials, principal)
+	writeArchive, err := s.workspace.PrepareArchiveWriter(r.Context(), profileID, input.Passphrase, input.IncludeProxyCredentials, principal)
 	if err != nil {
 		writeWorkspaceError(w, err)
 		return
@@ -539,11 +537,6 @@ func (s *Server) exportArchive(w http.ResponseWriter, r *http.Request, profileID
 }
 
 func (s *Server) importArchive(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
-	aw, ok := s.workspace.(archiveWorkspace)
-	if !ok {
-		writeWorkspaceError(w, domain.ErrNotImplemented)
-		return
-	}
 	const maxArchiveBytes int64 = 2 << 30
 	r.Body = http.MaxBytesReader(w, r.Body, maxArchiveBytes+(64<<10))
 	reader, err := r.MultipartReader()
@@ -608,7 +601,7 @@ func (s *Server) importArchive(w http.ResponseWriter, r *http.Request, principal
 		writeError(w, 400, "INVALID_ARCHIVE", "Choose an archive file to import.", "")
 		return
 	}
-	profile, proxy, err := aw.ImportArchiveFile(r.Context(), tempPath, passphrase, principal)
+	profile, proxy, err := s.workspace.ImportArchiveFile(r.Context(), tempPath, passphrase, principal)
 	if err != nil {
 		writeWorkspaceError(w, err)
 		return

@@ -58,22 +58,36 @@ func (s *running) probeNativeIdentity(parent context.Context) (*nativeIdentity, 
 	}
 	return &nativeIdentity{identity.UA, identity.Platform, identity.Metadata, created.TargetID, now()}, nil
 }
+func resolveIdentityUA(identity *nativeIdentity) (string, string, *proto.EmulationUserAgentMetadata) {
+	if identity == nil {
+		return "", "", nil
+	}
+	return identity.ua, identity.platform, identity.metadata
+}
+
+func sendHardwareConcurrencyOverride(c targetSession, profile domain.Profile) func(context.Context) error {
+	if !profile.Engine.IsNative() || profile.EffectiveHardwareMode() != domain.HardwareSameClass {
+		return nil
+	}
+	send := c.send(proto.EmulationSetHardwareConcurrencyOverride{HardwareConcurrency: sameClassHardwareConcurrency(profile.Seed)})
+	return func(ctx context.Context) error {
+		if err := send(ctx); err != nil {
+			return &identityError{err, "hardware_concurrency", "override_failed"}
+		}
+		return nil
+	}
+}
+
 func sendPageConfig(c targetSession, in domain.RuntimeLaunch, identity *nativeIdentity, kind proto.TargetTargetInfoType) func(context.Context) error {
-	var metrics, concurrency func(context.Context) error
+	var metrics func(context.Context) error
 	if in.Profile.Engine == "fingerprint" && kind == "page" {
 		view := in.Profile.Viewport
 		if view.Width > 0 && view.Height > 0 {
 			metrics = c.send(proto.EmulationSetDeviceMetricsOverride{Width: view.Width, Height: view.Height, DeviceScaleFactor: 1})
 		}
 	}
-	if in.Profile.Engine.IsNative() && in.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
-		concurrency = c.send(proto.EmulationSetHardwareConcurrencyOverride{HardwareConcurrency: sameClassHardwareConcurrency(in.Profile.Seed)})
-	}
-	var uaString, platform string
-	var metadata *proto.EmulationUserAgentMetadata
-	if identity != nil {
-		uaString, platform, metadata = identity.ua, identity.platform, identity.metadata
-	}
+	concurrency := sendHardwareConcurrencyOverride(c, in.Profile)
+	uaString, platform, metadata := resolveIdentityUA(identity)
 	ua := c.send(proto.EmulationSetUserAgentOverride{UserAgent: uaString, AcceptLanguage: in.Profile.Locale, Platform: platform, UserAgentMetadata: metadata})
 	return func(ctx context.Context) error {
 		var err error

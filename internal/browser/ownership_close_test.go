@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -146,11 +147,9 @@ func TestRuntimeCloseRetainsStateWhenProcessInspectionFails(t *testing.T) {
 	if err := r.finishLaunch("close-proof"); err != nil {
 		t.Fatal(err)
 	}
-	shim := t.TempDir()
-	if err := os.WriteFile(filepath.Join(shim, "ps"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
-		t.Fatal(err)
+	r.processInspector = func(context.Context) ([]processCommand, error) {
+		return nil, errors.New("inspection unavailable")
 	}
-	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
 	var coded *Error
 	if err := r.Close(); !errors.As(err, &coded) || coded.Code != "CLEANUP_UNCONFIRMED" {
 		t.Fatalf("failed inspection treated as clean: %v", err)

@@ -27,13 +27,9 @@ func (w *Workspace) downloadCommandData(ctx context.Context, id string) (domain.
 		return data, err
 	}
 	if s.Status == "running" {
-		if runtime, ok := w.runtime.(interface {
-			DialogHistory(context.Context, string) ([]domain.DialogEvent, error)
-		}); ok {
-			history, historyErr := runtime.DialogHistory(ctx, id)
-			if historyErr == nil {
-				data.DialogHistory = history
-			}
+		history, historyErr := w.runtime.DialogHistory(ctx, id)
+		if historyErr == nil {
+			data.DialogHistory = history
 		}
 	}
 	return data, err
