@@ -1,0 +1,266 @@
+name: Build and publish release binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional release version label (defaults to internal/buildinfo/VERSION)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_tag: ${{ steps.meta.outputs.is_tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      matches_product_version: ${{ steps.meta.outputs.matches_product_version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '26.5.0'
+          cache: npm
+      - name: Resolve and validate release version
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          product_version="$(tr -d '[:space:]' < internal/buildinfo/VERSION)"
+          is_tag="false"
+          if [ "$REF_TYPE" = "tag" ]; then
+            raw_tag="$REF_NAME"
+            is_tag="true"
+          elif [ -n "$INPUT_TAG" ]; then
+            raw_tag="$INPUT_TAG"
+          else
+            raw_tag="v${product_version}"
+          fi
+          version="${raw_tag#v}"
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}(-[0-9A-Za-z.-]+)?$'; then
+            echo "Invalid version label: $raw_tag" >&2
+            exit 1
+          fi
+          is_prerelease="false"
+          case "$version" in
+            *-*) is_prerelease="true" ;;
+          esac
+          matches="false"
+          if [ "$version" = "$product_version" ]; then
+            matches="true"
+          fi
+          {
+            echo "version=$version"
+            echo "tag=$raw_tag"
+            echo "is_tag=$is_tag"
+            echo "is_prerelease=$is_prerelease"
+            echo "matches_product_version=$matches"
+          } >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run check
+      - run: npm run docs:check
+      - run: npx vp build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aperture-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  build-cli:
+    needs: build-frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: amd64
+            ext: ''
+            archive: tar.gz
+          - goos: darwin
+            goarch: arm64
+            ext: ''
+            archive: tar.gz
+          - goos: linux
+            goarch: amd64
+            ext: ''
+            archive: tar.gz
+          - goos: linux
+            goarch: arm64
+            ext: ''
+            archive: tar.gz
+          - goos: windows
+            goarch: amd64
+            ext: '.exe'
+            archive: zip
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: aperture-dist
+          path: dist
+      - name: Compile and package CLI/server binary
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          EXT: ${{ matrix.ext }}
+          ARCHIVE: ${{ matrix.archive }}
+          VERSION: ${{ needs.build-frontend.outputs.version }}
+          REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          pkg="aperture-${VERSION}-${GOOS}-${GOARCH}"
+          stage="release-stage/${pkg}"
+          mkdir -p "$stage" out
+          CGO_ENABLED=0 go build \
+            -trimpath \
+            -buildvcs=false \
+            -ldflags "-s -w -X aperture/internal/buildinfo.Version=${VERSION} -X aperture/internal/buildinfo.Revision=${REVISION} -X aperture/internal/buildinfo.BuiltAt=${built_at} -X aperture/internal/buildinfo.Dirty=false" \
+            -o "${stage}/aperture${EXT}" \
+            ./cmd/aperture
+          cp -R dist "$stage/"
+          cp -R .agents "$stage/"
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+          if [ "$ARCHIVE" = "tar.gz" ]; then
+            tar -C release-stage -czf "out/${pkg}.tar.gz" "$pkg"
+          else
+            (cd release-stage && zip -rq "../out/${pkg}.zip" "$pkg")
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aperture-cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  build-macos-intel-desktop:
+    needs: build-frontend
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '26.5.0'
+          cache: npm
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: aperture-dist
+          path: dist
+      - name: Package macOS Intel desktop bundle (or binary if tag differs from VERSION)
+        env:
+          VERSION: ${{ needs.build-frontend.outputs.version }}
+          REVISION: ${{ github.sha }}
+          MATCHES_VERSION: ${{ needs.build-frontend.outputs.matches_product_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [ "$MATCHES_VERSION" = "true" ]; then
+            npm ci
+            npm run package:desktop
+            ditto -c -k --keepParent release/Aperture.app "out/Aperture-${VERSION}-macOS-Intel-unsigned.zip"
+            cp release/Aperture.manifest.json "out/Aperture-${VERSION}-macOS-Intel.manifest.json"
+          else
+            echo "::notice::Tag version (${VERSION}) differs from internal/buildinfo/VERSION; building unsigned raw aperture-desktop binary. Bump internal/buildinfo/VERSION and package.json to match for a full .app candidate bundle."
+            built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            stage="release-stage/aperture-desktop-${VERSION}-darwin-amd64"
+            mkdir -p "$stage"
+            MACOSX_DEPLOYMENT_TARGET=15.0 go build \
+              -trimpath \
+              -buildvcs=false \
+              -tags production \
+              -ldflags "-s -w -extldflags=-mmacosx-version-min=15.0 -X aperture/internal/buildinfo.Version=${VERSION} -X aperture/internal/buildinfo.Revision=${REVISION} -X aperture/internal/buildinfo.BuiltAt=${built_at} -X aperture/internal/buildinfo.Dirty=false" \
+              -o "${stage}/aperture-desktop" \
+              ./cmd/aperture-desktop
+            cp -R dist "$stage/"
+            cp README.md LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+            tar -C release-stage -czf "out/aperture-desktop-${VERSION}-darwin-amd64-unsigned.tar.gz" "aperture-desktop-${VERSION}-darwin-amd64"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aperture-desktop-darwin-amd64
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    needs: [build-frontend, build-cli, build-macos-intel-desktop]
+    if: needs.build-frontend.outputs.is_tag == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+      - name: Flatten release assets and generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.manifest.json' \) -exec cp {} release-assets/ \;
+          cd release-assets
+          sha256sum * | sort -k2 > SHA256SUMS.txt
+          ls -la
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build-frontend.outputs.tag }}
+          VERSION: ${{ needs.build-frontend.outputs.version }}
+          IS_PRERELEASE: ${{ needs.build-frontend.outputs.is_prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prerelease_flag=""
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            prerelease_flag="--prerelease"
+          fi
+          notes="Automated binary build for ${TAG} (${VERSION}). Includes pure-Go CLI/server archives (with UI \`dist/\` and \`.agents/skills/\`) for macOS (amd64/arm64), Linux (amd64/arm64), and Windows (amd64), plus an **unsigned** macOS Intel desktop build. macOS bundles require Developer ID signing, notarization, Gatekeeper, and clean-install qualification before general public distribution. Verify downloads with \`SHA256SUMS.txt\`."
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "$REPO"
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "$REPO" \
+              --title "Aperture ${TAG}" \
+              --notes "$notes" \
+              --generate-notes \
+              $prerelease_flag
+          fi

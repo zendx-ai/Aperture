@@ -2,6 +2,7 @@
   "name": "aperture-browser",
   "version": "0.1.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "A local fingerprint browser workspace for people and agents",
   "scripts": {

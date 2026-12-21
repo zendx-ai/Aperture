@@ -29,7 +29,8 @@ The resulting `release/Aperture.app` is an unsigned candidate until the [release
 
 ## Working scope
 
-- Persistent profiles with search, tags, duplication, proxy configuration, locale, timezone, viewport and stable seed; disposable quick sessions.
+- Persistent profiles with search, tags, groups, templates, CSV import, duplication, bulk operations, cookie import/export, encrypted archives, trash/restore/purge, proxy configuration, locale, timezone, viewport and stable seed; disposable quick sessions.
+- Ephemeral launch-time proxy region matching (`matchProxyTimezone`, `matchProxyLocale`), opt-in strict exit-country checks (`strictProxy`), `enableAllEnhancedDefaults`, and optional `same-class` hardware / `human` motor modes (see [ADR 0007](docs/adr/0007-hardening-and-same-class-options.md)).
 - Maintained native Chrome, explicitly classified testing/legacy modes, an experimental Linux fingerprint worker and an explicit source-built native Canvas privacy option. Target websites run in separate browser processes, outside the Wails interface webview.
 - [Fast, Natural or website-based input pacing](docs/NATURAL_INPUT.md), multiple pages, live preview, Unicode text, file uploads, PNG screenshots and optional WebM recording. Recording requires FFmpeg with JPEG input, libvpx VP8 and WebM support on `PATH` or at `APERTURE_FFMPEG_PATH`.
 - Revocable agent leases, human takeover, manual login/challenge handoff, capacity limits, idle agent-session cleanup and measured resources.
@@ -68,6 +69,28 @@ npm run cli -- stop SESSION_ID
 
 Set `APERTURE_TOKEN_FILE` to the client's private file for scoped CLI access. `APERTURE_TOKEN` takes precedence; an explicitly configured missing or empty file fails without using the legacy default admin token. `APERTURE_CLIENT` distinguishes concurrent agents; `APERTURE_URL` and `APERTURE_DATA_DIR` select another local instance. See the [API and agent contract](docs/API.md) for commands, proposals and errors.
 
+### Agent skills
+
+This repository ships ready-to-use Agent Skills so coding agents can operate all agent-authorized Aperture features (`read`, `run`, and `admin`) without manual UI steps:
+
+- [`.agents/skills/aperture-browser/SKILL.md`](.agents/skills/aperture-browser/SKILL.md) — full end-to-end guide (connection/`doctor`, display rules, observe→act→verify→stop loop, idempotency, error/uncertainty recovery, and operational invariants), with [complete CLI/HTTP recipes](.agents/skills/aperture-browser/references/full-feature-recipes.md) and an [all-28 MCP tools reference](.agents/skills/aperture-browser/references/mcp-tools.md).
+- [`.agents/skills/aperture-tasks/SKILL.md`](.agents/skills/aperture-tasks/SKILL.md) — durable multi-page Tasks & Runs (`task.defaults`/`save`/`preview`/`archive`/`delete`, `run.start`/`repeat`/`resume`/`compare`/`export`/`delete`, pagination, and `session.bind`).
+- [`docs/agents/aperture-cli/SKILL.md`](docs/agents/aperture-cli/SKILL.md) — compact CLI-only quick-start.
+
+Repositories cloned directly expose `.agents/skills/` to Codex and compatible agents automatically. To install globally:
+
+```sh
+# Codex / .agents convention
+mkdir -p ~/.agents/skills
+cp -R .agents/skills/aperture-browser .agents/skills/aperture-tasks ~/.agents/skills/
+
+# Claude Code
+mkdir -p ~/.claude/skills
+cp -R .agents/skills/aperture-browser .agents/skills/aperture-tasks ~/.claude/skills/
+```
+
+Aperture enforces human-only safety gates that no bearer token can invoke (`proposal.approve`/`reject`, `proxy.acceptCountry`, `allowUnattendedWrites: true`, disabling `strictProxy`, `settings.update`, `profile.enginePolicy`, bulk `start`/`stop`, `session.takeover`/`resume`/`show`/`reopen`/`record`/`dialog`/`pick`, `run.accept`/`unaccept`, `outcome.reconcile`, and interactive logins/2FA/CAPTCHAs). The skills document how to pause for human review and recover cleanly afterward.
+
 ## State and trust
 
 The repository service stores private state in `.data/`; the packaged app uses its macOS Application Support directory. Only one controller process may own a workspace at a time. Stop the app before backing up the complete directory, including its encryption key. Missing or mismatched keys fail closed when encrypted state exists. Proxy passwords are encrypted at rest and excluded from public state. Browser cookies, collections and recordings are sensitive local files; the workspace does not encrypt the entire database.
@@ -94,3 +117,11 @@ npm run test:desktop        # requires an interactive Intel macOS 15+ session
 The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. The current [expansion specification](.scratch/aperture-expansion/spec.md) follows the durable [production core](.scratch/aperture-production/spec.md); the original 40-story draft and [October 3 review](docs/review-2026-10-03.md) are historical.
 
 Reddit, REDnote, BOSS直聘 and Taobao can be opened as ordinary websites, but authenticated workflows there are not certified by the local tests. Automatic CAPTCHA providers are backlog-only. Billing, managed hosting, team administration and signed commercial distribution are later work.
+
+## License
+
+Aperture is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`), Copyright (c) 2026 ZenDX AI. Because Section 2 excludes Anthropic, PBC and its Affiliates, MITNC-1.0 is source-available rather than OSI-approved open source. Third-party components retain their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Automated releases
+
+Pushing a version tag matching `v*` (such as `v1.0.0`, `v1`, or `v0.2.0-rc.1`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which validates the UI and docs, cross-compiles CLI/server archives (with bundled `dist/` and `.agents/skills/`) for macOS (`amd64`/`arm64`), Linux (`amd64`/`arm64`), and Windows (`amd64`), builds an **unsigned** macOS Intel desktop bundle (when `internal/buildinfo/VERSION` and `package.json` match the tag; otherwise a raw binary with `dist/`), generates `SHA256SUMS.txt`, and publishes a GitHub Release. Manual dry-runs are available via `workflow_dispatch`. Signed/notarized macOS distribution remains gated on [docs/RELEASE.md](docs/RELEASE.md).
