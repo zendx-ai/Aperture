@@ -1,63 +1,204 @@
-# Aperture
+<div align="center">
 
-A local browser workspace for people and AI agents. Aperture keeps saved Chromium profiles, coordinates human and agent control, stores source-backed research, and makes consequential browser actions reviewable.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-hero-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-hero-light.png" />
+  <img alt="Aperture — Local browser workspace for people and AI agents" src="docs/assets/readme-hero-light.png" width="100%" />
+</picture>
 
-Start with the [documentation index](docs/index.md), check [feature coverage and status](docs/FEATURES.md), follow the [illustrated practice guide](docs/guide.md), or explore [how write outcomes work](docs/explainers/write-outcomes.html). Maintainers use the [contributor workflow](docs/CONTRIBUTING.md).
+<br />
 
-## Run locally
+<p>
+  <strong>The local browser workspace built for people and AI agents to work together.</strong><br />
+  Isolated Chromium profiles, proxy region matching, durable collection Tasks, reviewable writes, and first-class CLI/MCP automation — all running privately on your machine.
+</p>
 
-Development needs Go 1.26+ with the repository-selected 1.27.5 toolchain, Node.js matching `^22.18.0 || ^24.11.0 || >=26.0.0`, npm 11.17.0, and installed regular Google Chrome. The Node.js range comes from the locked Vite+ dependency; npm is pinned in `package.json`. Node.js is a build tool; the controller and desktop app run in Go. Historical Wails 3 desktop validation covers Intel macOS 15+; later expansion changes need their own candidate qualification. Docker is needed only for the experimental fingerprint Chromium worker.
+<p>
+  <a href="https://github.com/zendx-ai/Aperture/releases"><img alt="Releases" src="https://img.shields.io/badge/Releases-macOS%20%7C%20Linux%20%7C%20Windows-265cec?style=flat-square" /></a>
+  <img alt="Go 1.26+" src="https://img.shields.io/badge/Go-1.26%2B%20%C2%B7%20Wails%203-00ADD8?style=flat-square&logo=go&logoColor=white" />
+  <img alt="React 19" src="https://img.shields.io/badge/UI-React%2019%20%C2%B7%20TypeScript-184fce?style=flat-square&logo=react&logoColor=white" />
+  <img alt="MCP Tools" src="https://img.shields.io/badge/MCP-28%20Tools-15213a?style=flat-square" />
+  <img alt="Commands" src="https://img.shields.io/badge/Commands-97%20Registered-364561?style=flat-square" />
+  <a href="LICENSE"><img alt="License: MITNC-1.0" src="https://img.shields.io/badge/License-MITNC--1.0-52647d?style=flat-square" /></a>
+</p>
+
+<p>
+  <a href="#why-aperture">Why Aperture</a> ·
+  <a href="#product-tour">Product Tour</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#agent-skills">Agent Skills</a> ·
+  <a href="#security--boundaries">Security</a> ·
+  <a href="#documentation">Docs</a>
+</p>
+
+</div>
+
+---
+
+## Why Aperture
+
+| Isolated Identities | Built for AI Agents | Evidence Over Guesswork |
+| --- | --- | --- |
+| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (28 tools)**, **loopback HTTP (97 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
+
+---
+
+## Product Tour
+
+All screenshots below were captured from the running workspace against synthetic local practice data. See [image provenance](docs/assets/README.md).
+
+### Browser Desk & Live Session Control
+
+Manage profiles, groups, tags, proxies, live sessions, input pacing, human takeover, element inspection, record collection, and write proposals from one desk.
+
+<p align="center">
+  <img src="docs/assets/practice-session.jpg" alt="Aperture Browser desk showing a running native Chromium profile, human control, input pacing, and live Identity diagnostics" width="100%" />
+</p>
+
+### Tasks, Collections, Reviewable Writes & Settings
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/workspace-tasks.jpg" alt="Aperture Tasks view with the New collection task editor" width="100%" />
+      <p align="center"><strong>Durable Tasks &amp; Runs</strong> — Versioned collection schemas, exact bindings, pagination recovery, baseline comparison, and exports.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/practice-collection.jpg" alt="Aperture Collections view with five synthetic records including Unicode and Partial coverage badge" width="100%" />
+      <p align="center"><strong>Source-Backed Collections</strong> — Visible-record capture with URL provenance, query context, Unicode/Chinese support, and <em>Open in profile</em>.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/practice-confirmed.jpg" alt="Aperture Activity view showing a confirmed declared write proposal" width="100%" />
+      <p align="center"><strong>Proposals &amp; Activity History</strong> — Declared writes stay pending for review, preserve uncertain outcomes, and verify receipts without re-clicking.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/workspace-settings.jpg" alt="Aperture Settings view with enhanced defaults, hardware/behavior modes, and proxy timezone/locale matching" width="100%" />
+      <p align="center"><strong>Enhanced Defaults &amp; Policies</strong> — Opt-in <code>same-class</code> hardware coherence, <code>human</code> motor persona, proxy timezone/locale matching, capacity, and retention.</p>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/assets/practice-checkpoint.jpg" alt="Aperture Checkpoints view showing explicit coverage, exclusions, integrity hash, and Restore as new profile" width="82%" />
+  <br />
+  <em>Integrity-checked profile checkpoints with explicit coverage, exclusions, and non-destructive restore into a fresh profile.</em>
+</p>
+
+---
+
+## Key Capabilities
+
+| Area | Included in Current Source |
+| --- | --- |
+| **Profiles & Fleet** | Persistent profiles with search, tags, groups, templates (`1–100` profile instantiation), CSV batch import, duplication, tracked bulk actions, Trash/restore/purge, cookie export/import (JSON & Netscape), encrypted portable ZIP archives, and disposable Quick sessions. |
+| **Proxies & Region Matching** | Reusable HTTP, HTTPS, and SOCKS5 proxies with encrypted credentials, loopback & container-local relays (no CDP Fetch interception), bulk paste, exit checks, rotation URLs, opt-in strict exit-country verification (`strictProxy`), and ephemeral launch-time `matchProxyTimezone` / `matchProxyLocale`. |
+| **Multi-Engine Runtimes** | Regular **Native Chromium**, explicit source-built **Native Canvas Privacy** (Intel macOS, transform-safe Canvas text variation), and experimental **Docker Linux Worker** (`aperture/fingerprint:150.0.7871.186`). Actual engine capabilities and qualification are surfaced in the UI. |
+| **Input & Live Control** | `Fast`, `Natural`, and website-specific pacing rules; opt-in `human` motor persona and `same-class` hardware coherence ([ADR 0007](docs/adr/0007-hardening-and-same-class-options.md)); revocable leases, human takeover, Attention inbox, desktop notices, dialogs, uploads (`20 MiB`), managed downloads, PNG screenshots, and optional WebM recording. |
+| **Observation & Automation** | Filtered/diff DOM observations, frame and open-shadow locators, 18 `BrowserAction` variants, `session.batch`, exact bindings, isolated-world `evaluate`, redacted console/network histories, interactive element picker, live SSE updates, and exclusive Playwright/Puppeteer CDP attachment. |
+| **Tasks, Collections & Recovery** | Versioned `portal-collect@1` Tasks and durable Runs with epoch fencing, pagination recovery, partial results, baseline comparisons, JSON/CSV/Markdown exports, Proposals/Receipts, manual reconciliation, checkpoints, and configurable retention pruning. |
+
+> See [Feature Coverage & Status](docs/FEATURES.md) for exact qualification status and deferred items.
+
+---
+
+## Architecture
+
+Target websites always run in separate browser processes outside the trusted desktop interface webview.
+
+```mermaid
+flowchart LR
+  subgraph Callers["People & AI Agents"]
+    UI["Wails Desktop / Web UI"]
+    CLI["aperture CLI & Skills"]
+    MCP["stdio MCP (28 Tools)"]
+    EXT["External Playwright / Puppeteer"]
+  end
+
+  subgraph Core["Aperture Local Controller (Go · 127.0.0.1:4318)"]
+    API["Authenticated HTTP & SSE"]
+    AUTH["Scoped Tokens, Leases & Origin Guards"]
+    WS["Workspace: Proposals, Tasks, Attention & Retention"]
+    RELAY["Loopback / Worker Proxy Relay (HTTP · HTTPS · SOCKS5)"]
+    DB[("Private SQLite + Encrypted Secrets + Artifacts")]
+  end
+
+  subgraph Engines["Isolated Browser Processes"]
+    CHR["Native Chrome (Regular)"]
+    CNV["Native Canvas Privacy (Intel macOS)"]
+    WRK["Linux Worker (Docker · Xvfb)"]
+  end
+
+  UI --> API
+  CLI --> API
+  MCP --> API
+  EXT -- "Exclusive CDP Ticket" --> API
+  API --> AUTH --> WS
+  WS --> DB
+  WS --> RELAY
+  WS --> CHR
+  WS --> CNV
+  WS --> WRK
+```
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Go** 1.26+ (repository toolchain: `1.27.5`)
+- **Node.js** `^22.18.0 || ^24.11.0 || >=26.0.0` and **npm** `11.17.0`
+- **Google Chrome** installed locally (optional **FFmpeg** with libvpx VP8 for WebM recording)
+- **Docker Desktop** only if using the experimental Linux fingerprint worker
+
+### Run Locally from Source
 
 ```sh
+git clone https://github.com/zendx-ai/Aperture.git
+cd Aperture
 npm ci
 npm run build
 npm start
 ```
 
-Open the **Open Aperture** address it prints. Its `#bootstrap=` fragment grants this browser window the local operator's authority; the bare `http://127.0.0.1:4318` address alone does not, so a browser controlled by an agent cannot claim it. The **Practice workspace** is a synthetic local website: create a profile, collect five visible records, export them, and try a reviewed practice post without using an external account.
+Open the **`Open Aperture`** address printed to the terminal. Its `#bootstrap=` fragment grants local operator authority; the bare `http://127.0.0.1:4318` URL alone does not, so agent-controlled browsers cannot claim operator privileges.
 
-For repeatable work, open **Tasks → Set up practice task** and follow the [Tasks guide](docs/tasks.md): collect and export a first Run, accept its result as a baseline, then repeat and compare. Partial data keeps its limitations. The native runtime prefers installed regular Chrome. `npm run setup:browser` installs a separate Chrome for Testing build for explicit testing use; it is not a maintained everyday-browser substitute.
+1. Click **Practice workspace** in the sidebar to launch a synthetic local website (`/lab`) with zero external accounts.
+2. Follow the [Illustrated Practice Guide](docs/guide.md) to collect records, export JSON, review an uncertain write, and restore a checkpoint.
+3. Open **Tasks → Set up practice task** to try repeatable Runs and baseline comparisons with the [Tasks Guide](docs/tasks.md).
 
-For the Wails 3 desktop app, stop the standalone server first, then run `npm run desktop`. `npm run dev` starts the Go service and the Vite+ development server on ports 4318 and 4317 and prints the development UI's launch address. To build a local macOS app:
+### Desktop App & Development Mode
 
 ```sh
+# Development server (Go API on :4318 + Vite+ UI on :4317)
+npm run dev
+
+# Native Wails 3 desktop app (stop standalone server first)
+npm run desktop
+
+# Package unsigned local macOS app bundle
 npm run package:desktop
 open release/Aperture.app
 ```
 
-The resulting `release/Aperture.app` is an unsigned candidate until the [release gates](docs/RELEASE.md) pass. The packager creates an inventory and exact file hashes; Chrome and optional FFmpeg are installed separately. The app preserves the former Electron app's `~/Library/Application Support/aperture-browser/workspace` data directory. Set `APERTURE_DATA_DIR` to use an isolated workspace. Both executables accept `serve --data-dir <directory> --port <port> --asset-dir <directory>`. Each flag is optional. For tests, choose a separate data directory and port explicitly. Port `0` selects a free port. Invalid arguments stop startup before storage opens.
+> `release/Aperture.app` is an unsigned local candidate until Developer ID signing, notarization, and clean-install gates in [Release Guide](docs/RELEASE.md) pass. Set `APERTURE_DATA_DIR` to use an isolated workspace directory; pass `serve --data-dir <dir> --port <port> --asset-dir <dir>` to customize startup.
 
-## Working scope
+### Optional Browser Engines
 
-- Persistent profiles with search, tags, groups, templates, CSV import, duplication, bulk operations, cookie import/export, encrypted archives, trash/restore/purge, proxy configuration, locale, timezone, viewport and stable seed; disposable quick sessions.
-- Ephemeral launch-time proxy region matching (`matchProxyTimezone`, `matchProxyLocale`), opt-in strict exit-country checks (`strictProxy`), `enableAllEnhancedDefaults`, and optional `same-class` hardware / `human` motor modes (see [ADR 0007](docs/adr/0007-hardening-and-same-class-options.md)).
-- Maintained native Chrome, explicitly classified testing/legacy modes, an experimental Linux fingerprint worker and an explicit source-built native Canvas privacy option. Target websites run in separate browser processes, outside the Wails interface webview.
-- [Fast, Natural or website-based input pacing](docs/NATURAL_INPUT.md), multiple pages, live preview, Unicode text, file uploads, PNG screenshots and optional WebM recording. Recording requires FFmpeg with JPEG input, libvpx VP8 and WebM support on `PATH` or at `APERTURE_FFMPEG_PATH`.
-- Revocable agent leases, human takeover, manual login/challenge handoff, capacity limits, idle agent-session cleanup and measured resources.
-- Durable collections with source URLs, capture time, per-record query context, deduplication and JSON/CSV/Markdown export.
-- Versioned Tasks and durable Runs: configurable field schemas, exact-value bindings, pagination, detail pages, bounded progress, human recovery, partial results, baseline comparisons and exports.
-- Reviewed declared writes, local request deduplication, observable confirmation and uncertain-outcome reconciliation without automatic replay.
-- Integrity-checked checkpoints of stopped profiles and restoration into a new profile.
-- Authenticated loopback HTTP, a Go CLI and stdio MCP tools. **Connections** shows the configuration for the running workspace; the [command reference](docs/reference/commands.md#mcp-mapping) lists every tool.
-- Named read/run/admin connection tokens, rotation/revocation and a previewable diagnostics export. Scopes coordinate authenticated clients; they do not sandbox arbitrary programs running as the same operating-system user.
-- Client configuration generation, `aperture doctor`, private durable grants and recovery notes; the five documented client formats have separate live-client qualification.
-- Filtered/diff observations with frame and shadow-root locators, waits/hover/select, dialog policies, bounded file staging/downloads and image responses.
-- Lease-controlled JavaScript evaluation, opt-in console capture and bounded redacted network metadata. Isolated-world evaluation does not provide origin or network isolation.
-- Attention inbox, human reconciliation, eligible macOS notices, open-in-profile and exclusive external framework attachment. Each retains its authority and qualification limits.
+| Engine | Setup Command | Notes |
+| --- | --- | --- |
+| **Chrome for Testing** (explicit test use) | `npm run setup:browser` | Installs into private workspace storage; regular Chrome remains preferred for daily profiles. |
+| **Linux Fingerprint Worker** | `npm run setup:fingerprint` | Requires Docker Desktop. Builds `aperture/fingerprint:150.0.7871.186` with container-local proxy relay. Read [Engine Notice](docker/ENGINE-NOTICE.md) before redistribution. |
+| **Native Canvas Privacy** (Intel macOS) | `npm run setup:native-fingerprint` | Requires a verified local source-build export. See [Engine Build Guide](engine/README.md) and [Rendering Validation](docs/rendering-validation.md). |
 
-The [feature inventory](docs/FEATURES.md) maps these capabilities to instructions and evidence. See [profile privacy boundaries](docs/privacy-boundaries.md) for what stays separate and what websites may still observe. [Backlog](docs/BACKLOG.md) identifies deferred work.
+---
 
-## Fingerprint engine
+## Agent Connection
 
-Start Docker Desktop and run `npm run setup:fingerprint`, then choose **Fingerprint Chromium · Linux worker** for a profile. The image uses a separately pinned Chromium 150 binary. Native Chromium preserves its real host rendering identity; the Linux worker has a different, seed-based identity and resource cost. Engine capabilities are shown in the UI. See [engine provenance and limitations](docker/ENGINE-NOTICE.md) before redistribution. No live anti-bot pass rate or account-ban safety has been established.
-
-For **Native Chromium · Canvas privacy**, use the separate [native engine build and installation guide](engine/README.md). This Intel macOS option varies Canvas text drawing while preserving native text measurements, image exports and actual host graphics. It requires a verified local build export and stays unavailable until one is installed. The source build, rendering matrix and installed-engine flows passed on the current Intel Mac; see [rendering validation](docs/rendering-validation.md). Existing profiles keep their selected engine.
-
-## Agent connection
-
-Open **Connections → Connect a client**, choose your client and copy its configuration. Each instance receives a separate token with `run` scope by default. The configuration uses a private token-file path and contains no secret. Reconnect reuses that file; Replace and Revoke are explicit actions in Agent access. See the [client setup guide](docs/agents-setup.md) for five client formats, timeouts and Agent Skills (bundled in [`.agents/skills/aperture-browser`](.agents/skills/aperture-browser/SKILL.md) and [`.agents/skills/aperture-tasks`](.agents/skills/aperture-tasks/SKILL.md)).
-
-Run `aperture doctor` with the generated environment to diagnose the connection without launching a browser. The CLI uses the same local API and retains its lease privately:
+Open **Connections → Connect a client** in the UI to generate scoped, secret-free configurations (referencing a private token file path) for five agent clients. Run `aperture doctor` with the generated environment to verify health and auth without launching a browser.
 
 ```sh
 npm run cli -- state
@@ -67,17 +208,19 @@ npm run cli -- collect SESSION_ID article
 npm run cli -- stop SESSION_ID
 ```
 
-Set `APERTURE_TOKEN_FILE` to the client's private file for scoped CLI access. `APERTURE_TOKEN` takes precedence; an explicitly configured missing or empty file fails without using the legacy default admin token. `APERTURE_CLIENT` distinguishes concurrent agents; `APERTURE_URL` and `APERTURE_DATA_DIR` select another local instance. See the [API and agent contract](docs/API.md) for commands, proposals and errors.
+Set `APERTURE_TOKEN_FILE` for scoped CLI access (`APERTURE_TOKEN` takes precedence; explicit missing/empty files fail closed). See [Client Setup Guide](docs/agents-setup.md) and [API & Agent Contract](docs/API.md).
 
-### Agent skills
+### Agent Skills
 
 This repository ships ready-to-use Agent Skills so coding agents can operate all agent-authorized Aperture features (`read`, `run`, and `admin`) without manual UI steps:
 
-- [`.agents/skills/aperture-browser/SKILL.md`](.agents/skills/aperture-browser/SKILL.md) — full end-to-end guide (connection/`doctor`, display rules, observe→act→verify→stop loop, idempotency, error/uncertainty recovery, and operational invariants), with [complete CLI/HTTP recipes](.agents/skills/aperture-browser/references/full-feature-recipes.md) and an [all-28 MCP tools reference](.agents/skills/aperture-browser/references/mcp-tools.md).
-- [`.agents/skills/aperture-tasks/SKILL.md`](.agents/skills/aperture-tasks/SKILL.md) — durable multi-page Tasks & Runs (`task.defaults`/`save`/`preview`/`archive`/`delete`, `run.start`/`repeat`/`resume`/`compare`/`export`/`delete`, pagination, and `session.bind`).
-- [`docs/agents/aperture-cli/SKILL.md`](docs/agents/aperture-cli/SKILL.md) — compact CLI-only quick-start.
+| Skill | Purpose |
+| --- | --- |
+| [`.agents/skills/aperture-browser/SKILL.md`](.agents/skills/aperture-browser/SKILL.md) | End-to-end guide covering `doctor`, scope tiers, display rules, observe→act→verify→stop loop, idempotency, uncertainty recovery, [full CLI/HTTP recipes](.agents/skills/aperture-browser/references/full-feature-recipes.md), and [all 28 MCP tools](.agents/skills/aperture-browser/references/mcp-tools.md). |
+| [`.agents/skills/aperture-tasks/SKILL.md`](.agents/skills/aperture-tasks/SKILL.md) | Durable multi-page Tasks & Runs (`task.defaults`/`save`/`preview`/`archive`/`delete`, `run.start`/`repeat`/`resume`/`compare`/`export`/`delete`, pagination, and `session.bind`). |
+| [`docs/agents/aperture-cli/SKILL.md`](docs/agents/aperture-cli/SKILL.md) | Compact CLI-only quick-start reference. |
 
-Repositories cloned directly expose `.agents/skills/` to Codex and compatible agents automatically. To install globally:
+Install globally for your agent runner:
 
 ```sh
 # Codex / .agents convention
@@ -89,39 +232,78 @@ mkdir -p ~/.claude/skills
 cp -R .agents/skills/aperture-browser .agents/skills/aperture-tasks ~/.claude/skills/
 ```
 
-Aperture enforces human-only safety gates that no bearer token can invoke (`proposal.approve`/`reject`, `proxy.acceptCountry`, `allowUnattendedWrites: true`, disabling `strictProxy`, `settings.update`, `profile.enginePolicy`, bulk `start`/`stop`, `session.takeover`/`resume`/`show`/`reopen`/`record`/`dialog`/`pick`, `run.accept`/`unaccept`, `outcome.reconcile`, and interactive logins/2FA/CAPTCHAs). The skills document how to pause for human review and recover cleanly afterward.
+---
 
-## State and trust
+## Security & Boundaries
 
-The repository service stores private state in `.data/`; the packaged app uses its macOS Application Support directory. Only one controller process may own a workspace at a time. Stop the app before backing up the complete directory, including its encryption key. Missing or mismatched keys fail closed when encrypted state exists. Proxy passwords are encrypted at rest and excluded from public state. Browser cookies, collections and recordings are sensitive local files; the workspace does not encrypt the entire database.
+Aperture separates the trusted local interface from untrusted browsing contexts and fails closed on missing keys, invalid arguments, and ambiguous commands.
 
-The service binds to loopback, authenticates clients and rejects hostile web origins. Target-page content is untrusted agent data. Review applies to declared writes; generic low-level clicks can also submit forms, so use proposals for consequential actions. A confirmed page condition is evidence, not an exactly-once transaction guarantee. An external agent can send returned page content to its model provider; local browser storage does not guarantee zero data egress.
+| Guarantee | Boundary / Non-Guarantee |
+| --- | --- |
+| Private local storage (`.data/` or macOS Application Support); proxy credentials and rotation URLs are encrypted at rest and redacted from public state and diagnostics. | The full SQLite database, cookies, downloads, and recordings are sensitive local files and are not encrypted as a single container by default. |
+| Scoped tokens (`read` / `run` / `admin`) coordinate authenticated clients; bearer tokens cannot invoke human-only safety gates (`proposal.approve`/`reject`, `proxy.acceptCountry`, `allowUnattendedWrites: true`, disabling `strictProxy`, `settings.update`, `profile.enginePolicy`, bulk `start`/`stop`, `session.takeover`/`resume`/`show`/`reopen`/`record`/`dialog`/`pick`, `run.accept`/`unaccept`, `outcome.reconcile`). | Scopes do not sandbox arbitrary processes running as the same OS user. Returned page content is untrusted data that an external agent may send to its model provider. |
+| Proposals verify declared postconditions and never silently replay uncertain writes. | Universal undetectability, account-ban safety, and exactly-once third-party writes are **not** product guarantees. Automatic CAPTCHA providers remain backlog-only. |
 
-## Verify
+Read [Profile Privacy Boundaries](docs/privacy-boundaries.md) and [Support Matrix](docs/SUPPORT.md) for full details.
 
-Install the locked Playwright UI browser once with `npx playwright install chromium` before `test:e2e`. It is separate from the regular Chrome engine used by Aperture profiles. See [release prerequisites](docs/RELEASE.md#create-a-reviewable-candidate) for the complete candidate checks.
+---
+
+## Verification
+
+Install the locked Playwright UI browser once (`npx playwright install chromium`) before running `test:e2e`.
 
 ```sh
-npm run typecheck
-npm run check
-npm test
-npm run build
-npm run test:browser
-npm run test:recording    # optional; set APERTURE_FFMPEG_PATH or install ffmpeg
-npm run test:e2e
-npm run test:fingerprint    # requires Docker Desktop and the worker image
-npm run package:desktop
-npm run test:desktop        # requires an interactive Intel macOS 15+ session
+npm run typecheck         # TypeScript checks
+npm run check             # Theme tokens + Vite+ format/lint
+npm run docs:check        # Local Markdown links, fragments & npm scripts
+npm test                  # Go unit & workspace suites
+npm run build             # Production UI + Go binaries
+npm run test:browser      # Real native Chromium integration tests
+npm run test:e2e          # Playwright UI journeys
+npm run test:recording    # Optional WebM capture (requires FFmpeg)
+npm run test:fingerprint  # Optional Docker worker tests
+npm run package:desktop   # Build unsigned release/Aperture.app
+npm run test:desktop      # Packaged smoke (interactive Intel macOS 15+)
 ```
 
-The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. Internal planning specifications are kept local-only outside this public repository; the [October 3 review](docs/review-2026-10-03.md) is historical.
+---
 
-Reddit, REDnote, BOSS直聘 and Taobao can be opened as ordinary websites, but authenticated workflows there are not certified by the local tests. Automatic CAPTCHA providers are backlog-only. Billing, managed hosting, team administration and signed commercial distribution are later work.
+## Automated Releases
+
+Pushing a version tag matching `v*` (e.g., `v1.0.0`, `v1`, `v0.2.0-rc.1`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):
+
+| Platform Target | Artifact |
+| --- | --- |
+| `darwin/amd64`, `darwin/arm64` | Pure-Go CLI/server archive with bundled `dist/`, `.agents/skills/`, `README.md`, `LICENSE`, and notices |
+| `linux/amd64`, `linux/arm64` | Pure-Go CLI/server archive with bundled `dist/`, `.agents/skills/`, `README.md`, `LICENSE`, and notices |
+| `windows/amd64` | Pure-Go CLI/server zip archive with bundled `dist/`, `.agents/skills/`, `README.md`, `LICENSE`, and notices |
+| `macos-15-intel` desktop | Unsigned `Aperture.app` zip + manifest when tag matches `internal/buildinfo/VERSION` & `package.json` (raw desktop binary + `dist/` otherwise) |
+
+All release artifacts ship with `SHA256SUMS.txt`. Manual dry-runs are available via `workflow_dispatch`. Signed and notarized macOS distribution remains gated on [Release Guide](docs/RELEASE.md).
+
+---
+
+## Documentation
+
+| Guide | What It Covers |
+| --- | --- |
+| [Documentation Index](docs/index.md) | Reader entrance for users, agent integrators, and maintainers |
+| [Practice Guide](docs/guide.md) | Step-by-step illustrated local walkthrough across all 12 views |
+| [Tasks Guide](docs/tasks.md) | Versioned Tasks, durable Runs, pagination recovery, and baseline diffs |
+| [API & Agent Contract](docs/API.md) | HTTP auth, CLI/MCP, leases, proposals, errors, and external CDP |
+| [Client Setup Guide](docs/agents-setup.md) | Five agent client configurations, `doctor`, and Agent Skills |
+| [Command Reference](docs/reference/commands.md) | All 97 commands, 18 browser actions, and 28 MCP tool mappings |
+| [Architecture](docs/ARCHITECTURE.md) & [ADRs](docs/adr/) | Subsystem responsibilities and accepted design decisions |
+| [Feature Coverage](docs/FEATURES.md) & [Support Matrix](docs/SUPPORT.md) | Source status, engine capabilities, and qualification limits |
+| [Privacy Boundaries](docs/privacy-boundaries.md) | What stays isolated vs what websites can still observe |
+| [Validation Record](docs/VALIDATION.md) | Dated test runs, benchmarks, and explicit release gates |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Common setup, engine, session, and recovery fixes |
+| [Contributing](docs/CONTRIBUTING.md) & [Release Guide](docs/RELEASE.md) | Maintainer workflow, packaging, and signing gates |
+
+Interactive explainer: [How Write Outcomes Work](docs/explainers/write-outcomes.html).
+
+---
 
 ## License
 
-Aperture is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`), Copyright (c) 2026 ZenDX AI. Because Section 2 excludes Anthropic, PBC and its Affiliates, MITNC-1.0 is source-available rather than OSI-approved open source. Third-party components retain their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Automated releases
-
-Pushing a version tag matching `v*` (such as `v1.0.0`, `v1`, or `v0.2.0-rc.1`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which validates the UI and docs, cross-compiles CLI/server archives (with bundled `dist/` and `.agents/skills/`) for macOS (`amd64`/`arm64`), Linux (`amd64`/`arm64`), and Windows (`amd64`), builds an **unsigned** macOS Intel desktop bundle (when `internal/buildinfo/VERSION` and `package.json` match the tag; otherwise a raw binary with `dist/`), generates `SHA256SUMS.txt`, and publishes a GitHub Release. Manual dry-runs are available via `workflow_dispatch`. Signed/notarized macOS distribution remains gated on [docs/RELEASE.md](docs/RELEASE.md).
+Aperture is source-available under the [**MIT + NO CLAUDE License (MITNC-1.0)**](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`), Copyright (c) 2026 ZenDX AI. Because Section 2 excludes Anthropic, PBC and its Affiliates, MITNC-1.0 is source-available rather than OSI-approved open source. Third-party components retain their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

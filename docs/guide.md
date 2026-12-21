@@ -2,7 +2,7 @@
 
 Use this guide to learn Aperture without an external account. The practice site contains five synthetic records and a local note form. You will collect and export records, review a write, verify its receipt and restore saved browser state.
 
-First complete [installation and launch](../README.md#run-locally). The examples use the default `http://127.0.0.1:4318`. Screenshots were captured in an isolated workspace on port 4328; use the address of your own running workspace. [Capture provenance](assets/README.md) records the version and environment.
+First complete [installation and launch](../README.md#quick-start). The examples use the default `http://127.0.0.1:4318`. Screenshots were captured in an isolated workspace on port 52429; use the address of your own running workspace. [Capture provenance](assets/README.md) records the version and environment.
 
 ## Find the workspace tools
 
@@ -123,9 +123,8 @@ The practice page's note form can be operated through the preview. For repeatabl
 | --- | --- |
 | `#post-title` | `Practice receipt 2` |
 | `#post-content` | `Synthetic documentation practice.` |
-| `#fault-mode` | `uncertain` |
 
-For a select control, Fill uses the option value. Here `uncertain` selects **Commit, then lose the response**. Use a fresh unique title when repeating the exercise so old content cannot satisfy your new confirmation condition.
+For **Outcome scenario** (`#fault-mode`), select **Commit, then lose the response** directly in the preview (the Inspector's quick action form supports Click, Fill, Type, Press, and Upload; API/CLI/MCP agents use the `select` action with `values: ["uncertain"]`). Use a fresh unique title when repeating the exercise so old content cannot satisfy your new confirmation condition.
 
 These selectors belong to the local fixture. On another website, inspect its actual controls. Observations become stale when the page or document changes; observe again before reusing a reference.
 

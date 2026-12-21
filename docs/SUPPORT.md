@@ -50,4 +50,4 @@ Current source includes client setup/doctor, credential-bound durable grants, re
 
 The [retained expansion qualification](VALIDATION.md#retained-expansion-qualification) records failed browser, UI and external-client batches plus bounded repairs. Those failures remain visible until the corresponding full checks pass on an identified candidate.
 
-The remaining proxy/fleet/portability and building/scale work is planned in expansion waves 3 and 4 (tracked in local-only planning records). Native host identity is shared across profiles; profile isolation is not universal fingerprint uniqueness or a guarantee against website detection.
+Proxy, fleet, portability, picker, event-stream, retention, and takeover capabilities from expansion waves 3 and 4 are in source; exact-candidate, visible-window, and signed-distribution qualification remain explicit gates. Native host identity is shared across profiles; profile isolation is not universal fingerprint uniqueness or a guarantee against website detection.

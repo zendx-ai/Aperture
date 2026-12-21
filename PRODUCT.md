@@ -30,7 +30,7 @@ On October 23, the user selected successful recurring work with less setup and s
 
 ## Capabilities and Constraints
 
-The first draft must run real browsers and persist real data; mocked sessions, invented performance scores and fake completion are unacceptable. Distinguish native host identity from seed-based engine identity. Fast control and natural input pacing are independently configurable. Saved profiles and disposable sessions have explicit storage behavior. A restored browser profile cannot guarantee a website will retain authentication. Automatic CAPTCHA handling is backlog-only; preserve a provider interface and manual handoff.
+Aperture runs real browsers and persists real data; mocked sessions, invented performance scores and fake completion are unacceptable. Distinguish native host identity from seed-based engine identity. Fast control and natural input pacing are independently configurable. Saved profiles and disposable sessions have explicit storage behavior. A restored browser profile cannot guarantee a website will retain authentication. Automatic CAPTCHA handling is backlog-only; preserve a provider interface and manual handoff.
 
 ## Brand Commitments
 

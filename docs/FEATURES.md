@@ -1,6 +1,6 @@
 # Feature coverage and status
 
-Updated 2026-12-19. This inventory links current capabilities to their owning guides. The [documentation validation record](documentation-validation.md) describes earlier snapshots. Exact fields, limits, authority and transport mappings live in the [command reference](reference/commands.md) and [API guide](API.md).
+Updated 2026-12-21. This inventory links current capabilities to their owning guides. The [documentation validation record](documentation-validation.md) describes earlier snapshots. Exact fields, limits, authority and transport mappings live in the [command reference](reference/commands.md) and [API guide](API.md).
 
 ## Read the status correctly
 
@@ -14,7 +14,7 @@ The guide covers all twelve main pages. Use the [command reference](reference/co
 
 | Capability | What the user or agent can do | Owning instructions and limits |
 | --- | --- | --- |
-| Installation | Run the local service, development UI or Wails app; select a private workspace | [README](../README.md#run-locally), [Release](RELEASE.md); unsigned candidate and platform gates are explicit |
+| Installation | Run the local service, development UI or Wails app; select a private workspace | [README](../README.md#quick-start), [Release](RELEASE.md); unsigned candidate and platform gates are explicit |
 | Profile lifecycle | Create, edit, search, tag, group, duplicate, move to Trash, restore or purge. Save a Quick session as a profile. | [Practice guide](guide.md), [commands](reference/commands.md). Duplication copies settings into fresh website state. |
 | Engines and identity | Select native Chrome, explicit testing/legacy modes, optional native Canvas or experimental Linux worker; configure `hardwareMode` (`native` or `same-class`) and inspect capabilities | [Support](SUPPORT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md), [native engine](../engine/README.md), [worker notice](../docker/ENGINE-NOTICE.md); separate state or same-class alignment is not a universal persona |
 | Identity settings | Configure locale, timezone, viewport, seed, `hardwareMode`, and reusable proxy (HTTP/HTTPS/SOCKS5); inspect geometry and hardware coherence diagnostics | [Practice guide](guide.md), [API](API.md); Linux worker accurately reports `--disable-spoofing=canvas` |
@@ -44,7 +44,7 @@ The guide covers all twelve main pages. Use the [command reference](reference/co
 | Connections/doctor | Generate scoped configurations for five clients, diagnose health/auth/MCP/configuration, use CLI skill | [Client setup](agents-setup.md); documented formats differ from live-client qualification |
 | Tokens/authority | Create read/run/admin credentials, replace/revoke and inspect access | [API](API.md), [reference](reference/commands.md); bearer tokens cannot claim human authority |
 | State/activity/resources | Read summary state and paged records/operations/events; inspect capacity, idle policy and measurements | [API](API.md), [guide](guide.md); live events refresh views and retention requires an explicit policy or confirmed prune |
-| Storage/support export | Keep private browser/client/artifact data, encrypted proxy secrets and keys; preview redacted diagnostics | [Trust](../README.md#state-and-trust), [Troubleshooting](TROUBLESHOOTING.md); the complete database/files are not encrypted by default |
+| Storage/support export | Keep private browser/client/artifact data, encrypted proxy secrets and keys; preview redacted diagnostics | [Security](../README.md#security--boundaries), [Troubleshooting](TROUBLESHOOTING.md); the complete database/files are not encrypted by default |
 | Practice/accessibility | Exercise synthetic collection/write/restore; keyboard focus, reduced motion and Unicode paths | [Guide](guide.md), [Design](../DESIGN.md), [dated validation](VALIDATION.md); local fixtures do not certify external sites |
 
 ## Permissions and data handling

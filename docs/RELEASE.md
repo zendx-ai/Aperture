@@ -23,7 +23,7 @@ The named Go groups run independently of the uncached Go and race suites. The [a
 
 Run from the repository root in an interactive Intel macOS 15+ session. Install these prerequisites before the full candidate checks:
 
-- The [development toolchain](../README.md#run-locally) and Xcode command-line tools.
+- The [development toolchain](../README.md#quick-start) and Xcode command-line tools.
 - Python 3.14 or later for the [engine-tool fixture suite](../engine/BUILDING.md#check-the-exporter-tools).
 - Regular Google Chrome for the native and headed browser checks.
 - FFmpeg with JPEG input, libvpx VP8 and WebM support on `PATH`, or its executable path in `APERTURE_FFMPEG_PATH`. Recording is optional for ordinary use but required by the release recording gate.

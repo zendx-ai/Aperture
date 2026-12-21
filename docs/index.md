@@ -8,7 +8,7 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 
 ## Use Aperture
 
-1. [Install and launch](../README.md#run-locally).
+1. [Install and launch](../README.md#quick-start).
 2. [Complete the practice workflow](guide.md): collect five records, export them, review a note and restore a checkpoint.
    [Repeat a collection Task](tasks.md): configure a source, recover a Run and compare saved results.
 3. [Explore write outcomes](explainers/write-outcomes.html): change the scenario and see why missing confirmation produces uncertainty.

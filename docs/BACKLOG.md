@@ -1,6 +1,6 @@
 # Delivery and expansion backlog
 
-Updated: 2026-10-23. Current scope is the four approved expansion waves (local-only planning records), under [ADR 0005](adr/0005-agent-first-scope.md). The October 3 roadmap is historical research. Its demand-gated feature order and same-portal cohort rule are superseded. The [feature inventory](FEATURES.md) separates current source from planned and deferred capabilities.
+Updated: 2026-12-21. Current scope covers all four approved expansion waves (local-only planning records), under [ADR 0005](adr/0005-agent-first-scope.md). The October 3 roadmap is historical research. Its demand-gated feature order and same-portal cohort rule are superseded. The [feature inventory](FEATURES.md) separates current source from planned and deferred capabilities.
 
 ## Finish accepted work
 
@@ -10,10 +10,10 @@ Work genuine blocking tickets first. Source presence does not complete a ticket'
 | --- | --- | --- |
 | 1 | Store/profile migration, Quick retention, session/operation correctness, launch hygiene, summary/paged state, identity contexts, display and geometry | Implementation and probes have dated records; exact conditions remain in tickets 01–07 |
 | 2 | Authority contract, setup/doctor, grants, observations/locators, actions/dialogs/files, evaluate/diagnostics, external control, open-in-profile and Attention/notices | In current source; finish unqualified client, UI, framework and packaged acceptance in tickets 08.0–15 |
-| 3 | Shared contract/migration, Proxy entity/revisions and relay, proxy checks, groups/views/bulk, templates, Trash, cookie/archive/CSV transfer and site-observation panel | Planned, tickets 16.0–23; dependent on wave 2 and specified shared contracts |
-| 4 | Element picker, server-sent events, retention and takeover display | Planned, tickets 24–27; preserve each ticket's dependencies |
+| 3 | Shared contract/migration, Proxy entity/revisions and relay, proxy checks, groups/views/bulk, templates, Trash, cookie/archive/CSV transfer and site-observation panel | In source (tickets 16.0–23); continue exact-candidate and external qualification |
+| 4 | Element picker, server-sent events, retention and takeover display | In source (tickets 24–27); complete visible-window and packaged qualification |
 
-The local-only expansion decisions record owns detailed semantics. Proxy changes cannot bypass active-use checks, imports must disclose loss, Trash does not imply automatic deletion, and retention must preserve unresolved evidence and replay tombstones. These remain future contracts until implemented and accepted.
+The local-only expansion decisions record owns detailed semantics. Proxy changes cannot bypass active-use checks, imports must disclose loss, Trash does not imply automatic deletion, and retention must preserve unresolved evidence and replay tombstones.
 
 ## Optimize the approved collection journey
 
@@ -24,7 +24,7 @@ The user selected lower supervision for signed-in portal collection, comparison 
 - Build a dated readiness view from existing Task checks, keeping unchecked account identity explicit.
 - Improve Attention explanations and continuation while preserving current control and pagination contracts.
 - Expose coverage and comparison eligibility beside records and exports.
-- Improve reviewable Task authoring through existing agent save/preview and the planned picker.
+- Improve reviewable Task authoring through existing agent save/preview and the element picker.
 - Measure observation cost and responsiveness before adding caching, warm pools or batching.
 
 These proposed improvements need scoped implementation tickets. They do not create a demand gate for waves 3–4 or add an embedded model.

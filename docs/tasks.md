@@ -95,7 +95,7 @@ Transitions outside the owning worker increment `epoch` once to reject stale cal
 
 ## Manage a saved Task
 
-Use **Edit** to create a new saved revision. **Archive** prevents new starts without removing saved Runs or changing active snapshots. **Restore task** makes it available again. Archiving does not cancel work; use the Run's Pause or Cancel control. Task archiving is separate from the planned profile Trash feature.
+Use **Edit** to create a new saved revision. **Archive** prevents new starts without removing saved Runs or changing active snapshots. **Restore task** makes it available again. Archiving does not cancel work; use the Run's Pause or Cancel control. Task archiving is separate from profile Trash.
 
 The editor offers **Input pacing**: Use website and profile rules, Fast, or Paced. Paced uses Natural input. The Run captures this configuration. Follow [Input pacing](NATURAL_INPUT.md) for temporary choices and persistent rules.
 

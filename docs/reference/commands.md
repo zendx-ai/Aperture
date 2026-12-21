@@ -90,9 +90,9 @@ Authority is checked before dispatch. `requestId` is required wherever listed wi
 | `attention.list` | `cursor?`, `limit?` | Read. Returns `attention: {items, nextCursor, total}`, newest first. Default limit 100, maximum 500. Stable IDs and links identify the owning transition; actions reflect the caller's authority. Linked uncertain operation/proposal evidence forms one item. |
 | `outcome.reconcile` | `kind: "operation"`, `"proposal"` or `"run"`, `id`, `outcome`, `reason`, `expectedRevision`, `requestId`; grouped form: `kind: "evaluations"`, `sessionId`, `members: [{id, expectedRevision}]`, `outcome`, `reason`, `requestId` | Human-only. Outcomes `applied`, `not_applied`, `partial`, `unresolved`; use the item's positive `revision`. A trimmed reason of 1–2000 text units is required. Returns a separate `reconciliation` with actor, time and target links. Stale evidence returns `revision_conflict`; changed replay returns `request_conflict`. Grouped reconciliation checks every listed member and commits per-operation records plus replay atomically; stale members reject the batch, and new/unlisted operations stay unresolved. Returns `reconciliation.records` for groups. Preserves original evidence and Run completeness. |
 
-## Wave 3 commands (contract)
+## Wave 3 commands
 
-Commands below declare the Wave 3 proxy, group, bulk, template, deletion, transfer and identity contract. Unimplemented handlers return `501 not_implemented` until their ticket lands.
+Commands below define the implemented Wave 3 proxy, group, bulk, template, deletion, transfer, and identity operations.
 
 | Command | Fields besides `type` | Authority and contract |
 | --- | --- | --- |

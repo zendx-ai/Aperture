@@ -1,6 +1,6 @@
 # Commercial product blueprint
 
-Updated: 2026-10-23. Product and evaluation direction; capability status is maintained in [Features](FEATURES.md).
+Updated: 2026-12-21. Product and evaluation direction; capability status is maintained in [Features](FEATURES.md).
 
 ## Product decision
 
@@ -20,8 +20,8 @@ The [feature inventory](FEATURES.md) covers every current capability family, its
 | Versioned Tasks and durable Runs with bindings, pagination, partial results, repeat, comparison and export | In source; original production acceptance is dated | [Tasks](tasks.md), local-only production spec |
 | Correctness and identity routing | Approved wave 1; preserve exact probe and qualification limits | Local-only expansion tickets |
 | Client setup, grants, observations/actions, diagnostics, external control and Attention | Wave 2 implementation in current tree; outstanding acceptance remains explicit | [Client setup](agents-setup.md), [support](SUPPORT.md) |
-| Proxy lifecycle, groups, bulk actions, templates, Trash, transfers and site-observation panel | Approved wave 3; planned | Local-only expansion decisions |
-| Element picker, server-sent events, retention and takeover display | Approved wave 4; planned | Local-only expansion spec |
+| Proxy lifecycle, groups, bulk actions, templates, Trash, transfers and site-observation panel | In source (wave 3); exact-candidate qualification remains explicit | [Practice guide](guide.md), [support](SUPPORT.md) |
+| Element picker, server-sent events, retention and takeover display | In source (wave 4); visible-window and packaged qualification remain explicit | [Practice guide](guide.md), [support](SUPPORT.md) |
 
 The engine choice remains host identity plus coherence fixes. Native profile state is separate while host-derived fingerprint characteristics may be shared. A persona engine requires a separate evidence-backed decision. Existing engines retain explicit capabilities and qualification. [ADR 0005](adr/0005-agent-first-scope.md).
 
@@ -34,7 +34,7 @@ First use should end with a useful exported collection and a coverage statement.
 3. Derive site readiness from dated Task/source evidence, including Profile/Task revision, proxy configuration and actual engine version. Current `source.ready` conditions can check visible account text; this is site-specific evidence. The proposed journey permits an observed marker or a recorded human acknowledgement that the expected account was not checked, counted separately. A reusable readiness view is proposed work.
 4. Make Attention explain the obstacle, retained progress and next action. Re-observe after takeover. Preserve each pagination mode's actual restart/resume behavior and uncertain outcomes.
 5. Expose result coverage, missing fields and comparison eligibility beside records and export. Only compatible complete Runs can report absence from the later captured scope. This is not proof of website deletion or immunity to ordering drift.
-6. Improve authoring through existing agent Task save/preview and the planned picker. Reviewable configuration changes are proposed work. Current admin-authorized `task.save` does not require human approval.
+6. Improve authoring through existing agent Task save/preview and the element picker. Reviewable configuration changes are proposed work. Current admin-authorized `task.save` does not require human approval.
 7. Complete approved fleet and resource improvements in dependency order. Measure observation cost and operator effort together with correctness.
 
 These are optimization priorities, not a claim that the proposed guided journey or readiness view is implemented. Future changes require scoped tickets against accepted expansion contracts.
