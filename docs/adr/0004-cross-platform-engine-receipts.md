@@ -7,7 +7,7 @@ Date: 2026-10-04
 
 The owned native Canvas engine has a strict schema-v1 receipt and verified Intel macOS build/rendering evidence. Its source and patch pins, complete app manifest, saved profile pins and actual host graphics form one bounded contract. Extending the engine to other OS/architecture targets by loosening this contract would risk selecting the wrong binary or implying that the Intel rendering results qualify another host.
 
-The available machine is an Intel Mac. Chromium supports an arm64 Mac cross-build; Linux can be exercised in a local amd64 guest. Windows Chromium cross-builds require a separately prepared Microsoft toolchain that is unavailable. Neither compilation nor a Wails controller cross-build supplies target browser runtime, native GPU or installation evidence. Additional hardware is outside the current instruction. [Platform research](../../.scratch/universal-engine/research/platform-builds.md) records the first-party constraints.
+The available machine is an Intel Mac. Chromium supports an arm64 Mac cross-build; Linux can be exercised in a local amd64 guest. Windows Chromium cross-builds require a separately prepared Microsoft toolchain that is unavailable. Neither compilation nor a Wails controller cross-build supplies target browser runtime, native GPU or installation evidence. Additional hardware is outside the current instruction. Local-only platform research notes record the first-party constraints.
 
 ## Decision
 
@@ -26,4 +26,4 @@ Receipt evolution does not invalidate existing installed Intel builds or let new
 
 This extends [ADR 0002](0002-native-canvas-rendering.md) without expanding its Canvas patch or detector claims, and preserves [ADR 0001](0001-wails-go-runtime.md)'s separation between desktop controller and target engines. Universal undetectability, account safety and exactly-once third-party writes remain outside product guarantees. Automatic CAPTCHA providers remain backlog-only.
 
-The [effort specification](../../.scratch/universal-engine/spec.md) owns acceptance, dependencies and actual consultation/model provenance. Completed tools-disabled architecture advice is not a completed source/code review or runtime check.
+The local-only effort specification owns acceptance, dependencies and actual consultation/model provenance. Completed tools-disabled architecture advice is not a completed source/code review or runtime check.

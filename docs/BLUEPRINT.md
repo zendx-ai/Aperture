@@ -4,7 +4,7 @@ Updated: 2026-10-23. Product and evaluation direction; capability status is main
 
 ## Product decision
 
-Aperture serves developers whose existing agents need persistent browser profiles first, and multi-account operators second. The accepted scope is all four [expansion waves](../.scratch/aperture-expansion/spec.md), in dependency order. [ADR 0005](adr/0005-agent-first-scope.md) supersedes the October 3 demand-gated feature cut and same-portal cohort requirement. Payment, repeat use, correctness and support cost still govern commercial claims.
+Aperture serves developers whose existing agents need persistent browser profiles first, and multi-account operators second. The accepted scope is all four expansion waves (tracked in local-only planning records), in dependency order. [ADR 0005](adr/0005-agent-first-scope.md) supersedes the October 3 demand-gated feature cut and same-portal cohort requirement. Payment, repeat use, correctness and support cost still govern commercial claims.
 
 The user confirmed the next optimization goal on October 23: complete recurring work with less setup and human supervision. The first workflow is collection, comparison and export from signed-in portals. The local-only competitive research and decision record (`research.md` and `decisions.md` under `.scratch/product-optimization-2026-10-23/`) contain the dated evidence and consultation status; those records are not included in a clean checkout.
 
@@ -17,11 +17,11 @@ The [feature inventory](FEATURES.md) covers every current capability family, its
 | Work | Current position | Owning source |
 | --- | --- | --- |
 | Profiles, engines, input, collections, writes, checkpoints and resources | In source; evidence is engine- and candidate-specific | [Practice guide](guide.md), [support](SUPPORT.md) |
-| Versioned Tasks and durable Runs with bindings, pagination, partial results, repeat, comparison and export | In source; original production acceptance is dated | [Tasks](tasks.md), [production spec](../.scratch/aperture-production/spec.md) |
-| Correctness and identity routing | Approved wave 1; preserve exact probe and qualification limits | [Expansion tickets](../.scratch/aperture-expansion/spec.md#tickets) |
+| Versioned Tasks and durable Runs with bindings, pagination, partial results, repeat, comparison and export | In source; original production acceptance is dated | [Tasks](tasks.md), local-only production spec |
+| Correctness and identity routing | Approved wave 1; preserve exact probe and qualification limits | Local-only expansion tickets |
 | Client setup, grants, observations/actions, diagnostics, external control and Attention | Wave 2 implementation in current tree; outstanding acceptance remains explicit | [Client setup](agents-setup.md), [support](SUPPORT.md) |
-| Proxy lifecycle, groups, bulk actions, templates, Trash, transfers and site-observation panel | Approved wave 3; planned | [Expansion decisions](../.scratch/aperture-expansion/decisions.md) |
-| Element picker, server-sent events, retention and takeover display | Approved wave 4; planned | [Expansion spec](../.scratch/aperture-expansion/spec.md) |
+| Proxy lifecycle, groups, bulk actions, templates, Trash, transfers and site-observation panel | Approved wave 3; planned | Local-only expansion decisions |
+| Element picker, server-sent events, retention and takeover display | Approved wave 4; planned | Local-only expansion spec |
 
 The engine choice remains host identity plus coherence fixes. Native profile state is separate while host-derived fingerprint characteristics may be shared. A persona engine requires a separate evidence-backed decision. Existing engines retain explicit capabilities and qualification. [ADR 0005](adr/0005-agent-first-scope.md).
 

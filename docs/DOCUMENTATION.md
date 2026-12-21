@@ -27,7 +27,7 @@ Use the glossary's words consistently. Prefer short, active sentences. Put one a
 
 Use tables for parallel facts and diagrams for state, ownership or sequence. Interactive views must distinguish illustrative scenario facts from evidence the real controller can observe. Keep an equivalent text explanation. Narration is optional; it must have a transcript and a visible stop control.
 
-This follows the clear-writing and richer-explanation approach in the [Karpathy assessment](../.scratch/fingerprint-browser-product/research/karpathy-project-documentation-assessment.md). The style is inspired by Simplified Technical English; formal STE conformity is not a project requirement.
+This follows a clear-writing and richer-explanation approach recorded in local-only documentation research notes. The style is inspired by Simplified Technical English; formal STE conformity is not a project requirement.
 
 ## Preview and check
 
@@ -36,7 +36,7 @@ npm run docs:check
 npm run docs:test
 ```
 
-`docs:check` checks local Markdown/HTML links, fragments and referenced npm scripts in the root guides, `docs/`, `engine/`, `docker/`, `tests/external/` and the documentation effort under `.scratch/aperture-documentation/`. Go tests in `internal/domain` and `internal/agent` enforce command/action and MCP tool reference coverage:
+`docs:check` checks local Markdown/HTML links, fragments and referenced npm scripts in the root guides, `docs/`, `engine/`, `docker/` and `tests/external/`. Go tests in `internal/domain` and `internal/agent` enforce command/action and MCP tool reference coverage:
 
 ```sh
 go test ./internal/domain ./internal/agent -run '^(TestEveryCommandAndActionIsDocumented|TestMCPToolsHaveCommandReferenceRows)$' -count=1

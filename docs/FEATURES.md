@@ -62,7 +62,7 @@ The [API authority matrix](API.md) owns each operation's permission contract. Sc
 
 ## Additional workspace tools
 
-The current workspace includes shared proxies, groups, bulk actions, templates, Trash, cookies, portable archives, CSV import, the identity inspector, element picker, live events, retention settings and takeover display. See the [operator guide](guide.md) and [expansion decisions](../.scratch/aperture-expansion/spec.md#tickets).
+The current workspace includes shared proxies, groups, bulk actions, templates, Trash, cookies, portable archives, CSV import, the identity inspector, element picker, live events, retention settings and takeover display. See the [operator guide](guide.md) and local-only expansion tickets.
 
 The [blueprint](BLUEPRINT.md#improve-the-recurring-journey) adds proposed activation/readiness/recovery improvements for the selected portal workflow. They need scoped implementation work and are distinct from current capabilities.
 

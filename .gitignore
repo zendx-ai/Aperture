@@ -12,8 +12,8 @@
 /artifacts/
 /test-results/
 /playwright-report/
-/.impeccable/review/
-/.impeccable/mocks/
+/.impeccable/
+/.scratch/
 *.log
 .DS_Store
 .env
@@ -21,7 +21,3 @@
 !.env.example
 .vitest/
 __pycache__/
-/.scratch/native-rendering-engine
-/.scratch/rendering-repair-*/
-/.scratch/*/*-events.jsonl
-/.scratch/*/graft/

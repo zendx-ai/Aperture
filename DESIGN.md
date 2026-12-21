@@ -100,7 +100,7 @@ components:
 
 Aperture uses familiar desktop controls, light mineral surfaces and precise rules to keep attention on browser work. Cobalt marks primary actions. A pale blue rail separates navigation from the working surface. Density supports sustained use at a desk.
 
-The visual system is implemented in [styles.css](src/ui/styles.css). Its first workspace composition is recorded separately in the [surface brief](.impeccable/surfaces/src-ui-app-tsx.md). This document describes the shipped interface, rather than a new visual direction.
+The visual system is implemented in [styles.css](src/ui/styles.css). Its first workspace composition is recorded separately in a local-only surface brief (not published in this repository). This document describes the shipped interface, rather than a new visual direction.
 
 **Key Characteristics:**
 
@@ -169,7 +169,7 @@ There are no decorative shipping raster assets. Browser previews, screenshots an
 
 ### Input pacing and website rules
 
-One native Input pacing select above the live viewer offers Use website rules, Fast and Natural. The controls reuse the established fields, buttons, mineral surfaces and compact type; the [surface brief](.impeccable/surfaces/input-pacing.md) records their placement and scope.
+One native Input pacing select above the live viewer offers Use website rules, Fast and Natural. The controls reuse the established fields, buttons, mineral surfaces and compact type; placement and scope details are recorded in a local-only surface brief (not published in this repository).
 
 **The Pacing Source Rule.** Keep the effective mode and its source beside the choice. Emphasize the mode with ink and weight; show temporary override, website rule or profile default in muted text. Announce result changes politely.
 

@@ -29,7 +29,7 @@ The historical gate report retained locally at `release/stable/gates.json` was g
 | WebM capture | `npm run test:recording` with FFmpeg configured | [Browser tests](../internal/browser/runtime_test.go) |
 | User workflow, exports and uncertain recovery | `npm run test:e2e` | [UI journeys](../tests/e2e/), [Go validation](VALIDATION.md) |
 | Native desktop package and connections | Build with `npm run package:desktop`, then run `npm run test:desktop` on that unchanged candidate in an interactive Intel macOS 15+ session | [Packaged smoke](../cmd/aperture-desktop-smoke/main_darwin.go) |
-| Release artifact, dependencies and external prerequisites | `npm run release:audit -- --checks --smoke` | [Release guide](RELEASE.md), [release ticket](../.scratch/aperture-production/issues/03-release-security-and-delivery.md) |
+| Release artifact, dependencies and external prerequisites | `npm run release:audit -- --checks --smoke` | [Release guide](RELEASE.md) |
 | Reader instructions and interactive explanation | `npm run docs:check`, `npm run docs:test` | [Documentation verification](documentation-validation.md) |
 
 The commands identify repeatable checks; a row is not a claim that every command ran on every revision. [VALIDATION.md](VALIDATION.md) records the dated scopes and separates the earlier Electron evidence. The subsequent [defect review](review-2026-10-03.md) records its own working-tree status. [Documentation verification](documentation-validation.md) states exactly what this documentation change reran.
@@ -50,4 +50,4 @@ Current source includes client setup/doctor, credential-bound durable grants, re
 
 The [retained expansion qualification](VALIDATION.md#retained-expansion-qualification) records failed browser, UI and external-client batches plus bounded repairs. Those failures remain visible until the corresponding full checks pass on an identified candidate.
 
-The remaining proxy/fleet/portability and building/scale work is planned in [expansion waves 3 and 4](../.scratch/aperture-expansion/spec.md). Native host identity is shared across profiles; profile isolation is not universal fingerprint uniqueness or a guarantee against website detection.
+The remaining proxy/fleet/portability and building/scale work is planned in expansion waves 3 and 4 (tracked in local-only planning records). Native host identity is shared across profiles; profile isolation is not universal fingerprint uniqueness or a guarantee against website detection.

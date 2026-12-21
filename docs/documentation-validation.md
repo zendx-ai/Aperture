@@ -56,7 +56,7 @@ This was a documentation/source review with targeted reference tests and diagram
 
 Status: verified; Standards and Spec reviews passed.
 
-The [documentation spec](../.scratch/aperture-documentation/spec.md) defines this change. Work began at `b943333` with existing uncommitted Go defect fixes and updated documentation. A private pre-edit snapshot pins this task's review scope. Those existing changes are not introduced by this documentation effort.
+The local-only documentation spec defines this change. Work began at `b943333` with existing uncommitted Go defect fixes and updated documentation. A private pre-edit snapshot pins this task's review scope. Those existing changes are not introduced by this documentation effort.
 
 ## Checks completed
 

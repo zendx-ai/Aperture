@@ -1,6 +1,6 @@
 # Delivery and expansion backlog
 
-Updated: 2026-10-23. Current scope is the four approved [expansion waves](../.scratch/aperture-expansion/spec.md), under [ADR 0005](adr/0005-agent-first-scope.md). The October 3 roadmap is historical research. Its demand-gated feature order and same-portal cohort rule are superseded. The [feature inventory](FEATURES.md) separates current source from planned and deferred capabilities.
+Updated: 2026-10-23. Current scope is the four approved expansion waves (local-only planning records), under [ADR 0005](adr/0005-agent-first-scope.md). The October 3 roadmap is historical research. Its demand-gated feature order and same-portal cohort rule are superseded. The [feature inventory](FEATURES.md) separates current source from planned and deferred capabilities.
 
 ## Finish accepted work
 
@@ -13,7 +13,7 @@ Work genuine blocking tickets first. Source presence does not complete a ticket'
 | 3 | Shared contract/migration, Proxy entity/revisions and relay, proxy checks, groups/views/bulk, templates, Trash, cookie/archive/CSV transfer and site-observation panel | Planned, tickets 16.0–23; dependent on wave 2 and specified shared contracts |
 | 4 | Element picker, server-sent events, retention and takeover display | Planned, tickets 24–27; preserve each ticket's dependencies |
 
-The [expansion decisions](../.scratch/aperture-expansion/decisions.md) own detailed semantics. Proxy changes cannot bypass active-use checks, imports must disclose loss, Trash does not imply automatic deletion, and retention must preserve unresolved evidence and replay tombstones. These remain future contracts until implemented and accepted.
+The local-only expansion decisions record owns detailed semantics. Proxy changes cannot bypass active-use checks, imports must disclose loss, Trash does not imply automatic deletion, and retention must preserve unresolved evidence and replay tombstones. These remain future contracts until implemented and accepted.
 
 ## Optimize the approved collection journey
 

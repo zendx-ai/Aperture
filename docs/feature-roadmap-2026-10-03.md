@@ -2,7 +2,7 @@
 
 Research date: **2026-10-03, Asia/Singapore**. Status: research, three-round Claude discussion and independent Standards/Spec reviews complete. These are proposed additions and release requirements, not shipped capabilities or a claim of product–market fit.
 
-Historical scope notice, 2026-10-23: [ADR 0005](adr/0005-agent-first-scope.md) supersedes this document's demand-gated feature cut and same-portal cohort rule. All four [expansion waves](../.scratch/aperture-expansion/spec.md) are approved. Use [Features](FEATURES.md), [Blueprint](BLUEPRINT.md) and [Backlog](BACKLOG.md) for current capability status and direction. The research, proposed thresholds and consultation below retain their original October 3 context.
+Historical scope notice, 2026-10-23: [ADR 0005](adr/0005-agent-first-scope.md) supersedes this document's demand-gated feature cut and same-portal cohort rule. All four expansion waves (tracked in local-only planning records) are approved. Use [Features](FEATURES.md), [Blueprint](BLUEPRINT.md) and [Backlog](BACKLOG.md) for current capability status and direction. The research, proposed thresholds and consultation below retain their original October 3 context.
 
 ## Product recommendation
 
@@ -14,15 +14,17 @@ The proposed advantage is fewer human repair/review minutes at equal or better o
 
 ## Research and evidence
 
-- [Direct competitors](../.scratch/fingerprint-browser-product/research/feature-expansion-2026-10-03/direct-competitors.md): 12 products, commercial units, operational contracts, dated primary links and unresolved entitlements.
-- [Agent infrastructure and economics](../.scratch/fingerprint-browser-product/research/feature-expansion-2026-10-03/agent-market.md): five infrastructure providers, Muse, Manus and OpenClaw; deployment, permission, state and cost distinctions.
-- [Community ledger](../.scratch/fingerprint-browser-product/research/feature-expansion-2026-10-03/community-evidence.md): 29 observations with dates, issue/fix status, confidence, counterevidence and payment-evidence limits. E01–E29 below refer to this ledger, not 29 verified buyers.
-- [Current baseline and technical gates](../.scratch/fingerprint-browser-product/research/feature-expansion-2026-10-03/baseline-and-technical-gates.md): source snapshot, current implementation boundaries, state coverage, engine rights and verified-agent compatibility.
-- [Claude discussion and provenance](../.scratch/fingerprint-browser-product/research/feature-expansion-2026-10-03/claude-discussion.md): three completed replies from the same verified Opus 5.5 session at xhigh effort, disagreements, corrections and retained decisions. Its opinions are separate from the source evidence.
+The following research notes are kept local-only outside this public repository:
+
+- Direct competitors: 12 products, commercial units, operational contracts, dated primary links and unresolved entitlements.
+- Agent infrastructure and economics: five infrastructure providers, Muse, Manus and OpenClaw; deployment, permission, state and cost distinctions.
+- Community ledger: 29 observations with dates, issue/fix status, confidence, counterevidence and payment-evidence limits. E01–E29 below refer to this ledger, not 29 verified buyers.
+- Current baseline and technical gates: source snapshot, current implementation boundaries, state coverage, engine rights and verified-agent compatibility.
+- Claude discussion and provenance: three completed replies from the same verified Opus 5.5 session at xhigh effort, disagreements, corrections and retained decisions. Its opinions are separate from the source evidence.
 
 The supplied competitive report was read in full and used as a source of hypotheses to verify. Public documentation establishes what vendors document; community accounts establish reported experiences; neither establishes comparative runtime quality. This pass did not purchase services, benchmark competitors, contact customers, or operate external accounts.
 
-The [research index](../.scratch/fingerprint-browser-product/research/feature-expansion-2026-10-03/README.md) records coverage, model provenance, review corrections and validation. Independent review found one material conflict with the older launch order; the backlog, blueprint and research-slice labels were reconciled to this roadmap before both reviews completed without remaining material findings.
+The local-only research index records coverage, model provenance, review corrections and validation. Independent review found one material conflict with the older launch order; the backlog, blueprint and research-slice labels were reconciled to this roadmap before both reviews completed without remaining material findings.
 
 ## What changes after this research
 
@@ -37,7 +39,7 @@ The [research index](../.scratch/fingerprint-browser-product/research/feature-ex
 
 Profiles, disposable sessions, proxy settings, actual engine disclosure, control leases, human takeover, visible-page Collections, source-backed exports, declared-write Proposals/Receipts, uncertain outcomes, stopped-profile checkpoints, PNG/WebM and local HTTP/CLI/MCP already exist in the draft. Their local evidence is in [Validation](VALIDATION.md); external-site and commercial guarantees remain separate.
 
-Controller-scoped input pacing and website rules are [in progress](../.scratch/aperture-input-policy/spec.md). Their `pacing.source: "task"` is a temporary control override; the wire `inputMode` values are `rules`, `instant` and `natural`. It is not an implemented Task object or scheduler. Finish that effort without duplicating it in this roadmap.
+Controller-scoped input pacing and website rules are tracked in local-only planning notes. Their `pacing.source: "task"` is a temporary control override; the wire `inputMode` values are `rules`, `instant` and `natural`. It is not an implemented Task object or scheduler. Finish that effort without duplicating it in this roadmap.
 
 ## First customer pilot and first paid scope
 

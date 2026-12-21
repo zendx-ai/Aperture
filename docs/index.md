@@ -41,13 +41,11 @@ The interactive page opens directly in a browser from this checkout. In a source
 ## Understand scope and decisions
 
 - [Product purpose](../PRODUCT.md), [commercial blueprint](BLUEPRINT.md) and [expansion backlog](BACKLOG.md).
-- [Current feature inventory](FEATURES.md), [approved expansion](../.scratch/aperture-expansion/spec.md) and [agent-first decision](adr/0005-agent-first-scope.md).
+- [Current feature inventory](FEATURES.md) and [agent-first decision](adr/0005-agent-first-scope.md).
 - [Commercial optimization summary](BLUEPRINT.md) and [October 23 verification record](documentation-validation.md#23-october-2026-feature-coverage-and-product-optimization); detailed research and consultation records under `.scratch/product-optimization-2026-10-23/` remain local-only.
 - [October 3 roadmap](feature-roadmap-2026-10-03.md): historical research; ADR 0005 supersedes its feature-demand gates and same-portal cohort requirement.
 - [Design system](../DESIGN.md).
 - [Linux engine provenance and limits](../docker/ENGINE-NOTICE.md), [native Canvas engine](../engine/README.md), [rendering evidence](rendering-validation.md) and [third-party notices](../THIRD_PARTY_NOTICES.md).
-- [Original 40-story draft](../.scratch/aperture-v1/spec.md) and [documentation effort](../.scratch/aperture-documentation/spec.md).
-- [Production expansion specification](../.scratch/aperture-production/spec.md) and [live demand research](../.scratch/aperture-production/research/live-demand.md).
-- [Research and review history](HISTORY.md).
+- [Research and review history](HISTORY.md). (Detailed internal planning and research records under `.scratch/` and `.impeccable/` are local-only and excluded from the public repository.)
 
 Current instructions describe the Go controller and Wails desktop app. Earlier Electron/TypeScript research is retained as dated evidence. The [support matrix](SUPPORT.md) makes that distinction explicit.

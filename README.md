@@ -114,7 +114,7 @@ npm run package:desktop
 npm run test:desktop        # requires an interactive Intel macOS 15+ session
 ```
 
-The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. The current [expansion specification](.scratch/aperture-expansion/spec.md) follows the durable [production core](.scratch/aperture-production/spec.md); the original 40-story draft and [October 3 review](docs/review-2026-10-03.md) are historical.
+The [validation record](docs/VALIDATION.md) separates controlled local evidence from untested external platforms. Read the [architecture](docs/ARCHITECTURE.md), [product blueprint](docs/BLUEPRINT.md), [backlog](docs/BACKLOG.md), and [design system](DESIGN.md) for scope and rationale. Internal planning specifications are kept local-only outside this public repository; the [October 3 review](docs/review-2026-10-03.md) is historical.
 
 Reddit, REDnote, BOSS直聘 and Taobao can be opened as ordinary websites, but authenticated workflows there are not certified by the local tests. Automatic CAPTCHA providers are backlog-only. Billing, managed hosting, team administration and signed commercial distribution are later work.
 

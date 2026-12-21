@@ -2,7 +2,7 @@
 
 > Historical first-pass review. The subsequent [defect review and optimization](review-2026-10-03.md) found and repaired additional concurrency, compatibility and desktop issues. Use that report and the current validation record for the latest evidence.
 
-Baseline: `afd5dfa`. Migration and follow-up commits: `657b8ef`, `22cc591`, `e9676c3`. Sources: `AGENTS.md`, `CONTEXT.md`, [ADR 0001](adr/0001-wails-go-runtime.md), the [40-story spec](../.scratch/aperture-v1/spec.md) and its six issue files. This review covers the local first draft, not external websites or commercial distribution.
+Baseline: `afd5dfa`. Migration and follow-up commits: `657b8ef`, `22cc591`, `e9676c3`. Sources: `AGENTS.md`, `CONTEXT.md`, [ADR 0001](adr/0001-wails-go-runtime.md), and the local-only 40-story spec and six issue files. This review covers the local first draft, not external websites or commercial distribution.
 
 ## Standards
 

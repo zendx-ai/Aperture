@@ -88,7 +88,7 @@ There is no automatic updater or background replacement service in this release.
 | `npm run test:desktop` | Exact-candidate WebKit navigation, packaged CLI/MCP and native host lifecycle are exercised when the command passes | Packaged executable → native delegate policy → local API |
 | `security find-identity -v -p codesigning` | This host reported zero valid identities on 2026-10-03 | Developer ID → notarization → stapling → Gatekeeper → clean-machine qualification |
 
-The [production release ticket](../.scratch/aperture-production/issues/03-release-security-and-delivery.md) records the actual commands executed for this change. These command descriptions do not imply that an unrun gate passed.
+The local-only production release ticket records the actual commands executed for this change. These command descriptions do not imply that an unrun gate passed.
 
 
 ## Toolchain security baseline

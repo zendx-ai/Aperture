@@ -28,7 +28,6 @@ const files = [
   ...walk(resolve(root, 'engine')),
   ...walk(resolve(root, 'docker')),
   ...walk(resolve(root, 'tests/external')),
-  ...walk(resolve(root, '.scratch/aperture-documentation')),
 ];
 let scripts = {};
 try { scripts = JSON.parse(read(resolve(root, 'package.json'))).scripts ?? {}; }

@@ -390,7 +390,7 @@ A selector chain can target a frame without guessing its descriptive index:
 
 Supply the actual current lease in HTTP requests. CLI and MCP add their retained lease. Every selector in the chain must match one element. Use `shadow: "open"` to pierce open shadow roots in the final document. Prefer a fresh observation reference when available.
 
-Workspace dispatch forwards these options and registers the runtime's full snapshot as a read-authority artifact. Diff requests report `baseline: "missing" | "incompatible" | "compatible"`; missing or incompatible baselines return a full snapshot. Elements identify their frame with `frame: {path, origin}`. [Ticket 10 validation](../.scratch/aperture-expansion/issues/10-observation-v2-locators.md#validation) records executed checks and remaining qualification. The [retained browser batch and bounded repairs](VALIDATION.md#retained-expansion-qualification) include failures and targeted reruns; a complete passing batch for the current tree is not recorded.
+Workspace dispatch forwards these options and registers the runtime's full snapshot as a read-authority artifact. Diff requests report `baseline: "missing" | "incompatible" | "compatible"`; missing or incompatible baselines return a full snapshot. Elements identify their frame with `frame: {path, origin}`. Local-only Ticket 10 notes record executed checks and remaining qualification. The [retained browser batch and bounded repairs](VALIDATION.md#retained-expansion-qualification) include failures and targeted reruns; a complete passing batch for the current tree is not recorded.
 
 ## Wait, select, dialogs and files
 
