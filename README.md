@@ -14,11 +14,11 @@
 </p>
 
 <p>
-  <a href="https://github.com/zendx-ai/Aperture/releases"><img alt="Releases" src="https://img.shields.io/badge/Releases-macOS%20%7C%20Linux%20%7C%20Windows-265cec?style=flat-square" /></a>
-  <img alt="Go 1.26+" src="https://img.shields.io/badge/Go-1.26%2B%20%C2%B7%20Wails%203-00ADD8?style=flat-square&logo=go&logoColor=white" />
-  <img alt="React 19" src="https://img.shields.io/badge/UI-React%2019%20%C2%B7%20TypeScript-184fce?style=flat-square&logo=react&logoColor=white" />
-  <img alt="MCP Tools" src="https://img.shields.io/badge/MCP-28%20Tools-15213a?style=flat-square" />
-  <img alt="Commands" src="https://img.shields.io/badge/Commands-97%20Registered-364561?style=flat-square" />
+  <a href="https://github.com/zendx-ai/Aperture/releases"><img alt="Releases" src="https://img.shields.io/badge/Releases-macOS%20%C2%B7%20Linux%20%C2%B7%20Win-265cec?style=flat-square" /></a>
+  <img alt="Go 1.26+" src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat-square&logo=go&logoColor=white" />
+  <img alt="Wails 3" src="https://img.shields.io/badge/Wails-3-184fce?style=flat-square" />
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-15213a?style=flat-square&logo=react&logoColor=61DAFB" />
+  <img alt="MCP Tools" src="https://img.shields.io/badge/MCP-28%20Tools-364561?style=flat-square" />
   <a href="LICENSE"><img alt="License: MITNC-1.0" src="https://img.shields.io/badge/License-MITNC--1.0-52647d?style=flat-square" /></a>
 </p>
 
