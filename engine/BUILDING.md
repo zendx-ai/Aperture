@@ -79,6 +79,29 @@ GN itself uses the installed Xcode compiler because that driver automatically fi
 
 [compile-macos.sh](tools/compile-macos.sh) takes the private build root as its first argument and runs the final Ninja step with private temporary files, 32 Ninja jobs by default and a 4-worker cap for each Python process pool, a process-local file limit and a process-scoped sleep assertion. Set `APERTURE_NINJA_JOBS` to a positive integer to match available CPU and memory; the first build varied its outer concurrency with measured resource pressure. The outer Ninja limit does not constrain a generator's internal process pool; both limits are required on this host. It can resume a failed build after the concrete error is fixed. Build fixes must be captured as explicit patches before they enter the final receipt.
 
+## Optional Intel release configuration
+
+Use this separate output to test the normal release setting for Chromium's development assertions. The original Intel recipe is a non-official build. Its upstream GN defaults include always-on and expensive debug assertions. The [Intel override](release.macos-x64.gn) turns off `dcheck_always_on`, which also turns off the inherited expensive debug assertions on this source revision. It leaves the existing Canvas patch, sandbox configuration, source, toolchain, original Intel export and Apple Silicon recipe unchanged.
+
+Start from the prepared Intel tree with the same environment and GN executable as above. Use a new output directory. Keep the separator newline so the combined arguments match the reviewed digest.
+
+```sh
+cd "$APERTURE_ENGINE_BUILD/src"
+mkdir -m 700 out/ReleaseIntel
+{
+  cat "$APERTURE_REPO/engine/args.macos-x64.gn"
+  printf '\n'
+  cat "$APERTURE_REPO/engine/release.macos-x64.gn"
+} > out/ReleaseIntel/args.gn
+out/Default/gn gen out/ReleaseIntel --fail-on-unused-args
+APERTURE_BUILD_OUTPUT=out/ReleaseIntel \
+  "$APERTURE_REPO/engine/tools/compile-macos.sh" "$APERTURE_ENGINE_BUILD"
+python3 "$APERTURE_REPO/engine/tools/export-macos.py" --release-build \
+  "$APERTURE_ENGINE_BUILD" "$APERTURE_ENGINE_BUILD/../export-release-intel"
+```
+
+Expected combined GN argument SHA-256 is `aeedf91ffe4a9b1fc797ec9ecb2657976676ad5c717c4dc8409ae506722c7cb7`. The version 2 receipt binds the build ID to both the bundle and the complete recipe. Install into a separate private workspace for testing. Run the [rendering checks](tests/README.md), the installed-engine tests and the [browser workloads](../docs/agent-benchmarks.md) for these exact bytes before relying on a performance or rendering claim. This local configuration has no Apple distribution signature or automatic upgrade path.
+
 ## Cross-build for Apple Silicon on Intel macOS
 
 Chromium's pinned `src/docs/mac_arm64.md` supports cross-building on an Intel Mac with `target_cpu = "arm64"`. Use the same patched source, Xcode SDK, host LLVM, Node, Rust compiler and esbuild inputs as the Intel build. Keep the separate [ARM64 arguments](args.macos-arm64.gn) and [input manifest](inputs.macos-arm64.json); the GN arguments differ from Intel only in `target_cpu`. This recipe creates a separate `out/Arm64` and preserves `out/Default` and the existing Intel export.
@@ -116,13 +139,15 @@ python3 "$APERTURE_REPO/engine/tools/export-macos.py" \
 
 The [Intel exporter](tools/export-macos.py) and [ARM64 exporter](tools/export-macos-arm64.py) use one [shared verification and packaging flow](tools/export_common.py). It verifies source archive size and hash, at least one supported digest for each toolchain archive, pinned clean tooling repositories, tracked series and patch files within those repositories, the owned source patch, exact GN arguments, app version and completed Chrome target. Those checks do not independently reconstruct the source tree or prove complete upstream patch application.
 
-Each exporter retains its binary checks and receipt writer. Intel copies `src/out/Default/Chromium.app`; ARM64 copies `src/out/Arm64/Chromium.app`. The shared flow checks the copy, embeds `Contents/Resources/ApertureThirdPartyNotices.txt` with the three exact license texts and pinned source/patch references, ad-hoc signs the copy, verifies the signature and encodes its manifest in process. It publishes the staged directory with an exclusive atomic rename. An existing destination, including one created during packaging, is preserved. Neither exporter changes global signing or toolchain configuration. Intel schema-v1 receipt, manifest and notice bytes remain pinned by golden fixtures; ARM64 retains its separate schema-v2 recipe and receipt.
+The original Intel command copies `src/out/Default/Chromium.app` and writes the original version 1 receipt. Intel with `--release-build` uses `src/out/ReleaseIntel/Chromium.app`. ARM64 uses `src/out/Arm64/Chromium.app`. Both version 2 exports use the [shared recipe writer](tools/export_macos_v2.py), which verifies the architecture of the launcher, framework, helpers and libraries before and after copying. The ARM64 command also verifies its cross-compiled Rust standard library. The shared flow checks the copy, embeds `Contents/Resources/ApertureThirdPartyNotices.txt` with the three exact license texts and pinned source/patch references, ad-hoc signs the copy, verifies the signature and encodes its manifest in process. It publishes the staged directory with an exclusive atomic rename. An existing destination, including one created during packaging, is preserved. Neither exporter changes global signing or toolchain configuration. Intel schema-v1 receipt, manifest and notice bytes remain pinned by golden fixtures; ARM64 retains its separate schema-v2 recipe and receipt.
 
-The export contains:
+Each export includes the application and two verification files.
 
 - `Chromium.app`, with all framework code, helpers, resources and the self-contained `ApertureThirdPartyNotices.txt` notice. The notice points to `chrome://credits` for other dependencies and contains no broken repository links.
 - `bundle-manifest.json`, a sorted top-level array of every regular file and symlink, including numeric permission bits, content hashes and relative internal link targets.
-- `build-receipt.json`, with the installer's exact engine/version/platform fields, flat source and Canvas patch hashes, manifest digest, the intended upstream patch order under `declaredRecipePatches`, explicit `sourceChecks`, compiler/SDK versions observed at export, GN configuration and signing details.
+- `build-receipt.json`, with the engine, version, platform, source and Canvas patch hashes, manifest digest and signing details.
+
+The original Intel receipt includes the declared patch order, source checks, observed toolchain versions and GN arguments directly. Version 2 exports put that information in a separate `build-recipe.json`. Their receipts include its SHA-256 digest, the Mach-O architecture inventory and the build ID. Keep the recipe file with its matching receipt and bundle.
 
 Hashing only `Contents/MacOS/Chromium` is insufficient because the engine code lives in the framework. The shared [bundle walker and manifest encoder](tools/export_common.py) cover the whole signed bundle and reject links outside it. [manifest-bundle.py](tools/manifest-bundle.py) exposes the same encoder as a standalone command. Ad-hoc signing is for local testing; it does not notarize a commercial release.
 

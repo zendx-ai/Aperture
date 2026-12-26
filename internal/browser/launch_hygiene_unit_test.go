@@ -8,6 +8,33 @@ import (
 	"aperture/internal/domain"
 )
 
+func TestHeadlessChromeSkipsOnlyUnusedSuggestionsAndLinkMetrics(t *testing.T) {
+	for _, engine := range []domain.EngineKind{"chromium", "native-fingerprint"} {
+		for _, display := range []domain.DisplayMode{domain.DisplayHeadless, domain.DisplayWindow, domain.DisplayBackground} {
+			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
+				in := domain.RuntimeLaunch{Display: display, DataDir: t.TempDir(), Profile: domain.Profile{Engine: engine}}
+				cfg, err := nativeLauncher(t.Context(), nativeProfilePolicy{Family: string(engine), Executable: "/unused/browser"}, in, defaultDisplay(), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := ""
+				if engine == "chromium" && display == domain.DisplayHeadless {
+					want = "--disable-features=ContextualCueing,GlicZeroStateSuggestions,NavigationPredictor"
+				}
+				var got string
+				for _, arg := range cfg.FormatArgs() {
+					if strings.HasPrefix(arg, "--disable-features=") {
+						got += arg
+					}
+				}
+				if got != want {
+					t.Fatalf("feature overrides = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
 func TestNativeLauncherOmitsWebRTCFlag(t *testing.T) {
 	for _, family := range []string{"chromium", "native-fingerprint"} {
 		for _, proxied := range []bool{false, true} {

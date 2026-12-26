@@ -47,24 +47,14 @@ func recordKey(r domain.ResearchRecord) string {
 	return hash(canonicalJSON(map[string]any{"text": r.Text, "href": r.Href, "sourceUrl": r.SourceURL, "parentId": r.ParentID}))
 }
 
-func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.ExtractInput, p domain.Principal, lease *domain.Lease, target *domain.ExpectedTarget) (domain.CommandData, error) {
+func (w *Workspace) extract(ctx context.Context, command domain.Command, input domain.ExtractInput, p domain.Principal) (domain.CommandData, error) {
 	var d domain.CommandData
-	generation, grantErr := w.grant(sessionID, p, lease)
-	if grantErr != nil {
-		return d, grantErr
+	inputCtx, generation, done, err := w.beginCapture(ctx, command, p)
+	if err != nil {
+		return d, err
 	}
-	m := w.lock(sessionID)
-	m.Lock()
-	defer m.Unlock()
-	ctx, grantErr = w.guardExpectedTarget(ctx, sessionID, target, p, lease)
-	if grantErr != nil {
-		return d, grantErr
-	}
-	inputCtx, cancel, grantErr := w.beginInput(ctx, sessionID, p, generation, lease)
-	if grantErr != nil {
-		return d, grantErr
-	}
-	defer cancel()
+	defer done()
+	sessionID, lease := command.SessionID, command.Lease
 	session, err := w.running(sessionID)
 	if err != nil {
 		return d, err

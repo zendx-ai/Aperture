@@ -8,7 +8,7 @@ Use the [complete command reference](reference/commands.md) for exact fields, de
 
 The trusted Windows view can use [local speech](windows.md#local-speech). `POST /api/voice/transcribe` accepts `language=en` (default) or `zh`, `Content-Type: audio/wav`, a 44-byte RIFF/WAVE PCM header and up to 20 seconds of mono 16 kHz signed 16-bit little-endian audio. It returns `{"text":"..."}`. The controller accepts this request only with a human UI session. A busy recognizer returns 409. Unsupported input, missing configuration and recognizer errors are surfaced separately. Transcription never performs a browser action.
 
-Use an [expected target](reference/commands.md#guard-a-delayed-action-or-collection) on `session.act` or `session.extract` to reject changed sessions, active tabs and document revisions.
+Use an [expected target](reference/commands.md#guard-a-delayed-action-or-collection) on `session.act`, `session.rows` or `session.extract` to reject changed sessions, active tabs and document revisions.
 
 | Route | Result |
 | --- | --- |
@@ -120,6 +120,8 @@ Collections and Run records expose **Open in profile** and **Copy link** in the 
 
 ## Collections, checkpoints and capture
 
+For a live read, send [`session.rows`](reference/commands.md#rowquery) with a selector and the current lease. Inspect `data.rows.items`, follow `nextOffset` and check clipping. Each call reads the current page. Use `session.extract` when you want saved records.
+
 Append using `input.collectionId`; records deduplicate by source/link/text and retain the first capture's time and query. Re-encountering the same record under another query does not relabel it. New distinct records carry the new capture's query. Legacy records without recorded query provenance have `query: null`; the original collection label cannot prove every old record's query.
 
 `session.extract` and MCP `aperture_collect` return `data.collection` as a `CollectionSummary`, every collection field except `records`, plus `recordCount`. They also return explicit `added` and `duplicates` counts for the current capture.
@@ -227,6 +229,7 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `session.act` | `run` | Current control | Page / Run scope | Declared scope |
 | `session.batch` | `run`; unattended `dialog` requires human | Current control | Page / Run scope | Declared scope; 1–20 sequential actions plus optional final observation |
 | `session.pick` | `human` | Current control | Page / Frame allowed origins | Human UI element picker; no target DOM click; optional `within` row locator and up to 32 allowed origins |
+| `session.rows` | `run` | Current control | Page / Run scope | Declared scope |
 | `session.extract` | `run` | Current control | Page / Run scope | Declared scope |
 | `session.screenshot` | `run` | None | None | Declared scope |
 | `session.record` | `human` | None | None | Human UI |

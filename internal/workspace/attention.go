@@ -17,6 +17,9 @@ func (w *Workspace) attentionItems(viewer domain.Principal) ([]domain.AttentionI
 	if err != nil {
 		return nil, err
 	}
+	return projectAttention(sources, viewer), nil
+}
+func projectAttention(sources store.AttentionSources, viewer domain.Principal) []domain.AttentionItem {
 	items := []domain.AttentionItem{}
 	sessions := sources.Sessions
 	waitingBySession := map[string]domain.RunSummary{}
@@ -161,16 +164,7 @@ func (w *Workspace) attentionItems(viewer domain.Principal) ([]domain.AttentionI
 		}
 		items = append(items, item)
 	}
-	return slices.DeleteFunc(items, func(item domain.AttentionItem) bool { return resolved[item.ID][item.Revision] }), nil
-}
-
-func (w *Workspace) reconciliations() ([]domain.Reconciliation, error) {
-	records := []domain.Reconciliation{}
-	if err := w.store.Reconciliations(&records); err != nil {
-		return nil, err
-	}
-	slices.SortFunc(records, func(a, b domain.Reconciliation) int { return strings.Compare(b.At, a.At) })
-	return records, nil
+	return slices.DeleteFunc(items, func(item domain.AttentionItem) bool { return resolved[item.ID][item.Revision] })
 }
 
 func uncertainItem(items []domain.AttentionItem, kind, id string) *domain.AttentionItem {
@@ -270,8 +264,11 @@ func (w *Workspace) listAttention(c domain.Command, viewer domain.Principal) (*d
 	if err != nil {
 		return nil, err
 	}
+	return attentionPage(items, limit, cursor), nil
+}
+func attentionPage(items []domain.AttentionItem, limit int, cursor resourceCursor) *domain.AttentionPage {
 	page := keysetPage(items, limit, cursor, func(item domain.AttentionItem) (string, string) { return item.CreatedAt, item.ID })
-	return &domain.AttentionPage{Items: page.Items, Total: page.Total, NextCursor: page.NextCursor}, nil
+	return &domain.AttentionPage{Items: page.Items, Total: page.Total, NextCursor: page.NextCursor}
 }
 
 // AttentionIDs reads saved attention without querying engines or live browser pages.

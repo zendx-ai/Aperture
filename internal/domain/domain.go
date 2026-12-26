@@ -608,6 +608,7 @@ type CommandData struct {
 	ResumeNotes     []ResumeNote        `json:"resumeNotes,omitempty"`
 	RecoveryNotices []string            `json:"recoveryNotices,omitempty"`
 
+	Rows              *RowPage              `json:"rows,omitempty"`
 	CollectionRecords *CollectionRecordPage `json:"collectionRecords,omitempty"`
 	Operations        *OperationPage        `json:"operations,omitempty"`
 	Added             *int                  `json:"added,omitempty"`
@@ -788,6 +789,7 @@ type BrowserRuntime interface {
 	CDPEndpoint(context.Context, string) (string, error)
 	DraftDigest(context.Context, string, ...Locator) (string, error)
 	Act(context.Context, string, BrowserAction, ...InputPolicy) error
+	Rows(context.Context, string, RowQuery) (RowPage, error)
 	Extract(context.Context, string, ExtractInput) (Extraction, error)
 	Verify(context.Context, string, Verification) (VerificationResult, error)
 	Screenshot(context.Context, string) ([]byte, error)

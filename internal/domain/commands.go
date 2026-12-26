@@ -53,6 +53,7 @@ var commandSpecs = map[string]CommandSpec{
 	"session.observe":      {Fields: []string{"sessionId", "pageId", "find", "scope", "interactiveOnly", "maxElements", "diff", "toFile"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
 	"session.act":          {Fields: []string{"sessionId", "action", "lease", "requestId", "expectedTarget"}, Required: []string{"sessionId", "action"}, Authority: AuthorityRun},
 	"session.batch":        {Fields: []string{"sessionId", "input", "lease", "requestId"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
+	"session.rows":         {Fields: []string{"sessionId", "input", "lease", "expectedTarget"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
 	"session.extract":      {Fields: []string{"sessionId", "input", "lease", "expectedTarget"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
 	"session.screenshot":   {Fields: []string{"sessionId", "image"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
 	"session.record":       {Fields: []string{"sessionId", "enabled"}, Required: []string{"sessionId", "enabled"}, Authority: AuthorityHuman},

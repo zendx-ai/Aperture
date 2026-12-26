@@ -430,7 +430,9 @@ func (w *Workspace) publishCommandCommitted(c domain.Command, data domain.Comman
 	if w.events == nil {
 		return
 	}
-	if domain.CommandAuthorityFor(c) == domain.AuthorityRead {
+	// Live rows require control, but leave no record to refresh. Invalidate
+	// subscribers only when a separate event actually changes the workspace.
+	if c.Type == "session.rows" || domain.CommandAuthorityFor(c) == domain.AuthorityRead {
 		return
 	}
 	w.events.Publish("state", map[string]any{"command": c.Type})

@@ -163,6 +163,7 @@ func NewMCPServer(client *Client) *mcp.Server {
 		raw, _ := json.Marshal(domain.BatchInput{Actions: input.Actions, Observe: input.Observe})
 		return domain.Command{Type: "session.batch", SessionID: input.SessionID, Input: raw, RequestID: input.RequestID}, nil
 	}))
+	mcp.AddTool(server, tool("aperture_rows", "Read visible text and links in the active page with a current lease. No collection is saved. Supply a CSS selector and optionally limit (1–500, default 100). Follow rows.nextOffset until absent. Each call reads the live document.", true), call(client, rowsCommand))
 	mcp.AddTool(server, tool("aperture_collect", "Save visible matching elements with provenance. Use expectedTarget to reject a changed window. Limit 1 to 500. A visible-page collection is partial, not all possible site data. Reuse collectionId for deduplicated append. Returns a collection summary with added and duplicates counts; use aperture_collection_records for rows.", false), call(client, collectCommand))
 	mcp.AddTool(server, tool("aperture_propose_write", "Prepare a declared write with its intended action and a verifiable postcondition. Default policy requires human approval in the app. Unknown outcomes are not retried.", false), call(client, func(input proposeInput) (domain.Command, error) {
 		return domain.Command{Type: "proposal.create", SessionID: input.SessionID, Title: input.Title, Action: &input.Action, Verification: &input.Verification, RequestID: input.RequestID}, nil
@@ -281,6 +282,20 @@ func tool(name, description string, readOnly bool) *mcp.Tool {
 			schema.Properties["expectedTarget"] = expectedTargetSchema(true)
 		}
 		schema.Properties["action"] = actionSchema()
+		t.InputSchema = schema
+	}
+	if name == "aperture_rows" {
+		schema, err := jsonschema.For[rowsInput](nil)
+		if err != nil {
+			panic(err)
+		}
+		schema.Properties["expectedTarget"] = expectedTargetSchema(false)
+		schema.Properties["selector"].MinLength = new(1)
+		schema.Properties["selector"].MaxLength = new(4000)
+		schema.Properties["limit"].Minimum = new(float64(1))
+		schema.Properties["limit"].Maximum = new(float64(domain.ExtractionMaxRecords))
+		schema.Properties["offset"].Minimum = new(float64(0))
+		schema.Properties["offset"].Maximum = new(float64(domain.RowOffsetMax))
 		t.InputSchema = schema
 	}
 	if name == "aperture_collect" {

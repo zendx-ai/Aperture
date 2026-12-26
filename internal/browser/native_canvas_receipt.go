@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -70,7 +71,7 @@ func sha256Hex(data []byte) string {
 type nativeCanvasRecipePins struct {
 	inputsFile      string
 	inputsCanonical string
-	gnArgs          string
+	gnArgs          []string
 }
 
 // Only reviewed recipes can become installable builds. Other platform layouts
@@ -80,12 +81,15 @@ var nativeCanvasReviewedRecipes = map[string]nativeCanvasRecipePins{
 	"darwin-amd64": {
 		inputsFile:      "d85b72720ef7b734113f3a43460a4aa96f0b805cf1c74369f7f23b654b264dd2",
 		inputsCanonical: "e5696f7fea09022a8e5a647187ac7c1cccdd0193b0198d1ffa2076479642ed80",
-		gnArgs:          "c38849c0df6ae1e473eb12d15a9f451ab9e1af11306fce5dc7f5133d38aac1ee",
+		gnArgs: []string{
+			"c38849c0df6ae1e473eb12d15a9f451ab9e1af11306fce5dc7f5133d38aac1ee", // original Intel build
+			"aeedf91ffe4a9b1fc797ec9ecb2657976676ad5c717c4dc8409ae506722c7cb7", // separate release build
+		},
 	},
 	"darwin-arm64": {
 		inputsFile:      "f4800fbc835810c80762c6875d31bb6e614f9a0cb1a64ddee3aca88cb2a3cd02",
 		inputsCanonical: "aecdfcd979ef08ba7a1d7c5fa3008700a4ac2b90ac955642b5063531055cdff6",
-		gnArgs:          "8f5ebf75ced9f6269f545822852ab1ed9680b5948941ab542532b39981717bbb",
+		gnArgs:          []string{"8f5ebf75ced9f6269f545822852ab1ed9680b5948941ab542532b39981717bbb"},
 	},
 }
 
@@ -176,7 +180,7 @@ func verifyNativeCanvasRecipe(root string, receipt nativeCanvasReceipt) error {
 	}
 	canonicalBytes, err := json.Marshal(canonicalInputs)
 	if err != nil || sha256Hex(canonicalBytes) != pins.inputsCanonical ||
-		fields.InputsSHA256 != pins.inputsFile || fields.GNArgsSHA256 != pins.gnArgs {
+		fields.InputsSHA256 != pins.inputsFile || !slices.Contains(pins.gnArgs, fields.GNArgsSHA256) {
 		return errors.New("native engine recipe differs from reviewed platform inputs")
 	}
 	var inputs struct {

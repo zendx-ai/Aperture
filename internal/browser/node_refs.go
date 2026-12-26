@@ -1,7 +1,9 @@
 package browser
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,85 +87,116 @@ func nodeRefSequence(ref string) int64 {
 	return n
 }
 
-func olderNodeRef(candidateRef string, candidateAt time.Time, bestRef string, bestAt time.Time) bool {
-	if bestRef == "" || candidateAt.Before(bestAt) {
-		return true
-	}
-	return candidateAt.Equal(bestAt) && nodeRefSequence(candidateRef) < nodeRefSequence(bestRef)
+// A large refresh can retire hundreds of handles at once. Order their ages
+// once per overflowing budget. The ordinary case only needs a count.
+type refAge struct {
+	page *pageState
+	ref  string
+	used time.Time
 }
 
-func (p *pageState) trimNodes(limit int) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for len(p.nodes) > limit {
-		var oldest string
-		var at time.Time
-		for ref, node := range p.nodes {
-			if olderNodeRef(ref, node.used, oldest, at) {
-				oldest = ref
-				at = node.used
-			}
+func (p *pageState) appendAgesLocked(dst []refAge) []refAge {
+	for ref, node := range p.nodes {
+		dst = append(dst, refAge{p, ref, node.used})
+	}
+	return dst
+}
+
+func expiredRefs(refs []refAge, limit int) []refAge {
+	if len(refs) <= limit {
+		return nil
+	}
+	slices.SortFunc(refs, func(a, b refAge) int {
+		if order := a.used.Compare(b.used); order != 0 {
+			return order
 		}
-		if node, ok := p.nodes[oldest]; ok {
-			delete(p.nodeRefs, nodeKey{node.document.frame, node.document.epoch, node.backend})
+		if order := cmp.Compare(nodeRefSequence(a.ref), nodeRefSequence(b.ref)); order != 0 {
+			return order
 		}
-		delete(p.nodes, oldest)
+		return cmp.Compare(a.ref, b.ref)
+	})
+	return refs[:len(refs)-limit]
+}
+
+func (p *pageState) expireLocked(ref refAge) {
+	// A locator may have refreshed a reference during the session-wide sort.
+	if node, ok := p.nodes[ref.ref]; ok && node.used.Equal(ref.used) {
+		delete(p.nodeRefs, nodeKey{node.document.frame, node.document.epoch, node.backend})
+		delete(p.nodes, ref.ref)
 	}
 }
 
 func (s *running) trimObservationState() {
+	s.trimMu.Lock()
+	defer s.trimMu.Unlock()
 	s.mu.Lock()
 	pages := make([]*pageState, 0, len(s.pages))
 	for _, p := range s.pages {
 		pages = append(pages, p)
 	}
 	s.mu.Unlock()
-	for _, p := range pages {
-		p.trimNodes(domain.ReferencesPerPage)
-	}
+
+	// Hold just one page lock at a time. Recheck both budgets after eviction
+	// because another page can publish a new snapshot while the sort runs.
+	refs := s.trimScratch
+	s.trimScratch = nil
+	// Reuse the temporary sort buffer for another refresh in this session.
+	// Clear page pointers even if the final sort used a shorter slice.
+	defer func() {
+		if cap(refs) > 0 && cap(refs) <= 2*domain.ReferencesPerSession {
+			clear(refs[:cap(refs)])
+			s.trimScratch = refs[:0]
+		}
+	}()
 	for {
-		count := 0
-		bytes := 0
-		var refPage, cachePage *pageState
-		var oldestRef, oldestCache string
-		var refAt, cacheAt time.Time
+		count, size := 0, 0
+		var oldest refAge
 		for _, p := range pages {
 			p.mu.Lock()
-			count += len(p.nodes)
-			for ref, node := range p.nodes {
-				if olderNodeRef(ref, node.used, oldestRef, refAt) {
-					refPage = p
-					oldestRef = ref
-					refAt = node.used
+			if len(p.nodes) > domain.ReferencesPerPage {
+				if cap(refs) < len(p.nodes) {
+					refs = make([]refAge, 0, len(p.nodes))
+				}
+				refs = p.appendAgesLocked(refs[:0])
+				for _, candidate := range expiredRefs(refs, domain.ReferencesPerPage) {
+					p.expireLocked(candidate)
 				}
 			}
+			count += len(p.nodes)
 			for key, base := range p.baselines {
-				bytes += base.bytes
-				if cachePage == nil || base.used.Before(cacheAt) {
-					cachePage = p
-					oldestCache = key
-					cacheAt = base.used
+				size += base.bytes
+				if oldest.page == nil || base.used.Before(oldest.used) {
+					oldest = refAge{p, key, base.used}
 				}
 			}
 			p.mu.Unlock()
 		}
-		if count <= domain.ReferencesPerSession && bytes <= domain.ObservationCacheBytes {
+		if count <= domain.ReferencesPerSession && size <= domain.ObservationCacheBytes {
 			return
 		}
-		if count > domain.ReferencesPerSession && refPage != nil {
-			refPage.mu.Lock()
-			if node, ok := refPage.nodes[oldestRef]; ok && node.used.Equal(refAt) {
-				delete(refPage.nodeRefs, nodeKey{node.document.frame, node.document.epoch, node.backend})
-				delete(refPage.nodes, oldestRef)
+		if count > domain.ReferencesPerSession {
+			if cap(refs) < count {
+				refs = make([]refAge, 0, count)
 			}
-			refPage.mu.Unlock()
+			refs = refs[:0]
+			for _, p := range pages {
+				p.mu.Lock()
+				refs = p.appendAgesLocked(refs)
+				p.mu.Unlock()
+			}
+			for _, candidate := range expiredRefs(refs, domain.ReferencesPerSession) {
+				candidate.page.mu.Lock()
+				candidate.page.expireLocked(candidate)
+				candidate.page.mu.Unlock()
+			}
 		}
-		if bytes > domain.ObservationCacheBytes && cachePage != nil {
-			cachePage.mu.Lock()
-			if base, ok := cachePage.baselines[oldestCache]; ok && base.used.Equal(cacheAt) {
-				delete(cachePage.baselines, oldestCache)
+		if size > domain.ObservationCacheBytes && oldest.page != nil {
+			p := oldest.page
+			p.mu.Lock()
+			if base, ok := p.baselines[oldest.ref]; ok && base.used.Equal(oldest.used) {
+				delete(p.baselines, oldest.ref)
 			}
-			cachePage.mu.Unlock()
+			p.mu.Unlock()
 		}
 	}
 }

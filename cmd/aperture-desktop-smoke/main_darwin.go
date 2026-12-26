@@ -43,6 +43,7 @@ import (
 	"strings"
 	"time"
 
+	"aperture/internal/buildinfo"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -238,18 +239,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	expectedTools := []string{
-		"aperture_act", "aperture_attention", "aperture_batch",
-		"aperture_bind", "aperture_checkpoint", "aperture_collect",
-		"aperture_collection_records", "aperture_console", "aperture_control",
-		"aperture_create_profile", "aperture_downloads", "aperture_evaluate",
-		"aperture_export", "aperture_network", "aperture_observe",
-		"aperture_open", "aperture_operations", "aperture_propose_write",
-		"aperture_run", "aperture_run_output", "aperture_save_task",
-		"aperture_screenshot", "aperture_set_input_mode", "aperture_start",
-		"aperture_tasks", "aperture_upload", "aperture_verify_write",
-		"aperture_workspace",
-	}
+	expectedTools := buildinfo.ShippedMCPTools()
 	actualTools := make([]string, 0, len(tools.Tools))
 	for _, tool := range tools.Tools {
 		actualTools = append(actualTools, tool.Name)

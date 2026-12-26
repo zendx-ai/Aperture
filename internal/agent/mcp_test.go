@@ -3,13 +3,16 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"aperture/internal/buildinfo"
 	"aperture/internal/domain"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -60,7 +63,7 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 28 {
+	if len(listed.Tools) != 29 {
 		t.Fatalf("got %d MCP tools", len(listed.Tools))
 	}
 	for _, tool := range listed.Tools {
@@ -178,6 +181,9 @@ func TestMCPToolsHaveCommandReferenceRows(t *testing.T) {
 	names := map[string]bool{}
 	for _, tool := range listed.Tools {
 		names[tool.Name] = true
+	}
+	if got := slices.Sorted(maps.Keys(names)); len(names) != len(listed.Tools) || !slices.Equal(got, buildinfo.ShippedMCPTools()) {
+		t.Errorf("registered MCP tools differ from the desktop release contract: %v", got)
 	}
 	for _, file := range []string{"../../docs/reference/commands.md", "../../.agents/skills/aperture-browser/references/mcp-tools.md"} {
 		reference, err := os.ReadFile(file)

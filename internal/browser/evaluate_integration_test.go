@@ -141,7 +141,27 @@ func TestWave12RealConsoleAndNetworkRedactionAndLoss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(150 * time.Millisecond)
+	// Diagnostics are a live feed. Reading through a cursor while entries
+	// are still arriving can legitimately span more than one ring window.
+	// Wait for this producer's final entry before counting the retained set.
+	settled, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	query := domain.DiagnosticQuery{Cursor: logs.NextCursor, Limit: 200}
+	for {
+		batch, e := r.Console(settled, id, query)
+		if e != nil {
+			t.Fatalf("waiting for the last console entry: %v", e)
+		}
+		if n := len(batch.Items); n > 0 && batch.Items[n-1].Text == "entry 599" {
+			break
+		}
+		if len(batch.Items) == 0 {
+			if e := pauseInput(settled, 10*time.Millisecond); e != nil {
+				t.Fatal("final console entry did not arrive")
+			}
+		}
+		query.Cursor = batch.NextCursor
+	}
 	var items []domain.DiagnosticEntry
 	cursor := ""
 	var dropped int64
@@ -159,6 +179,11 @@ func TestWave12RealConsoleAndNetworkRedactionAndLoss(t *testing.T) {
 	}
 	if len(items) != 500 || dropped == 0 {
 		t.Fatalf("ring/loss: %d %d", len(items), dropped)
+	}
+	for i, item := range items {
+		if item.Text != fmt.Sprintf("entry %d", i+100) || i > 0 && item.ID <= items[i-1].ID {
+			t.Fatalf("retained console entry %d is missing, repeated or out of order", i)
+		}
 	}
 }
 

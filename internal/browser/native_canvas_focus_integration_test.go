@@ -14,13 +14,23 @@ import (
 )
 
 // A browser that never answers page RAF must still handle public input actions.
-// The native variant uses the published source-built Intel engine.
+// Exercise each configured export in a separate, disposable workspace.
 func TestRealNativeCanvasActionsDoNotWaitForPageRAF(t *testing.T) {
-	export := os.Getenv("APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT")
-	if export == "" {
-		t.Skip("set APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT to the published Intel export")
+	published := os.Getenv("APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT")
+	configured := os.Getenv("APERTURE_TEST_NATIVE_CANVAS_EXPORT")
+	if published == "" && configured == "" {
+		t.Skip("set APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT or APERTURE_TEST_NATIVE_CANVAS_EXPORT to a real export")
 	}
-	runRealBrowserActionsWithoutPageRAF(t, "native-fingerprint", export)
+	if published != "" {
+		t.Run("published-v1", func(t *testing.T) {
+			runRealBrowserActionsWithoutPageRAF(t, "native-fingerprint", published)
+		})
+	}
+	if configured != "" && configured != published {
+		t.Run("configured", func(t *testing.T) {
+			runRealBrowserActionsWithoutPageRAF(t, "native-fingerprint", configured)
+		})
+	}
 }
 
 func TestRegularBrowserActionsDoNotWaitForPageRAF(t *testing.T) {

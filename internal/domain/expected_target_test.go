@@ -24,9 +24,9 @@ func TestExpectedTargetWireContract(t *testing.T) {
 			t.Errorf("unexpected review guard validation for %s: %v", wire, err)
 		}
 	}
-	for _, kind := range []string{"session.act", "session.extract"} {
+	for _, kind := range []string{"session.act", "session.extract", "session.rows"} {
 		payload := `,"action":{"type":"reload"}`
-		if kind == "session.extract" {
+		if kind != "session.act" {
 			payload = `,"input":{}`
 		}
 		for _, target := range []string{`{"generation":1,"pageId":"page-1","revision":0}`, `{"generation":2,"pageId":"page-1","revision":7}`} {

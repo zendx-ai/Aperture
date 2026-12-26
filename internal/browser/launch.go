@@ -182,9 +182,26 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	r.mu.Unlock()
 	// prepare already enforced scope after the startup document; a reported
 	// violation leaves a running session in attention for a person (B-M4).
-	info, err := r.Info(domain.HumanInputContext(ctx), in.SessionID)
+	info, err := r.initialSessionInfo(ctx, in.SessionID)
 	ready = err == nil
 	return info, err
+}
+
+func (r *Runtime) initialSessionInfo(ctx context.Context, id string) (domain.RuntimeSessionInfo, error) {
+	info, err := r.Info(domain.HumanInputContext(ctx), id)
+	if err != nil {
+		return info, err
+	}
+	// The initial tab can disappear while a frame is being configured.
+	// Let Launch clean up instead of publishing a session with no target.
+	if info.ActivePageID != nil {
+		for _, page := range info.Pages {
+			if page.ID == *info.ActivePageID && page.ID != "" {
+				return info, nil
+			}
+		}
+	}
+	return info, failure("engine_launch_failed", "The starting page closed before the browser was ready. Inspect the session before starting again.")
 }
 
 func (r *Runtime) admitLaunch(in domain.RuntimeLaunch) (domain.RuntimeLaunch, error) {
@@ -616,6 +633,12 @@ func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.R
 	l.Bin(policy.Executable).UserDataDir(in.DataDir).RemoteDebuggingPort(debugPort).Headless(display == domain.DisplayHeadless).
 		Set("remote-debugging-address", "127.0.0.1").Set("no-first-run").Set("no-default-browser-check").Set("no-startup-window")
 	if display == domain.DisplayHeadless {
+		// Both desktop suggestion features subscribe to the same whole-page
+		// reader. Headless agents use neither the suggestions nor Chrome's
+		// per-link navigation predictions. Keep windowed launches unchanged.
+		if in.Profile.Engine == "chromium" {
+			l.Set("disable-features", "ContextualCueing,GlicZeroStateSuggestions,NavigationPredictor")
+		}
 		// Headless forces EnableAutomationControlled in Chromium; disable the
 		// blink flag only here because headed windows display bad-flag infobars.
 		l.Set("disable-blink-features", "AutomationControlled")

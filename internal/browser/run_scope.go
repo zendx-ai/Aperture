@@ -54,19 +54,37 @@ func (s *running) allowsURL(raw string) error {
 	return nil
 }
 func (s *running) verifyScope(ctx context.Context) error {
+	_, err := s.verifyScopeAndTarget(ctx, nil)
+	return err
+}
+
+// A scoped page read can use the title and URL from the same target list
+// that passed the origin checks. With no selected page, only check scope.
+func (s *running) verifyScopeAndTarget(ctx context.Context, page *pageState) (*proto.TargetTargetInfo, error) {
 	s.mu.Lock()
 	scoped := len(s.runOrigins) > 0
 	s.mu.Unlock()
 	if !scoped {
-		return nil
+		if page == nil {
+			return nil, nil
+		}
+		info, err := page.page.Context(ctx).Info()
+		if err != nil {
+			return nil, inspectionError(ctx, err)
+		}
+		if info == nil {
+			return nil, failure("page_closed", "The selected page is no longer open. Select another page.")
+		}
+		return info, nil
 	}
 	checking, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for {
 		targets, err := s.pageTargets(checking)
 		if err != nil {
-			return inspectionError(ctx, err)
+			return nil, inspectionError(ctx, err)
 		}
+		var selected *proto.TargetTargetInfo
 		uncommitted := false
 		for _, target := range targets {
 			// An empty CDP target URL is a navigation in progress, not an origin
@@ -76,15 +94,21 @@ func (s *running) verifyScope(ctx context.Context) error {
 				continue
 			}
 			if err = s.allowsURL(target.URL); err != nil {
-				return err
+				return nil, err
+			}
+			if page != nil && target.TargetID == page.page.TargetID {
+				selected = target
 			}
 		}
 		if !uncommitted {
-			return nil
+			if page != nil && selected == nil {
+				return nil, failure("page_closed", "The selected page is no longer open. Select another page.")
+			}
+			return selected, nil
 		}
 		select {
 		case <-checking.Done():
-			return inspectionError(ctx, checking.Err())
+			return nil, inspectionError(ctx, checking.Err())
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

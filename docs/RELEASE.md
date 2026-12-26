@@ -14,10 +14,10 @@ Aperture targets **zero known privacy leaks, zero cross-profile contamination, z
 | --- | --- |
 | `private_data` | Credential files, authorization, revocation, private diagnostics and error redaction with synthetic connection credentials. |
 | `profile_isolation` | Same-origin HTTP-only cookies, local storage and IndexedDB in duplicated, simultaneous and disposable profiles. Explicit archive import and recovery are checked separately from ordinary profile separation. |
-| `windows_and_collection` and `ui_unit` | Stale targets, bounded extraction, voice request privacy, shipped skill examples, command parsing and client recovery |
+| `windows_and_collection` and `ui_unit` | Stale targets, bounded extraction, live row pagination and takeover, reference eviction, voice request privacy, shipped skill examples, command parsing and client recovery |
 | `portable_chrome` | Fresh regular Chrome profile round trips with synthetic local storage, with and without a synthetic cookie |
 | `configuration_integrity` | Ambiguous requests fail before work starts. Valid edits retain omitted values. Explicit clearing affects only the selected profiles. |
-| `ui` and `external_clients` | The real UI suite includes bootstrap, access, profile editing and disposable sessions. Both pinned clients and the desk takeover run against the candidate executable in a new private workspace. Required cases must pass on their first attempt. |
+| `ui` and `external_clients` | The UI suite serves the exact candidate’s packaged frontend through the matching source controller. It checks bootstrap, access, profile editing and disposable sessions. Both pinned clients and the desk takeover run against the candidate executable in a new private workspace. Required cases must pass on their first attempt. |
 
 The named Go groups run independently of the uncached Go and race suites. The [acceptance lists](../internal/release/checks.go) and [UI evidence checks](../internal/release/playwright.go) identify the cases. Maintain these lists alongside the tests. A skip, missing case or inconsistent result cannot establish required coverage. The optional installed Canvas UI case may skip only when no export was supplied. Qualify any optional engine separately before advertising support for it. These controls concern application behavior. See the [privacy boundaries](privacy-boundaries.md) for the limits of site identification and correlation claims.
 
@@ -30,6 +30,8 @@ Run from the repository root in an interactive Intel macOS 15+ session. Install 
 - Regular Google Chrome for the native and headed browser checks.
 - FFmpeg with JPEG input, libvpx VP8 and WebM support on `PATH`, or its executable path in `APERTURE_FFMPEG_PATH`. Recording is optional for ordinary use but required by the release recording gate.
 - Playwright's UI browser, installed after `npm ci` with `npx playwright install chromium`.
+
+For a local Native Canvas qualification, set `APERTURE_TEST_NATIVE_CANVAS_EXPORT` to the exact [verified export](../engine/BUILDING.md#package-and-verify) under test. Set `APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT` to the original Intel export to check compatibility as well. Distinct paths run the input and workspace lifecycle cases separately. The UI installs the first variable’s export. A missing engine or a skipped case supplies no runtime evidence for that build.
 
 For audio qualification, set `APERTURE_WHISPER_CLI` and `APERTURE_VOICE_MODEL` to known local files. Set `APERTURE_TEST_VOICE_WAV` and `APERTURE_TEST_VOICE_ZH_WAV` to absolute paths for synthetic English and Mandarin WAV recordings of “Window two, scroll down” and “第二个窗口，向下滚动”. Include leading silence for device startup and more than a second of trailing silence. Every supplied language must pass in the Playwright evidence. Without a recording that language remains unqualified. Keep recordings out of Git and release archives.
 

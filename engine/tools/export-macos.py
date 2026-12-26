@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 
 from export_common import digest, export, export_destination, run, verify_build
+from export_macos_v2 import export_v2
 
 
 def verify_architectures(bundle: Path) -> None:
@@ -23,15 +24,27 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build_root', type=Path, help='Private source/toolchain build directory')
     parser.add_argument('output', type=Path, help='New export directory; must not already exist')
+    parser.add_argument('--release-build', action='store_true',
+                        help='Export the separate out/ReleaseIntel build with a v2 receipt')
     args = parser.parse_args()
     if sys.platform != 'darwin':
         raise RuntimeError('This exporter requires macOS codesign and lipo')
     engine = Path(__file__).resolve().parents[1]
-    inputs = json.loads((engine / 'inputs.macos-x64.json').read_text())
+    inputs_bytes = (engine / 'inputs.macos-x64.json').read_bytes()
+    inputs = json.loads(inputs_bytes)
+    if inputs['platform'] != 'darwin-amd64':
+        raise RuntimeError('Expected the pinned Intel macOS recipe')
     build_root = args.build_root.resolve(strict=True)
     destination = export_destination(args.output, build_root)
-    build = verify_build(engine, build_root, inputs, (engine / 'args.macos-x64.gn').read_bytes(),
-                         'out/Default')
+    recipe_args = (engine / 'args.macos-x64.gn').read_bytes()
+    if args.release_build:
+        recipe_args += b'\n' + (engine / 'release.macos-x64.gn').read_bytes()
+        build = verify_build(engine, build_root, inputs, recipe_args, 'out/ReleaseIntel',
+                             recipe_name='Intel release')
+        print(json.dumps(export_v2(build, destination, engine, inputs_bytes, recipe_args)))
+        return
+
+    build = verify_build(engine, build_root, inputs, recipe_args, 'out/Default')
     source, version = build.source, build.version
     gn_args = build.output / 'args.gn'
     repositories, patches = build.repositories, build.patches
@@ -87,6 +100,6 @@ def main() -> None:
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, RuntimeError, ValueError, KeyError) as error:
+    except (OSError, RuntimeError, ValueError, KeyError, IndexError) as error:
         print(str(error), file=sys.stderr)
         raise SystemExit(1)

@@ -91,8 +91,11 @@ func playwrightChecks(binary, outputDir string) []check {
 			uiCases = append(uiCases, "recorded speech reaches only window two through the local recognizer ("+lang.name+")")
 		}
 	}
+	// Exercise the assets the operator will receive, even when the source
+	// tree has no local build or contains an older dist directory.
+	assets := filepath.Join(filepath.Dir(binary), "..", "Resources", "dist")
 	return []check{
-		{id: "ui", cmd: []string{"npm", "run", "-s", "test:e2e", "--", "--forbid-only", "--reporter=json", "--output", filepath.Join(outputDir, "ui-artifacts")}, verify: playwrightEvidence(uiCases, os.Getenv("APERTURE_TEST_NATIVE_CANVAS_EXPORT") == "")},
+		{id: "ui", cmd: []string{"env", "APERTURE_ASSET_DIR=" + assets, "APERTURE_E2E_ASSET_DIR=" + assets, "npm", "run", "-s", "test:e2e", "--", "--forbid-only", "--reporter=json", "--output", filepath.Join(outputDir, "ui-artifacts")}, verify: playwrightEvidence(uiCases, os.Getenv("APERTURE_TEST_NATIVE_CANVAS_EXPORT") == "")},
 		{id: "external_clients", cmd: []string{"env", "APERTURE_RELEASE_APP=" + binary, "node_modules/.bin/playwright", "test", "--config", "tests/external/playwright.config.ts", "--reporter=json", "--output", filepath.Join(outputDir, "client-artifacts")}, verify: playwrightEvidence([]string{
 			"Playwright" + clientCase, "Puppeteer" + clientCase,
 			"Browser desk external takeover reports inspection and preserves attention",

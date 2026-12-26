@@ -6,12 +6,7 @@ import (
 	"errors"
 )
 
-func (s *Store) CollectionSummaries() ([]domain.CollectionSummary, error) {
-	tx, err := s.reads.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
+func collectionSummaries(tx *sql.Tx) ([]domain.CollectionSummary, error) {
 	// The index serves summaries without rows. Legacy expected counts alone
 	// need a provenance check, in the same snapshot as the summary.
 	rows, err := tx.Query(`SELECT json_set(json_remove(data,'$.records'),'$.recordCount',COALESCE(json_array_length(data,'$.records'),0)) FROM documents INDEXED BY collection_summaries WHERE kind='collection' ORDER BY rowid DESC`)
@@ -36,9 +31,6 @@ func (s *Store) CollectionSummaries() ([]domain.CollectionSummary, error) {
 			return nil, err
 		}
 		summary.ExpectedCount, summary.TerminationReason = domain.NormalizeCollectionExpectedCount(summary.ExpectedCount, summary.TerminationReason, queryKnown)
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
 	}
 	return items, nil
 }

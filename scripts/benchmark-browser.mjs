@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 // Local, synthetic HTTP-agent benchmark. Never connects to an existing workspace.
 import assert from "node:assert/strict";
+import {
+  attachReader,
+  controls,
+  detachReader,
+  nextList,
+  readRows,
+  refreshControls,
+  rowText,
+} from "./benchmark-reads.mjs";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
@@ -11,7 +20,7 @@ import { availableParallelism, cpus, loadavg, platform, release, tmpdir } from "
 import { isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 
-const usage = `Usage: node scripts/benchmark-browser.mjs --baseline /absolute/aperture [--current /absolute/aperture] [--trials 7] [--chromium /absolute/chromium | --native-export /absolute/source-export] [--smoke]
+const usage = `Usage: node scripts/benchmark-browser.mjs --baseline /absolute/aperture [--current /absolute/aperture] [--trials 7] [--chromium /absolute/chromium | --native-export /absolute/source-export [--current-native-export /absolute/other-export]] [--extended] [--live-rows] [--external-reads] [--smoke]
 JSON results go to stdout; progress goes to stderr. Smoke runs one measured trial per variant and is not performance evidence.`;
 const options = { trials: 7, smoke: false };
 for (let i = 2; i < process.argv.length; i++) {
@@ -20,25 +29,42 @@ for (let i = 2; i < process.argv.length; i++) {
     console.log(usage);
     process.exit(0);
   }
-  if (flag === "--smoke") {
-    options.smoke = true;
+  if (["--smoke", "--extended", "--live-rows", "--external-reads"].includes(flag)) {
+    options[flag.slice(2)] = true;
     continue;
   }
   if (
-    !["--baseline", "--current", "--trials", "--chromium", "--native-export"].includes(flag) ||
+    ![
+      "--baseline",
+      "--current",
+      "--trials",
+      "--chromium",
+      "--native-export",
+      "--current-native-export",
+    ].includes(flag) ||
     !process.argv[i + 1]
   )
     throw new Error(usage);
   options[flag.slice(2)] = process.argv[++i];
 }
 const nativeExport = options["native-export"];
+const currentExport = options["current-native-export"];
+const external = options["external-reads"];
+const paths = [
+  options.baseline,
+  options.current,
+  options.chromium,
+  nativeExport,
+  currentExport,
+].filter(Boolean);
+const routes = ["/form", "/rows"];
+if (external) routes.push("/rows");
 const engineId = nativeExport ? "native-fingerprint" : "chromium";
 if (
   !options.baseline ||
   (nativeExport && options.chromium) ||
-  ![options.baseline, options.current, options.chromium, nativeExport]
-    .filter(Boolean)
-    .every(isAbsolute)
+  (currentExport && (!options.current || !nativeExport)) ||
+  !paths.every(isAbsolute)
 )
   throw new Error(usage);
 options.trials = options.smoke ? 1 : Number(options.trials);
@@ -48,10 +74,7 @@ if (
   options.trials > 100
 )
   throw new Error("Use 7–100 trials, or --smoke.");
-for (const binary of [options.baseline, options.current, options.chromium, nativeExport].filter(
-  Boolean,
-))
-  await access(binary);
+for (const path of paths) await access(path);
 
 const values = {
   first: "Synthetic",
@@ -67,11 +90,13 @@ const form = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Apertu
   .join(
     "",
   )}<button id="preview" type="button">Preview</button><button id="confirm" type="button">Confirm locally</button><p id="status">Ready</p></main><script>let previewed=false;const status=document.querySelector('#status');document.querySelector('#preview').onclick=()=>{previewed=true;status.textContent='Preview ready'};document.querySelector('#confirm').onclick=()=>{status.textContent=previewed?'Confirmed: '+['first','last','city','note'].map(id=>document.getElementById(id).value).join(' | '):'Missing preview'};</script></html>`;
-const rowText = (i) =>
-  `Useful row ${String(i).padStart(5, "0")}: synthetic research evidence ${i}.`;
 const rows = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Aperture benchmark rows</title><main>${Array.from({ length: 30000 }, (_, i) => `<div class="row"><a href="/detail/${i}">${rowText(i)}</a></div>`).join("")}</main></html>`;
-const fixtureRequests = { form: 0, rows: 0 };
+const fixtureRequests = { form: 0, rows: 0, controls: 0, next: 0 };
 const fixture = createServer((req, res) => {
+  if (req.method !== "GET" || req.headers.host !== new URL(fixtureURL).host) {
+    res.writeHead(403).end();
+    return;
+  }
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   if (req.url === "/form") {
@@ -80,6 +105,12 @@ const fixture = createServer((req, res) => {
   } else if (req.url === "/rows") {
     fixtureRequests.rows++;
     res.end(rows);
+  } else if (options.extended && req.url === "/controls") {
+    fixtureRequests.controls++;
+    res.end(controls);
+  } else if (options["live-rows"] && req.url === "/next") {
+    fixtureRequests.next++;
+    res.end(nextList);
   } else {
     res.statusCode = 404;
     res.end("Local fixture route unavailable");
@@ -95,9 +126,11 @@ for (const signal of ["SIGINT", "SIGTERM"])
     interrupted = true;
   });
 const report = {
-  schema: 2,
+  schema: 3,
   mode: options.smoke ? "smoke" : "warm",
-  transport: "HTTP agent commands",
+  transport: external
+    ? "HTTP agent commands plus a separate exclusive Puppeteer connection"
+    : "HTTP agent commands",
   timestamp: new Date().toISOString(),
   trials: options.trials,
   warmups: 1,
@@ -115,13 +148,19 @@ const report = {
     returnedRows: 2,
     formFields: 4,
     clicks: 2,
-    sessionsPerVariant: 2,
+    sessionsPerVariant: routes.length,
+    ...(options.extended
+      ? { controlsSHA256: createHash("sha256").update(controls).digest("hex") }
+      : {}),
+    ...(options["live-rows"]
+      ? { catalogSHA256: createHash("sha256").update(nextList).digest("hex") }
+      : {}),
   },
   limits: { requestTimeoutMs: 60000, responseBytes: 4 * 1024 * 1024 },
   order: [],
   variants: [],
   failures: 0,
-  verdict: "inconclusive: this harness does not identify a limiter or qualify production tuning",
+  verdict: options.smoke ? "setup and correctness only" : "descriptive local timings",
 };
 
 function safeCode(error) {
@@ -172,7 +211,7 @@ async function command(v, input) {
   if (result.data?.lease) v.leases.set(result.data.lease.sessionId, result.data.lease);
   return result.data;
 }
-async function startVariant(label, binary) {
+async function startVariant(label, binary, engineExport = nativeExport) {
   const dir = await mkdtemp(join(tmpdir(), "aperture-benchmark-"));
   await chmod(dir, 0o700);
   const env = Object.fromEntries(
@@ -248,8 +287,12 @@ async function startVariant(label, binary) {
     cleanupFailures: 0,
   };
   report.variants.push(v.result);
-  if (nativeExport) {
-    await promisify(execFile)(binary, ["setup-native-fingerprint", nativeExport], {
+  if (engineExport) {
+    const receipt = JSON.parse(await readFile(join(engineExport, "build-receipt.json"), "utf8"));
+    const digest = receipt.buildId ?? receipt.bundleManifestSha256;
+    assert.match(digest, /^[a-f0-9]{64}$/);
+    v.result.engineBuild = digest;
+    await promisify(execFile)(binary, ["setup-native-fingerprint", engineExport], {
       cwd: dir,
       env: { ...env, APERTURE_DATA_DIR: dir },
       timeout: 240000,
@@ -262,7 +305,7 @@ async function startVariant(label, binary) {
   if (nativeExport && !engine.capabilities?.includes("canvas-text-variation"))
     throw fail("wrong_engine_capabilities");
   v.result.engine = { kind: engineId, version: engine.version, available: engine.available };
-  for (const route of ["/form", "/rows"]) {
+  for (const route of routes) {
     const data = await command(v, {
       type: "session.quick",
       engine: engineId,
@@ -286,7 +329,8 @@ async function startVariant(label, binary) {
       display: session.display,
     };
   }
-  console.error(`${label}: started two owned headless sessions`);
+  if (external) await attachReader(v, jsonRequest, fixtureURL);
+  console.error(`${label}: started ${routes.length} owned headless sessions`);
   return v;
 }
 async function action(v, sessionId, action) {
@@ -315,6 +359,14 @@ const workloads = [
   "guidedFormTurn",
   "largeDOMExtract",
 ];
+const reads = [
+  ...(options.extended ? ["evaluateBySelector", "evaluateByClass"] : []),
+  ...(options["live-rows"] ? ["liveRows"] : []),
+  ...(external ? ["externalBySelector", "externalByClass"] : []),
+  ...(options["live-rows"] ? ["nextResults", "navigateRows"] : []),
+];
+workloads.push(...reads);
+if (options.extended) workloads.push("replaceControls");
 const turnActions = [
   { type: "navigate", url: fixtureURL + "/form" },
   ...Object.entries(values).map(([id, text]) => ({ type: "fill", selector: "#" + id, text })),
@@ -322,6 +374,13 @@ const turnActions = [
   { type: "click", selector: "#confirm" },
 ];
 async function workload(v, name) {
+  if (reads.includes(name)) {
+    const before = fixtureRequests.rows;
+    const result = await readRows(v, name, command, fixtureURL);
+    if (name === "navigateRows") assert.equal(fixtureRequests.rows, before + 1);
+    return result;
+  }
+  if (name === "replaceControls") return refreshControls(v, command, fixtureURL);
   const [formSession, rowSession] = v.sessions;
   // Observation preparation is excluded; the complete form turn includes its navigation.
   if (name === "interactiveObservation")
@@ -437,6 +496,10 @@ async function sample(v, trial, warmup = false) {
     }
   }
 }
+function median(sorted) {
+  if (!sorted.length) return null;
+  return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
+}
 function summarize(v) {
   v.result.summary = {};
   for (const workload of workloads) {
@@ -449,15 +512,46 @@ function summarize(v) {
     v.result.summary[workload] = {
       successful: count,
       failures: samples.length - count,
-      medianMs: count
-        ? (durations[Math.floor((count - 1) / 2)] + durations[Math.ceil((count - 1) / 2)]) / 2
-        : null,
+      medianMs: median(durations),
+      p95Ms: count ? durations[Math.ceil(count * 0.95) - 1] : null,
       rangeMs: count ? [durations[0], durations.at(-1)] : null,
     };
   }
 }
+
+// Only compare complete runs. Keep matched trial differences separate
+// from the ratio of each variant's overall median.
+function compareWorkloads(baseline, current) {
+  const comparisons = {};
+  for (const workload of workloads) {
+    const samples = (v) => v.samples.filter((s) => s.workload === workload);
+    const old = samples(baseline);
+    const savings = samples(current).map((s, i) => {
+      assert.equal(s.trial, old[i].trial);
+      return old[i].durationMs - s.durationMs;
+    });
+    assert.equal(savings.length, options.trials);
+    comparisons[workload] = {
+      pairs: savings.length,
+      currentFaster: savings.filter((n) => n > 0).length,
+      baselineFaster: savings.filter((n) => n < 0).length,
+      ties: savings.filter((n) => n === 0).length,
+      medianSavedMs: median(savings.sort((a, b) => a - b)),
+    };
+  }
+  return comparisons;
+}
 async function cleanup(v) {
   let clean = true;
+  if (v.externalSession) {
+    try {
+      await detachReader(v, jsonRequest);
+    } catch {
+      clean = false;
+      v.result.cleanupFailures++;
+      report.failures++;
+    }
+  }
   for (const sessionId of v.sessions) {
     try {
       await command(v, { type: "session.stop", sessionId });
@@ -496,7 +590,7 @@ async function cleanup(v) {
 }
 try {
   await startVariant("baseline", options.baseline);
-  if (options.current) await startVariant("current", options.current);
+  if (options.current) await startVariant("current", options.current, currentExport);
   for (const v of variants) await sample(v, 0, true);
   for (let trial = 1; trial <= options.trials; trial++) {
     const order = trial % 2 === 1 ? variants : variants.slice().reverse();
@@ -523,6 +617,10 @@ try {
   await new Promise((resolve) => fixture.close(resolve));
 }
 for (const v of variants) if (v.result) summarize(v);
+if (report.failures) report.verdict = "incomplete run";
+else if (!options.smoke && report.variants.length === 2) {
+  report.comparisons = compareWorkloads(...report.variants);
+}
 report.fixture.requests = fixtureRequests;
 report.host.loadAfter = loadavg();
 console.log(JSON.stringify(report, null, 2));

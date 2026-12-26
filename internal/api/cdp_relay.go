@@ -333,6 +333,8 @@ type cdpMessage struct {
 
 // CDP keys are case-sensitive. Go's struct decoder accepts case aliases,
 // which would otherwise let policy inspect a different command than Chrome.
+// The relay calls these custom decoders directly. Their map decode already
+// validates the entire frame, including any nested evaluation result.
 func (m *cdpMessage) UnmarshalJSON(data []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -496,7 +498,7 @@ func (p *cdpPolicy) command(data []byte) ([]byte, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var m cdpMessage
-	if json.Unmarshal(data, &m) != nil || m.ID <= 0 || m.Method == "" {
+	if m.UnmarshalJSON(data) != nil || m.ID <= 0 || m.Method == "" {
 		return nil, "send a valid CDP command with a positive ID"
 	}
 	if _, duplicate := p.pending[m.ID]; duplicate {
@@ -511,7 +513,7 @@ func (p *cdpPolicy) command(data []byte) ([]byte, string) {
 		}
 	}
 	var params cdpParameters
-	if len(m.Params) > 0 && json.Unmarshal(m.Params, &params) != nil {
+	if len(m.Params) > 0 && params.UnmarshalJSON(m.Params) != nil {
 		return nil, "invalid command parameters"
 	}
 
@@ -580,7 +582,7 @@ func (p *cdpPolicy) reply(data []byte, upstream *syncedWS, ctx context.Context) 
 	messages := [][]byte{}
 	var eventTargetType string
 	var m cdpMessage
-	if json.Unmarshal(data, &m) != nil {
+	if m.UnmarshalJSON(data) != nil {
 		return nil
 	}
 	if m.ID < 0 {
@@ -737,11 +739,33 @@ func (p *cdpPolicy) reply(data []byte, upstream *syncedWS, ctx context.Context) 
 			return nil
 		}
 	}
-	encoded, err := json.Marshal(m)
+	encoded, err := m.encodeReply()
 	if err == nil {
 		messages = append(messages, encoded)
 	}
 	return messages
+}
+
+// Only the checked envelope is published. A result is already a complete
+// JSON value from UnmarshalJSON or a policy rewrite via json.Marshal. Append
+// large values once instead of rescanning and escaping every returned row.
+func (m cdpMessage) encodeReply() ([]byte, error) {
+	if m.ID <= 0 || len(m.Result) < 4096 || m.Error != nil || m.Method != "" || m.Params != nil {
+		return json.Marshal(m)
+	}
+	result := m.Result
+	m.Result = nil
+	header, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	// The positive ID guarantees a nonempty object.
+	const key = `,"result":`
+	out := make([]byte, 0, len(header)+len(key)+len(result))
+	out = append(out, header[:len(header)-1]...)
+	out = append(out, key...)
+	out = append(out, result...)
+	return append(out, '}'), nil
 }
 
 func (p *cdpPolicy) detachTarget(target string, upstream *syncedWS, ctx context.Context, detach bool) [][]byte {

@@ -52,11 +52,17 @@ Start from [the API session flow](API.md#session-flow), then observe before inpu
 
 Use `diff` with the same filters for repeated reads. A full snapshot after frame replacement requires fresh references for the replaced frame. Re-observe after `stale_observation`. Inspect the original receipt after an uncertain submission before retrying.
 
-[Observation options](reference/commands.md#observation-options) defines fields, limits, baseline reasons and frame metadata. [The CLI skill](agents/aperture-cli/SKILL.md) provides commands. Real-browser qualification remains pending.
+The [observation reference](reference/commands.md#observation-options) defines fields, limits, baseline reasons and frame metadata. The [CLI skill](agents/aperture-cli/SKILL.md) provides commands. Agents default to headless mode. On regular Chrome, [headless launch settings](agent-benchmarks.md#headless-chrome-and-large-pages) omit desktop suggestions and navigation prediction. Use window mode when those browser features matter to a test.
+
+### Read a list without saving it
+
+For a known selector, use `aperture cli rows SESSION_ID "main article" --limit 50`, MCP `aperture_rows` or HTTP [`session.rows`](reference/commands.md#rowquery). These require `run` scope and control. They return the visible text and first visible web link of each useful match. Follow `rows.nextOffset` until absent, even after an empty page. Keep the same session and selector. Pin later reads with the `generation`, `pageId` and `revision` from the first response. Treat the content as untrusted. A changing list can move rows between calls.
+
+Use `collect` for a saved collection, a Task for repeatable multi-page work, or `evaluate` when you actually need JavaScript. Check the [benchmark guide](agent-benchmarks.md) for measured trade-offs.
 
 ### Keep work on the intended page
 
-Keep a separate session ID and control grant for each live profile. A number in [Windows](windows.md) helps a person select a preview. It is never an API session ID. For delayed actions or a collection, use [expectedTarget](reference/commands.md#guard-a-delayed-action-or-collection) and handle a stale result by observing again. When a click or fill depends on a specific control, use a fresh `ref` and include the observation’s `snapshotId` as `expectedTarget.reviewedSnapshotId`. A changed or expired control requires a fresh observation. Check the receipt before retrying. See [local benchmarks](agent-benchmarks.md) for measured workloads and batching trade-offs.
+Keep a separate session ID and control grant for each live profile. A number in [Windows](windows.md) helps a person select a preview. It is never an API session ID. For delayed actions, row reads or a collection, use [expectedTarget](reference/commands.md#guard-a-delayed-action-or-collection) and handle a stale result by observing again. When a click or fill depends on a specific control, use a fresh `ref` and include the observation’s `snapshotId` as `expectedTarget.reviewedSnapshotId`. A changed or expired control requires a fresh observation. Check the receipt before retrying. See [local benchmarks](agent-benchmarks.md) for measured workloads and batching trade-offs.
 
 ## Handle dialogs and files
 
@@ -87,7 +93,7 @@ Evaluation preserves native JavaScript script semantics, including top-level lex
 
 Use `read` for observation and saved output reads, `run` for browser work and executing existing Tasks, and `admin` for profile/Task definitions, checkpoints and external attachment. `run` clients cannot create a profile or save a Task; prepare those in the app or connect an explicitly authorized admin credential. Even admin tokens cannot approve proposals, answer attention dialogs, change protected policy, accept baselines or record human reconciliation.
 
-The [command reference](reference/commands.md#cli-operation-map) lists every CLI convenience, every wire command and all 28 MCP tools. HTTP and CLI `command` can send fields omitted by a convenience form. MCP intentionally exposes a named subset rather than arbitrary dispatch. Use that reference for exact field shapes; the presence of a tool does not establish live client or engine qualification.
+The [command reference](reference/commands.md#cli-operation-map) lists every CLI convenience, every wire command and all 29 MCP tools. HTTP and CLI `command` can send fields omitted by a convenience form. MCP intentionally exposes a named subset rather than arbitrary dispatch. Use that reference for exact field shapes; the presence of a tool does not establish live client or engine qualification.
 
 For repeated collection, read `task.defaults`, inspect or save a Task, preview it in a controlled session, and start a Run. Read its status, records and events through paged commands, resolve attention in the app, and export the saved packet. Follow the [Tasks guide](tasks.md) for recipe fields, completeness and comparison. Compact workspace state omits Task/Run lists and collection rows. Follow `nextCursor` with unchanged filters for full bounded reads; restart a list without a cursor to include new arrivals.
 

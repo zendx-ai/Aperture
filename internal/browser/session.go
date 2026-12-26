@@ -20,6 +20,8 @@ import (
 )
 
 type running struct {
+	trimMu                 sync.Mutex
+	trimScratch            []refAge // cleared before releasing trimMu
 	executionMu            sync.Mutex
 	executionContexts      map[executionKey]*proto.RuntimeExecutionContextDescription
 	executionChanged       chan struct{}

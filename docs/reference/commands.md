@@ -53,6 +53,7 @@ Every command requires `type` and optionally accepts `omitState?: boolean`. Supp
 | `session.observe` | `sessionId`, `pageId?`, `find?`, `scope?: {ref}` or `{selector}`, `interactiveOnly?`, `maxElements?`, `diff?`, `toFile?` | Running session; no lease required. Returns `observation` of the requested page or active page. Observing another page does not switch the active page. Observation v2 uses filters, frame references, bounded coverage and serialized diff baselines; see [observation options](#observation-options). `toFile: true` requires run authority and registers the full snapshot as a read-authority observation artifact. |
 | `session.act` | `sessionId`, `action: BrowserAction`, `expectedTarget?: ExpectedTarget`, `lease?: Lease`, `requestId?: string` | Control required. Returns `session` and `operationId`; its operation receipt describes dispatch, not a website transaction confirmation. |
 | `session.batch` | `sessionId`, `input: {actions: BrowserAction[], observe?: ObserveOptions}`, `lease?: Lease`, `requestId?: string` | Control required. Runs 1 to 20 actions sequentially under one control grant, stops on first error, and optionally captures a trailing observation (`data.batch: {completed, total}`). Fails if empty or over 20 actions; an unattended dialog policy inside `actions` requires human authority. On partial failure, `data.batch` and `error.operationId` record how many actions completed; if all actions succeed and trailing observation fails, the operation settles as `succeeded` while returning the observation error with `data.batch`. |
+| `session.rows` | `sessionId`, `input: RowQuery`, `expectedTarget?: ExpectedTarget`, `lease?: Lease` | Run. Requires control. Returns a [live row page](#rowquery) from the active top document. No saved collection. |
 | `session.extract` | `sessionId`, `input: ExtractInput`, `expectedTarget?: ExpectedTarget`, `lease?: Lease` | Running session; control required. Reads its active page and returns a `collection` summary with explicit `added` and `duplicates` counts. |
 | `session.screenshot` | `sessionId`, `image?: boolean` | Running session; run authority required, no lease required. Saves current page PNG and returns `artifact`. `image: true` also returns a JPEG derived from that PNG with MIME type and dimensions; longest side at most 1568 px, quality 80, never upscaled. |
 | `session.record` | `sessionId`, `enabled: boolean` | Human-only and control required; runtime must support recording. Start returns `session`; a completed recording returns `artifact`. The completed artifact reports `skippedFrames` when later frame captures failed; earlier frames are retained. |
@@ -140,7 +141,7 @@ Commands below define the implemented Wave 3 proxy, group, bulk, template, delet
 
 ### Guard a delayed action or collection
 
-`session.act` and `session.extract` accept an optional top-level `expectedTarget`. Use it when a human approval, voice recognition or work on other windows separates observation from execution. Copy `generation` from the same live session and `pageId` and `revision` from the observation. Include a zero revision explicitly. Keep the session ID and any lease on the outer command.
+`session.act`, `session.rows` and `session.extract` accept an optional top-level `expectedTarget`. Use it when a human approval, voice recognition or work on other windows separates observation from execution. Copy `generation` from the same live session and `pageId` and `revision` from the observation. Include a zero revision explicitly. Keep the session ID and any lease on the outer command.
 
 ```json
 {"type":"session.extract","sessionId":"SESSION_ID","expectedTarget":{"generation":3,"pageId":"PAGE_ID","revision":5},"input":{"selector":"article","limit":25}}
@@ -269,6 +270,28 @@ Operations rejected before input dispatch are `failed`, including closed session
 ### Lease
 
 A Lease contains `sessionId`, `owner`, integer `generation` and private string `token`. Retain all four fields exactly as returned. The workspace matches the session, authenticated owner, generation and token hash before agent input. A takeover, release, attention request or stop revokes the ordinary input grant. Original grants may remain usable only for retrying cleanup after a failed Stop. Public workspace state omits tokens.
+
+### RowQuery
+
+Use `session.rows` to read a list without saving it. The command requires a current control grant and refuses external control. It accepts a CSS selector as data. It cannot run caller-provided JavaScript. For a delayed read, include [expectedTarget](#guard-a-delayed-action-or-collection).
+
+```json
+{"type":"session.rows","sessionId":"SESSION_ID","lease":{"sessionId":"SESSION_ID","owner":"CLIENT","generation":1,"token":"LEASE_TOKEN"},"input":{"selector":"main article","limit":50,"offset":0},"omitState":true}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `selector` | Required, nonblank CSS selector up to 4,000 characters. Only the top document is searched. |
+| `limit` | From 1 to 500 useful rows. Defaults to 100. |
+| `offset` | Zero-based index among all selector matches. Defaults to 0. Range 0 to 2,147,483,647. |
+
+HTTP returns `data.rows`. CLI and MCP return `rows`. The response includes `generation`, `pageId`, `revision`, `sourceUrl`, `capturedAt` and `items`. Each item has `text`, a visible HTTP(S) `href` or `null`, and `truncated: true` if clipped. Duplicate items survive. Successful reads create no record IDs, files, saved collections or workspace change notifications.
+
+For later pages, pass the returned `generation`, `pageId` and `revision` together as `expectedTarget` on the same session. An interrupted grant or a closed tab invalidates the read. Use a new observation to review a control before clicking or filling it.
+
+`matched` counts CSS matches, including hidden and empty nodes. `scanned` counts matches processed in this call. The reader skips hidden and sensitive controls and blank rows without useful links. Each call examines up to 5,000 matches and returns up to 524,288 UTF-16 units of text and links combined. It clips individual texts at 8,000 units and omits links longer than 8,192. If the per-row reading bounds leave no usable data for a match, `omittedByReadLimit` warns that some content was skipped.
+
+Pass the returned `nextOffset` as `offset` while it is present, even if `items` is empty. Only the absence of `nextOffset` ends this traversal. Offsets apply to the live document. Insertions, deletions and reordering can repeat or skip matches between reads, even if the document revision remains unchanged. Use `session.extract` to save visible records or a Task for repeatable collection across pages.
 
 ### ExtractInput
 
@@ -419,6 +442,7 @@ Use `aperture cli …` with an installed executable, or `npm run cli -- …` fro
 | `act SESSION_ID ACTION_JSON` | One BrowserAction. Options include `--request-id ID` and `--expected-target JSON`. |
 | `batch SESSION_ID BATCH_JSON` | 1–20 actions and an optional final observation. Use `--request-id ID` for a stable receipt. |
 | `upload ABSOLUTE_PATH`; `downloads SESSION_ID` | Private file staging; complete session download metadata. |
+| `rows SESSION_ID SELECTOR` | `session.rows` with optional `--limit 1..500`, `--offset N` and `--expected-target JSON`. Reads live text and links. |
 | `collect SESSION_ID [SELECTOR]` | `session.extract`, default selector `article`, default name `CLI collection`. Optional `--limit 1..500`, `--name TEXT`, `--query TEXT`, `--append COLLECTION_ID`, `--expected-count 0..10000000` and `--expected-target JSON`. |
 | `tasks [SEARCH]`; `task-defaults`; `task TASK_ID` | List/search definitions, current defaults, or one definition. |
 | `task-save TASK_INPUT_JSON` | `task.save` with the full input object; use `command` for an explicit stable request ID. |
@@ -450,6 +474,7 @@ Use generated Connections configuration for the executable, arguments and enviro
 | `aperture_network` | `sessionId`, optional `pageId`, `cursor`, `limit` → `session.network`. |
 | `aperture_act` | `sessionId`, `action`, optional `requestId` and `expectedTarget` → `session.act`. |
 | `aperture_batch` | `sessionId`, `actions` (1–20), optional `observe`, `requestId` → `session.batch`. |
+| `aperture_rows` | `sessionId`, `selector`, optional `limit`, `offset` and `expectedTarget` → `session.rows`. Read from `rows.items` and continue with `rows.nextOffset`. |
 | `aperture_collect` | `sessionId` plus ExtractInput fields and optional `expectedTarget` → `session.extract`. returns a collection summary, `added`, and `duplicates`. |
 | `aperture_collection_records` | `collectionId`, optional `cursor`, `limit` → `collection.records`. |
 | `aperture_operations` | Optional `cursor`, `limit`, `status`, `sessionId` → `operation.list`. |

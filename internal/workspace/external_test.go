@@ -170,7 +170,7 @@ func TestExternalControlBlocksMediatedCommandsAndPreview(t *testing.T) {
 	commands := []domain.Command{
 		{Type: "session.observe"}, {Type: "session.screenshot"}, {Type: "session.record", Enabled: new(true)},
 		{Type: "session.evaluate", Expression: "1", RequestID: "eval"}, {Type: "session.bind", RequestID: "bind", Input: raw(map[string]any{})},
-		{Type: "session.extract", Input: raw(map[string]any{})}, {Type: "task.preview", Input: raw(map[string]any{})},
+		{Type: "session.rows", Input: raw(map[string]any{"selector": "article"})}, {Type: "session.extract", Input: raw(map[string]any{})}, {Type: "task.preview", Input: raw(map[string]any{})},
 		{Type: "profile.open", ProfileID: s.ProfileID, URL: "https://example.test", RequestID: "open"},
 	}
 	for _, c := range commands {

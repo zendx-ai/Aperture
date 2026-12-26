@@ -227,6 +227,12 @@ export type Command = (
       requestId?: string;
     }
   | {
+      type: "session.rows";
+      sessionId: string;
+      input: { selector: string; limit?: number; offset?: number };
+      expectedTarget?: ExpectedTarget;
+    }
+  | {
       type: "session.extract";
       sessionId: string;
       input: ExtractInput;

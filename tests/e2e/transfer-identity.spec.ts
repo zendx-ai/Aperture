@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { clickSessionControl } from "./api";
 
 test("cookie export/import, CSV preview import, archive export/import, and what sites see panel", async ({
   page,
@@ -20,12 +21,20 @@ test("cookie export/import, CSV preview import, archive export/import, and what 
   await expect(whatSitesSee).toContainText("Installed extensions (0)");
 
   // 2. Start profile and refresh What Sites See for live observed traits (non-Headless UA, WebGL, timezone).
-  await page.getByRole("button", { name: "Start session", exact: true }).first().click();
-  await expect(whatSitesSee).not.toContainText("configured, not observed", { timeout: 30_000 });
-  await expect(whatSitesSee).toContainText("launch navigator.userAgentData");
+  await clickSessionControl(
+    page,
+    page.getByRole("button", { name: "Start session", exact: true }).first(),
+    "session.start",
+  );
+  await expect(whatSitesSee).toContainText("launch navigator.userAgentData", { timeout: 30_000 });
+  await expect(whatSitesSee).not.toContainText("configured, not observed");
   const livePanelText = await whatSitesSee.innerText();
   expect(livePanelText).not.toContain("HeadlessChrome");
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await clickSessionControl(
+    page,
+    page.getByRole("button", { name: "Stop", exact: true }),
+    "session.stop",
+  );
   await expect(
     page.getByRole("button", { name: "Start session", exact: true }).first(),
   ).toBeVisible({ timeout: 30_000 });

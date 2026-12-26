@@ -1,0 +1,2 @@
+# Use release diagnostics for the separate Intel performance build.
+dcheck_always_on = false

@@ -3,26 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import datetime
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import plistlib
 import stat
 import sys
 import tarfile
 
-from export_common import (digest, export, export_destination, run, verify_build,
-                           verify_digest, walk_bundle)
-
-
-IDENTITY_KEYS = ('schemaVersion', 'engine', 'version', 'platform', 'executable',
-                 'bundle', 'bundleManifestSha256', 'sourceSha256',
-                 'canvasPatchSha256', 'recipeSha256')
-MACHO_MAGIC = {bytes.fromhex(value) for value in (
-    'feedface', 'cefaedfe', 'feedfacf', 'cffaedfe',
-    'cafebabe', 'bebafeca', 'cafebabf', 'bfbafeca')}
+from export_common import digest, export_destination, run, verify_build, verify_digest
+from export_macos_v2 import export_v2
 
 
 def verify_target_std(build_root: Path, source: Path, asset: dict) -> dict:
@@ -95,46 +85,6 @@ def verify_target_std(build_root: Path, source: Path, asset: dict) -> dict:
             'archiveComponent': str(component), 'files': [expected[name] for name in sorted(expected)]}
 
 
-def build_id(receipt: dict) -> str:
-    # This order is shared with the Go schema-v2 receipt identity struct.
-    encoded = json.dumps({key: receipt[key] for key in IDENTITY_KEYS},
-                         separators=(',', ':'), ensure_ascii=False).encode('utf-8')
-    return hashlib.sha256(encoded).hexdigest()
-
-
-def verify_architectures(bundle: Path) -> list[dict]:
-    paths = [path for _, path, info in walk_bundle(bundle) if stat.S_ISREG(info.st_mode)]
-    required = [bundle / 'Contents/MacOS/Chromium',
-                bundle / 'Contents/Frameworks/Chromium Framework.framework/Chromium Framework']
-    # Every nested helper app must also have a real executable. Checking all
-    # Mach-O files covers helpers, dylibs and framework versions, without relying
-    # on filenames that can change with Chromium releases.
-    for path in paths:
-        if path.name == 'Info.plist' and path.parent.name == 'Contents' and path.parent.parent.suffix == '.app':
-            with path.open('rb') as stream:
-                executable = plistlib.load(stream).get('CFBundleExecutable')
-            if not isinstance(executable, str) or not executable or Path(executable).name != executable:
-                raise RuntimeError('App Info.plist has an invalid executable name')
-            required.append(path.parent / 'MacOS' / executable)
-    binaries = set()
-    for path in paths:
-        with path.open('rb') as stream:
-            if stream.read(4) in MACHO_MAGIC:
-                binaries.add(path.resolve(strict=True))
-    for path in required:
-        resolved = path.resolve(strict=True)
-        if not resolved.is_relative_to(bundle.resolve(strict=True)) or resolved not in binaries:
-            raise RuntimeError(f'Missing Mach-O bundle executable: {path.name}')
-    observations = []
-    for path in sorted(binaries):
-        architectures = run(['/usr/bin/lipo', '-archs', str(path)]).strip().split()
-        if architectures != ['arm64']:
-            raise RuntimeError(f'Expected an ARM64-only Mach-O binary: {path.name}')
-        observations.append({'path': path.relative_to(bundle.resolve(strict=True)).as_posix(),
-                             'architectures': architectures})
-    return observations
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build_root', type=Path, help='Private source/toolchain build directory')
@@ -151,83 +101,9 @@ def main() -> None:
     build_root = args.build_root.resolve(strict=True)
     destination = export_destination(args.output, build_root)
     build = verify_build(engine, build_root, inputs, recipe_args, 'out/Arm64', recipe_name='ARM64')
-    source, version = build.source, build.version
-    repositories, patches = build.repositories, build.patches
-    target_std = verify_target_std(build_root, source, inputs['assets']['rustTargetStd'])
-    architectures = verify_architectures(build.bundle)
-
-    observed = {
-        'clang': run([str(source / 'third_party/llvm-build/Release+Asserts/bin/clang'), '--version']).splitlines()[0],
-        'rustc': run([str(source / 'third_party/rust-toolchain/bin/rustc'), '-V']).strip(),
-        'xcode': run(['/usr/bin/xcodebuild', '-version']).strip(),
-        'sdk': run(['/usr/bin/xcrun', '--sdk', 'macosx', '--show-sdk-version']).strip(),
-        'python': run([str(build_root / 'tooling/venv/bin/python3'), '--version']).strip(),
-        'ninja': run([str(build_root / 'tooling/venv/bin/ninja'), '--version']).strip(),
-    }
-    recipe = {
-        'schemaVersion': 2,
-        'engine': 'aperture-native-canvas',
-        'version': version,
-        'platform': inputs['platform'],
-        'sourceSha256': inputs['source']['sha256'],
-        'canvasPatchSha256': inputs['canvasPatch']['sha256'],
-        'gnArgsSha256': hashlib.sha256(recipe_args).hexdigest(),
-        'inputs': inputs,
-        'inputsSha256': hashlib.sha256(inputs_bytes).hexdigest(),
-        'repositories': repositories,
-        'declaredRecipePatches': patches,
-        'configuration': {'gnArgs': recipe_args.decode('utf-8'),
-                          'gnArgsSha256': hashlib.sha256(recipe_args).hexdigest()},
-        'sourceChecks': {
-            'sourceArchiveHashAndSize': 'verified',
-            'toolchainArchiveHashes': 'verified',
-            'effectiveTargetStdFilesAgainstPinnedArchive': 'verified',
-            'effectiveCompilerFiles': 'not independently checked; archive hashes verified and version strings observed only',
-            'toolingPinnedCommitsAndTrackedFiles': 'verified',
-            'ownedCanvasPatchReverseDryRun': 'passed',
-            'gnArgumentsMatchRecipe': 'verified',
-            'completeUpstreamPatchApplication': 'not independently checked',
-            'additionalSourceEdits': 'not independently audited',
-            'esbuildAndBindgenSource': 'declared inputs; not independently checked',
-        },
-        'observedToolchain': observed,
-        'effectiveTargetStd': target_std,
-    }
-    def check_copy(bundle):
-        if verify_architectures(bundle) != architectures:
-            raise RuntimeError('Bundle architecture inventory changed during copying')
-
-    def write_metadata(staging, manifest_sha256, signing_details):
-        recipe_path = staging / 'build-recipe.json'
-        recipe_path.write_text(json.dumps(recipe, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-        if recipe_path.stat().st_size > 1 << 20:
-            raise RuntimeError('Build recipe exceeds the installer metadata size limit')
-        receipt = {
-            'schemaVersion': 2,
-            'engine': 'aperture-native-canvas',
-            'version': version,
-            'platform': inputs['platform'],
-            'executable': 'Chromium.app/Contents/MacOS/Chromium',
-            'bundle': 'Chromium.app',
-            'bundleManifestSha256': manifest_sha256,
-            'sourceSha256': inputs['source']['sha256'],
-            'canvasPatchSha256': inputs['canvasPatch']['sha256'],
-            'recipeSha256': digest(recipe_path),
-            'builtAtUTC': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            'signing': {'mode': 'ad-hoc', 'identity': '-', 'notarized': False,
-                        'verified': True, 'details': signing_details},
-            'buildVerification': {'chromeTargetUpToDate': True,
-                                  'machOArchitectures': architectures,
-                                  'renderingContracts': 'Run separately; export does not claim runtime acceptance'},
-        }
-        receipt['buildId'] = build_id(receipt)
-        (staging / 'build-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
-        return {'buildId': receipt['buildId'], 'recipeSha256': receipt['recipeSha256'],
-                'bundleManifestSha256': receipt['bundleManifestSha256']}
-
-    print(json.dumps(export(build, destination, engine, inputs,
-        'build-recipe.json and build-receipt.json separate verified checks from declared inputs.',
-        write_metadata, check_copy=check_copy)))
+    target_std = verify_target_std(build_root, build.source, inputs['assets']['rustTargetStd'])
+    print(json.dumps(export_v2(build, destination, engine, inputs_bytes, recipe_args,
+                               target_std=target_std)))
 
 
 if __name__ == '__main__':

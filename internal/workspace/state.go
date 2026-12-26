@@ -1,13 +1,15 @@
 package workspace
 
 import (
-	"aperture/internal/buildinfo"
-	"aperture/internal/domain"
 	"context"
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
+
+	"aperture/internal/buildinfo"
+	"aperture/internal/domain"
 )
 
 // Human state refresh and preflight inspect the live tab just as human input
@@ -69,6 +71,51 @@ func (w *Workspace) refreshLiveSession(ctx context.Context, s *domain.Session) e
 	return nil
 }
 
+// Inspect independent browsers concurrently. Apply any crash transitions in
+// session order before opening the state snapshot, outside the worker pool.
+func (w *Workspace) inspectWindows(ctx context.Context, principal domain.Principal) (map[string]domain.RuntimeSessionInfo, error) {
+	ids, err := w.store.RunningSessionIDs(ctx)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	inspect := inspectionContext(ctx, principal)
+	type reply struct {
+		info domain.RuntimeSessionInfo
+		err  error
+	}
+	replies := make([]reply, len(ids))
+	workers := min(4, len(ids))
+	read := func(offset int) {
+		for i := offset; i < len(ids) && ctx.Err() == nil; i += workers {
+			replies[i].info, replies[i].err = w.runtime.Info(inspect, ids[i])
+		}
+	}
+	// The common single-window refresh needs no additional goroutine.
+	var group sync.WaitGroup
+	for offset := 1; offset < workers; offset++ {
+		group.Go(func() { read(offset) })
+	}
+	read(0)
+	group.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	live := make(map[string]domain.RuntimeSessionInfo, len(ids))
+	for i, r := range replies {
+		if r.err == nil {
+			live[ids[i]] = r.info
+			continue
+		}
+		switch asError(r.err).Code {
+		case "session_closed", "session_not_found":
+			if err := w.lostSession(ctx, ids[i]); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return live, nil
+}
+
 func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (domain.WorkspaceState, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.WorkspaceState{}, err
@@ -77,50 +124,22 @@ func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (doma
 	if len(viewer) != 0 {
 		principal = viewer[0]
 	}
-	inspect := inspectionContext(ctx, principal)
-	live := map[string]domain.RuntimeSessionInfo{}
-	sessions, err := w.sessions()
+	live, err := w.inspectWindows(ctx, principal)
 	if err != nil {
 		return domain.WorkspaceState{}, err
 	}
-	for _, s := range sessions {
-		if s.Status != "running" {
-			continue
-		}
-		info, err := w.runtime.Info(inspect, s.ID)
-		if err == nil {
-			live[s.ID] = info
-		} else {
-			code := asError(err).Code
-			if code == "session_closed" || code == "session_not_found" {
-				if err := w.lostSession(ctx, s.ID); err != nil {
-					return domain.WorkspaceState{}, err
-				}
-			}
-		}
-	}
-	sessions, err = w.sessions()
+	snapshot, err := w.store.ReadState(ctx)
 	if err != nil {
 		return domain.WorkspaceState{}, err
 	}
+	state := snapshot.Data
+	state.WorkspaceID = w.workspaceID
+	sessions := state.Sessions
 	for i := range sessions {
 		s := &sessions[i]
 		if info, ok := live[s.ID]; ok && s.Status == "running" && !s.CleanupPending {
 			applyLiveSession(s, info)
 		}
-	}
-	state := domain.WorkspaceState{WorkspaceID: w.workspaceID}
-	if err = w.store.List("profile", &state.Profiles); err != nil {
-		return state, err
-	}
-	if state.Profiles == nil {
-		state.Profiles = []domain.Profile{}
-	}
-	if err = w.store.List("proxy", &state.Proxies); err != nil {
-		return state, err
-	}
-	if state.Proxies == nil {
-		state.Proxies = []domain.Proxy{}
 	}
 	sort.Slice(state.Proxies, func(i, j int) bool {
 		if state.Proxies[i].CreatedAt != state.Proxies[j].CreatedAt {
@@ -133,54 +152,19 @@ func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (doma
 		state.Proxies = state.Proxies[:500]
 		state.ProxiesTruncated = true
 	}
-	if err = w.store.List("group", &state.Groups); err != nil {
-		return state, err
-	}
-	if state.Groups == nil {
-		state.Groups = []domain.Group{}
-	}
-	if err = w.store.List("template", &state.Templates); err != nil {
-		return state, err
-	}
-	if state.Templates == nil {
-		state.Templates = []domain.Template{}
-	}
-	if err = w.store.List("bulk", &state.BulkOperations); err != nil {
-		return state, err
-	}
-	if state.BulkOperations == nil {
-		state.BulkOperations = []domain.BulkOperation{}
-	}
 	state.BulkOperations = limitSettled(state.BulkOperations, 50, func(b domain.BulkOperation) bool {
 		return b.Status == "running" || b.Status == "pending"
 	})
 	state.Sessions = limitSettled(sessions, 100, func(s domain.Session) bool {
 		return reserved(s) || s.Status == "crashed"
 	})
-	state.Collections, err = w.store.CollectionSummaries()
-	if err != nil {
-		return state, err
-	}
-	if err = w.store.List("proposal", &state.Proposals); err != nil {
-		return state, err
-	}
 	state.Proposals = limitSettled(state.Proposals, 200, func(p domain.Proposal) bool {
 		return p.Status == "pending" || p.Status == "executing" || p.Status == "uncertain"
 	})
-	state.Operations, state.OperationCount, err = w.store.StateOperations()
-	if err != nil {
-		return state, err
-	}
 	state.OperationsOmitted = state.OperationCount - len(state.Operations)
-	if err = w.store.List("artifact", &state.Artifacts); err != nil {
-		return state, err
-	}
-	if err = w.store.List("checkpoint", &state.Checkpoints); err != nil {
-		return state, err
-	}
 	state.Engines, err = w.runtime.Engines(ctx)
 	if err != nil {
-		return state, asError(err)
+		return domain.WorkspaceState{}, asError(err)
 	}
 	canvasProfiles := map[string]string{}
 	for _, p := range state.Profiles {
@@ -190,26 +174,19 @@ func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (doma
 	}
 	state.ProfileEngines, err = w.runtime.ProfileEngines(ctx, canvasProfiles)
 	if err != nil {
-		return state, asError(err)
+		return domain.WorkspaceState{}, asError(err)
 	}
-	state.Settings, err = w.settings()
-	if err != nil {
-		return state, err
+	if snapshot.HasSettings {
+		state.Settings = normalizeWorkspaceSettings(state.Settings)
+	} else {
+		state.Settings = defaults()
 	}
-	tasks, e := w.store.TaskSummaries()
-	if e != nil {
-		return state, e
-	}
-	state.TaskCount = len(tasks)
-	state.Tasks = tasks
+	state.TaskCount = len(state.Tasks)
 	if len(state.Tasks) > 100 {
 		state.Tasks = state.Tasks[:100]
 	}
 	state.TasksOmitted = state.TaskCount - len(state.Tasks)
-	runs, e := w.store.RunSummaries()
-	if e != nil {
-		return state, e
-	}
+	runs := state.Runs
 	state.RunCount = len(runs)
 	state.Runs = []domain.RunSummary{}
 	for _, r := range runs {
@@ -231,23 +208,8 @@ func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (doma
 		}
 	}
 	state.RunsOmitted = state.RunCount - len(state.Runs)
-	attention, e := w.listAttention(domain.Command{}, principal)
-	if e != nil {
-		return state, e
-	}
+	attention := attentionPage(projectAttention(snapshot.Attention, principal), 100, resourceCursor{})
 	state.Attention = &domain.AttentionSummary{Count: attention.Total, Items: attention.Items}
-	state.ReconciliationCount, e = w.store.ReconciliationCount()
-	if e != nil {
-		return state, e
-	}
-	state.Reconciliations, e = w.reconciliations()
-	if e != nil {
-		return state, e
-	}
-	if len(state.Reconciliations) > 100 {
-		state.Reconciliations = state.Reconciliations[:100]
-	}
-
 	state.Version = buildinfo.Current().Version
 	if state.Engines == nil {
 		state.Engines = []domain.EngineStatus{}

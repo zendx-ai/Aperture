@@ -56,6 +56,11 @@ var authorityCredentials = regexp.MustCompile(`(?i)^(\s*(?:[a-z][a-z\d+.-]*:)?//
 var controlTicketPath = regexp.MustCompile(`/cdp/[A-Za-z0-9_-]{43}(?:/|$)`)
 
 func PublicURL(v string) string {
+	// URL userinfo requires a literal @. Most row links have neither
+	// userinfo nor the local control ticket path.
+	if !strings.Contains(v, "@") && !strings.Contains(v, "/cdp/") {
+		return v
+	}
 	v = controlTicketPath.ReplaceAllString(v, "/cdp/[redacted]/")
 	if authorityCredentials.MatchString(v) {
 		return authorityCredentials.ReplaceAllString(v, "${1}")

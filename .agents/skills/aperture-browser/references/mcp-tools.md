@@ -1,4 +1,4 @@
-# Aperture MCP Tools Reference (All 28 Tools)
+# Aperture MCP Tools Reference (All 29 Tools)
 
 Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `npm run -s mcp`). MCP holds the credential/client owner lock for the process lifetime and attaches private leases automatically.
 
@@ -16,6 +16,7 @@ Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `np
 | `aperture_network` | `read` | `session.network` (metadata only, no headers/bodies; `pageId?`, `cursor?`, `limit?`). |
 | `aperture_act` | `run` | `session.act` (all 18 `BrowserAction` types; `requestId?`). Pass `expectedTarget` to require the same session generation, active page and revision. For a main-document click or fill by ref, set `expectedTarget.reviewedSnapshotId` to the current complete observation’s `snapshotId` to recheck the control. |
 | `aperture_batch` | `run` | `session.batch` (1–20 actions, optional trailing `observe`, `requestId?`). |
+| `aperture_rows` | `run` | Live `session.rows` read under the current lease. Set `sessionId` and `selector`. Optional `expectedTarget`, `limit` (1–500) and `offset`. Follow `rows.nextOffset` until absent. No collection is saved. |
 | `aperture_collect` | `run` | `session.extract` (returns summary, `added`, `duplicates`). Pass `expectedTarget` to require the same session generation, active page and revision. |
 | `aperture_collection_records` | `read` | `collection.records` (paged with `cursor`). |
 | `aperture_operations` | `read` | `operation.list` (`status?`, `sessionId?`, `cursor?`, `limit?`). |

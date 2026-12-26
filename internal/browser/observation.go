@@ -36,17 +36,17 @@ func (r *Runtime) readPageInfo(ctx context.Context, id, pageID string) (domain.P
 	if err != nil {
 		return domain.PageInfo{}, err
 	}
-	if err = s.verifyScope(ctx); err != nil {
-		return domain.PageInfo{}, err
-	}
 	p, err := s.current(pageID)
 	if err != nil {
+		if scopeErr := s.verifyScope(ctx); scopeErr != nil {
+			return domain.PageInfo{}, scopeErr
+		}
 		return domain.PageInfo{}, err
 	}
 	revision := p.rev()
-	info, err := p.page.Context(ctx).Info()
+	info, err := s.verifyScopeAndTarget(ctx, p)
 	if err != nil {
-		return domain.PageInfo{}, inspectionError(ctx, err)
+		return domain.PageInfo{}, err
 	}
 	if revision != p.rev() {
 		return domain.PageInfo{}, failure("stale_observation", "The page navigated. Inspect again.")
@@ -130,12 +130,7 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 			return domain.Observation{}, err
 		}
 	}
-	info, err := p.page.Context(ctx).Info()
-	if err != nil {
-		return domain.Observation{}, err
-	}
-	pageURL, pageTitle := info.URL, info.Title
-	result := domain.Observation{SessionID: id, PageID: p.id, Revision: revision, URL: domain.PublicURL(pageURL), Title: domain.TruncateText(pageTitle, observationTitleLimit), CapturedAt: now(), SnapshotID: uuid.NewString(), Elements: []domain.ElementReference{}, Coverage: &domain.ObservationCoverage{ExcludedOrigins: []string{}, LimitedBy: []string{}, UnavailableFrames: []domain.UnavailableFrame{}}}
+	result := domain.Observation{SessionID: id, PageID: p.id, Revision: revision, CapturedAt: now(), SnapshotID: uuid.NewString(), Elements: []domain.ElementReference{}, Coverage: &domain.ObservationCoverage{ExcludedOrigins: []string{}, LimitedBy: []string{}, UnavailableFrames: []domain.UnavailableFrame{}}}
 	capElements := limit
 	if opts.Find != "" {
 		capElements = min(limit, 50)
@@ -197,6 +192,8 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 		discardFrame(doc)
 		note("frame_unavailable")
 	}
+	var releases objectReleases
+	defer releases.wait(ctx, time.Second)
 	var visit func(frameDocument, *nodeHandle, int) error
 	visit = func(doc frameDocument, scoped *nodeHandle, depth int) error {
 		if !p.permitsFrame(doc) {
@@ -217,42 +214,35 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 		documents[string(doc.frame)] = fmt.Sprintf("%s:%d:%d", doc.session, doc.epoch, doc.backend)
 		participating = append(participating, doc)
 		slots := max(0, capElements-len(result.Elements))
+		group := "aperture-observe-" + result.SnapshotID + "-" + strconv.Itoa(scannedFrames)
 		var array *proto.RuntimeRemoteObject
 		var client targetSession
 		var e error
 		if scoped != nil {
 			client = scoped.client
-			array, e = scoped.Context(ctx).Evaluate(&rod.EvalOptions{
+			array, e = scoped.Context(ctx).evaluateGrouped(&rod.EvalOptions{
 				JS:           `function(interactive,find,slots){` + jsInspect + `return inspectFrame(this,` + strconv.Quote(actionableSelector) + `,interactive,find,slots)}`,
 				JSArgs:       []any{interactive, strings.ToLower(opts.Find), slots},
 				ByValue:      false,
 				AwaitPromise: false,
-			})
+			}, group)
 		} else {
-			array, client, e = p.evalOnDocument(ctx, doc, `function(interactive,find,slots){`+jsInspect+`return inspectFrame(document,`+strconv.Quote(actionableSelector)+`,interactive,find,slots)}`, []any{interactive, strings.ToLower(opts.Find), slots}, false)
+			array, client, e = p.evalDocumentGrouped(ctx, doc, `function(interactive,find,slots){`+jsInspect+`return inspectFrame(document,`+strconv.Quote(actionableSelector)+`,interactive,find,slots)}`, []any{interactive, strings.ToLower(opts.Find), slots}, false, group)
 		}
+		defer releases.send(client, group)
 		if e != nil {
 			return e
 		}
-		if array.Subtype != proto.RuntimeRemoteObjectSubtypeArray {
-			p.releaseObject(ctx, client, array.ObjectID)
+		if array == nil || array.Subtype != proto.RuntimeRemoteObjectSubtypeArray || array.ObjectID == "" {
 			return failure("browser_action_failed", "The page returned invalid elements.")
 		}
 		props, e := (proto.RuntimeGetProperties{ObjectID: array.ObjectID, OwnProperties: true}).Call(client)
-		p.releaseObject(ctx, client, array.ObjectID)
 		if e != nil {
 			return e
 		}
 		var summaryJSON string
 		indexed := map[int]*proto.RuntimeRemoteObject{}
 		maxIdx := -1
-		releaseRaw := func() {
-			handles := make([]*nodeHandle, 0, len(indexed))
-			for _, obj := range indexed {
-				handles = append(handles, &nodeHandle{Object: obj, client: client, page: p.page})
-			}
-			p.releaseNodes(ctx, handles...)
-		}
 		for _, prop := range props.Result {
 			idx, convErr := strconv.Atoi(prop.Name)
 			if convErr != nil || idx < 0 {
@@ -260,14 +250,12 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 			}
 			if idx == 0 {
 				if prop.Value == nil || prop.Value.Type != proto.RuntimeRemoteObjectTypeString {
-					releaseRaw()
 					return failure("browser_action_failed", "The page returned invalid summary.")
 				}
 				summaryJSON = prop.Value.Value.Str()
 				continue
 			}
 			if prop.Value == nil || prop.Value.Subtype != proto.RuntimeRemoteObjectSubtypeNode {
-				releaseRaw()
 				return failure("browser_action_failed", "The page returned an invalid element.")
 			}
 			indexed[idx] = prop.Value
@@ -283,7 +271,6 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 			Overflow   bool
 		}
 		if e := json.Unmarshal([]byte(summaryJSON), &summary); e != nil {
-			releaseRaw()
 			return failure("browser_action_failed", "The page returned invalid summary.")
 		}
 		nElems := len(summary.Metas)
@@ -302,11 +289,8 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 			}
 		}
 		if len(elements) != nElems {
-			p.releaseNodes(ctx, elements...)
-			p.releaseNodes(ctx, frames...)
 			return failure("browser_action_failed", "The page returned mismatched elements.")
 		}
-		defer func() { p.releaseNodes(ctx, frames...) }()
 
 		remaining := max(0, domain.ObservationMaxText-utf8.RuneCountInString(result.Text))
 		if result.Text != "" && summary.Text != "" && remaining > 0 {
@@ -328,7 +312,6 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 		}
 		if len(elements) > 0 {
 			backends, e := p.describeNodes(ctx, client, elements)
-			p.releaseNodes(ctx, elements...)
 			if e != nil {
 				return e
 			}
@@ -411,12 +394,15 @@ func (r *Runtime) observe(ctx context.Context, id, pageID string, options ...dom
 			unavailable(doc, doc.path, e)
 		}
 	}
+	info, err := s.verifyScopeAndTarget(ctx, p)
+	if err != nil {
+		return domain.Observation{}, err
+	}
 	if revision != p.rev() {
 		return domain.Observation{}, failure("stale_observation", "The page navigated during observation. Observe again.")
 	}
-	if err = s.verifyScope(ctx); err != nil {
-		return domain.Observation{}, err
-	}
+	result.URL = domain.PublicURL(info.URL)
+	result.Title = domain.TruncateText(info.Title, observationTitleLimit)
 	s.addEventSummary(ctx, &result)
 	keyBytes, _ := json.Marshal(struct {
 		Find, Scope string
@@ -558,138 +544,6 @@ func observationChanges(before, after domain.Observation) *domain.ObservationDif
 	return diff
 }
 
-func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput) (domain.Extraction, error) {
-	s, e := r.get(id)
-	if e != nil {
-		return domain.Extraction{}, e
-	}
-	if e = s.checkDialog(); e != nil {
-		return domain.Extraction{}, e
-	}
-	if e = s.checkExpectedTarget(ctx); e != nil {
-		return domain.Extraction{}, e
-	}
-	p, e := s.current(expectedPageID(ctx))
-	if e != nil {
-		return domain.Extraction{}, e
-	}
-	p.attachLocator(s)
-	observing, stop := s.interruptOnDialog(ctx, p.id)
-	defer stop()
-	revision := p.rev()
-	doc, e := p.topDocument(observing)
-	if e != nil {
-		if dErr := s.checkDialog(); dErr != nil {
-			return domain.Extraction{}, dErr
-		}
-		return domain.Extraction{}, e
-	}
-	if !domain.IsHumanInput(ctx) && !s.evaluationOrigin(doc) {
-		return domain.Extraction{}, failure("scope_violation", "The active page is outside allowedOrigins.")
-	}
-	if e = s.checkExpectedTarget(ctx); e != nil {
-		return domain.Extraction{}, e
-	}
-	selector := in.Selector
-	if selector == "" {
-		selector = "article,[data-record],main li,main p,[role=\"listitem\"]"
-	}
-	limit := 100
-	if in.Limit != nil {
-		limit = *in.Limit
-	}
-	limit = min(max(limit, 1), 1000)
-	var snapshot struct {
-		OmittedByReadLimit bool `json:"omittedByReadLimit"`
-		Records            []struct {
-			Truncated bool    `json:"truncated"`
-			Text      string  `json:"text"`
-			Href      *string `json:"href"`
-		} `json:"records"`
-		SourceURL string `json:"sourceUrl"`
-	}
-	e = frameJSON(observing, p, doc, `function(selector,limit,defaultSelector) {
-`+jsPublish+`
- const sourceUrl=location.href;
- const records=[];
- const rendered=e=>visible(e)&&(!e.checkVisibility||e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
- const webLink=e=>{
-   const candidates=e.matches('a[href]')?[e]:e.querySelectorAll('a[href]');
-   for(const a of candidates)if(/^https?:/.test(a.href)&&rendered(a))return a.href;
-   return null;
- };
- // Keep the browser's line breaks on ordinary pages. innerText can include
- // transparent descendants and initial values of sensitive form controls.
- const recordText=e=>{
-   const children=e.querySelectorAll('*');
-   if(e.shadowRoot||children.length>=5000)return safeText(e,false);
-   for (const child of children) {
-     if(child.shadowRoot||sensitive(child)||getComputedStyle(child).opacity==='0')return safeText(e,false);
-   }
-   return {text:(e.innerText??'').trim(),limited:false};
- };
- let parent=null,omittedByReadLimit=false;
- for(const e of document.querySelectorAll(selector)) {
-   if(defaultSelector&&parent&&parent.contains(e))continue;
-   if(!rendered(e)||sensitive(e))continue;
-   const href=webLink(e);
-   let {text,limited}=recordText(e);
-   if(!text&&!href){
-     if(limited)omittedByReadLimit=true;
-     continue;
-   }
-   const truncated=limited||text.length>8000;
-   text=text.slice(0,8000);
-   const end=text.charCodeAt(text.length-1);
-   if(end>=0xD800&&end<=0xDBFF)text=text.slice(0,-1);
-   records.push({text,href,truncated});
-   parent=e;
-   if(records.length>=limit)break;
- }
- return {records,sourceUrl,omittedByReadLimit};
-}`, []any{selector, limit, in.Selector == ""}, &snapshot)
-	if e != nil {
-		if dErr := s.checkDialog(); dErr != nil {
-			return domain.Extraction{}, dErr
-		}
-		var coded *Error
-		if errors.As(e, &coded) {
-			return domain.Extraction{}, e
-		}
-		return domain.Extraction{}, failure("EXTRACTION_FAILED", scrub(e, s.input.Proxy))
-	}
-	if _, e = p.currentDocument(observing, doc); e != nil {
-		if dErr := s.checkDialog(); dErr != nil {
-			return domain.Extraction{}, dErr
-		}
-		return domain.Extraction{}, e
-	}
-	if e = s.checkExpectedTarget(ctx); e != nil {
-		return domain.Extraction{}, e
-	}
-	changed := revision != p.rev()
-	if changed {
-		return domain.Extraction{}, failure("STALE_OBSERVATION", "The document changed during collection. Read the current page again.")
-	}
-	if !domain.IsHumanInput(ctx) {
-		if e = s.verifyScope(ctx); e != nil {
-			return domain.Extraction{}, e
-		}
-	}
-	capturedAt := now()
-	records := make([]domain.ResearchRecord, 0, len(snapshot.Records))
-	for _, item := range snapshot.Records {
-		if strings.TrimSpace(item.Text) == "" && item.Href == nil {
-			continue
-		}
-		if item.Href != nil {
-			u := domain.PublicURL(*item.Href)
-			item.Href = &u
-		}
-		records = append(records, domain.ResearchRecord{ID: uuid.NewString(), Text: item.Text, Truncated: item.Truncated, Href: item.Href, SourceURL: domain.PublicURL(snapshot.SourceURL), CapturedAt: capturedAt})
-	}
-	return domain.Extraction{Records: records, OmittedByReadLimit: snapshot.OmittedByReadLimit}, nil
-}
 func (r *Runtime) Verify(ctx context.Context, id string, v domain.Verification) (domain.VerificationResult, error) {
 	if v.Ref == "" && v.Selector == "" && v.Text == "" && v.URLIncludes == "" {
 		return domain.VerificationResult{Evidence: "No observable verification condition was provided."}, nil

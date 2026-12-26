@@ -35,6 +35,15 @@ func (s *Store) AttentionSources() (AttentionSources, error) {
 		return sources, err
 	}
 	defer tx.Rollback()
+	sources, err = attentionSources(tx)
+	if err == nil {
+		err = tx.Commit()
+	}
+	return sources, err
+}
+
+func attentionSources(tx *sql.Tx) (AttentionSources, error) {
+	var sources AttentionSources
 	for _, read := range []struct {
 		query string
 		into  any
@@ -53,7 +62,7 @@ func (s *Store) AttentionSources() (AttentionSources, error) {
 			return sources, err
 		}
 	}
-	return sources, tx.Commit()
+	return sources, nil
 }
 
 func (t *Tx) OperationReconciled(id string, revision int) (bool, error) {
@@ -61,15 +70,11 @@ func (t *Tx) OperationReconciled(id string, revision int) (bool, error) {
 	err := t.tx.QueryRow(`SELECT COUNT(*) FROM documents WHERE kind='reconciliation' AND json_extract(data,'$.itemId')=? AND json_extract(data,'$.revision')=?`, "operation:"+id, revision).Scan(&count)
 	return count > 0, err
 }
-func (s *Store) Reconciliations(out *[]domain.Reconciliation) error {
-	rows, err := s.reads.Query(`SELECT data FROM documents WHERE kind='reconciliation' ORDER BY json_extract(data,'$.at') DESC,id DESC LIMIT 100`)
+
+func readReconciliations(tx *sql.Tx, out *[]domain.Reconciliation) error {
+	rows, err := tx.Query(`SELECT data FROM documents WHERE kind='reconciliation' ORDER BY json_extract(data,'$.at') DESC,id DESC LIMIT 100`)
 	if err != nil {
 		return err
 	}
 	return decodeRows(rows, out)
-}
-func (s *Store) ReconciliationCount() (int, error) {
-	var count int
-	err := s.reads.QueryRow(`SELECT COUNT(*) FROM documents WHERE kind='reconciliation'`).Scan(&count)
-	return count, err
 }

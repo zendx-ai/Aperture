@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import export_common
+import export_macos_v2 as v2
 
 EXPORTER = Path(__file__).with_name('export-macos-arm64.py')
 spec = importlib.util.spec_from_file_location('arm64_exporter', EXPORTER)
@@ -41,12 +42,12 @@ class ExporterTests(unittest.TestCase):
         vector = json.loads(Path(__file__).with_name('testdata').joinpath('identity-v2.json').read_text())
         receipt, identity = vector['receipt'], vector['buildId']
         self.assertEqual(hashlib.sha256(vector['encoded'].encode('utf-8')).hexdigest(), identity)
-        self.assertEqual(exporter.build_id(receipt), identity)
-        self.assertEqual(exporter.build_id(dict(reversed(list(receipt.items())))), identity)
-        for key in exporter.IDENTITY_KEYS:
+        self.assertEqual(v2.build_id(receipt), identity)
+        self.assertEqual(v2.build_id(dict(reversed(list(receipt.items())))), identity)
+        for key in v2.IDENTITY_KEYS:
             changed = {**receipt, key: 'changed'}
-            self.assertNotEqual(exporter.build_id(changed), identity, key)
-        self.assertEqual(exporter.build_id({**receipt, 'builtAtUTC': 'later', 'buildId': 'ignored'}), identity)
+            self.assertNotEqual(v2.build_id(changed), identity, key)
+        self.assertEqual(v2.build_id({**receipt, 'builtAtUTC': 'later', 'buildId': 'ignored'}), identity)
 
     def test_bundle_rejects_escape_before_lipo_or_signing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -55,9 +56,9 @@ class ExporterTests(unittest.TestCase):
             app(bundle)
             write(root / 'outside', b'private')
             (bundle / 'Contents/escape').symlink_to('../../outside')
-            with patch.object(exporter, 'run') as run:
+            with patch.object(export_common, 'run') as run:
                 with self.assertRaisesRegex(RuntimeError, 'symlink escapes'):
-                    exporter.verify_architectures(bundle)
+                    v2.verify_architectures(bundle, 'arm64')
                 run.assert_not_called()
 
     def test_architecture_check_includes_nested_helper_and_dylib(self):
@@ -67,15 +68,15 @@ class ExporterTests(unittest.TestCase):
             helper = bundle / 'Contents/Frameworks/Chromium Helper.app'
             app(helper, 'Chromium Helper')
             write(bundle / 'Contents/Frameworks/library.dylib', bytes.fromhex('cffaedfe'))
-            with patch.object(exporter, 'run', return_value='arm64\n') as run:
-                observed = exporter.verify_architectures(bundle)
+            with patch.object(export_common, 'run', return_value='arm64\n') as run:
+                observed = v2.verify_architectures(bundle, 'arm64')
                 self.assertEqual(len(observed), 5)
                 self.assertEqual(run.call_count, 5)
             def wrong_helper(command, **kwargs):
                 return 'x86_64\n' if 'Chromium Helper.app' in command[-1] else 'arm64\n'
-            with patch.object(exporter, 'run', side_effect=wrong_helper):
+            with patch.object(export_common, 'run', side_effect=wrong_helper):
                 with self.assertRaisesRegex(RuntimeError, 'ARM64-only'):
-                    exporter.verify_architectures(bundle)
+                    v2.verify_architectures(bundle, 'arm64')
 
     def test_missing_helper_executable_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -85,7 +86,7 @@ class ExporterTests(unittest.TestCase):
             app(helper, 'Helper')
             (helper / 'Contents/MacOS/Helper').unlink()
             with self.assertRaises(FileNotFoundError):
-                exporter.verify_architectures(bundle)
+                v2.verify_architectures(bundle, 'arm64')
 
     @unittest.skipUnless(sys.platform == 'darwin', 'macOS exclusive rename primitive')
     def test_publication_never_replaces_existing_empty_directory_or_symlink(self):
@@ -192,7 +193,7 @@ class ExporterTests(unittest.TestCase):
             receipt = json.loads((output / 'build-receipt.json').read_text())
             recipe = json.loads((output / 'build-recipe.json').read_text())
             self.assertEqual(receipt['schemaVersion'], 2)
-            self.assertEqual(receipt['buildId'], exporter.build_id(receipt))
+            self.assertEqual(receipt['buildId'], v2.build_id(receipt))
             self.assertEqual(receipt['recipeSha256'], exporter.digest(output / 'build-recipe.json'))
             self.assertEqual(receipt['bundleManifestSha256'], exporter.digest(output / 'bundle-manifest.json'))
             self.assertEqual(recipe['sourceSha256'], receipt['sourceSha256'])

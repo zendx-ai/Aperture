@@ -58,8 +58,15 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 		state, stateErr := w.state(ctx, p)
 		if stateErr == nil {
 			out.State = &state
-		} else if domain.CommandAuthorityFor(c) == domain.AuthorityRead {
+		} else if data.Rows != nil || domain.CommandAuthorityFor(c) == domain.AuthorityRead {
 			return out, stateErr
+		}
+		// A full refresh may wait on other windows after the capture lock is
+		// released. Never pair a revoked grant's rows with a later generation.
+		if data.Rows != nil {
+			if err := w.checkGeneration(c.SessionID, p, data.Rows.Generation, c.Lease); err != nil {
+				return domain.CommandResult{}, err
+			}
 		}
 	}
 	if data.Session != nil && c.Type != "session.act" && c.Type != "session.batch" {
@@ -235,10 +242,12 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		data, err = w.downloadCommandData(ctx, c.SessionID)
 	case "session.pick":
 		data, err = w.pickCommand(ctx, c, p)
+	case "session.rows":
+		data.Rows, err = w.readRows(ctx, c, p)
 	case "session.extract":
 		var input domain.ExtractInput
 		if err = strict(c.Input, &input); err == nil {
-			data, err = w.extract(ctx, c.SessionID, input, p, c.Lease, c.ExpectedTarget)
+			data, err = w.extract(ctx, c, input, p)
 		}
 	case "session.screenshot":
 		var s domain.Session

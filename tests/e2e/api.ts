@@ -1,5 +1,30 @@
-import { expect, type APIRequestContext, type TestInfo } from "@playwright/test";
+import {
+  expect,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from "@playwright/test";
 import type { Command, CommandResult, WorkspaceState } from "../../src/shared/types";
+
+// A pending launch can still show the stopped profile or a loading panel.
+// Wait for the service to establish the requested state before checking it.
+export async function clickSessionControl(
+  page: Page,
+  control: Locator,
+  type: "session.quick" | "session.start" | "session.stop",
+) {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (reply) =>
+        reply.url().endsWith("/api/command") && reply.request().postDataJSON()?.type === type,
+    ),
+    control.click(),
+  ]);
+  expect(response.status(), type).toBe(200);
+  const { data } = (await response.json()) as CommandResult;
+  expect(data.session?.status, type).toBe(type === "session.stop" ? "stopped" : "running");
+}
 
 export function api(request: APIRequestContext, endpoint = () => "", testInfo?: TestInfo) {
   const commandResponse = (

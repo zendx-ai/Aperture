@@ -216,6 +216,19 @@ export interface ResearchRecord {
   capturedAt: string;
   parentId?: string | null;
 }
+export interface RowPage {
+  generation: number;
+  pageId: string;
+  revision: number;
+  sourceUrl: string;
+  capturedAt: string;
+  matched: number;
+  scanned: number;
+  nextOffset?: number;
+  omittedByReadLimit: boolean;
+  items: Pick<ResearchRecord, "text" | "href" | "truncated">[];
+}
+
 export interface CollectionRecord extends ResearchRecord {
   /** Query at first capture; null means the legacy record's query was not recorded. */
   query: string | null;
@@ -431,6 +444,7 @@ export interface CommandData extends TaskCommandData {
   observation?: Observation;
   batch?: BatchResult;
   collection?: CollectionSummary;
+  rows?: RowPage;
   collectionRecords?: CollectionRecordPage;
   operations?: OperationPage;
   added?: number;

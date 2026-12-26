@@ -206,6 +206,10 @@ aperture cli command '{"type":"session.attention","sessionId":"SESSION_ID","reas
 ## 6. Collections, Checkpoints, Encrypted Archives, Retention & Artifacts
 
 ```sh
+# Live reads require control. Use the actual rows.nextOffset on the next call.
+aperture cli rows SESSION_ID 'main article' --limit 50
+aperture cli command '{"type":"session.rows","sessionId":"SESSION_ID","input":{"selector":"main article","limit":50,"offset":0}}'
+
 # Collections (run to extract/export, read to page, admin to delete)
 aperture cli collect SESSION_ID article --limit 25 --name "Articles" --query "Local articles"
 # Append to the same profile. Use a real known count only when one exists.

@@ -14,6 +14,8 @@ import (
 )
 
 func (r *Runtime) Evaluate(ctx context.Context, id string, input domain.EvaluateInput) (value domain.EvaluationResult, err error) {
+	var releases objectReleases
+	defer releases.wait(ctx, 250*time.Millisecond)
 	dispatched := false
 	defer func() {
 		if err != nil {
@@ -142,6 +144,10 @@ func (r *Runtime) Evaluate(ctx context.Context, id string, input domain.Evaluate
 	client.ctx = calling
 	dispatched = true
 	defer func() {
+		if err == nil && ctx.Err() == nil {
+			releases.send(client, request.ObjectGroup)
+			return
+		}
 		releasing, done := context.WithTimeout(context.WithoutCancel(ctx), 250*time.Millisecond)
 		defer done()
 		_ = (proto.RuntimeReleaseObjectGroup{ObjectGroup: request.ObjectGroup}).Call(evaluationSession{targetSession{s, doc.session, releasing}})
@@ -297,7 +303,8 @@ const boundedEvaluation = `function(){
   const text=JSON.stringify(this);
   if(text===undefined)return {serializationError:true};
   const encoded=new TextEncoder().encode(text);
-  const prefix=new TextDecoder().decode(encoded.slice(0,65537),{stream:true});
+  if(encoded.length<=65536)return {text,bytes:encoded.length};
+  const prefix=new TextDecoder().decode(encoded.subarray(0,65537),{stream:true});
   return {text:prefix,bytes:encoded.length};
  }catch{return {serializationError:true}}
 }`

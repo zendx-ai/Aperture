@@ -10,7 +10,7 @@ Qualification is separate. A feature is qualified only for the dated candidate, 
 
 ## Current capabilities
 
-The guide covers all thirteen main pages. Use the [command reference](reference/commands.md) for the 97 registered commands and 28 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
+The guide covers all thirteen main pages. Use the [command reference](reference/commands.md) for the 98 registered commands and 29 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
 
 | Capability | What the user or agent can do | Owning instructions and limits |
 | --- | --- | --- |

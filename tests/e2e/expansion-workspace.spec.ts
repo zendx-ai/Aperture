@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api } from "./api";
+import { api, clickSessionControl } from "./api";
 import { newTaskConfig } from "../../src/ui/task.editor";
 import type { Command, CommandResult } from "../../src/shared/types";
 
@@ -192,9 +192,17 @@ test("stopping an unsaved Quick session clears the removed identity", async ({ p
       input: { name: `Quick fallback ${Date.now()}` },
     })
   ).profile!;
-  await page.getByRole("button", { name: "Quick session", exact: true }).click();
+  await clickSessionControl(
+    page,
+    page.getByRole("button", { name: "Quick session", exact: true }),
+    "session.quick",
+  );
   await expect(page.getByRole("button", { name: "Save as profile", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await clickSessionControl(
+    page,
+    page.getByRole("button", { name: "Stop", exact: true }),
+    "session.stop",
+  );
   await expect(page.getByRole("button", { name: "Save as profile", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Create your first profile" })).toHaveCount(0);
   await expect(

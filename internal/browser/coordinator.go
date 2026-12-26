@@ -476,14 +476,17 @@ func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t 
 		netEnable = c.send(proto.NetworkEnable{})
 	}
 	timeout := targetSetupTimeout
-	if isPage {
-		// New renderer processes can still be starting during the first
-		// browser handshake. Preserve the shorter deadline for later tabs.
+	if isFrame {
+		// The starting page and its out-of-process descendants can all
+		// need cold renderers. Unrelated frames and later tabs retain
+		// the shorter deadline. All setup still completes before resume.
 		s.mu.Lock()
-		if !s.launched {
+		launching := !s.launched
+		active := s.pages[s.active]
+		s.mu.Unlock()
+		if launching && (isPage || s.ownsSession(active, t.parent)) {
 			timeout = targetCallTimeout
 		}
-		s.mu.Unlock()
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

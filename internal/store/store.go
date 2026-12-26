@@ -23,11 +23,13 @@ type Store struct {
 	lock  *sql.DB
 }
 
+// Allow up to 8 MiB of page cache on each of the four read connections.
+// This keeps the operation indexes warm without changing writer durability.
 func sqliteReadDSN(path string) string {
 	return (&url.URL{
 		Scheme:   "file",
 		Path:     filepath.ToSlash(path),
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=query_only(1)",
+		RawQuery: "_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=cache_size(-8192)",
 	}).String()
 }
 
@@ -218,8 +220,10 @@ func (s *Store) Session(id string, out any) (bool, string, error) {
 	}
 	return true, lease.String, json.Unmarshal([]byte(raw), out)
 }
-func (s *Store) Sessions(out any) error {
-	rows, err := s.reads.Query("SELECT data FROM sessions ORDER BY rowid DESC")
+func (s *Store) Sessions(out any) error { return readSessions(s.reads, out) }
+
+func readSessions(q rowsQueryer, out any) error {
+	rows, err := q.Query("SELECT data FROM sessions ORDER BY rowid DESC")
 	if err != nil {
 		return err
 	}

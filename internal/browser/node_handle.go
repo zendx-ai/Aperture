@@ -4,12 +4,33 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"aperture/internal/domain"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/ysmood/gson"
 )
+
+// V8 assigns items returned by Runtime.getProperties to the queried
+// object's group. Queue one release per frame as soon as its last handle
+// is consumed, and drain all replies before returning to the caller.
+type objectReleases []func(context.Context) error
+
+func (q *objectReleases) send(client targetSession, group string) {
+	*q = append(*q, client.send(proto.RuntimeReleaseObjectGroup{ObjectGroup: group}))
+}
+
+func (q *objectReleases) wait(ctx context.Context, timeout time.Duration) {
+	if len(*q) == 0 {
+		return
+	}
+	releasing, done := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer done()
+	for _, wait := range *q {
+		_ = wait(releasing)
+	}
+}
 
 // Node handles stay on the owning target session and never use Rod's context lookup or retry.
 type nodeHandle struct {
@@ -52,11 +73,15 @@ func (n *nodeHandle) SetFiles(files []string) error {
 }
 
 func (n *nodeHandle) Evaluate(opts *rod.EvalOptions) (*proto.RuntimeRemoteObject, error) {
+	return n.evaluateGrouped(opts, "")
+}
+
+func (n *nodeHandle) evaluateGrouped(opts *rod.EvalOptions, group string) (*proto.RuntimeRemoteObject, error) {
 	arguments := make([]*proto.RuntimeCallArgument, 0, len(opts.JSArgs))
 	for _, arg := range opts.JSArgs {
 		arguments = append(arguments, &proto.RuntimeCallArgument{Value: gson.New(arg)})
 	}
-	result, err := (proto.RuntimeCallFunctionOn{ObjectID: n.Object.ObjectID, FunctionDeclaration: "function(){return (" + opts.JS + ").apply(this,arguments)}", Arguments: arguments, ReturnByValue: opts.ByValue, AwaitPromise: opts.AwaitPromise, UserGesture: opts.UserGesture}).Call(n)
+	result, err := (proto.RuntimeCallFunctionOn{ObjectGroup: group, ObjectID: n.Object.ObjectID, FunctionDeclaration: "function(){return (" + opts.JS + ").apply(this,arguments)}", Arguments: arguments, ReturnByValue: opts.ByValue, AwaitPromise: opts.AwaitPromise, UserGesture: opts.UserGesture}).Call(n)
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +136,10 @@ func nodeJSON(ctx context.Context, node *nodeHandle, script string, args []any, 
 }
 
 func (p *pageState) evalOnDocument(ctx context.Context, doc frameDocument, script string, args []any, byValue bool) (*proto.RuntimeRemoteObject, targetSession, error) {
+	return p.evalDocumentGrouped(ctx, doc, script, args, byValue, "")
+}
+
+func (p *pageState) evalDocumentGrouped(ctx context.Context, doc frameDocument, script string, args []any, byValue bool, group string) (*proto.RuntimeRemoteObject, targetSession, error) {
 	client := targetSession{p.owner, doc.session, ctx}
 	worldID, err := p.isolatedWorld(ctx, client, doc.frame, doc.world)
 	if err != nil {
@@ -120,7 +149,8 @@ func (p *pageState) evalOnDocument(ctx context.Context, doc frameDocument, scrip
 	for _, arg := range args {
 		arguments = append(arguments, &proto.RuntimeCallArgument{Value: gson.New(arg)})
 	}
-	result, err := (proto.RuntimeCallFunctionOn{FunctionDeclaration: script, ExecutionContextID: worldID, Arguments: arguments, ReturnByValue: byValue, AwaitPromise: true}).Call(client)
+	request := proto.RuntimeCallFunctionOn{FunctionDeclaration: script, ExecutionContextID: worldID, Arguments: arguments, ReturnByValue: byValue, AwaitPromise: true, ObjectGroup: group}
+	result, err := request.Call(client)
 	if err != nil && doc.world != 0 {
 		fresh, docErr := p.currentDocument(ctx, doc)
 		if docErr != nil {
@@ -132,7 +162,8 @@ func (p *pageState) evalOnDocument(ctx context.Context, doc frameDocument, scrip
 		doc = fresh
 		worldID, err = p.isolatedWorld(ctx, client, doc.frame, 0)
 		if err == nil {
-			result, err = (proto.RuntimeCallFunctionOn{FunctionDeclaration: script, ExecutionContextID: worldID, Arguments: arguments, ReturnByValue: byValue, AwaitPromise: true}).Call(client)
+			request.ExecutionContextID = worldID
+			result, err = request.Call(client)
 		}
 	}
 	if err != nil {

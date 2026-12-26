@@ -38,7 +38,12 @@ func TestAgentWindowTargetAndCollectionOptions(t *testing.T) {
 			if cmd.ExpectedTarget == nil || *cmd.ExpectedTarget != target || cmd.SessionID != "s" || !cmd.OmitState {
 				t.Error("guard or session identity was lost")
 			}
-			if cmd.Type == "session.extract" {
+			if cmd.Type == "session.rows" {
+				var input domain.RowQuery
+				if err := json.Unmarshal(cmd.Input, &input); err != nil || input.Selector != "main li" || input.Limit == nil || *input.Limit != 15 || input.Offset != 9 || cmd.RequestID != "" {
+					t.Error("transient rows options lost")
+				}
+			} else if cmd.Type == "session.extract" {
 				var input domain.ExtractInput
 				if err := json.Unmarshal(cmd.Input, &input); err != nil || input.Selector != "main li" || input.Limit == nil || *input.Limit != 23 || input.ExpectedCount == nil || *input.ExpectedCount != 0 || input.CollectionID != "dest" || input.Name != "Research" || input.Query != "local query" {
 					t.Error("collection flags were lost")
@@ -57,6 +62,7 @@ func TestAgentWindowTargetAndCollectionOptions(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{
 		{"act", "s", actionJSON, "--expected-target", targetJSON, "--request-id", "retry-id"},
+		{"rows", "s", "main li", "--limit", "15", "--offset", "9", "--expected-target", targetJSON},
 		{"collect", "s", "main li", "--name", "Research", "--query", "local query", "--expected-count", "0", "--limit", "23", "--append", "dest", "--expected-target", targetJSON},
 	} {
 		if err := RunCLI(t.Context(), dir, args, io.Discard); err != nil {
@@ -65,6 +71,12 @@ func TestAgentWindowTargetAndCollectionOptions(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"act", "s", actionJSON, "--expected-target", "null"},
+		{"rows", "s"},
+		{"rows", "s", "--limit", "10"},
+		{"rows", "s", "p", "--limit", "0"},
+		{"rows", "s", "p", "--offset", "-4"},
+		{"rows", "s", "p", "--limit", "1", "--limit", "2"},
+		{"rows", "s", "p", "--append", "hidden-write"},
 		{"collect", "s", "--limit", "501"},
 		{"collect", "s", "--expected-count", "-5"},
 		{"collect", "s", "--append"},
@@ -92,9 +104,11 @@ func TestAgentWindowTargetAndCollectionOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer peer.Close()
-	for _, tool := range []string{"aperture_act", "aperture_collect"} {
+	for _, tool := range []string{"aperture_act", "aperture_collect", "aperture_rows"} {
 		args := map[string]any{"sessionId": "s", "expectedTarget": target, "action": json.RawMessage(actionJSON), "requestId": "retry-id"}
-		if tool == "aperture_collect" {
+		if tool == "aperture_rows" {
+			args = map[string]any{"sessionId": "s", "expectedTarget": target, "selector": "main li", "limit": 15, "offset": 9}
+		} else if tool == "aperture_collect" {
 			args = map[string]any{"sessionId": "s", "expectedTarget": target, "selector": "main li", "limit": 23, "name": "Research", "query": "local query", "collectionId": "dest", "expectedCount": 0}
 		}
 		result, err := peer.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
@@ -111,7 +125,7 @@ func TestAgentWindowTargetAndCollectionOptions(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != 4 {
-		t.Errorf("got %d calls, want four valid commands", len(requests))
+	if len(requests) != 6 {
+		t.Errorf("got %d calls, want six valid commands", len(requests))
 	}
 }

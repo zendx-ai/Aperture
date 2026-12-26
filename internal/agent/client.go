@@ -504,13 +504,26 @@ func CompactState(state domain.WorkspaceState) any {
 	return map[string]any{"attention": attention, "reconciliationCount": state.ReconciliationCount, "version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "operationCount": state.OperationCount, "operationsOmitted": state.OperationCount - len(operations), "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints, "taskCount": state.TaskCount, "runCount": state.RunCount, "tasksOmitted": state.TasksOmitted, "runsOmitted": state.RunsOmitted, "unresolvedRunCount": state.UnresolvedRunCount}
 }
 
+type publicControl struct {
+	SessionID  string `json:"sessionId"`
+	Owner      string `json:"owner"`
+	Generation int    `json:"generation"`
+}
+
+// PublicResult drops the private grant from a copy before serialization.
+// Keeping the other fields typed avoids rebuilding large replies as maps
+// and preserves integer IDs that cannot round-trip through float64.
 func PublicResult(result domain.CommandResult) any {
-	data := map[string]any{}
-	raw, _ := json.Marshal(result.Data)
-	_ = json.Unmarshal(raw, &data)
-	delete(data, "lease")
-	if lease := result.Data.Lease; lease != nil {
-		data["control"] = map[string]any{"sessionId": lease.SessionID, "owner": lease.Owner, "generation": lease.Generation}
+	lease := result.Data.Lease
+	result.Data.Lease = nil
+	if lease == nil {
+		return result.Data
 	}
-	return data
+	return struct {
+		domain.CommandData
+		Control publicControl `json:"control"`
+	}{
+		CommandData: result.Data,
+		Control:     publicControl{SessionID: lease.SessionID, Owner: lease.Owner, Generation: lease.Generation},
+	}
 }

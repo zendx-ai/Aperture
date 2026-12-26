@@ -31,6 +31,7 @@ const Usage = `Aperture CLI
   batch <session-id> <batch-json> [--request-id ID]
   upload <absolute-path>
   downloads <session-id>
+  rows <session-id> <selector> [--limit 1..500] [--offset N] [--expected-target JSON]
   collect <session-id> [selector] [--limit 1..500] [--name TEXT] [--query TEXT] [--append COLLECTION_ID] [--expected-count N] [--expected-target JSON]
   stop <session-id>
   tasks [search]
@@ -154,6 +155,8 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		command = domain.Command{Type: "session.batch", SessionID: arg(1), Input: raw, RequestID: arg(4)}
 	case "downloads":
 		command = domain.Command{Type: "session.downloads", SessionID: arg(1)}
+	case "rows":
+		command, err = cliRowsCommand(args[1:])
 	case "collect":
 		command, err = cliCollectCommand(args[1:])
 	case "stop":

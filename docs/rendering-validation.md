@@ -86,6 +86,8 @@ APERTURE_TEST_NATIVE_CANVAS_EXPORT="$APERTURE_NATIVE_EXPORT" \
   GOMAXPROCS=2 go test -p 2 ./cmd/... ./desktop/... ./internal/... -count=1
 ```
 
+To compare two builds, also set `APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT` to the unchanged, published Intel export. With different directories, the input and workspace lifecycle tests run `published-v1` and `configured` in separate temporary workspaces. Both must pass. The lifecycle test checks the actual default pointer, simulates its loss and verifies that a pinned profile and a restored checkpoint can still launch. Run the [rendering contracts](../engine/tests/README.md) independently for each build.
+
 Set `APERTURE_NATIVE_EXPORT` to the verified export directory first. The standard suite without that variable explicitly skips the installed-engine lifecycle case. Optional Docker worker, live browser-download and separate headed Go scenarios were not enabled in this final suite. The independent rendering matrix above did exercise the native engine in headed mode. New-engine video recording, WebGPU rendering, other OS/architecture/GPU/font combinations, external platform accounts and detector acceptance were not tested in this repair.
 
 ## Sources

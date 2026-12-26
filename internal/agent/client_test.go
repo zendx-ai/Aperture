@@ -19,6 +19,51 @@ import (
 	"aperture/internal/domain"
 )
 
+func TestAgentReplyKeepsExactIDsAndOmitsPrivateGrant(t *testing.T) {
+	const id = int64(9007199254740993)
+	result := domain.CommandResult{
+		State: &domain.WorkspaceState{WorkspaceID: "not-part-of-the-command"},
+		Data: domain.CommandData{
+			Console: &domain.DiagnosticPage{Items: []domain.DiagnosticEntry{{ID: id}}},
+			Lease:   &domain.Lease{SessionID: "window", Owner: "agent", Generation: 9, Token: "private-grant"},
+		},
+	}
+	var out bytes.Buffer
+	printJSON(&out, PublicResult(result))
+	var reply struct {
+		Console domain.DiagnosticPage `json:"console"`
+		Control domain.Lease          `json:"control"`
+		Lease   json.RawMessage       `json:"lease"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Lease != nil || reply.Control != (domain.Lease{SessionID: "window", Owner: "agent", Generation: 9}) ||
+		strings.Contains(out.String(), "private-grant") || strings.Contains(out.String(), "not-part-of-the-command") {
+		t.Fatal("agent reply contained extra state or lost the public grant metadata")
+	}
+	if len(reply.Console.Items) != 1 || reply.Console.Items[0].ID != id {
+		t.Fatal("agent reply rounded a 64-bit diagnostic ID")
+	}
+	if result.Data.Lease == nil || result.Data.Lease.Token != "private-grant" {
+		t.Fatal("reply projection modified the client's private grant")
+	}
+}
+
+func BenchmarkAgentRowReply(b *testing.B) {
+	rows := &domain.RowPage{Generation: 1, PageID: "test", Matched: 30000, Scanned: 500, NextOffset: new(500)}
+	for i := range 500 {
+		rows.Items = append(rows.Items, domain.Row{Text: fmt.Sprintf("Public item %d", i), Href: new(fmt.Sprintf("https://example.test/items/%d", i))})
+	}
+	result := domain.CommandResult{Data: domain.CommandData{Rows: rows}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if encoded, err := json.Marshal(PublicResult(result)); err != nil || len(encoded) == 0 {
+			b.Fatal("could not encode the row reply")
+		}
+	}
+}
+
 func TestConcurrentSendProtectsLeasesAndKeepsRequestsConcurrent(t *testing.T) {
 	var active, peak atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

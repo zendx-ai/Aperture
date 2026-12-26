@@ -566,7 +566,15 @@ func TestTabSummaryReusesTargetListUntilPageChanges(t *testing.T) {
 	if err != nil || len(info.Pages) != 1 || info.Pages[0].Title != "First" || refreshes != 0 {
 		t.Fatalf("a stable tab needed an additional metadata call: %d %v", refreshes, err)
 	}
+	s.runOrigins = map[string]bool{"https://example.test": true}
+	selected, err := r.PageInfo(t.Context(), "fixture", p.id)
+	if err != nil || selected.Title != "First" || selected.URL != "https://example.test/first" || refreshes != 0 {
+		t.Fatalf("page metadata did not come from the checked listing: %d extra requests, %v", refreshes, err)
+	}
 	duringList = func() { p.routeChanged("child") }
+	if _, err := r.PageInfo(t.Context(), "fixture", p.id); reviewBrowserCode(err) != "stale_observation" {
+		t.Fatalf("attached a newer revision to an old address: %v", err)
+	}
 	latest, err := r.Info(t.Context(), "fixture")
 	if err != nil || len(latest.Pages) != 1 || latest.Pages[0].Title != "Next" || latest.Pages[0].URL != "https://example.test/next" || latest.Pages[0].Revision <= info.Pages[0].Revision || refreshes != 1 {
 		t.Fatalf("navigation during a listing returned stale metadata: %+v %v", latest.Pages, err)
@@ -974,11 +982,16 @@ func TestCoordinatorInitialPageSetupBudgetIsLimitedToStartup(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind       string
 		launched         bool
+		parent           proto.TargetSessionID
 		minimum, maximum time.Duration
 	}{
-		{"initial page", "page", false, 2 * time.Second, 5 * time.Second},
-		{"later page", "page", true, 0, 2 * time.Second},
-		{"subframe", "iframe", false, 0, 2 * time.Second},
+		{"initial page", "page", false, "", 2 * time.Second, 5 * time.Second},
+		{"later page", "page", true, "", 0, 2 * time.Second},
+		{"unowned subframe", "iframe", false, "", 0, 2 * time.Second},
+		{"startup frame", "iframe", false, "main", 2 * time.Second, 5 * time.Second},
+		{"nested startup frame", "iframe", false, "intermediate", 2 * time.Second, 5 * time.Second},
+		{"unrelated startup tab", "iframe", false, "other", 0, 2 * time.Second},
+		{"later frame", "iframe", true, "main", 0, 2 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stop := errors.New("fixture ends before publishing a target")
@@ -994,11 +1007,33 @@ func TestCoordinatorInitialPageSetupBudgetIsLimitedToStartup(t *testing.T) {
 			}}
 			s, target := coordinatorFixture(t, peer, tc.kind, "about:blank")
 			s.launched = tc.launched
+			if tc.parent != "" {
+				s.addPage(&rod.Page{SessionID: "main", TargetID: "initial-tab"})
+				target.parent = tc.parent
+				s.targetSessions["intermediate"] = &coordinatedTarget{session: "intermediate", parent: "main", info: &proto.TargetTargetInfo{Type: "iframe", TargetID: "mid"}}
+				s.targetSessions["main"] = &coordinatedTarget{session: "main", info: &proto.TargetTargetInfo{Type: "page", TargetID: "initial-tab"}}
+			}
 			s.sendCDP = peer.send
 			client := targetSession{s, target.session, t.Context()}
 			if err := s.configurePausedTarget(t.Context(), client, target); !errors.Is(err, stop) {
 				t.Fatalf("setup failure lost: %v", err)
 			}
 		})
+	}
+}
+
+func TestStartupRejectsLostInitialPage(t *testing.T) {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		if method == "Target.getTargets" {
+			return []byte(`{"targetInfos":[]}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "about:blank")
+	s.addPage(&rod.Page{SessionID: target.session, TargetID: target.info.TargetID})
+	s.lastMemory = time.Now()
+	r := &Runtime{sessions: map[string]*running{"startup": s}}
+	if _, err := r.initialSessionInfo(t.Context(), "startup"); reviewBrowserCode(err) != "engine_launch_failed" {
+		t.Fatalf("startup reported an empty session after its page closed: %v", err)
 	}
 }

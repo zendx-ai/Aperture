@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -38,7 +39,7 @@ def fixture_umask():
         os.umask(previous)
 
 
-def export_fixture(engine, private, output, module=exporter, override=None, *, real_publication=False):
+def export_fixture(engine, private, output, module=exporter, override=None, *, real_publication=False, release_build=False):
     def run(command, **kwargs):
         if override is not None:
             result = override(command)
@@ -60,7 +61,7 @@ def export_fixture(engine, private, output, module=exporter, override=None, *, r
         export_common, 'publish_exclusive', side_effect=lambda stage, destination: stage.rename(destination))
     with publication, \
          patch.object(module, '__file__', str(engine / 'tools/export-macos.py')), \
-         patch.object(sys, 'argv', ['export', str(private), str(output)]), \
+         patch.object(sys, 'argv', ['export', str(private), str(output)] + (['--release-build'] if release_build else [])), \
          patch.object(sys, 'platform', 'darwin'), \
          patch.object(sys, 'version', '3.14.6 (fixture)'), \
          patch.object(module.datetime, 'datetime', FrozenDatetime), \
@@ -71,6 +72,35 @@ def export_fixture(engine, private, output, module=exporter, override=None, *, r
 
 
 class IntelExporterTests(unittest.TestCase):
+    def test_release_build_requires_its_own_output_and_recipe(self):
+        with tempfile.TemporaryDirectory() as directory, fixture_umask():
+            root = Path(directory)
+            engine, private, _ = arm64_tests.ExporterTests().fixture(root, 'darwin-amd64')
+            regular = private / 'src/out/Default'
+            release = private / 'src/out/ReleaseIntel'
+            suffix = b'dcheck_always_on = false\n'
+            (engine / 'release.macos-x64.gn').write_bytes(suffix)
+            shutil.copytree(regular, release, symlinks=True)
+            output = root / 'export'
+            with self.assertRaisesRegex(RuntimeError, 'GN arguments differ'):
+                export_fixture(engine, private, output, release_build=True)
+            self.assertFalse(output.exists())
+            base = (regular / 'args.gn').read_bytes()
+            expected = base + b'\n' + suffix
+            (release / 'args.gn').write_bytes(expected)
+            export_fixture(engine, private, output, release_build=True)
+            recipe_file = output / 'build-recipe.json'
+            recipe = json.loads(recipe_file.read_text())
+            receipt = json.loads((output / 'build-receipt.json').read_text())
+            self.assertEqual(receipt['schemaVersion'], 2)
+            self.assertEqual(receipt['platform'], 'darwin-amd64')
+            self.assertEqual(receipt['recipeSha256'], export_common.digest(recipe_file))
+            self.assertEqual(recipe['configuration']['gnArgs'].encode(), expected)
+            self.assertNotIn('effectiveTargetStd', recipe)
+            self.assertEqual((regular / 'args.gn').read_bytes(), base)
+            self.assertEqual([entry['architectures'] for entry in
+                              receipt['buildVerification']['machOArchitectures']], [['x86_64']] * 2)
+
     def test_export_matches_schema_v1_golden_bytes(self):
         with tempfile.TemporaryDirectory() as directory, fixture_umask(), \
              patch.object(ctypes, 'CDLL', side_effect=AssertionError('Golden fixture must run without macOS')):

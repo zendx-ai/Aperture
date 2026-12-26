@@ -1,6 +1,7 @@
 package release
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -28,4 +29,20 @@ func TestReleaseRequiresExecutedPlaywrightCases(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReleaseUIUsesCandidateAssets(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "Aperture.app", "Contents", "MacOS", "Aperture")
+	want := "APERTURE_ASSET_DIR=" + filepath.Join(root, "Aperture.app", "Contents", "Resources", "dist")
+	for _, check := range playwrightChecks(binary, t.TempDir()) {
+		if check.id != "ui" {
+			continue
+		}
+		if len(check.cmd) < 3 || check.cmd[0] != "env" || check.cmd[1] != want || check.cmd[2] != strings.Replace(want, "APERTURE_ASSET_DIR", "APERTURE_E2E_ASSET_DIR", 1) {
+			t.Fatal("release UI does not select the exact bundled frontend")
+		}
+		return
+	}
+	t.Fatal("missing release UI check")
 }

@@ -235,3 +235,70 @@ func TestObservationV2FiltersScopeExportAndAmbiguity(t *testing.T) {
 		t.Fatalf("ambiguous frame: %v", err)
 	}
 }
+
+func TestObservationRefsSurviveHandleCleanupAndListRefresh(t *testing.T) {
+	requireNativeChrome(t)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><main></main><output id="picked"></output>
+   <script>
+   let revision=0;
+   function render(){
+    const list=document.querySelector("main");
+    list.replaceChildren();
+    revision++;
+    for(let i=0;i<400;i++){
+     const b=document.createElement("button");
+     b.textContent="Choice "+revision+" / "+i;
+     b.onclick=()=>{document.querySelector("#picked").textContent=b.textContent;render()};
+     list.append(b)
+    }
+   }
+   render()
+   </script>`))
+	}))
+	defer origin.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	const id = "large-observation"
+	r, _, err := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Locale: "en-US", Timezone: "UTC", Interaction: "instant", Viewport: domain.Viewport{Width: 1200, Height: 800}, StartURL: origin.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe := func(scoped bool) domain.Observation {
+		t.Helper()
+		opts := domain.ObserveOptions{InteractiveOnly: new(true), MaxElements: new(450)}
+		if scoped {
+			opts.Scope = &domain.ObservationScope{Selector: "main"}
+		}
+		result, e := r.Observe(ctx, id, "", opts)
+		if e != nil || len(result.Elements) != 400 {
+			t.Fatalf("read %d controls: %v", len(result.Elements), e)
+		}
+		return result
+	}
+	first := observe(false)
+	same := observe(true)
+	if first.Elements[10].Ref == "" || same.Elements[10].Ref != first.Elements[10].Ref {
+		t.Fatal("scope changed the same node reference")
+	}
+	click := func(ref string) error { return r.Act(ctx, id, domain.BrowserAction{Type: "click", Ref: ref}) }
+	if err := click(first.Elements[10].Ref); err != nil {
+		t.Fatal("reference unusable after capture", err)
+	}
+	second := observe(false)
+	if !strings.Contains(second.Text, "Choice 1 / 10") || second.Elements[10].Name != "Choice 2 / 10" || second.Elements[10].Ref == first.Elements[10].Ref {
+		t.Fatal("old reference or page data reused after a dynamic list refresh")
+	}
+	if err := click(first.Elements[10].Ref); err == nil {
+		t.Fatal("a replaced control was activated")
+	}
+	if err := click(second.Elements[10].Ref); err != nil {
+		t.Fatal("a current control was evicted", err)
+	}
+	if choice := observe(false); !strings.Contains(choice.Text, "Choice 2 / 10") {
+		t.Fatal("the wrong item was activated")
+	}
+}

@@ -1,9 +1,15 @@
 package store
 
-import "aperture/internal/domain"
+import (
+	"aperture/internal/domain"
+	"database/sql"
+)
+
+// The state fast path must include every status retained beyond the last 50.
+const unsettledStatuses = "('running','waiting','uncertain')"
 
 func (s *Store) UnsettledOperations() ([]domain.Operation, error) {
-	rows, err := s.reads.Query("SELECT data FROM operations WHERE status IN ('running','waiting','uncertain') ORDER BY created_at DESC,id DESC")
+	rows, err := s.reads.Query("SELECT data FROM operations WHERE status IN " + unsettledStatuses + " ORDER BY created_at DESC,id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -12,29 +18,25 @@ func (s *Store) UnsettledOperations() ([]domain.Operation, error) {
 	return items, err
 }
 
-func (s *Store) StateOperations() ([]domain.Operation, int, error) {
-	tx, err := s.reads.Begin()
-	if err != nil {
-		return nil, 0, err
-	}
-	defer tx.Rollback()
+func stateOperations(tx *sql.Tx, unsettled bool) ([]domain.Operation, int, error) {
 	var total int
 	if err := tx.QueryRow("SELECT count(*) FROM operations").Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := tx.Query(`SELECT data FROM (
-	 SELECT data,created_at,id FROM operations WHERE status IN ('running','waiting','uncertain')
+	query := `SELECT data FROM operations ORDER BY created_at DESC,id DESC LIMIT 50`
+	if unsettled {
+		query = `SELECT data FROM (
+	 SELECT data,created_at,id FROM operations WHERE status IN ` + unsettledStatuses + `
 	 UNION ALL SELECT data,created_at,id FROM (
-	 SELECT data,created_at,id FROM operations WHERE status NOT IN ('running','waiting','uncertain') ORDER BY created_at DESC,id DESC LIMIT 50
-	 )) ORDER BY created_at DESC,id DESC`)
+	 SELECT data,created_at,id FROM operations WHERE status NOT IN ` + unsettledStatuses + ` ORDER BY created_at DESC,id DESC LIMIT 50
+	 )) ORDER BY created_at DESC,id DESC`
+	}
+	rows, err := tx.Query(query)
 	if err != nil {
 		return nil, 0, err
 	}
 	items := []domain.Operation{}
 	err = decodeRows(rows, &items)
-	if err == nil {
-		err = tx.Commit()
-	}
 	return items, total, err
 }
 

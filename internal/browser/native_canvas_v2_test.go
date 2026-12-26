@@ -16,6 +16,11 @@ import (
 
 func canvasV2ExportFixture(t *testing.T, platform string, omit ...string) (string, nativeCanvasReceipt) {
 	t.Helper()
+	return canvasV2RecipeFixture(t, platform, "", omit...)
+}
+
+func canvasV2RecipeFixture(t *testing.T, platform, gnSuffix string, omit ...string) (string, nativeCanvasReceipt) {
+	t.Helper()
 	layout := nativeCanvasPlatforms[platform]
 	root := t.TempDir()
 	bundle := filepath.Join(root, layout.bundle)
@@ -107,7 +112,7 @@ func canvasV2ExportFixture(t *testing.T, platform string, omit ...string) (strin
 		if err != nil {
 			t.Fatal(err)
 		}
-		gnArgs = string(argsBytes)
+		gnArgs = string(argsBytes) + gnSuffix
 	}
 	recipe := map[string]any{
 		"schemaVersion": 2, "platform": platform, "version": nativeCanvasVersion,
@@ -295,6 +300,60 @@ func TestNativeCanvasV2RejectsSelfConsistentUnreviewedInputs(t *testing.T) {
 	}
 }
 
+func TestNativeCanvasReleaseRecipeKeepsSavedBuildsPinned(t *testing.T) {
+	suffix, err := os.ReadFile("../../engine/release.macos-x64.gn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const platform = "darwin-amd64"
+	override := "\n" + string(suffix)
+	old, before := canvasV2ExportFixture(t, platform)
+	release, after := canvasV2RecipeFixture(t, platform, override)
+	if _, err := verifyNativeCanvas(t.Context(), release); err != nil {
+		t.Fatalf("Intel release recipe was rejected: %v", err)
+	}
+	if before.BuildID == after.BuildID {
+		t.Fatal("different recipes share a build ID")
+	}
+	for _, tc := range []struct{ platform, suffix string }{{"darwin-arm64", override}, {platform, override + "# local edit\n"}} {
+		other, _ := canvasV2RecipeFixture(t, tc.platform, tc.suffix)
+		if _, err := verifyNativeCanvas(t.Context(), other); err == nil || !strings.Contains(err.Error(), "reviewed platform inputs") {
+			t.Fatalf("accepted unrelated recipe on %s: %v", tc.platform, err)
+		}
+	}
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "amd64" {
+		return
+	}
+	data := t.TempDir()
+	pin := func(profile string) string {
+		t.Helper()
+		dir := filepath.Join(data, "profiles", profile)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := prepareNativeCanvasProfileLaunch(t.Context(), data, dir); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, ".aperture-native-build"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	if _, err := SetupNativeCanvas(t.Context(), data, old); err != nil {
+		t.Fatal(err)
+	}
+	if pin("first") != before.BuildID {
+		t.Fatal("initial pin mismatch")
+	}
+	if _, err := SetupNativeCanvas(t.Context(), data, release); err != nil {
+		t.Fatal(err)
+	}
+	if pin("first") != before.BuildID || pin("second") != after.BuildID {
+		t.Fatal("release installation changed an existing identity or lost the new default")
+	}
+}
+
 func TestNativeCanvasReviewedRecipePinsMatchFiles(t *testing.T) {
 	for platform, flavor := range map[string]string{"darwin-amd64": "macos-x64", "darwin-arm64": "macos-arm64"} {
 		t.Run(platform, func(t *testing.T) {
@@ -315,7 +374,15 @@ func TestNativeCanvasReviewedRecipePinsMatchFiles(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if sha256Hex(inputs) != pins.inputsFile || sha256Hex(canonical) != pins.inputsCanonical || sha256Hex(gnArgs) != pins.gnArgs {
+			expected := []string{sha256Hex(gnArgs)}
+			if platform == "darwin-amd64" {
+				suffix, err := os.ReadFile("../../engine/release.macos-x64.gn")
+				if err != nil {
+					t.Fatal(err)
+				}
+				expected = append(expected, sha256Hex(append(append(gnArgs, '\n'), suffix...)))
+			}
+			if sha256Hex(inputs) != pins.inputsFile || sha256Hex(canonical) != pins.inputsCanonical || !slices.Equal(expected, pins.gnArgs) {
 				t.Fatalf("reviewed %s recipe drifted; update receipt reader and review inputs together", platform)
 			}
 		})

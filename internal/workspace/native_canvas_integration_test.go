@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,14 +24,26 @@ import (
 // This test intentionally needs a real verified export. The ungated installer
 // tests cover fixture manifests; they do not replace this installed-browser run.
 func TestRealNativeCanvasWorkspaceLifecycle(t *testing.T) {
-	exportDir := os.Getenv("APERTURE_TEST_NATIVE_CANVAS_EXPORT")
-	if published := os.Getenv("APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT"); published != "" {
-		exportDir = published
-		assertPublishedNativeCanvasV1Export(t, published)
-	}
-	if exportDir == "" {
+	published := os.Getenv("APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT")
+	configured := os.Getenv("APERTURE_TEST_NATIVE_CANVAS_EXPORT")
+	if published == "" && configured == "" {
 		t.Skip("set APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT to the published Intel v1 export, or APERTURE_TEST_NATIVE_CANVAS_EXPORT to another real export")
 	}
+	if published != "" {
+		t.Run("published-v1", func(t *testing.T) {
+			assertPublishedNativeCanvasV1Export(t, published)
+			runNativeCanvasWorkspaceLifecycle(t, published)
+		})
+	}
+	if configured != "" && configured != published {
+		t.Run("configured", func(t *testing.T) {
+			runNativeCanvasWorkspaceLifecycle(t, configured)
+		})
+	}
+}
+
+func runNativeCanvasWorkspaceLifecycle(t *testing.T, exportDir string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	dataDir := t.TempDir()
@@ -239,7 +252,18 @@ func TestRealNativeCanvasWorkspaceLifecycle(t *testing.T) {
 	stop(differentSession.ID)
 	// Losing the default build must not disable a profile pinned to a healthy
 	// independently installed build. New unpinned profiles remain unavailable.
-	if err := os.WriteFile(filepath.Join(dataDir, "engines", "native-canvas", "current"), []byte(strings.Repeat("0", 64)+"\n"), 0600); err != nil {
+	// Each workspace has exactly one installation. Check its actual default
+	// before simulating loss so the test cannot create an unused pointer.
+	pointer := filepath.Join(dataDir, "engines", "native-canvas", "current")
+	current, err := os.ReadFile(pointer)
+	if errors.Is(err, os.ErrNotExist) {
+		pointer += "." + runtime.GOOS + "-" + runtime.GOARCH
+		current, err = os.ReadFile(pointer)
+	}
+	if err != nil || strings.TrimSpace(string(current)) != originalPin {
+		t.Fatal("installed default did not match the new profile's pin")
+	}
+	if err := os.WriteFile(pointer, []byte(strings.Repeat("0", 64)+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	pinnedState, err := w.State(ctx)

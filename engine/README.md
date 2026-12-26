@@ -6,7 +6,7 @@ The validated build is Chromium **150.0.7871.186** with pinned ungoogled/macOS p
 
 Follow the [pinned build recipe](BUILDING.md) and retain the [source notices](NOTICE.md). The [input manifest](inputs.macos-x64.json) records exact source, patch and toolchain revisions.
 
-The Intel and ARM64 exporters share verification, staging, notices, ad-hoc signing, manifest generation and exclusive atomic publication. Each keeps its own binary checks and receipt schema. Choose a new export directory outside the resolved private build root; an existing destination is preserved even if it appears during packaging. See [packaging instructions](BUILDING.md#package-and-verify).
+The Intel and ARM64 exporters share verification, staging, notices, ad-hoc signing, manifest generation and exclusive atomic publication. The original Intel export keeps its version 1 receipt. Both the [separate Intel release configuration](BUILDING.md#optional-intel-release-configuration) and the Apple Silicon configuration use a version 2 receipt. Choose a new export directory outside the resolved private build root; an existing destination is preserved even if it appears during packaging. See [packaging instructions](BUILDING.md#package-and-verify).
 
 The profile seed varies the actual Canvas text drawing by a bounded fraction of a pixel. TextMetrics, non-text drawing, image readback/encoding and WebGL keep native behavior. This gives all reads of the same backing image the same pixels. The browser uses the host graphics device rather than claiming a different GPU.
 
@@ -23,6 +23,8 @@ For another workspace, set `APERTURE_DATA_DIR` to its private data directory. Th
 Refresh Engines, then select **Native Chromium · Canvas privacy** for a new profile. Its **Canvas text seed** controls the supported variation. Existing Linux and ordinary Chromium profiles keep their engine selection. Only the Intel macOS candidate has completed local runtime and rendering checks so far. The installer rejects a build targeting another host; it cannot qualify an untested platform by copying its artifact.
 
 The first launch pins the installed build inside the profile. Keep that build when updating: restarting a saved profile or restoring its checkpoint requires the same build. A checkpoint preserves the pin and browser state; it does not include the separately installed engine. `APERTURE_CHROMIUM_PATH` cannot substitute an ordinary browser for this engine.
+
+For an unpinned Intel profile, Aperture selects the installed version 2 default (`current.darwin-amd64`) before the older `current` pointer. Installing an older version 1 export leaves the version 2 pointer in place. Use separate private workspaces to compare them. The release configuration needs its own rendering and installation evidence.
 
 Saved profiles show the availability of their own pinned build. If a newer default build is missing, a profile with a healthy older pin can still start. New profiles require a working default. Opening the workspace or editing a profile does not create a build pin.
 
