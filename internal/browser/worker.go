@@ -215,7 +215,7 @@ func workerInspect(ctx context.Context, name string) (id, session string, runnin
 		Session string `json:"session"`
 		Running bool   `json:"running"`
 	}
-	if e = json.Unmarshal([]byte(out), &v); e != nil {
+	if e = json.Unmarshal([]byte(out), &v); e != nil || v.ID == "" {
 		return "", "", false, false, failure("CLEANUP_UNCONFIRMED", "Docker worker state was invalid.")
 	}
 	return v.ID, v.Session, v.Running, true, nil
@@ -240,21 +240,37 @@ func cleanupWorker(ctx context.Context, sessionID string) error {
 		return failure("WORKER_OWNERSHIP_ERROR", "The container name belongs to a different owner; it was not changed.")
 	}
 	if running {
-		_, _ = docker(ctx, 8*time.Second, "stop", "--time", "5", id)
+		_, _ = docker(ctx, 8*time.Second, "stop", "-t", "5", id)
 	}
-	_, _, _, exists, e = workerInspect(ctx, id)
-	if e != nil || !exists {
-		return e
+	// Docker can report a stopped --rm worker while its mounts are still
+	// being removed. Pin every check to the original container, and issue
+	// at most one removal request even when Docker reports a conflict.
+	check := func(ctx context.Context) (bool, error) {
+		current, label, _, present, err := workerInspect(ctx, id)
+		if err != nil || !present {
+			return false, err
+		}
+		if current != id || label != sessionID {
+			return false, failure("WORKER_OWNERSHIP_ERROR", "Worker ownership changed during cleanup. The profile is retained.")
+		}
+		return true, nil
+	}
+	if present, err := check(ctx); err != nil || !present {
+		return err
 	}
 	_, _ = docker(ctx, 8*time.Second, "rm", "--force", id)
-	_, _, _, exists, e = workerInspect(ctx, id)
-	if e != nil {
-		return e
+	confirm, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for {
+		if present, err := check(confirm); err != nil || !present {
+			return err
+		}
+		select {
+		case <-confirm.Done():
+			return failure("CLEANUP_UNCONFIRMED", "The worker still exists after cleanup. Retry stop.")
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	if exists {
-		return failure("CLEANUP_UNCONFIRMED", "The worker still exists after cleanup. Retry stop.")
-	}
-	return nil
 }
 func workerMemory(ctx context.Context, id string) *float64 {
 	out, e := docker(ctx, 5*time.Second, "stats", "--no-stream", "--format", "{{.MemUsage}}", containerName(id))

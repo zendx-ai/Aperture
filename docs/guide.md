@@ -202,7 +202,7 @@ Open **Attention** in the navigation, or choose **Needs attention** in Activity.
 
 A manual decision appears under **Reconciled by a person** and removes that evidence revision from Attention. Choosing **Unresolved** also records a decision and removes the item. The original evidence still states what the machine established, including uncertainty and partial Run results. A decision does not authorize replaying a write. If evidence changes, refresh Attention and review its new revision.
 
-A session with incomplete cleanup offers **Retry Stop**. A cleanly stopped session leaves Attention.
+A session with incomplete cleanup offers **Retry Stop**. Docker may briefly list an exited worker while removing it. Aperture waits for confirmation before releasing the profile. If the worker remains or Docker cannot confirm its state, check Docker and retry Stop. An ownership mismatch requires inspection before retrying. A cleanly stopped session leaves Attention.
 
 To receive notifications, open the packaged macOS Aperture app, then choose **Settings → Attention notifications → Turn on notifications**. Settings shows whether permission is allowed. If macOS previously denied it, enable Aperture in system notification settings and choose **Refresh permission**. Evaluation groups never notify. An item can notify again after leaving and re-entering attention. Polling runs only with permission allowed and Aperture unfocused; several arrivals produce one notification. Click it to focus Aperture on the inbox item. Command-line development builds and the served interface show notifications unavailable.
 

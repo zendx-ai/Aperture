@@ -45,6 +45,7 @@ func acceptanceChecks() []check {
 			"TestProxyCheckDoesNotPublishReflectedAuthenticationSecrets", "TestSessionLaunchDoesNotPublishReflectedProxyAuthentication",
 			"TestUnsupportedChallengeDoesNotEnterLogs", "TestCDPOriginPeerAndCredentialFences"),
 		focusedCheck("profile_isolation", []string{"./internal/browser", "./internal/workspace"},
+			"TestWorkerStopConfirmsAsynchronousRemoval",
 			"TestDuplicateProfileSeparatesOriginStorage", "TestConcurrentProfilesSeparateOriginStorageAcrossRestartAndRestore",
 			"TestQuickSessionsSeparateOriginStorageAndDiscardOnStop", "TestArchiveImportWithPortableCookiesInNativeChrome",
 			"TestArchiveRecoveryBeforeRuntimeLaunch", "TestArchiveImportCleanupSurvivesLaunchAndShutdownFailure",
