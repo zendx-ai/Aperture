@@ -632,6 +632,12 @@ func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.R
 	}
 	l.Bin(policy.Executable).UserDataDir(in.DataDir).RemoteDebuggingPort(debugPort).Headless(display == domain.DisplayHeadless).
 		Set("remote-debugging-address", "127.0.0.1").Set("no-first-run").Set("no-default-browser-check").Set("no-startup-window")
+	if runtime.GOOS == "darwin" && display == domain.DisplayBackground {
+		// A covered Mac window can stop painting after navigation. Chrome
+		// then acknowledges pointer commands without delivering the press.
+		// Keep background windows rendering without bringing them forward.
+		l.Set("disable-backgrounding-occluded-windows")
+	}
 	if display == domain.DisplayHeadless {
 		// Both desktop suggestion features subscribe to the same whole-page
 		// reader. Headless agents use neither the suggestions nor Chrome's

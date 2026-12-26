@@ -58,6 +58,7 @@ Run `aperture doctor` again using the assigned origin and file-backed credential
    Choose `display` from the selected engine's advertised `displayModes`:
    - `chromium` / `native-fingerprint`: `headless` (agent default), `background`, or `window`.
    - Headless `chromium` skips Chrome desktop suggestions and link prediction. Use `window` when the task depends on these features.
+   - On macOS, `background` keeps covered native windows rendering. A page can report itself as visible behind other apps and use more CPU and power. Verify the result of a click before relying on it.
    - `fingerprint` (Linux Docker worker): **`window` only** (rendered inside Xvfb; `headless` returns `display_unsupported`).
 2. Start a persistent profile or disposable quick session:
    ```sh

@@ -50,6 +50,8 @@ From a source checkout, replace `aperture cli` with `npm run -s cli --`; use `go
 
 Agents default to `headless`. `window` opens a visible browser. `background` is headed and its page-created popups can activate Chrome. Use only modes advertised by that engine. Reopening a headless session in a window is an explicit human action.
 
+On macOS, `background` keeps covered native windows rendering so a newly loaded page can receive clicks. A covered page can still report itself as visible and use more CPU and power. Check the result before continuing.
+
 For login, CAPTCHA, permission or an uncertain write, request attention with a precise reason:
 
 ```sh

@@ -102,6 +102,8 @@ The Browser desk offers **Show window** for a native window or background sessio
 
 Agents default to headless. Regular Chrome in [headless mode](agent-benchmarks.md#headless-chrome-and-large-pages) skips desktop suggestions and per-link prediction. Native background is opt-in. Chrome can come forward when a page opens a popup or alert, or when a new tab opens. The Linux worker's window lives inside Xvfb and is available through the workspace preview, without a native Show action.
 
+Choose **Background** on macOS to work in a native window behind other apps. Aperture keeps covered windows rendering so clicks can reach each new page. The page may still report itself as visible, and it can use more power. Covering a window does not pause an agent. Take control or stop the session to interrupt its work.
+
 The Identity inspector lists display, context coverage and any identity gaps, plus requested and observed viewport, screen size and DPR. An unverified viewport includes its reason. A service-worker gap appears only when a service worker's configuration or verification fails. Workspace polling refreshes context gaps and measured geometry. Aperture preserves maximized, fullscreen and manually resized windows and reports their geometry as unverified with reason `user_window_state`. The [command reference](reference/commands.md#display-identity-and-geometry) explains these limits.
 
 Activity and Collections refresh their loaded pages when their summaries change, using at most 500 rows per request. Settled outcomes and changed records update across every loaded page. Unchanged collection summaries do not trigger repeated record reads. Recording artifacts show the number of skipped frames when captures failed.

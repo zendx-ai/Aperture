@@ -1,5 +1,13 @@
 # Validation record
 
+## Covered Mac windows · 2026-12-27
+
+On Intel macOS 15.7.5 with the screen locked, a background window in `9d4e0ab` sometimes accepted a pointer command without delivering a press to the new document. The local form recorded pointer events and checked its fields after navigation. Regular Chrome 159 completed 2 of 16 background turns and all 16 headless turns. The original Intel Native Canvas build completed 0 of 8 background turns.
+
+With only the [background rendering option](agent-benchmarks.md#headless-chrome-and-large-pages) added, regular Chrome completed 16 of 16 and Native Canvas completed 8 of 8. Changing renderer priority alone completed 1 of 16 in regular Chrome. These are synthetic diagnostic runs. They do not establish that a foreground window can be shown while the desktop is locked.
+
+The macOS display gate now also runs `TestBackgroundWindowClickAfterNavigation`. It places two test windows at the same coordinates and checks their order and coverage with Core Graphics. The rear window must receive exactly one press, release and click in each of five new documents with distinct field values. The test rechecks window order and the front application after every turn. Run the gate with the desktop unlocked and a non-Chrome app in front to exercise the separate **Show** check.
+
 ## Native Chrome, live rows and window refresh · 2026-12-26
 
 This development pass starts at `7e859d9` on Intel macOS 15.7.5. The [benchmark guide](agent-benchmarks.md#regular-chrome-and-ego-lite-on-2026-12-26) distinguishes the scoped HTTP command from an exclusive client, includes losses, and records the variable large-page result.

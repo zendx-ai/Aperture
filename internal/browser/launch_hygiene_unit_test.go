@@ -2,13 +2,15 @@ package browser
 
 import (
 	"context"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"aperture/internal/domain"
 )
 
-func TestHeadlessChromeSkipsOnlyUnusedSuggestionsAndLinkMetrics(t *testing.T) {
+func TestNativePerformanceOptionsMatchEngineAndDisplay(t *testing.T) {
 	for _, engine := range []domain.EngineKind{"chromium", "native-fingerprint"} {
 		for _, display := range []domain.DisplayMode{domain.DisplayHeadless, domain.DisplayWindow, domain.DisplayBackground} {
 			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
@@ -21,14 +23,19 @@ func TestHeadlessChromeSkipsOnlyUnusedSuggestionsAndLinkMetrics(t *testing.T) {
 				if engine == "chromium" && display == domain.DisplayHeadless {
 					want = "--disable-features=ContextualCueing,GlicZeroStateSuggestions,NavigationPredictor"
 				}
+				args := cfg.FormatArgs()
 				var got string
-				for _, arg := range cfg.FormatArgs() {
+				for _, arg := range args {
 					if strings.HasPrefix(arg, "--disable-features=") {
 						got += arg
 					}
 				}
 				if got != want {
 					t.Fatalf("feature overrides = %q, want %q", got, want)
+				}
+				keepRendering := slices.Contains(args, "--disable-backgrounding-occluded-windows")
+				if keepRendering != (runtime.GOOS == "darwin" && display == domain.DisplayBackground) {
+					t.Fatalf("unexpected rendering policy for covered windows: %v", args)
 				}
 			})
 		}

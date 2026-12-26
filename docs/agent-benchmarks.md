@@ -39,6 +39,8 @@ For regular Chrome in headless mode, Aperture asks Chrome to turn off two deskto
 
 Window and background modes retain Chrome’s usual settings for these features. The separate Native Canvas build and the Linux worker keep their own launch policies. The benchmark still requires the browser to load the complete document, run its scripts and return the expected visible results.
 
+In the explicit macOS `background` mode, Aperture asks Chrome and Native Canvas to keep drawing covered windows with `--disable-backgrounding-occluded-windows`. A covered page can stay visible to page scripts and use more energy. Compare this mode separately from the headless default.
+
 ## Workloads
 
 The HTML fixture lives in the script. The form has four text fields, a **Preview** button and a **Confirm locally** button. Both clicks update only the local DOM. The rows fixture has 30,000 synthetic records with distinct text and links.
