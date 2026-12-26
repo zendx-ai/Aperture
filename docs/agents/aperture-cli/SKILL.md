@@ -52,6 +52,8 @@ Agents default to `headless`. `window` opens a visible browser. `background` is 
 
 On macOS, `background` keeps covered native windows rendering so a newly loaded page can receive clicks. A covered page can still report itself as visible and use more CPU and power. Check the result before continuing.
 
+Regular Chrome skips desktop suggestions and link prediction in `headless` mode and in macOS `background` mode. Start with `--display window` when you need those features. Showing a running window keeps its launch settings.
+
 For login, CAPTCHA, permission or an uncertain write, request attention with a precise reason:
 
 ```sh

@@ -35,9 +35,11 @@ Run smoke checks first. For measurements, let unrelated builds finish, alternate
 
 ### Headless Chrome and large pages
 
-For regular Chrome in headless mode, Aperture asks Chrome to turn off two desktop suggestion features (`ContextualCueing` and `GlicZeroStateSuggestions`) and per-link navigation prediction (`NavigationPredictor`). On Chrome 159 the suggestions shared a second whole-page reader, and the predictor collected link metrics after layout. These features can add work to long pages even when no one is using a Chrome window. A site that benefits from predicted navigation may load differently. Chrome versions can also change which launch options they recognize.
+For the `chromium` engine in headless mode, Aperture asks Chrome to turn off two desktop suggestion features (`ContextualCueing` and `GlicZeroStateSuggestions`) and per-link navigation prediction (`NavigationPredictor`). In macOS background mode, the same request applies only to regular Chrome. Chrome for Testing and custom executables keep their existing background settings.
 
-Window and background modes retain Chrome’s usual settings for these features. The separate Native Canvas build and the Linux worker keep their own launch policies. The benchmark still requires the browser to load the complete document, run its scripts and return the expected visible results.
+On Chrome 159 the suggestions shared a second whole-page reader, and the predictor collected link metrics after layout. These features can add work to long pages even when no one is using a Chrome window. A site that benefits from predicted navigation may load differently. Chrome versions can also change which launch options they recognize.
+
+Start regular Chrome in `window` mode to retain the usual settings for these features. Showing a running background window preserves its launch options. Background mode on other operating systems, Native Canvas and the Linux worker keep their own launch policies. The benchmark still requires the browser to load the complete document, run its scripts and return the expected visible results.
 
 In the explicit macOS `background` mode, Aperture asks Chrome and Native Canvas to keep drawing covered windows with `--disable-backgrounding-occluded-windows`. A covered page can stay visible to page scripts and use more energy. Compare this mode separately from the headless default.
 

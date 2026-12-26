@@ -632,19 +632,20 @@ func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.R
 	}
 	l.Bin(policy.Executable).UserDataDir(in.DataDir).RemoteDebuggingPort(debugPort).Headless(display == domain.DisplayHeadless).
 		Set("remote-debugging-address", "127.0.0.1").Set("no-first-run").Set("no-default-browser-check").Set("no-startup-window")
-	if runtime.GOOS == "darwin" && display == domain.DisplayBackground {
+	macBackground := runtime.GOOS == "darwin" && display == domain.DisplayBackground
+	if macBackground {
 		// A covered Mac window can stop painting after navigation. Chrome
 		// then acknowledges pointer commands without delivering the press.
 		// Keep background windows rendering without bringing them forward.
 		l.Set("disable-backgrounding-occluded-windows")
 	}
+	if in.Profile.Engine == "chromium" && (display == domain.DisplayHeadless || macBackground && policy.Family == "regular") {
+		// The suggestions share an extra whole-page reader. Link prediction
+		// adds per-link work after layout. Only regular Chrome was measured
+		// in background mode. Keep testing and custom window settings intact.
+		l.Set("disable-features", "ContextualCueing,GlicZeroStateSuggestions,NavigationPredictor")
+	}
 	if display == domain.DisplayHeadless {
-		// Both desktop suggestion features subscribe to the same whole-page
-		// reader. Headless agents use neither the suggestions nor Chrome's
-		// per-link navigation predictions. Keep windowed launches unchanged.
-		if in.Profile.Engine == "chromium" {
-			l.Set("disable-features", "ContextualCueing,GlicZeroStateSuggestions,NavigationPredictor")
-		}
 		// Headless forces EnableAutomationControlled in Chromium; disable the
 		// blink flag only here because headed windows display bad-flag infobars.
 		l.Set("disable-blink-features", "AutomationControlled")

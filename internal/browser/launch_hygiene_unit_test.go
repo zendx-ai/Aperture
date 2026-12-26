@@ -11,16 +11,30 @@ import (
 )
 
 func TestNativePerformanceOptionsMatchEngineAndDisplay(t *testing.T) {
-	for _, engine := range []domain.EngineKind{"chromium", "native-fingerprint"} {
+	for _, tc := range []struct {
+		engine                  domain.EngineKind
+		family                  string
+		headless, macBackground bool
+	}{
+		{"chromium", "regular", true, true},
+		{"chromium", "testing", true, false},
+		{"chromium", "custom", true, false},
+		{"native-fingerprint", "native-fingerprint", false, false},
+	} {
 		for _, display := range []domain.DisplayMode{domain.DisplayHeadless, domain.DisplayWindow, domain.DisplayBackground} {
-			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
-				in := domain.RuntimeLaunch{Display: display, DataDir: t.TempDir(), Profile: domain.Profile{Engine: engine}}
-				cfg, err := nativeLauncher(t.Context(), nativeProfilePolicy{Family: string(engine), Executable: "/unused/browser"}, in, defaultDisplay(), "")
+			t.Run(tc.family+"/"+string(display), func(t *testing.T) {
+				in := domain.RuntimeLaunch{Display: display, DataDir: t.TempDir(), Profile: domain.Profile{Engine: tc.engine}}
+				policy := nativeProfilePolicy{Schema: 1, Family: tc.family, Executable: "/unused/browser", KeychainMode: "system"}
+				if err := domain.ValidateProfileEngine(tc.engine, domain.StoredProfileEngine(policy)); err != nil {
+					t.Fatal(err)
+				}
+				cfg, err := nativeLauncher(t.Context(), policy, in, defaultDisplay(), "")
 				if err != nil {
 					t.Fatal(err)
 				}
 				want := ""
-				if engine == "chromium" && display == domain.DisplayHeadless {
+				if display == domain.DisplayHeadless && tc.headless ||
+					display == domain.DisplayBackground && runtime.GOOS == "darwin" && tc.macBackground {
 					want = "--disable-features=ContextualCueing,GlicZeroStateSuggestions,NavigationPredictor"
 				}
 				args := cfg.FormatArgs()

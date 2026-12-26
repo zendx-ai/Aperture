@@ -52,7 +52,7 @@ Start from [the API session flow](API.md#session-flow), then observe before inpu
 
 Use `diff` with the same filters for repeated reads. A full snapshot after frame replacement requires fresh references for the replaced frame. Re-observe after `stale_observation`. Inspect the original receipt after an uncertain submission before retrying.
 
-The [observation reference](reference/commands.md#observation-options) defines fields, limits, baseline reasons and frame metadata. The [CLI skill](agents/aperture-cli/SKILL.md) provides commands. Agents default to headless mode. On regular Chrome, [headless launch settings](agent-benchmarks.md#headless-chrome-and-large-pages) omit desktop suggestions and navigation prediction. Use window mode when those browser features matter to a test.
+The [observation reference](reference/commands.md#observation-options) defines fields, limits, baseline reasons and frame metadata. The [CLI skill](agents/aperture-cli/SKILL.md) provides commands. Agents default to headless mode. On regular Chrome, [launch settings](agent-benchmarks.md#headless-chrome-and-large-pages) omit desktop suggestions and navigation prediction in headless mode and in macOS background mode. Start in window mode when those browser features matter to a test.
 
 ### Read a list without saving it
 
