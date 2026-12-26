@@ -2,7 +2,7 @@
 
 The current distribution target is **macOS 15+ on Intel**. Packaging produces an **unsigned developer candidate**. It becomes a releasable artifact only after every required gate passes. Apple Silicon, Windows and Linux desktop require their own native implementation and qualification evidence. The experimental fingerprint worker and optional FFmpeg remain separate installations; the application does not bundle their executables.
 
-The release host reported **zero valid code-signing identities** when checked again on 19 December 2026. Developer ID signing, notarization, Gatekeeper and a clean-user installation cannot be reported as passed from this host's unsigned smoke. The [support matrix](SUPPORT.md) owns the supported-environment claims.
+The release host reported **zero valid code-signing identities** when checked again on 26 December 2026. Developer ID signing, notarization, Gatekeeper and a clean-user installation cannot be reported as passed from this host's unsigned smoke. The [support matrix](SUPPORT.md) owns the supported-environment claims.
 
 The local historical report at `release/stable/gates.json`, generated on 2026-10-03, records `productionReady: false`. The current expanded tree has not been qualified by that report. Preserve its candidate identity and dated findings; generate new evidence for newly built bytes.
 
@@ -14,6 +14,8 @@ Aperture targets **zero known privacy leaks, zero cross-profile contamination, z
 | --- | --- |
 | `private_data` | Credential files, authorization, revocation, private diagnostics and error redaction with synthetic connection credentials. |
 | `profile_isolation` | Same-origin HTTP-only cookies, local storage and IndexedDB in duplicated, simultaneous and disposable profiles. Explicit archive import and recovery are checked separately from ordinary profile separation. |
+| `windows_and_collection` and `ui_unit` | Stale targets, bounded extraction, voice request privacy, shipped skill examples, command parsing and client recovery |
+| `portable_chrome` | Fresh regular Chrome profile round trips with synthetic local storage, with and without a synthetic cookie |
 | `configuration_integrity` | Ambiguous requests fail before work starts. Valid edits retain omitted values. Explicit clearing affects only the selected profiles. |
 | `ui` and `external_clients` | The real UI suite includes bootstrap, access, profile editing and disposable sessions. Both pinned clients and the desk takeover run against the candidate executable in a new private workspace. Required cases must pass on their first attempt. |
 
@@ -28,6 +30,8 @@ Run from the repository root in an interactive Intel macOS 15+ session. Install 
 - Regular Google Chrome for the native and headed browser checks.
 - FFmpeg with JPEG input, libvpx VP8 and WebM support on `PATH`, or its executable path in `APERTURE_FFMPEG_PATH`. Recording is optional for ordinary use but required by the release recording gate.
 - Playwright's UI browser, installed after `npm ci` with `npx playwright install chromium`.
+
+For audio qualification, set `APERTURE_WHISPER_CLI` and `APERTURE_VOICE_MODEL` to known local files. Set `APERTURE_TEST_VOICE_WAV` and `APERTURE_TEST_VOICE_ZH_WAV` to absolute paths for synthetic English and Mandarin WAV recordings of “Window two, scroll down” and “第二个窗口，向下滚动”. Include leading silence for device startup and more than a second of trailing silence. Every supplied language must pass in the Playwright evidence. Without a recording that language remains unqualified. Keep recordings out of Git and release archives.
 
 Build and check the candidate:
 

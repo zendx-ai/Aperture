@@ -29,6 +29,7 @@ type dispatchContextKey struct{}
 type dispatchState struct {
 	attempted bool
 	stopPage  *pageState
+	review    *controlReview
 }
 type dispatchError struct {
 	error
@@ -54,10 +55,19 @@ func (e *dispatchError) MessageValue() string {
 	return e.error.Error()
 }
 
-func markDispatch(ctx context.Context) {
+func markDispatch(ctx context.Context) error {
+	if err := checkExpectedDispatch(ctx); err != nil {
+		return err
+	}
 	if state, ok := ctx.Value(dispatchContextKey{}).(*dispatchState); ok {
+		if state.review != nil {
+			if err := state.review.check(ctx, true); err != nil {
+				return err
+			}
+		}
 		state.attempted = true
 	}
+	return nil
 }
 
 type Runtime struct {
@@ -75,6 +85,7 @@ type Runtime struct {
 	ownerDir          string
 	dataDir           string
 	nativeVersion     string
+	nativeVersionPath string
 	availabilityMu    sync.Mutex
 	availabilityAt    time.Time
 	availability      availability
@@ -177,7 +188,7 @@ func checkContext(ctx context.Context) error {
 	if e := ctx.Err(); e != nil {
 		return failure("ACTION_CANCELLED", "Browser input was cancelled. Inspect the page before retrying a consequential action.")
 	}
-	return nil
+	return checkExpectedDispatch(ctx)
 }
 
 func wrapAction(err error, p *domain.RuntimeProxy) error {

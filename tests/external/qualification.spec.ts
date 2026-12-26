@@ -430,6 +430,17 @@ test("Browser desk external takeover reports inspection and preserves attention"
     const secret = process.env.APERTURE_EXTERNAL_UI_SECRET;
     if (!secret) throw new Error("Set APERTURE_EXTERNAL_UI_SECRET for the isolated UI.");
     await page.goto(`${endpoint()}/#bootstrap=${encodeURIComponent(secret)}`);
+    await page.getByRole("button", { name: "Windows", exact: true }).click();
+    const tile = page.locator('[data-session="' + started.id + '"]');
+    await expect(tile).toContainText("External control");
+    await expect(tile.locator("img")).toHaveCount(0);
+    await tile.locator(".window-identity").click();
+    const entry = page.getByRole("textbox", { name: "Window command" });
+    await entry.fill("scroll down");
+    await entry.press("Enter");
+    await expect(page.locator(".window-feedback")).toContainText("isn’t ready for input");
+    expect(external.connected).toBe(true);
+    await page.getByRole("button", { name: "Browser", exact: true }).click();
     await page
       .locator(".profile-row")
       .filter({ hasText: profile.name })

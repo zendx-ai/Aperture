@@ -2,7 +2,7 @@
 
 Use this guide to learn Aperture without an external account. The practice site contains five synthetic records and a local note form. You will collect and export records, review a write, verify its receipt and restore saved browser state.
 
-First complete [installation and launch](../README.md#quick-start). The examples use the default `http://127.0.0.1:4318`. Screenshots were captured in an isolated workspace on port 52429; use the address of your own running workspace. [Capture provenance](assets/README.md) records the version and environment.
+First complete [installation and launch](../README.md#quick-start). The examples use the default `http://127.0.0.1:4318`. Screenshots use temporary local ports. Use the address printed by your running workspace. [Capture provenance](assets/README.md) records the version and environment.
 
 ## Find the workspace tools
 
@@ -13,6 +13,7 @@ On a narrow screen, open the page selector beside **Aperture** to switch views. 
 | View | Use it to |
 | --- | --- |
 | Browser | Manage identities, groups, bulk operations, browse tabs, inspect pages, collect visible records, and prepare writes. |
+| [Windows](windows.md) | Watch several live sessions together and direct the selected browser by voice or text. |
 | Proxies | Save, organize, inspect, and update reusable upstream proxies and profile links. |
 | Templates | Save allowlisted browser blueprints from profiles and instantiate up to 100 clean profiles. |
 | Tasks | Save collection configurations, manage baselines, delete archived Tasks, and inspect durable Runs. Follow the [Tasks guide](tasks.md). |
@@ -23,7 +24,13 @@ On a narrow screen, open the page selector beside **Aperture** to switch views. 
 | Checkpoints | Inspect coverage, delete old checkpoints, and restore saved browser state into a new profile. |
 | Trash | Restore trashed identities (clearing unattended writes) or clear blockers for permanent deletion. |
 | Connections | Connect existing agents and manage their access. Follow [client setup](agents-setup.md). |
-| Settings | Set defaults, capacity, website input rules, and notifications; inspect engine availability. |
+| Settings | Set defaults, capacity, speech, window refresh, website input rules and notifications. Inspect engine availability. |
+
+## Work across windows
+
+Choose **Windows → Open practice pair** with two free slots. Type `Window 2, scroll down` and check that only the second tile moves. Choose the microphone to speak, or hold **Space** outside a control. Choose **Settings → Windows and voice** to select a language, speech provider and preview refresh rate. For setup, command examples and privacy, follow the [Windows guide](windows.md).
+
+![Aperture Windows with four independent profiles, a highlighted destination and live previews](assets/workspace-windows.jpg)
 
 ## Manage saved identities
 
@@ -45,7 +52,13 @@ Stop a profile before editing, duplicating, moving to Trash, checkpointing, expo
 
 Under **Details → Cookies & portable archive** (on a stopped profile), export cookies in **JSON** (keeping `partitionKey`, `sameSite`, `priority`, and security flags) or **Netscape** format (reporting attribute loss counts), or import cookies in **merge** or rollback-protected **replace** mode via temporary headless maintenance sessions (`cookie.export`, `cookie.import`, or in bulk via `profile.bulk`). Export a password-protected portable ZIP archive (`POST /api/archives/{profileId}`, STREAM-encrypted with PBKDF2-SHA256 600,000 iterations and 64 KiB AES-256-GCM chunks); proxy credentials are excluded unless **Include proxy credentials** is checked by a local human operator. Use **Import profiles** (`Upload` button in the Profiles header) to restore portable encrypted archives (`POST /api/archives`) into fresh identities or import CSV batches (`profile.importCsv`) with live row preview and explicit duplicate-proxy policies (`error`, `reuse` without silently reusing saved credentials, or `create`).
 
+### Portable engine compatibility
+
+A stateful regular Chrome archive needs a supported browser family, system keychain mode and source version. Aperture checks compatibility before exporting and includes those fields inside the encrypted payload. The importer chooses an installed regular Chrome and rejects a downgrade. It never launches a path from an archive. If an older archive has Chrome state without supported compatibility metadata, review the source profile and export it again with the current version. Without access to that source profile, Aperture cannot restore the unsupported archive. The rejected import leaves no new profile. Keep the original until the new copy opens and the expected state is present. Some sign-ins still depend on the source machine or the website.
+
 During a portable import, a temporary browser used for cookies counts against the session limit. If Aperture cannot confirm that it stopped, the profile stays unpublished and the files stay reserved. Restart the workspace to retry cleanup.
+
+### Review identity and capacity
 
 Under **Details → What sites see**, inspect browser/engine identity, User-Agent, client hints, languages, `Accept-Language`, timezone, screen & geometry with identity coverage/gaps, WebGL vendor/renderer, Canvas seed mode, `navigator.webdriver`, configured WebRTC policy, proxy exit route check timing, and read-only local extension inventory (explicitly labeled as local software metadata rather than directly website-visible traits). Stopped profiles label configured values as `configured, not observed`; active sessions refresh live traits through an isolated context respecting origin scope and refusing externally controlled (`session.attach`) sessions.
 
@@ -103,11 +116,13 @@ The current session also offers **Input pacing**: Fast, Natural or Use website r
 
 ## 3. Collect and export the five records
 
-Open the **Collect** inspector tab. Keep the CSS selector as `article`. Set **Collection name** to `Practice research` and **Query or research note** to `Local documentation walkthrough`. Choose **Collect records**.
+Open the **Collect** inspector tab. Choose **Articles** for the five practice records. **Auto** skips nested matches, **List rows** reads marked rows and list items, and **Links** collects visible anchors. You can also enter a CSS selector. Choose an existing collection only to append from the same profile. A changed tab or document resets the destination. Set **Collection name** to `Practice research` and **Query or research note** to `Local documentation walkthrough`. Choose **Collect records**.
 
 Expect **5 saved records** and a **Partial** boundary. This means the collector captured visible matching content; it did not traverse pagination or prove complete website coverage. The query and source remain beside each saved record.
 
-Open **Collections**, select the collection and choose **Export → JSON**. The export downloads and also appears in **Artifacts**. CSV and Markdown are available from the same menu. Stopping the browser does not delete the collection or its saved exports. Collections loads 100 records at a time. Choose **Load more** to continue; the count states how many of the saved records are shown. Newly captured records update the count and become available through Load more. Search matches collection names and their initial query; each loaded record still shows its first-capture query.
+![Collect inspector with Articles selected, five saved records and the Open collection action](assets/practice-inspector.jpg)
+
+Choose **Open collection** below the capture summary, then **Export → JSON**. The export downloads and also appears in **Artifacts**. CSV and Markdown are available from the same menu. Stopping the browser does not delete the collection or its saved exports. Collections loads 100 records at a time. Choose **Load more** to continue; the count states how many of the saved records are shown. Newly captured records update the count and become available through Load more. Search matches collection names and their initial query; each loaded record still shows its first-capture query.
 
 Choose **Open in profile** beside a record's source or item link to open a new tab in the identity that collected it. If the profile is stopped, choose **Start** in that row; Aperture starts it and rechecks control before opening the link. A session controlled by another agent, busy in a Run, in attention or under external control shows its reason. Choose **Copy link** to retain the address. The same controls appear on Run records and in the desktop app; they never open the OS browser automatically.
 
@@ -204,7 +219,7 @@ Use external control when your program needs Playwright or Puppeteer against an 
 
 The Browser desk displays the external owner, connection state and any prior attention reason. Human Stop and takeover remain available. Takeover ends external control into attention so you can inspect before resuming input; it does not immediately grant human input. Detach restores the prior reason alongside `external_control_ended`. An unused ticket expires into attention after 60 seconds. Every admitted connection leaves an uncertain **External control** history operation when it ends. Its separate Attention item remains after resume; reconcile it only after inspecting the external work.
 
-Playwright 1.63.0 and Puppeteer Core 25.13.0 have written qualification tests; their real-browser runs remain pending. CDP has reduced fidelity compared with Playwright's own protocol. Raw external work does not carry Aperture's mediated scope or outcome guarantees. Download settings, browser termination, extra contexts and profile identity overrides are refused. Register your own dialog handler. Downloads remain Aperture artifacts available through `session.downloads`; the external client receives no download file or download events under this contract. The written tests exercise a download on `/lab`. Existing recording continues, and buffered diagnostics and saved artifacts remain readable.
+The [external-client qualification guide](../tests/external/README.md) covers Playwright 1.63.0 and Puppeteer Core 25.13.0. See [validation](VALIDATION.md) for the scope tested on each candidate. CDP has reduced fidelity compared with Playwright's own protocol. Raw external work does not carry Aperture's mediated scope or outcome guarantees. Download settings, browser termination, extra contexts and profile identity overrides are refused. Register your own dialog handler. Downloads remain Aperture artifacts available through `session.downloads`; the external client receives no download file or download events under this contract. The written tests exercise a download on `/lab`. Existing recording continues, and buffered diagnostics and saved artifacts remain readable.
 
 ## Check current support
 

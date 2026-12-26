@@ -187,6 +187,7 @@ export interface Session extends EngineIdentity {
 }
 
 export interface ElementReference {
+  sensitive?: boolean;
   frame: { path: string[]; origin: string };
   ref: string;
   role: string;
@@ -207,6 +208,7 @@ export interface Observation extends ObservationMetadata {
 }
 
 export interface ResearchRecord {
+  truncated?: boolean;
   id: string;
   text: string;
   href: string | null;
@@ -222,6 +224,8 @@ export interface CollectionSummary {
   id: string;
   name: string;
   profileId: string;
+  omittedByReadLimit?: boolean;
+  textClipped?: boolean;
   /** Initial collection query; each record retains its own first-capture query. */
   query: string;
   recordCount: number;

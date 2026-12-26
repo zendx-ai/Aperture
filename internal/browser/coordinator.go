@@ -11,6 +11,11 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 )
 
+const (
+	targetSetupTimeout = 2 * time.Second
+	targetCallTimeout  = 5 * time.Second
+)
+
 type targetSession struct {
 	browser *running
 	id      proto.TargetSessionID
@@ -18,7 +23,7 @@ type targetSession struct {
 }
 
 func (c targetSession) Call(ctx context.Context, session, method string, params any) ([]byte, error) {
-	timeout := 5 * time.Second
+	timeout := targetCallTimeout
 	if d, ok := ctx.Deadline(); ok {
 		if rem := time.Until(d); rem > 0 && rem < timeout {
 			timeout = rem
@@ -47,6 +52,7 @@ func (c targetSession) send(req proto.Request) func(context.Context) error {
 }
 
 type coordinatedTarget struct {
+	loading        *documentReadiness
 	documentEpoch  uint64
 	info           *proto.TargetTargetInfo
 	parent         proto.TargetSessionID
@@ -141,6 +147,28 @@ func (s *running) installCoordinator(ctx context.Context) error {
 			s.executionEvent(message)
 			s.queueDiagnostic(diagnostics, message)
 			switch message.Method {
+			case "Page.domContentEventFired":
+				s.mu.Lock()
+				if t := s.targetSessions[message.SessionID]; t != nil && t.loading != nil {
+					t.loading.signal()
+				}
+				s.mu.Unlock()
+			case "Page.navigatedWithinDocument":
+				// History and hash changes keep the DOM alive, but a reviewed
+				// destination and the address on a preview can now be stale.
+				var e proto.PageNavigatedWithinDocument
+				if !message.Load(&e) {
+					continue
+				}
+				s.mu.Lock()
+				if t := s.targetSessions[message.SessionID]; t != nil {
+					for _, p := range s.pages {
+						if p.page.TargetID == t.info.TargetID {
+							p.routeChanged(e.FrameID)
+						}
+					}
+				}
+				s.mu.Unlock()
 			case "Page.frameNavigated", "Page.documentOpened":
 				var frame *proto.PageFrame
 				if message.Method == "Page.frameNavigated" {
@@ -158,6 +186,10 @@ func (s *running) installCoordinator(ctx context.Context) error {
 				s.mu.Lock()
 				if t := s.targetSessions[message.SessionID]; t != nil && frame != nil && (frame.ParentID == "" || string(frame.ID) == string(t.info.TargetID)) {
 					t.documentEpoch++
+					t.loading = nil
+					if s.input.ConsoleCapture && message.Method == "Page.frameNavigated" && frame.ParentID == "" && frame.LoaderID != "" {
+						t.loading = &documentReadiness{frame: frame.ID, loader: frame.LoaderID, ready: make(chan struct{})}
+					}
 					for _, p := range s.pages {
 						if p.page.TargetID == t.info.TargetID {
 							p.navigated()
@@ -443,7 +475,17 @@ func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t 
 	if isFrame {
 		netEnable = c.send(proto.NetworkEnable{})
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	timeout := targetSetupTimeout
+	if isPage {
+		// New renderer processes can still be starting during the first
+		// browser handshake. Preserve the shorter deadline for later tabs.
+		s.mu.Lock()
+		if !s.launched {
+			timeout = targetCallTimeout
+		}
+		s.mu.Unlock()
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	err := autoAttach(waitCtx)
 	if idErr := collectIdentity(waitCtx); err == nil {
@@ -687,14 +729,12 @@ func (s *running) verifyIdentity(c targetSession, kind proto.TargetTargetInfoTyp
 func stringJSON(s string) string { data, _ := json.Marshal(s); return string(data) }
 
 func (s *running) releaseTarget(parent context.Context, t *coordinatedTarget) error {
-	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
-	defer cancel()
 	// A session attached to an already running target holds no pause. Chrome
 	// forwards its resume to the target, which cannot answer while another
 	// session still holds that target paused, as a service worker shared by the
 	// browser and each controlled page is.
 	if t.waiting {
-		if err := (proto.RuntimeRunIfWaitingForDebugger{}).Call(targetSession{s, t.session, ctx}); err != nil {
+		if err := (proto.RuntimeRunIfWaitingForDebugger{}).Call(targetSession{s, t.session, parent}); err != nil {
 			if s.targetDisappeared(parent, t, err) {
 				return nil
 			}
@@ -705,6 +745,8 @@ func (s *running) releaseTarget(parent context.Context, t *coordinatedTarget) er
 	t.resumed = true
 	s.mu.Unlock()
 	if !t.included && !t.bootstrap {
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
 		err := (proto.TargetDetachFromTarget{SessionID: t.session}).Call(targetSession{s, t.parent, ctx})
 		if err != nil && s.targetDisappeared(parent, t, err) {
 			return nil

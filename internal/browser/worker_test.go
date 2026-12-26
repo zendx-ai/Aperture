@@ -143,9 +143,9 @@ func TestRealFingerprintWorkerFlow(t *testing.T) {
 		Timezone            string `json:"timezone"`
 	} {
 		t.Helper()
-		records, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#identity"})
-		if e != nil || len(records) != 1 {
-			t.Fatalf("identity records %+v: %v", records, e)
+		capture, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#identity"})
+		if e != nil || len(capture.Records) != 1 {
+			t.Fatalf("identity records %+v: %v", capture.Records, e)
 		}
 		var value struct {
 			HardwareConcurrency int    `json:"hardwareConcurrency"`
@@ -154,7 +154,7 @@ func TestRealFingerprintWorkerFlow(t *testing.T) {
 			Locale              string `json:"locale"`
 			Timezone            string `json:"timezone"`
 		}
-		if e = json.Unmarshal([]byte(records[0].Text), &value); e != nil {
+		if e = json.Unmarshal([]byte(capture.Records[0].Text), &value); e != nil {
 			t.Fatal(e)
 		}
 		return value
@@ -191,8 +191,8 @@ func TestRealFingerprintWorkerFlow(t *testing.T) {
 		t.Fatalf("identity %+v", before)
 	}
 	header, e := r.Extract(ctx, "worker-1", domain.ExtractInput{Selector: "#language-header"})
-	if e != nil || len(header) != 1 || !strings.HasPrefix(header[0].Text, "zh-CN") {
-		t.Fatalf("worker HTTP language header %+v: %v", header, e)
+	if e != nil || len(header.Records) != 1 || !strings.HasPrefix(header.Records[0].Text, "zh-CN") {
+		t.Fatalf("worker HTTP language header %+v: %v", header.Records, e)
 	}
 	if e = r.Act(ctx, "worker-1", domain.BrowserAction{Type: "fill", Selector: "#draft", Text: "中文 👋"}); e != nil {
 		t.Fatal(e)

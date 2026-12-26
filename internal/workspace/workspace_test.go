@@ -80,8 +80,8 @@ func (f *fakeBrowser) Act(ctx context.Context, _ string, a domain.BrowserAction,
 	}
 	return nil
 }
-func (f *fakeBrowser) Extract(context.Context, string, domain.ExtractInput) ([]domain.ResearchRecord, error) {
-	return f.records, nil
+func (f *fakeBrowser) Extract(context.Context, string, domain.ExtractInput) (domain.Extraction, error) {
+	return domain.Extraction{Records: f.records}, nil
 }
 func (f *fakeBrowser) Verify(context.Context, string, domain.Verification) (domain.VerificationResult, error) {
 	return domain.VerificationResult{Confirmed: f.confirmed, Evidence: "receipt state"}, nil

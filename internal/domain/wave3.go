@@ -483,7 +483,7 @@ func (UnimplementedWave3Runtime) ScreencastInput(context.Context, string, []stri
 	return ErrNotImplemented
 }
 func (UnimplementedWave3Runtime) ReleaseScreencastInputs(string) {}
-func (UnimplementedWave3Runtime) PreviewWithMeta(context.Context, string) (PreviewFrame, error) {
+func (UnimplementedWave3Runtime) PreviewWithMeta(context.Context, string, PreviewUse) (PreviewFrame, error) {
 	return PreviewFrame{}, ErrNotImplemented
 }
 func (UnimplementedWave3Runtime) Preview(context.Context, string) ([]byte, error) {

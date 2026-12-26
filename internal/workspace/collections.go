@@ -47,7 +47,7 @@ func recordKey(r domain.ResearchRecord) string {
 	return hash(canonicalJSON(map[string]any{"text": r.Text, "href": r.Href, "sourceUrl": r.SourceURL, "parentId": r.ParentID}))
 }
 
-func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.ExtractInput, p domain.Principal, lease *domain.Lease) (domain.CommandData, error) {
+func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.ExtractInput, p domain.Principal, lease *domain.Lease, target *domain.ExpectedTarget) (domain.CommandData, error) {
 	var d domain.CommandData
 	generation, grantErr := w.grant(sessionID, p, lease)
 	if grantErr != nil {
@@ -56,6 +56,10 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 	m := w.lock(sessionID)
 	m.Lock()
 	defer m.Unlock()
+	ctx, grantErr = w.guardExpectedTarget(ctx, sessionID, target, p, lease)
+	if grantErr != nil {
+		return d, grantErr
+	}
 	inputCtx, cancel, grantErr := w.beginInput(ctx, sessionID, p, generation, lease)
 	if grantErr != nil {
 		return d, grantErr
@@ -69,11 +73,11 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 	if input.Limit != nil {
 		limit = *input.Limit
 	}
-	if limit < 1 || limit > 500 || !validSelector(input.Selector) || textLength(input.Name) > 200 || textLength(input.Query) > 4000 || input.ExpectedCount != nil && (*input.ExpectedCount < 0 || *input.ExpectedCount > 10000000) {
+	if limit < 1 || limit > domain.ExtractionMaxRecords || !validSelector(input.Selector) || textLength(input.Name) > 200 || textLength(input.Query) > 4000 || input.ExpectedCount != nil && (*input.ExpectedCount < 0 || *input.ExpectedCount > domain.ExtractionMaxExpectedCount) {
 		return d, fail("invalid_extraction", "Collection settings are invalid.", 400)
 	}
 	input.Limit = &limit
-	records, err := w.runtime.Extract(inputCtx, sessionID, input)
+	capture, err := w.runtime.Extract(inputCtx, sessionID, input)
 	if err == nil {
 		err = inputCtx.Err()
 	}
@@ -114,18 +118,24 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 		c.UpdatedAt = at
 		c.TerminationReason = "Visible matching content only. Pagination and hidden records were not traversed."
 	}
+	c.TerminationReason += " Record text is bounded to 8,000 UTF-16 code units."
 	seen := map[string]bool{}
 	for _, r := range c.Records {
 		seen[recordKey(r.ResearchRecord)] = true
+		c.TextClipped = c.TextClipped || r.Truncated
 	}
-	added, duplicates := 0, 0
-	for i, r := range records {
-		if i >= limit {
+	added, duplicates, captured := 0, 0, 0
+	for _, r := range capture.Records {
+		if captured >= limit {
 			break
 		}
-		if r.Text == "" && r.Href == nil {
+		if strings.TrimSpace(r.Text) == "" && r.Href == nil {
 			continue
 		}
+		captured++
+		// Truncation can make a longer match look identical to an earlier
+		// complete record. Preserve the loss without changing that record.
+		c.TextClipped = c.TextClipped || r.Truncated
 		r.SourceURL = domain.PublicURL(r.SourceURL)
 		if r.Href != nil {
 			v := domain.PublicURL(*r.Href)
@@ -143,6 +153,16 @@ func (w *Workspace) extract(ctx context.Context, sessionID string, input domain.
 		added++
 		r.ID = key
 		c.Records = append(c.Records, domain.CollectionRecord{ResearchRecord: r, Query: &query})
+	}
+	c.OmittedByReadLimit = c.OmittedByReadLimit || capture.OmittedByReadLimit
+	if c.OmittedByReadLimit {
+		c.TerminationReason += " Some matches were omitted because the text or node limit was reached before readable content. Use a narrower selector."
+	}
+	if c.TextClipped {
+		c.TerminationReason += " One or more records were clipped by the text or node limit."
+	}
+	if captured >= limit {
+		c.TerminationReason += " This capture reached its record limit; additional matching content may remain."
 	}
 	scope := collectionQuery(c.Records, c.Query)
 	var oldScope *string
@@ -324,5 +344,11 @@ func (w *Workspace) exportCollection(collectionID, format string) (*domain.Artif
 
 func summarizeCollection(c domain.Collection) domain.CollectionSummary {
 	c = normalizeCollection(c)
-	return domain.CollectionSummary{ID: c.ID, Name: c.Name, ProfileID: c.ProfileID, Query: c.Query, RecordCount: len(c.Records), Completeness: c.Completeness, TerminationReason: c.TerminationReason, ExpectedCount: c.ExpectedCount, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+	return domain.CollectionSummary{
+		ID: c.ID, Name: c.Name, ProfileID: c.ProfileID, Query: c.Query,
+		RecordCount: len(c.Records), ExpectedCount: c.ExpectedCount,
+		Completeness: c.Completeness, TerminationReason: c.TerminationReason,
+		TextClipped: c.TextClipped, OmittedByReadLimit: c.OmittedByReadLimit,
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+	}
 }

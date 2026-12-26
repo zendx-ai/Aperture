@@ -1,5 +1,5 @@
 import { PendingLabel } from "./pending-label";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, type FormEvent } from "react";
 import { Copy, Globe2, LockKeyhole } from "lucide-react";
 import type {
   BehaviorMode,
@@ -18,12 +18,15 @@ import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { EnginePolicy } from "./engine.policy";
 import { NotificationSettings } from "./settings.notifications";
 import { RetentionSection } from "./settings.retention";
+import type { SettingsField, useSettingsDraft } from "./settings-draft";
+import { VoiceSettings } from "./voice-settings";
 import { SectionJump } from "./section-jump";
 
 const settingsDestinations = [
   { id: "settings-defaults", label: "Session defaults" },
   { id: "settings-capacity", label: "Local capacity" },
   { id: "settings-proxy-check", label: "Proxy check" },
+  { id: "settings-voice", label: "Windows and voice" },
   { id: "settings-rules", label: "Website rules" },
   { id: "settings-compatibility", label: "Compatibility recovery" },
   { id: "settings-notifications", label: "Notifications" },
@@ -31,29 +34,6 @@ const settingsDestinations = [
   { id: "settings-diagnostics", label: "Diagnostics" },
   { id: "settings-engines", label: "Browser engines" },
 ];
-
-type SettingsField =
-  | "maxSessions"
-  | "defaultEngine"
-  | "defaultInteraction"
-  | "defaultHardwareMode"
-  | "defaultBehaviorMode"
-  | "defaultMatchProxyTimezone"
-  | "defaultMatchProxyLocale"
-  | "idleTimeoutMinutes"
-  | "echoUrl"
-  | "echoIpField"
-  | "echoCountryField"
-  | "echoTimezoneField";
-type DirtySettings = Partial<Record<SettingsField, number>>;
-
-// Keep unsaved defaults in memory across page changes, without mounting the settings page in the background.
-export function useSettingsDraft() {
-  const [draft, setDraft] = useState<Partial<WorkspaceSettings>>({});
-  // An edit during a pending save stays dirty even if it restores the submitted value.
-  const edits = useRef<DirtySettings>({});
-  return { draft, setDraft, edits };
-}
 
 export function SettingsPage({
   state,
@@ -210,6 +190,9 @@ export function SettingsPage({
                   <option value="native">Native host hardware</option>
                   <option value="same-class">Same-class coherence</option>
                 </select>
+                <span className="field-help">
+                  Applies to native browsers. The Linux worker keeps its own hardware settings.
+                </span>
               </label>
               <label className="field">
                 Default behavioral simulation
@@ -222,6 +205,9 @@ export function SettingsPage({
                   <option value="standard">Standard natural cadence</option>
                   <option value="human">Human persona (seeded motor kinematics)</option>
                 </select>
+                <span className="field-help">
+                  Used with Natural input only. Fast input skips added delays.
+                </span>
               </label>
             </div>
             <label className="checkbox-field align-start">
@@ -233,7 +219,7 @@ export function SettingsPage({
               <span>
                 Match proxy timezone at launch
                 <small>
-                  New proxied profiles use the echo endpoint’s timezone field when available, or the
+                  New saved profiles with a proxy use the check’s timezone when available, or the
                   primary zone for the observed proxy country.
                 </small>
               </span>
@@ -247,9 +233,8 @@ export function SettingsPage({
               <span>
                 Match proxy locale and Intl formatting at launch
                 <small>
-                  Sets navigator.language, Accept-Language, and Chromium Intl number, date,
-                  currency, and collation formatting from the observed proxy country. OS-installed
-                  fonts remain host-authentic (script fallback follows locale where fonts exist).
+                  Applies to new saved profiles with a proxy. Uses the checked country for language
+                  and regional formatting. Installed fonts stay unchanged.
                 </small>
               </span>
             </label>
@@ -376,6 +361,7 @@ export function SettingsPage({
           </PendingLabel>
         </button>
       </div>
+      <VoiceSettings />
       <div
         id="settings-rules"
         className="section-jump-target"

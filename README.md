@@ -10,7 +10,7 @@
 
 <p>
   <strong>The local browser workspace built for people and AI agents to work together.</strong><br />
-  Isolated Chromium profiles, proxy region matching, durable collection Tasks, reviewable writes, and first-class CLI/MCP automation — all running privately on your machine.
+  Isolated Chromium profiles, multi-window voice control, repeatable collections and reviewable writes. Connect agents through the CLI, HTTP or MCP.
 </p>
 
 <p>
@@ -47,6 +47,14 @@
 ## Product Tour
 
 All screenshots below were captured from the running workspace against synthetic local practice data. See [image provenance](docs/assets/README.md).
+
+### Windows and Voice Control
+
+Watch live sessions side by side. Say or type **“Window two, scroll down”** to direct one browser, or **“All windows, collect articles”** to review a capture across sessions. Each result links to its own collection. [Try the practice pair](docs/windows.md) with no external accounts.
+
+<p align="center">
+  <img src="docs/assets/workspace-windows.jpg" alt="Four independent Aperture sessions in a two-by-two layout with a numbered command bar" width="100%" />
+</p>
 
 ### Browser Desk & Live Session Control
 
@@ -93,6 +101,7 @@ Manage profiles, groups, tags, proxies, live sessions, input pacing, human takeo
 
 | Area | Included in Current Source |
 | --- | --- |
+| **Windows & Voice** | Stable session numbers, bounded live previews, keyboard and voice commands in English and Mandarin, review before changes and explicit local or browser recognition. |
 | **Profiles & Fleet** | Persistent profiles with search, tags, groups, templates (`1–100` profile instantiation), CSV batch import, duplication, tracked bulk actions, Trash/restore/purge, cookie export/import (JSON & Netscape), encrypted portable ZIP archives, and disposable Quick sessions. |
 | **Proxies & Region Matching** | Reusable HTTP, HTTPS, and SOCKS5 proxies with encrypted credentials, loopback & container-local relays (no CDP Fetch interception), bulk paste, exit checks, rotation URLs, opt-in strict exit-country verification (`strictProxy`), and ephemeral launch-time `matchProxyTimezone` / `matchProxyLocale`. |
 | **Multi-Engine Runtimes** | Regular **Native Chromium**, explicit source-built **Native Canvas Privacy** (Intel macOS, transform-safe Canvas text variation), and experimental **Docker Linux Worker** (`aperture/fingerprint:150.0.7871.186`). Actual engine capabilities and qualification are surfaced in the UI. |
@@ -170,6 +179,17 @@ Open the **`Open Aperture`** address printed to the terminal. Its `#bootstrap=` 
 2. Follow the [Illustrated Practice Guide](docs/guide.md) to collect records, export JSON, review an uncertain write, and restore a checkpoint.
 3. Open **Tasks → Set up practice task** to try repeatable Runs and baseline comparisons with the [Tasks Guide](docs/tasks.md).
 
+### Optional Local Speech
+
+On macOS or Linux, install Git, CMake, Python 3.9+ and a C++ compiler. Stop the running service before using the voice launcher.
+
+```sh
+npm run setup:voice
+npm run start:voice
+```
+
+This opt-in setup builds whisper.cpp locally and verifies a 148 MB multilingual model. Open **Windows** and choose **Open practice pair**. The microphone stays off until you start it. You can type commands without a speech provider. See [speech privacy, setup and supported commands](docs/windows.md).
+
 ### Desktop App & Development Mode
 
 ```sh
@@ -204,7 +224,7 @@ Open **Connections → Connect a client** in the UI to generate scoped, secret-f
 npm run cli -- state
 npm run cli -- quick http://127.0.0.1:4318/lab
 npm run cli -- observe SESSION_ID
-npm run cli -- collect SESSION_ID article
+npm run cli -- collect SESSION_ID article --limit 25
 npm run cli -- stop SESSION_ID
 ```
 
@@ -255,6 +275,7 @@ Install the locked Playwright UI browser once (`npx playwright install chromium`
 ```sh
 npm run typecheck         # TypeScript checks
 npm run check             # Theme tokens + Vite+ format/lint
+npm run test:ui           # Command, speech and client regression tests
 npm run docs:check        # Local Markdown links, fragments & npm scripts
 npm test                  # Go unit & workspace suites
 npm run build             # Production UI + Go binaries
@@ -288,7 +309,9 @@ All release artifacts ship with `SHA256SUMS.txt`. Manual dry-runs are available 
 | Guide | What It Covers |
 | --- | --- |
 | [Documentation Index](docs/index.md) | Reader entrance for users, agent integrators, and maintainers |
-| [Practice Guide](docs/guide.md) | Step-by-step illustrated local walkthrough across all 12 views |
+| [Practice Guide](docs/guide.md) | Step-by-step illustrated local walkthrough across all 13 views |
+| [Windows and Voice](docs/windows.md) | Multi-session commands, keyboard shortcuts, speech privacy and recovery |
+| [Agent Benchmarks](docs/agent-benchmarks.md) | Verified local workloads, measurement method and limitations |
 | [Tasks Guide](docs/tasks.md) | Versioned Tasks, durable Runs, pagination recovery, and baseline diffs |
 | [API & Agent Contract](docs/API.md) | HTTP auth, CLI/MCP, leases, proposals, errors, and external CDP |
 | [Client Setup Guide](docs/agents-setup.md) | Five agent client configurations, `doctor`, and Agent Skills |

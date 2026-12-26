@@ -21,6 +21,12 @@ flowchart LR
   Worker --> Web
 ```
 
+## Windows and speech
+
+The Windows view maps each live browsing session to a stable number within the interface. It fetches visible previews through the existing authenticated image endpoint and limits outstanding requests to two. The command parser accepts operator input only. It never treats captured page content as instructions. Keyboard and voice use the same plan and review path.
+
+The local speech endpoint checks human authority, bounds mono WAV input and runs one configured recognizer at a time with an isolated working directory and a limited environment. The handler only returns text. The trusted UI resolves its destination and the workspace validates the control grant, generation, active page and document again before guarded input. See [ADR 0008](adr/0008-window-control.md) for the cancellation boundary and [the API](API.md#http) for supported formats.
+
 ## Ownership and persistence
 
 An exclusive transaction in a dedicated SQLite lock database enforces one process per workspace; OS process exit releases it. Ordinary state lives in a separate SQLite database. Profile launch reservations prevent concurrent launches. Active profiles cannot change identity configuration or be duplicated. Quick session identities are disposable until explicitly saved; their directories are removed only after confirmed cleanup.

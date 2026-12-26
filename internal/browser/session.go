@@ -3,6 +3,7 @@ package browser
 import (
 	"aperture/internal/domain"
 	"aperture/internal/proxyrelay"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +27,7 @@ type running struct {
 	runtimeEnabled         bool
 	runtimeEnabledReason   domain.RuntimeEnabledReason
 	diagnosticConsoleDrops atomic.Int64
+	transportConsoleDrops  *atomic.Int64
 	diagnosticNetworkDrops atomic.Int64
 	diagnosticMu           sync.Mutex
 	diagnostics            *sessionDiagnostics
@@ -44,6 +47,7 @@ type running struct {
 	launcher               *launcher.Launcher
 	version                string
 	pages                  map[string]*pageState
+	nextTab                uint64
 	active                 string
 	metrics                domain.SessionMetrics
 	lastMemory             time.Time
@@ -106,7 +110,9 @@ func (s *running) addPage(p *rod.Page) *pageState {
 			return v
 		}
 	}
+	s.nextTab++
 	state := &pageState{
+		opened:      s.nextTab,
 		id:          uuid.NewString(),
 		page:        p,
 		owner:       s,
@@ -215,16 +221,37 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 	if e != nil {
 		return domain.RuntimeSessionInfo{}, e
 	}
-	if e = s.syncPages(ctx); e != nil {
+	// The listing already carries each tab's URL and title. Only re-read
+	// tabs added or navigated while we synchronized the session.
+	s.mu.Lock()
+	revisions := make(map[*pageState]int, len(s.pages))
+	for _, p := range s.pages {
+		revisions[p] = p.rev()
+	}
+	s.mu.Unlock()
+	targets, e := s.syncPagesAndTargets(ctx, false)
+	if e != nil {
 		return domain.RuntimeSessionInfo{}, inspectionError(ctx, e)
+	}
+	listed := make(map[proto.TargetTargetID]*proto.TargetTargetInfo, len(targets))
+	for _, target := range targets {
+		listed[target.TargetID] = target
 	}
 	s.mu.Lock()
 	s.launched = true
 	activePage := s.pages[s.active]
 	dialogOpen := len(s.dialogs) > 0
 	s.mu.Unlock()
+	// Geometry and memory are optional measurements. Keep a share of a
+	// short caller deadline for current tab metadata and the response.
+	measure := ctx
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 8*time.Second {
+		var cancel context.CancelFunc
+		measure, cancel = context.WithTimeout(ctx, time.Until(deadline)*3/4)
+		defer cancel()
+	}
 	if activePage != nil && !dialogOpen {
-		s.correctGeometry(ctx, activePage.page)
+		s.correctGeometry(measure, activePage.page)
 	}
 	s.mu.Lock()
 	list := make([]*pageState, 0, len(s.pages))
@@ -248,22 +275,33 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 		s.lastMemory = time.Now()
 	}
 	s.mu.Unlock()
+	// Map iteration order changes between reads. Window commands and the
+	// tab strip must agree on which surviving tab is next.
+	slices.SortFunc(list, func(a, b *pageState) int { return cmp.Compare(a.opened, b.opened) })
 	pages := make([]domain.PageInfo, 0, len(list))
 	for _, p := range list {
-		info, err := p.page.Context(ctx).Info()
-		if err == nil {
-			pages = append(pages, domain.PageInfo{ID: p.id, URL: domain.PublicURL(info.URL), Title: info.Title})
+		// A concurrent navigation may invalidate this read. Never stamp an
+		// old address with the revision of a newer route.
+		revision := p.rev()
+		info := listed[p.page.TargetID]
+		if previous, ok := revisions[p]; !ok || previous != revision || info == nil {
+			var err error
+			info, err = p.page.Context(ctx).Info()
+			if err != nil || info == nil {
+				continue
+			}
 		}
+		pages = append(pages, domain.PageInfo{ID: p.id, Revision: revision, URL: domain.PublicURL(info.URL), Title: info.Title})
 	}
 	if sample {
 		if s.worker() {
-			metrics.MemoryMB = workerMemory(ctx, id)
+			metrics.MemoryMB = workerMemory(measure, id)
 			metrics.MemorySource = "Docker container memory; includes browser and display helpers"
 			if metrics.MemoryMB == nil {
 				metrics.MemorySource = "Docker memory unavailable"
 			}
 		} else {
-			metrics.MemoryMB = nativeMemory(ctx, s.browser)
+			metrics.MemoryMB = nativeMemory(measure, s.browser)
 			metrics.MemorySource = "Browser process RSS sum; shared pages may be counted more than once"
 			if metrics.MemoryMB == nil {
 				metrics.MemorySource = "Native browser memory unavailable"

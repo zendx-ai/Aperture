@@ -73,6 +73,9 @@ func (r *Runtime) ActBatch(ctx context.Context, id string, actions []domain.Brow
 func (r *Runtime) actChecked(ctx context.Context, s *running, a domain.BrowserAction, priorDispatched bool, policies ...domain.InputPolicy) (err error, dispatched bool) {
 	dispatch := &dispatchState{}
 	ctx = context.WithValue(ctx, dispatchContextKey{}, dispatch)
+	if _, guarded := domain.ExpectedTargetFromContext(ctx); guarded {
+		ctx = context.WithValue(ctx, expectedDispatchKey{}, s)
+	}
 	defer func() {
 		dispatched = dispatch.attempted
 		if err != nil {
@@ -116,7 +119,9 @@ func (r *Runtime) actChecked(ctx context.Context, s *running, a domain.BrowserAc
 func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction, dispatch *dispatchState, policies ...domain.InputPolicy) (err error) {
 	var e error
 	if a.Type == "newPage" {
-		markDispatch(ctx)
+		if err := markDispatch(ctx); err != nil {
+			return err
+		}
 		state, err := s.openPage(ctx)
 		if err != nil {
 			return wrapAction(err, s.input.Proxy)
@@ -139,7 +144,9 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 			s.mu.Lock()
 			wasActive := s.active == state.id
 			s.mu.Unlock()
-			markDispatch(ctx)
+			if err := markDispatch(ctx); err != nil {
+				return err
+			}
 			if err = state.page.Context(ctx).Close(); err != nil {
 				return wrapAction(err, s.input.Proxy)
 			}
@@ -161,6 +168,11 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 				}
 			}
 		} else {
+			if _, guarded := domain.ExpectedTargetFromContext(ctx); guarded {
+				if err := markDispatch(ctx); err != nil {
+					return err
+				}
+			}
 			s.mu.Lock()
 			s.active = state.id
 			s.mu.Unlock()
@@ -170,12 +182,14 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 					return wrapAction(err, s.input.Proxy)
 				}
 			}
-			markDispatch(ctx)
+			if err := markDispatch(ctx); err != nil {
+				return err
+			}
 			s.correctGeometry(ctx, state.page)
 		}
 		return nil
 	}
-	p, e := s.current("")
+	p, e := s.current(expectedPageID(ctx))
 	if e != nil {
 		return e
 	}
@@ -186,7 +200,9 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 	case "wait":
 		return waitCondition(ctx, s, p, a)
 	case "dialog":
-		markDispatch(ctx)
+		if err := markDispatch(ctx); err != nil {
+			return err
+		}
 		s.mu.Lock()
 		s.dialogPolicy = a.Policy
 		s.mu.Unlock()
@@ -233,6 +249,15 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 				return e
 			}
 			defer guard.node.element.Release()
+		}
+		if target, ok := domain.ExpectedTargetFromContext(ctx); ok && target.ReviewedSnapshotID != "" {
+			dispatch.review, e = guard.review(target.ReviewedSnapshotID, a)
+			if e != nil {
+				return e
+			}
+			if e = dispatch.review.check(ctx, false); e != nil {
+				return e
+			}
 		}
 		var refused error
 		if check := domain.ClickCheckFromContext(ctx); a.Type == "click" && check != nil {
@@ -311,7 +336,9 @@ func (r *Runtime) navigateHistory(ctx context.Context, s *running, p *pageState,
 		return dErr
 	}
 	startTopSeq, startAnySeq := p.navCounters()
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	if err := (proto.PageNavigateToHistoryEntry{EntryID: entry.ID}).Call(page); err != nil {
 		return dialogInterrupted(err)
 	}
@@ -345,7 +372,9 @@ func (r *Runtime) reloadPage(ctx context.Context, s *running, p *pageState) erro
 		return dErr
 	}
 	startTopSeq, startAnySeq := p.navCounters()
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	if err := (proto.PageReload{LoaderID: prevLoader}).Call(page); err != nil {
 		return dialogInterrupted(err)
 	}
@@ -385,7 +414,9 @@ func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw st
 	if dErr := s.checkDialog(); dErr != nil {
 		return dErr
 	}
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	_ = page.StopLoading()
 	rawRes, e := s.browser.Call(page.GetContext(), string(p.page.SessionID), (proto.PageNavigate{URL: u}).ProtoReq(), proto.PageNavigate{URL: u})
 	var navRes struct {
@@ -554,6 +585,14 @@ func waitDocumentCommit(ctx context.Context, s *running, p *pageState, expectedL
 			// Out-of-scope redirect: let actChecked's verifyScope report scope_violation without evaluating script.
 			return nil
 		}
+		// With console capture, a large log can delay each additional
+		// renderer round trip. Use the matching top-level readiness event
+		// after verifying the committed frame and scope. Resolve DOM handles
+		// lazily on the next actual inspection.
+		if s != nil && s.input.ConsoleCapture && expectedLoader != "" && expectedLoader == seenLoader &&
+			s.documentReady(waiting, p.page.SessionID, frameID, expectedLoader) {
+			return checkInterrupt()
+		}
 		if worldID == 0 && seenLoader != "" {
 			p.mu.Lock()
 			if cur, ok := p.documents[frameID]; ok && cur.session == p.page.SessionID && cur.origin == effective && cur.loaderID == seenLoader {
@@ -693,7 +732,9 @@ func uploadElement(ctx context.Context, s *running, guard *targetGuard, id strin
 	if e = guard.verifyDocument(ctx); e != nil {
 		return e
 	}
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	// SetFiles may dispatch before a lost reply. Keep the copy until termination.
 	retained = true
 	if e = guard.node.element.Context(ctx).SetFiles([]string{remote}); e != nil {

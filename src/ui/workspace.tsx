@@ -24,6 +24,7 @@ interface Props {
   onPractice: () => Promise<void>;
   practiceStarting: boolean;
   onManageRules: () => void;
+  openCollection: (id: string) => void;
 }
 export function Workspace({
   state,
@@ -38,6 +39,7 @@ export function Workspace({
   onPractice,
   practiceStarting,
   onManageRules,
+  openCollection,
 }: Props) {
   const { execute, pendingTarget } = useClient();
   const busy = pendingTarget({
@@ -131,7 +133,9 @@ export function Workspace({
             />
           }
           inspect={<InspectPanel selection={selection} act={act} actCount={actCount} />}
-          collect={<CollectPanel state={state} selection={selection} />}
+          collect={
+            <CollectPanel state={state} selection={selection} openCollection={openCollection} />
+          }
           write={<WritePanel state={state} selection={selection} onPreview={onPreview} />}
         />
       )}

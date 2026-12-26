@@ -7,6 +7,8 @@ description: Author, preview, execute, monitor, resume, compare, delete, and exp
 
 Use this skill for repeatable, bounded multi-page collection, baseline comparison, and exact-value form bindings (`portal-collect` recipe v1). For general browser/profile/proxy commands, see [`../aperture-browser/SKILL.md`](../aperture-browser/SKILL.md).
 
+Connect and verify the local credential using the Browser skill first. `read` can inspect saved outputs, `run` can execute an existing Task, and `admin` can author one. From a source checkout, replace `aperture cli` with `npm run -s cli --`. The Windows view and microphone controls belong to the human operator and have no CLI/MCP equivalent.
+
 ## Workflow
 
 1. **Fetch current limits** (`read`):
@@ -26,7 +28,7 @@ Use this skill for repeatable, bounded multi-page collection, baseline compariso
        "source":{
          "url":"https://example.test/items",
          "queryBindings":{"q":"query"},
-         "ready":{"selector":"[data-record]","state":"visible","timeoutMs":5000}
+         "ready":{"selector":"main:has([data-record])","state":"visible","timeoutMs":5000}
        },
        "collection":{
          "rows":{"selector":"[data-record]"},
@@ -44,11 +46,17 @@ Use this skill for repeatable, bounded multi-page collection, baseline compariso
      }
    }'
    ```
+   Replace the sample URL, allowed origin and selectors with those observed on the authorized site. Here each page contains one `main` with one or more `[data-record]` rows. The readiness selector must identify a single visible container. The rows selector may match many elements. Each field selector is evaluated inside one row. A matching page has at most one `a.next` link, absent on the final page.
+
    Use explicit `requestId` via `command` (`"type":"task.save"`) when idempotent retries matter. Updates require `id` and `expectedRevision`. Persisted selectors must be CSS locators (never temporary `ref` values).
-3. **Preview on a controlled session** before starting unattended work (`run`):
+3. **Preview the first page** using the saved profile and an agent-owned session (`run`). Read `aperture cli state` first. Confirm that the profile is idle and its start URL is blank, `about:blank` or inside the authorized origins. If it starts elsewhere, ask the operator for a suitable profile. Keep the origin restriction. Choose an advertised `displayModes` value for the profile's engine. This example uses headless Chrome. For the Linux `fingerprint` worker use `--display window`. Substitute the actual URL and IDs.
    ```sh
+   aperture cli start PROFILE_ID --display headless --allowed-origin https://example.test
+   aperture cli act SESSION_ID '{"type":"navigate","url":"https://example.test/items?q=widgets"}' --request-id preview-source-001
    aperture cli command '{"type":"task.preview","sessionId":"SESSION_ID","taskId":"TASK_ID"}'
+   aperture cli stop SESSION_ID
    ```
+   Check `preview.schemaMatched`, field values, missing fields, truncation and pagination evidence. Stop your preview session even if preparation or preview fails. Never stop another operator’s browser. A Run needs the profile slot free. Leaving the preview session running or just releasing its control keeps that slot occupied.
 4. **Start or repeat a Run** (`run`):
    ```sh
    aperture cli run TASK_ID
@@ -70,10 +78,13 @@ Use this skill for repeatable, bounded multi-page collection, baseline compariso
 6. **Control lifecycle** (`run`):
    ```sh
    aperture cli pause RUN_ID
+   aperture cli run-status RUN_ID
+   # Only for an ordinary paused Run, with the latest epoch and no attention.
+   aperture cli resume RUN_ID EXPECTED_EPOCH "Continue after pause"
+   # Or cancel a nonterminal Run when explicitly requested.
    aperture cli cancel RUN_ID
-   aperture cli resume RUN_ID EXPECTED_EPOCH "Retry note" ATTENTION_ID
    ```
-   Human-only attention (login, CAPTCHA, `proxy_region_changed` review) must be resolved by the operator in the Aperture UI. Check `attention.code` and `cleanupPending` before resuming.
+   A nonempty `attentionId` requires human authority. Never supply an attention ID with a bearer credential. A person resolves login, CAPTCHA and proxy-region review in the Aperture UI. Check `attention.code` and `cleanupPending` before resuming.
 7. **Compare and export** (`read` / `run`):
    ```sh
    aperture cli compare RUN_ID BASELINE_RUN_ID
@@ -95,4 +106,4 @@ Bind exact text, Run record values, or staged file digests with verified readbac
 aperture cli command '{"type":"session.bind","sessionId":"SESSION_ID","requestId":"bind-001","input":{"selector":"#ref-code","value":{"kind":"record","runId":"RUN_ID","recordId":"REC_ID","field":"id","digest":"SHA256_HEX"}}}'
 ```
 
-For full field bounds and error codes, see [`../../../docs/tasks.md`](../../../docs/tasks.md) and [`../../../docs/reference/commands.md#tasks-and-runs`](../../../docs/reference/commands.md#tasks-and-runs).
+For full field bounds and error codes, see [Tasks](https://github.com/zendx-ai/Aperture/blob/main/docs/tasks.md) and [Tasks and Runs](https://github.com/zendx-ai/Aperture/blob/main/docs/reference/commands.md#tasks-and-runs).

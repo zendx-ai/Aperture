@@ -1,8 +1,9 @@
 import { ChevronDown, Clock3 } from "lucide-react";
-import type { WorkspaceState } from "../shared/types";
+import { memo } from "react";
+import type { Operation, WorkspaceState } from "../shared/types";
 import { query, useClient } from "./client";
 import { Row } from "./common";
-import { color, date, Empty, profileName, ProfileStatusBadge } from "./library.common";
+import { color, date, Empty, profileName } from "./library.common";
 import { usePagedCommand } from "./use-paged-command";
 import { ProposalCard } from "./proposal";
 
@@ -27,7 +28,7 @@ export function ActivityPage({
     retry,
   } = usePagedCommand(
     async (input, signal) => {
-      const result = await query({ type: "operation.list", input }, signal);
+      const result = await query({ type: "operation.list", input, omitState: true }, signal);
       if (!result.data.operations) throw new Error("The service returned no activity history.");
       return result.data.operations;
     },
@@ -35,6 +36,7 @@ export function ActivityPage({
     "Activity could not be loaded. Retry loading.",
     state.operationCount,
   );
+  const profiles = new Map(state.profiles.map((profile) => [profile.id, profile]));
   const proposals = state.proposals.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
   const operations = [
     ...new Map([...history, ...state.operations].map((item) => [item.id, item])).values(),
@@ -97,36 +99,31 @@ export function ActivityPage({
               <p className="muted">No activity matches this filter.</p>
             ) : (
               <div className="timeline">
-                {operations.map((operation) => (
-                  <details className="timeline-item" key={operation.id}>
-                    <summary>
-                      <span className={`timeline-marker ${color(operation.status)}`} />
-                      <span className="timeline-copy">
-                        <strong>{operation.summary}</strong>
-                        <small>
-                          {profileName(state, operation.profileId)}{" "}
-                          <ProfileStatusBadge state={state} profileId={operation.profileId} /> ·{" "}
-                          {operation.actor}
-                        </small>
-                      </span>
-                      <span className={`badge ${color(operation.status)}`}>{operation.status}</span>
-                      <time dateTime={operation.createdAt}>{date(operation.createdAt)}</time>
-                      <ChevronDown size={13} />
-                    </summary>
-                    <div className="timeline-detail">
-                      <dl className="detail-list">
-                        <Row label="Operation" className="mono">
-                          {operation.type}
-                        </Row>
-                        <Row label="Started">{date(operation.createdAt)}</Row>
-                        {operation.completedAt && (
-                          <Row label="Completed">{date(operation.completedAt)}</Row>
-                        )}
-                      </dl>
-                      {operation.detail && <pre>{operation.detail}</pre>}
-                    </div>
-                  </details>
-                ))}
+                {operations.map((operation) => {
+                  const owner = operation.profileId ? profiles.get(operation.profileId) : undefined;
+                  return (
+                    <ActivityItem
+                      key={operation.id}
+                      summary={operation.summary}
+                      actor={operation.actor}
+                      type={operation.type}
+                      detail={operation.detail}
+                      createdAt={operation.createdAt}
+                      completedAt={operation.completedAt}
+                      operationStatus={operation.status}
+                      profile={
+                        owner?.name || (operation.profileId ? "Deleted profile" : "Workspace")
+                      }
+                      status={
+                        owner?.trashedAt
+                          ? "trashed"
+                          : !owner && operation.profileId
+                            ? "deleted"
+                            : null
+                      }
+                    />
+                  );
+                })}
               </div>
             )}
             <div className="load-more">
@@ -147,3 +144,47 @@ export function ActivityPage({
     </div>
   );
 }
+
+const ActivityItem = memo(function ActivityItem({
+  profile,
+  status,
+  operationStatus,
+  ...operation
+}: Pick<Operation, "actor" | "type" | "summary" | "createdAt" | "completedAt" | "detail"> & {
+  profile: string;
+  status: "trashed" | "deleted" | null;
+  operationStatus: Operation["status"];
+}) {
+  return (
+    <details className="timeline-item">
+      <summary>
+        <span className={`timeline-marker ${color(operationStatus)}`} />
+        <span className="timeline-copy">
+          <strong>{operation.summary}</strong>
+          <small>
+            {profile}{" "}
+            {status === "deleted" ? (
+              <span className="status-chip">Deleted profile</span>
+            ) : status === "trashed" ? (
+              <span className="status-chip warning">In Trash</span>
+            ) : null}{" "}
+            · {operation.actor}
+          </small>
+        </span>
+        <span className={`badge ${color(operationStatus)}`}>{operationStatus}</span>
+        <time dateTime={operation.createdAt}>{date(operation.createdAt)}</time>
+        <ChevronDown size={13} />
+      </summary>
+      <div className="timeline-detail">
+        <dl className="detail-list">
+          <Row label="Operation" className="mono">
+            {operation.type}
+          </Row>
+          <Row label="Started">{date(operation.createdAt)}</Row>
+          {operation.completedAt && <Row label="Completed">{date(operation.completedAt)}</Row>}
+        </dl>
+        {operation.detail && <pre>{operation.detail}</pre>}
+      </div>
+    </details>
+  );
+});

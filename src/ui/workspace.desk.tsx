@@ -1,7 +1,7 @@
 import { PendingLabel } from "./pending-label";
 import { controlLabel } from "./session-status";
 import { useClient, controlPendingFor } from "./client";
-import { pageLabel } from "./common";
+import { occupied, pageLabel } from "./common";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   ArrowDown,
@@ -58,7 +58,8 @@ export function BrowserDesk({
   onSelectSession: (id: string, profileId: string) => void;
 }) {
   const { profile, session, live, reserved, human, page, engine } = selection;
-  const { execute, notify, pendingTarget, pendingFor } = useClient();
+  const { execute, notify, pendingTarget, pendingFor, connectionError } = useClient();
+  const atCapacity = state.sessions.filter(occupied).length >= state.settings.maxSessions;
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);
@@ -258,7 +259,9 @@ export function BrowserDesk({
                 <button
                   className="button small primary"
                   onClick={() => void onStart(profile)}
-                  disabled={busy || reserved || !engine?.available}
+                  disabled={
+                    busy || reserved || !engine?.available || atCapacity || !!connectionError
+                  }
                   aria-label={starting(profile.id) ? "Starting browser…" : undefined}
                 >
                   <Play size={13} />
@@ -708,7 +711,8 @@ function DeskEmpty({
   "state" | "selection" | "onStart" | "onCreate" | "onPractice" | "practiceStarting"
 >) {
   const { profile, session, reserved, engine } = selection;
-  const { execute, pendingTarget, pendingFor } = useClient();
+  const { execute, pendingTarget, pendingFor, connectionError } = useClient();
+  const atCapacity = state.sessions.filter(occupied).length >= state.settings.maxSessions;
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);
@@ -766,7 +770,7 @@ function DeskEmpty({
         ) : profile ? (
           <button
             className="button primary"
-            disabled={busy || reserved || !engine?.available}
+            disabled={busy || reserved || !engine?.available || atCapacity || !!connectionError}
             onClick={() => void onStart(profile)}
             aria-label={starting(profile.id) ? "Starting browser…" : undefined}
           >
@@ -790,6 +794,8 @@ function DeskEmpty({
           aria-label={practiceStarting ? "Starting practice browser…" : undefined}
           disabled={
             practiceStarting ||
+            atCapacity ||
+            !!connectionError ||
             !state.engines.some((item) => item.id === "chromium" && item.available)
           }
         >

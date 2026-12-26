@@ -80,6 +80,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run test:ui
       - run: npm run check
       - run: npm run docs:check
       - run: npx vp build

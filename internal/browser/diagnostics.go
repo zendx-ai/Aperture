@@ -646,7 +646,11 @@ func (s *running) queueDiagnostic(queue chan queuedDiagnostic, message *rod.Mess
 	}
 }
 func (s *running) diagnosticDropsLocked(d *sessionDiagnostics) {
-	if count := s.diagnosticConsoleDrops.Swap(0); count > 0 {
+	count := s.diagnosticConsoleDrops.Swap(0)
+	if s.transportConsoleDrops != nil {
+		count += s.transportConsoleDrops.Swap(0)
+	}
+	if count > 0 {
 		d.next += count
 		d.consoleDropped = d.next
 	}

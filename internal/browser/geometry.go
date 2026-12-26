@@ -77,6 +77,7 @@ func (s *running) measureGeometry(parent context.Context, p *rod.Page, resize bo
 		client := p.Context(probeCtx)
 		if worldID == 0 && state != nil {
 			state.mu.Lock()
+			frameID = state.topFrame
 			for id, doc := range state.documents {
 				if doc.parent == "" && doc.session == p.SessionID && doc.world != 0 {
 					frameID, worldID = id, doc.world
@@ -144,21 +145,23 @@ func (s *running) measureGeometry(parent context.Context, p *rod.Page, resize bo
 			g.Reason = "user_window_state"
 			break
 		}
-		var bounds *proto.BrowserGetWindowBoundsResult
 		var window *proto.BrowserGetWindowForTargetResult
 		if !s.worker() {
 			var err error
 			window, err = (proto.BrowserGetWindowForTarget{TargetID: p.TargetID}).Call(s.browser.Context(ctx))
-			if err != nil {
+			if err != nil || window == nil {
 				g.Reason = "window_bounds_unavailable"
 				break
 			}
-			bounds, err = (proto.BrowserGetWindowBounds{WindowID: window.WindowID}).Call(s.browser.Context(ctx))
-			if err != nil || bounds.Bounds == nil {
-				g.Reason = "window_bounds_unavailable"
-				break
+			if window.Bounds == nil {
+				bounds, err := (proto.BrowserGetWindowBounds{WindowID: window.WindowID}).Call(s.browser.Context(ctx))
+				if err != nil || bounds == nil || bounds.Bounds == nil {
+					g.Reason = "window_bounds_unavailable"
+					break
+				}
+				window.Bounds = bounds.Bounds
 			}
-			if bounds.Bounds.WindowState != "" && bounds.Bounds.WindowState != proto.BrowserWindowStateNormal {
+			if window.Bounds.WindowState != "" && window.Bounds.WindowState != proto.BrowserWindowStateNormal {
 				g.Reason = "user_window_state"
 				break
 			}
@@ -179,12 +182,12 @@ func (s *running) measureGeometry(parent context.Context, p *rod.Page, resize bo
 			g.Reason = "user_window_state"
 			break
 		}
-		if bounds.Bounds.Width == nil || bounds.Bounds.Height == nil {
+		if window.Bounds.Width == nil || window.Bounds.Height == nil {
 			g.Reason = "window_bounds_unavailable"
 			break
 		}
-		w := *bounds.Bounds.Width + g.Requested.Width - g.Observed.InnerWidth
-		h := *bounds.Bounds.Height + g.Requested.Height - g.Observed.InnerHeight
+		w := *window.Bounds.Width + g.Requested.Width - g.Observed.InnerWidth
+		h := *window.Bounds.Height + g.Requested.Height - g.Observed.InnerHeight
 		s.windowMu.Lock()
 		s.mu.Lock()
 		humanWindow = s.humanWindow

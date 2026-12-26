@@ -221,20 +221,20 @@ func TestHeadlessIdentityKeepsActualEngineVersion(t *testing.T) {
 			if err != nil || !verified.Confirmed {
 				t.Fatalf("identity fixture did not finish: %+v, %v", verified, err)
 			}
-			records, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#identity"})
-			if err != nil || len(records) != 1 {
-				t.Fatalf("identity capture: %+v, %v", records, err)
+			capture, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#identity"})
+			if err != nil || len(capture.Records) != 1 {
+				t.Fatalf("identity capture: %+v, %v", capture.Records, err)
 			}
 			var identity struct {
 				UA              string                            `json:"ua"`
 				Brands          []struct{ Brand, Version string } `json:"brands"`
 				FullVersionList []struct{ Brand, Version string } `json:"fullVersionList"`
 			}
-			if err = json.Unmarshal([]byte(records[0].Text), &identity); err != nil {
+			if err = json.Unmarshal([]byte(capture.Records[0].Text), &identity); err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(records[0].Text, "Headless") {
-				t.Fatalf("headless marker remains visible: %s", records[0].Text)
+			if strings.Contains(capture.Records[0].Text, "Headless") {
+				t.Fatalf("headless marker remains visible: %s", capture.Records[0].Text)
 			}
 			version := strings.SplitN(info.Version, "/", 2)
 			if len(version) != 2 {

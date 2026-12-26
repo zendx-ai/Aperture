@@ -57,9 +57,10 @@ type observeInput struct {
 	ToFile          *bool                    `json:"toFile,omitempty"`
 }
 type actInput struct {
-	SessionID string               `json:"sessionId"`
-	Action    domain.BrowserAction `json:"action"`
-	RequestID string               `json:"requestId,omitempty"`
+	ExpectedTarget *domain.ExpectedTarget `json:"expectedTarget,omitempty"`
+	SessionID      string                 `json:"sessionId"`
+	Action         domain.BrowserAction   `json:"action"`
+	RequestID      string                 `json:"requestId,omitempty"`
 }
 type batchInput struct {
 	SessionID string                      `json:"sessionId"`
@@ -68,13 +69,14 @@ type batchInput struct {
 	RequestID string                      `json:"requestId,omitempty"`
 }
 type collectInput struct {
-	SessionID     string `json:"sessionId"`
-	Selector      string `json:"selector,omitempty"`
-	Limit         *int   `json:"limit,omitempty"`
-	Name          string `json:"name,omitempty"`
-	Query         string `json:"query,omitempty"`
-	CollectionID  string `json:"collectionId,omitempty"`
-	ExpectedCount *int   `json:"expectedCount,omitempty"`
+	ExpectedTarget *domain.ExpectedTarget `json:"expectedTarget,omitempty"`
+	SessionID      string                 `json:"sessionId"`
+	Selector       string                 `json:"selector,omitempty"`
+	Limit          *int                   `json:"limit,omitempty"`
+	Name           string                 `json:"name,omitempty"`
+	Query          string                 `json:"query,omitempty"`
+	CollectionID   string                 `json:"collectionId,omitempty"`
+	ExpectedCount  *int                   `json:"expectedCount,omitempty"`
 }
 type collectionRecordsInput struct {
 	CollectionID string `json:"collectionId"`
@@ -154,14 +156,14 @@ func NewMCPServer(client *Client) *mcp.Server {
 	mcp.AddTool(server, tool("aperture_evaluate", "Evaluate JavaScript with a current lease. Promises are awaited. The default isolated world separates JavaScript, without origin or network isolation. Inspect uncertain operations before retrying.", false), call(client, evaluateCommand))
 	mcp.AddTool(server, tool("aperture_console", "Read bounded, redacted console history. Reuse nextCursor; droppedBefore reports lost entries. Free-text secrets cannot be recognized exhaustively.", true), call(client, diagnosticCommand("console")))
 	mcp.AddTool(server, tool("aperture_network", "Read bounded request metadata, without headers or bodies. URLs omit credentials, query and fragment. Reuse nextCursor; droppedBefore reports lost entries.", true), call(client, diagnosticCommand("network")))
-	mcp.AddTool(server, tool("aperture_act", "Execute one low-level navigation or input action using this connection's lease. For publication or other declared consequential writes use aperture_propose_write. Supply a stable requestId for retries of an identical action.", false), call(client, func(input actInput) (domain.Command, error) {
-		return domain.Command{Type: "session.act", SessionID: input.SessionID, Action: &input.Action, RequestID: input.RequestID}, nil
+	mcp.AddTool(server, tool("aperture_act", "Execute one low-level navigation or input action using this connection's lease. For publication or other declared consequential writes use aperture_propose_write. Supply a stable requestId for retries of an identical action. Pass expectedTarget to require the observed generation, pageId and revision.", false), call(client, func(input actInput) (domain.Command, error) {
+		return domain.Command{Type: "session.act", SessionID: input.SessionID, ExpectedTarget: input.ExpectedTarget, Action: &input.Action, RequestID: input.RequestID}, nil
 	}))
 	mcp.AddTool(server, tool("aperture_batch", "Execute 1 to 20 navigation or input actions sequentially under one control grant, optionally ending with a bounded page observation. Stops on first error; supply requestId for idempotent retry.", false), call(client, func(input batchInput) (domain.Command, error) {
 		raw, _ := json.Marshal(domain.BatchInput{Actions: input.Actions, Observe: input.Observe})
 		return domain.Command{Type: "session.batch", SessionID: input.SessionID, Input: raw, RequestID: input.RequestID}, nil
 	}))
-	mcp.AddTool(server, tool("aperture_collect", "Save visible matching elements with provenance. A visible-page collection is partial, not all possible site data. Reuse collectionId for deduplicated append. Returns a collection summary with added and duplicates counts; use aperture_collection_records for rows.", false), call(client, collectCommand))
+	mcp.AddTool(server, tool("aperture_collect", "Save visible matching elements with provenance. Use expectedTarget to reject a changed window. Limit 1 to 500. A visible-page collection is partial, not all possible site data. Reuse collectionId for deduplicated append. Returns a collection summary with added and duplicates counts; use aperture_collection_records for rows.", false), call(client, collectCommand))
 	mcp.AddTool(server, tool("aperture_propose_write", "Prepare a declared write with its intended action and a verifiable postcondition. Default policy requires human approval in the app. Unknown outcomes are not retried.", false), call(client, func(input proposeInput) (domain.Command, error) {
 		return domain.Command{Type: "proposal.create", SessionID: input.SessionID, Title: input.Title, Action: &input.Action, Verification: &input.Verification, RequestID: input.RequestID}, nil
 	}))
@@ -224,6 +226,26 @@ func NewMCPServer(client *Client) *mcp.Server {
 	return server
 }
 
+func expectedTargetSchema(allowReview bool) *jsonschema.Schema {
+	schema, err := jsonschema.For[domain.ExpectedTarget](nil)
+	if err != nil {
+		panic(err)
+	}
+	schema.Properties["generation"].Minimum = new(float64(1))
+	schema.Properties["pageId"].MinLength = new(1)
+	schema.Properties["pageId"].MaxLength = new(120)
+	schema.Properties["revision"].Minimum = new(float64(0))
+	if allowReview {
+		snapshot := schema.Properties["reviewedSnapshotId"]
+		snapshot.MinLength = new(1)
+		snapshot.MaxLength = new(120)
+		snapshot.Description = "For click or fill by ref on the main page. Use the snapshotId of the reviewed observation."
+	} else {
+		delete(schema.Properties, "reviewedSnapshotId")
+	}
+	return schema
+}
+
 func tool(name, description string, readOnly bool) *mcp.Tool {
 	t := &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly}}
 	if name == "aperture_control" {
@@ -255,7 +277,22 @@ func tool(name, description string, readOnly bool) *mcp.Tool {
 		if err != nil {
 			panic(err)
 		}
+		if name == "aperture_act" {
+			schema.Properties["expectedTarget"] = expectedTargetSchema(true)
+		}
 		schema.Properties["action"] = actionSchema()
+		t.InputSchema = schema
+	}
+	if name == "aperture_collect" {
+		schema, err := jsonschema.For[collectInput](nil)
+		if err != nil {
+			panic(err)
+		}
+		schema.Properties["expectedTarget"] = expectedTargetSchema(false)
+		schema.Properties["limit"].Minimum = new(float64(1))
+		schema.Properties["limit"].Maximum = new(float64(domain.ExtractionMaxRecords))
+		schema.Properties["expectedCount"].Minimum = new(float64(0))
+		schema.Properties["expectedCount"].Maximum = new(float64(domain.ExtractionMaxExpectedCount))
 		t.InputSchema = schema
 	}
 	if name == "aperture_batch" {

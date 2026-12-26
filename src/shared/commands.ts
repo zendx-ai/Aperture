@@ -32,6 +32,13 @@ import type {
 
 type Target = Locator & { revision?: number };
 
+export interface ExpectedTarget {
+  generation: number;
+  pageId: string;
+  revision: number;
+  reviewedSnapshotId?: string;
+}
+
 export type BrowserAction =
   | { type: "navigate"; url: string }
   | ({ type: "click" } & Target)
@@ -206,6 +213,7 @@ export type Command = (
   | {
       type: "session.act";
       sessionId: string;
+      expectedTarget?: ExpectedTarget;
       action: BrowserAction;
       requestId?: string;
     }
@@ -218,7 +226,12 @@ export type Command = (
       };
       requestId?: string;
     }
-  | { type: "session.extract"; sessionId: string; input: ExtractInput }
+  | {
+      type: "session.extract";
+      sessionId: string;
+      input: ExtractInput;
+      expectedTarget?: ExpectedTarget;
+    }
   | { type: "session.record"; sessionId: string; enabled: boolean }
   | {
       type: "proposal.create";

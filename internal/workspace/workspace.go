@@ -75,6 +75,7 @@ func fail(code, message string, status int) *Error {
 }
 
 var safeRuntimeMessages = map[string]string{
+	"stale_target":                  "The target session, active page or document changed. Review the current window before retrying.",
 	"target_ambiguous":              "The selector matched more than one element. Choose a unique selector or a current element reference before retrying.",
 	"scope_violation":               "The browser reached a destination outside the allowed origins. Review the source and origin settings; wider scope requires a new Run.",
 	"frame_out_of_scope":            "Choose a frame within allowedOrigins, or start a new session with the intended origins.",
@@ -95,6 +96,7 @@ type runtimeErrorPolicy struct {
 }
 
 var runtimeErrorPolicies = map[string]runtimeErrorPolicy{
+	"stale_target":   {409, true},
 	"session_closed": {409, true}, "page_closed": {409, true}, "stale_observation": {409, false},
 	"target_not_found": {409, true}, "target_ambiguous": {409, true}, "invalid_action": {400, true},
 	"action_cancelled": {409, true}, "validation_error": {400, true}, "lease_required": {403, true},
@@ -959,14 +961,14 @@ func strict(raw json.RawMessage, out any) error {
 	return nil
 }
 func (w *Workspace) Preview(ctx context.Context, sessionID string, p domain.Principal) ([]byte, error) {
-	frame, err := w.PreviewWithMeta(ctx, sessionID, p)
+	frame, err := w.PreviewWithMeta(ctx, sessionID, p, domain.PreviewForPicker)
 	if err != nil {
 		return nil, err
 	}
 	return frame.Data, nil
 }
 
-func (w *Workspace) PreviewWithMeta(ctx context.Context, sessionID string, p domain.Principal) (domain.PreviewFrame, error) {
+func (w *Workspace) PreviewWithMeta(ctx context.Context, sessionID string, p domain.Principal, use domain.PreviewUse) (domain.PreviewFrame, error) {
 	var empty domain.PreviewFrame
 	ctx, done, err := w.beginCall(ctx)
 	if err != nil {
@@ -987,7 +989,7 @@ func (w *Workspace) PreviewWithMeta(ctx context.Context, sessionID string, p dom
 		runtimeCtx = domain.HumanInputContext(ctx)
 	}
 	var frame domain.PreviewFrame
-	frame, err = w.runtime.PreviewWithMeta(runtimeCtx, sessionID)
+	frame, err = w.runtime.PreviewWithMeta(runtimeCtx, sessionID, use)
 	if errors.Is(err, domain.ErrNotImplemented) {
 		var data []byte
 		data, err = w.runtime.Preview(runtimeCtx, sessionID)

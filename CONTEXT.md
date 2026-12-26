@@ -4,6 +4,8 @@ Aperture coordinates persistent browser identities and browser work shared betwe
 
 ## Language
 
+**Window** in the Windows view means a numbered preview of a live browsing session’s active tab. Its number is local to the interface. A native OS window and a browser tab are separate concepts. Agents use session and page IDs.
+
 **Command**: A request to inspect or change the workspace, with a declared operation and its inputs.
 
 **Profile**: A saved browser identity, its configuration and private website state. It survives the end of a session.

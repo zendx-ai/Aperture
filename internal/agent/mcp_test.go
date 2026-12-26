@@ -175,17 +175,26 @@ func TestMCPToolsHaveCommandReferenceRows(t *testing.T) {
 	if len(listed.Tools) == 0 {
 		t.Fatal("no MCP tools registered")
 	}
-	reference, err := os.ReadFile("../../docs/reference/commands.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows := map[string]bool{}
-	for _, match := range regexp.MustCompile("(?m)^\\|\\s*`([^`]+)`\\s*\\|").FindAllStringSubmatch(string(reference), -1) {
-		rows[match[1]] = true
-	}
+	names := map[string]bool{}
 	for _, tool := range listed.Tools {
-		if !rows[tool.Name] {
-			t.Errorf("MCP tool %s has no command reference row", tool.Name)
+		names[tool.Name] = true
+	}
+	for _, file := range []string{"../../docs/reference/commands.md", "../../.agents/skills/aperture-browser/references/mcp-tools.md"} {
+		reference, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := map[string]bool{}
+		for _, match := range regexp.MustCompile("(?m)^\\|\\s*`(aperture_[a-z_]+)`\\s*\\|").FindAllStringSubmatch(string(reference), -1) {
+			if !names[match[1]] || rows[match[1]] {
+				t.Errorf("%s: unknown or duplicate MCP tool %s", file, match[1])
+			}
+			rows[match[1]] = true
+		}
+		for name := range names {
+			if !rows[name] {
+				t.Errorf("%s: missing MCP tool %s", file, name)
+			}
 		}
 	}
 }

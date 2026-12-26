@@ -52,7 +52,14 @@ test("cookie export/import, CSV preview import, archive export/import, and what 
   await transfer
     .getByRole("combobox", { name: "Cookie import mode", exact: true })
     .selectOption("replace");
+  // Import on a stopped profile launches and closes a maintenance browser.
+  // Check that command separately from the time to render its receipt.
+  const imported = page.waitForResponse(
+    (res) =>
+      res.url().endsWith("/api/command") && res.request().postDataJSON()?.type === "cookie.import",
+  );
   await transfer.getByRole("button", { name: "Import cookies", exact: true }).click();
+  expect((await imported).ok()).toBe(true);
   await expect(transfer.getByRole("status")).toContainText("Applied 1");
 
   // 5. Export portable encrypted archive via UI passphrase form and import via Workspace Import drawer!

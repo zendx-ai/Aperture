@@ -88,11 +88,11 @@ func TestProfileIdentityOnFirstScriptInEveryContext(t *testing.T) {
 	}
 	var values map[string]observed
 	for ctx.Err() == nil {
-		records, e := r.Extract(ctx, "every-context", domain.ExtractInput{Selector: "#results"})
+		capture, e := r.Extract(ctx, "every-context", domain.ExtractInput{Selector: "#results"})
 		if e != nil {
 			t.Fatal(e)
 		}
-		if len(records) > 0 && json.Unmarshal([]byte(records[0].Text), &values) == nil && len(values) == 7 {
+		if len(capture.Records) > 0 && json.Unmarshal([]byte(capture.Records[0].Text), &values) == nil && len(values) == 7 {
 			break
 		}
 		select {

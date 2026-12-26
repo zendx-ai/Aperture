@@ -8,6 +8,7 @@ import (
 )
 
 type pageState struct {
+	opened          uint64
 	id              string
 	page            *rod.Page
 	revision        int
@@ -41,6 +42,14 @@ func (p *pageState) rev() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.revision
+}
+
+func (p *pageState) routeChanged(frame proto.PageFrameID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if frame != "" && (frame == p.topFrame || frame == proto.PageFrameID(p.page.TargetID)) {
+		p.revision++
+	}
 }
 
 func (p *pageState) clearRefs() {

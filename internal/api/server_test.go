@@ -39,7 +39,7 @@ func (f *fakeWorkspace) Preview(_ context.Context, _ string, p domain.Principal)
 	f.principal = p
 	return []byte("\x89PNG\r\n\x1a\n"), nil
 }
-func (f *fakeWorkspace) PreviewWithMeta(context.Context, string, domain.Principal) (domain.PreviewFrame, error) {
+func (f *fakeWorkspace) PreviewWithMeta(context.Context, string, domain.Principal, domain.PreviewUse) (domain.PreviewFrame, error) {
 	return domain.PreviewFrame{}, domain.ErrNotImplemented
 }
 func (f *fakeWorkspace) ArtifactFile(string) (string, string, string, error) {

@@ -144,6 +144,54 @@ func (p *pageState) attachLocator(s *running) {
 	}()
 }
 
+type documentReadiness struct {
+	frame  proto.PageFrameID
+	loader proto.NetworkLoaderID
+	ready  chan struct{}
+}
+
+// The coordinator serializes frame changes and readiness notifications.
+func (d *documentReadiness) signal() {
+	select {
+	case <-d.ready:
+	default:
+		close(d.ready)
+	}
+}
+
+func (s *running) documentReady(ctx context.Context, session proto.TargetSessionID, frame proto.PageFrameID, loader proto.NetworkLoaderID) bool {
+	s.mu.Lock()
+	t := s.targetSessions[session]
+	if t == nil || t.loading == nil || t.loading.frame != frame || t.loading.loader != loader {
+		s.mu.Unlock()
+		return false
+	}
+	current := t.loading
+	s.mu.Unlock()
+	// A missed event, a replacement or a slowly deferred script falls
+	// back to the normal isolated-world ready-state probe.
+	select {
+	case <-current.ready:
+	default:
+		const grace = 350 * time.Millisecond
+		// Never spend the last part of the caller's budget on an optional
+		// event. A page may be interactive before DOMContentLoaded fires.
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 2*grace {
+			return false
+		}
+		select {
+		case <-current.ready:
+		case <-ctx.Done():
+			return false
+		case <-time.After(grace):
+			return false
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.targetSessions[session] == t && t.loading == current
+}
+
 func (p *pageState) invalidateFrameLocked(id proto.PageFrameID) {
 	doc, exists := p.documents[id]
 	if !exists {

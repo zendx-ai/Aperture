@@ -65,7 +65,7 @@ func controlCommand(owner string) func(controlInput) (domain.Command, error) {
 func collectCommand(input collectInput) (domain.Command, error) {
 	extract := domain.ExtractInput{Selector: input.Selector, Limit: input.Limit, Name: input.Name, Query: input.Query, CollectionID: input.CollectionID, ExpectedCount: input.ExpectedCount}
 	raw, _ := json.Marshal(extract)
-	return domain.Command{Type: "session.extract", SessionID: input.SessionID, Input: raw}, nil
+	return domain.Command{Type: "session.extract", SessionID: input.SessionID, ExpectedTarget: input.ExpectedTarget, Input: raw}, nil
 }
 
 func taskCommand(input taskToolInput) (domain.Command, error) {
@@ -103,7 +103,7 @@ func runCommand(input runToolInput) (domain.Command, error) {
 		command.RunID = input.RunID
 	case "resume":
 		command.RunID = input.RunID
-		command.Input = jsonInput(map[string]any{"expectedEpoch": input.ExpectedEpoch, "attentionId": input.AttentionID, "note": input.Note})
+		command.Input = jsonInput(map[string]any{"expectedEpoch": input.ExpectedEpoch, "note": input.Note})
 	case "export":
 		command.RunID, command.Format = input.RunID, input.Format
 	default:

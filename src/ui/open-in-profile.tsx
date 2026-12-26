@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ExternalLink, Copy } from "lucide-react";
-import { useClient } from "./client";
+import { useClient, type Execute } from "./client";
 import { ApiError } from "./request";
 
 type OpenState =
@@ -12,6 +12,28 @@ type OpenState =
 
 export function OpenInProfile({ profileId, url }: { profileId: string; url: string }) {
   const { execute, pendingTarget } = useClient();
+  return (
+    <ProfileLink
+      profileId={profileId}
+      url={url}
+      execute={execute}
+      pending={pendingTarget({ profileId })}
+    />
+  );
+}
+
+// Large result tables can subscribe to the shared client once, at the table.
+export function ProfileLink({
+  profileId,
+  url,
+  execute,
+  pending,
+}: {
+  profileId: string;
+  url: string;
+  execute: Execute;
+  pending: boolean;
+}) {
   const [state, setState] = useState<OpenState>({ kind: "idle" });
   const [copyStatus, setCopyStatus] = useState("");
   let copyURL = url;
@@ -24,7 +46,7 @@ export function OpenInProfile({ profileId, url }: { profileId: string; url: stri
     copyURL = "";
   }
   const starting = state.kind === "starting";
-  const busy = starting || state.kind === "opening" || pendingTarget({ profileId });
+  const busy = starting || state.kind === "opening" || pending;
   async function open() {
     setState({ kind: "opening" });
     const result = await execute(

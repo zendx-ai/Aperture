@@ -10,26 +10,26 @@ Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `np
 | `aperture_start` | `run` | `session.start` (with `profileId`) or `session.quick` (without); defaults `display: "headless"` (pass `"window"` for `fingerprint`). Accepts `dialogs`, `allowedOrigins`, `consoleCapture`, `inputMode`. |
 | `aperture_control` | `run` (`admin` for `attach`/`detach`) | `acquire` (accepts `inputMode`), `recover` (`requestId?`), `attach` (`requestId?`), `detach`, `release`, `stop`, `attention` (`reason?`). |
 | `aperture_set_input_mode` | `run` | `session.pacing` (`rules` \| `instant` \| `natural`). |
-| `aperture_observe` | `run` | `session.observe` (defaults `interactiveOnly: true`; supports `pageId`, `find`, `scope`, `maxElements`, `diff`, `toFile`). |
+| `aperture_observe` | `read` (`run` for `toFile: true`) | `session.observe` (defaults `interactiveOnly: true`; supports `pageId`, `find`, `scope`, `maxElements`, `diff`, `toFile`). |
 | `aperture_evaluate` | `run` | `session.evaluate` (defaults `world: "isolated"`, `timeoutMs: 5000`; `world: "page"` enables Runtime discovery until stop). |
 | `aperture_console` | `read` | `session.console` (requires `--console-capture` at launch; `pageId?`, `cursor?`, `limit?`). |
 | `aperture_network` | `read` | `session.network` (metadata only, no headers/bodies; `pageId?`, `cursor?`, `limit?`). |
-| `aperture_act` | `run` | `session.act` (all 18 `BrowserAction` types; `requestId?`). |
+| `aperture_act` | `run` | `session.act` (all 18 `BrowserAction` types; `requestId?`). Pass `expectedTarget` to require the same session generation, active page and revision. For a main-document click or fill by ref, set `expectedTarget.reviewedSnapshotId` to the current complete observation’s `snapshotId` to recheck the control. |
 | `aperture_batch` | `run` | `session.batch` (1–20 actions, optional trailing `observe`, `requestId?`). |
-| `aperture_collect` | `run` | `session.extract` (returns summary, `added`, `duplicates`). |
+| `aperture_collect` | `run` | `session.extract` (returns summary, `added`, `duplicates`). Pass `expectedTarget` to require the same session generation, active page and revision. |
 | `aperture_collection_records` | `read` | `collection.records` (paged with `cursor`). |
 | `aperture_operations` | `read` | `operation.list` (`status?`, `sessionId?`, `cursor?`, `limit?`). |
 | `aperture_attention` | `read` | `attention.list` (exact count, stable IDs, links, allowed actions). |
 | `aperture_propose_write` | `run` | `proposal.create` (`title`, `action`, `verification`, `requestId?`). |
 | `aperture_verify_write` | `run` | `proposal.verify` (`proposalId`). |
-| `aperture_export` | `read` | `collection.export` (`json` \| `csv` \| `markdown`). |
+| `aperture_export` | `run` | `collection.export` (`json` \| `csv` \| `markdown`). |
 | `aperture_screenshot` | `run` | `session.screenshot` (saved PNG; `image: true` returns inline JPEG content). |
 | `aperture_upload` | `run` | `POST /api/uploads` (absolute local regular-file path, max 20 MiB → `fileId`). |
 | `aperture_downloads` | `read` | `session.downloads` (verified bytes, SHA-256, artifact ID). |
 | `aperture_checkpoint` | `admin` | `checkpoint.create` (`profileId`) or `checkpoint.restore` (`checkpointId`, `name?`). |
-| `aperture_tasks` | `read` (`admin` for `archive`) | `defaults`, `list`, `get`, `preview`, `archive`. |
+| `aperture_tasks` | `read` (`run` for `preview`, `admin` for `archive`) | `defaults`, `list`, `get`, `preview`, `archive`. |
 | `aperture_save_task` | `admin` | `task.save` (full typed `TaskConfig`, `id?`, `expectedRevision?`, `description?`, `requestId?`). |
-| `aperture_run` | `run` | `start`, `repeat`, `pause`, `cancel`, `resume`, `export`. |
+| `aperture_run` | `run` | `start`, `repeat`, `pause`, `cancel`, `resume` for ordinary pauses, `export`. A human must resolve an attention ID in the app. |
 | `aperture_run_output` | `read` | `list`, `get`, `records`, `events`, `compare` (use CLI `command` for `run.list` `status` filtering). |
 | `aperture_bind` | `run` | `session.bind` (exact `text`, `record`, or `file` binding with readback verification). |
 
@@ -44,4 +44,6 @@ There is no arbitrary command-dispatch MCP tool. Use `aperture cli command '<jso
 - `collection.delete`, `checkpoint.delete`, `artifact.delete`, `task.delete`, `run.delete`
 - `retention.update`, `retention.preview`, `retention.prune`
 - `run.list` with `status` filter, and inline `task.preview` configuration
-- Encrypted archives (`POST /api/archives/:id`, `POST /api/archives`) and diagnostics bundles (`/api/diagnostics/*`)
+- Encrypted archives (`POST /api/archives/:id`, `POST /api/archives`)
+
+Diagnostics bundles, workspace settings, credential management, the Windows view and microphone controls require the trusted human UI. They are not bearer-token or MCP operations.

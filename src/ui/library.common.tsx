@@ -1,13 +1,16 @@
 import { ArrowRight, Layers3 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
 
+// A table refresh formats hundreds of dates in the same locale.
+const displayDate = new Intl.DateTimeFormat([], {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 export function date(value: string) {
-  return new Date(value).toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const stamp = Date.parse(value);
+  return Number.isFinite(stamp) ? displayDate.format(stamp) : "Invalid Date";
 }
 export function safeUrl(value: string | null) {
   if (!value) return null;

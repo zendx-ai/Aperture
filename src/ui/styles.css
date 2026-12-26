@@ -1804,6 +1804,29 @@ time {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.collection-presets.segmented-control {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr 1.25fr 0.9fr;
+}
+.collection-presets.segmented-control button {
+  padding: 8px 3px;
+  min-height: 31px;
+  font-weight: 600;
+}
+.collection-presets.segmented-control button.active {
+  color: var(--accent);
+}
+.collection-result {
+  overflow-wrap: anywhere;
+}
+.collection-result details {
+  margin: 8px 0 12px;
+  font-size: 12px;
+}
+.collection-result summary {
+  color: var(--muted);
+  cursor: pointer;
+}
 .collection-result > strong {
   display: block;
   font-size: 12px;
@@ -3831,4 +3854,16 @@ td:last-child {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+p.field-help.voice-instructions {
+  display: block;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  margin-top: 8px;
+}
+.voice-instructions code {
+  font-size: inherit;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
 }

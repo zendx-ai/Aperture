@@ -57,8 +57,8 @@ type appendBrowser struct {
 	*fakeBrowser
 }
 
-func (b *appendBrowser) Extract(ctx context.Context, _ string, input domain.ExtractInput) ([]domain.ResearchRecord, error) {
-	return []domain.ResearchRecord{{Text: input.Query, SourceURL: "https://example.test/", CapturedAt: "2026-10-03T00:00:00Z"}}, nil
+func (b *appendBrowser) Extract(ctx context.Context, _ string, input domain.ExtractInput) (domain.Extraction, error) {
+	return domain.Extraction{Records: []domain.ResearchRecord{{Text: input.Query, SourceURL: "https://example.test/", CapturedAt: "2026-10-03T00:00:00Z"}}}, nil
 }
 func TestConcurrentCollectionAppendsPreserveBothCaptures(t *testing.T) {
 	b := &appendBrowser{fakeBrowser: newFake()}

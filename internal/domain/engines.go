@@ -34,12 +34,16 @@ func (engine EngineKind) DescribeCanvasMode(seed int) string {
 	}
 }
 
-func parseEngineMajor(version string) (int, bool) {
+func engineVersionNumber(version string) string {
 	v := strings.TrimSpace(version)
 	for _, prefix := range []string{"Chrome/", "Chromium/", "Google Chrome ", "Chromium "} {
 		v = strings.TrimPrefix(v, prefix)
 	}
-	majorStr, _, _ := strings.Cut(v, ".")
+	return v
+}
+
+func parseEngineMajor(version string) (int, bool) {
+	majorStr, _, _ := strings.Cut(engineVersionNumber(version), ".")
 	if majorStr == "" {
 		return 0, false
 	}
@@ -63,5 +67,5 @@ func EngineStalenessWarning(engineVersion, referenceVersion string) string {
 	if diff == 1 {
 		unit = "major version"
 	}
-	return fmt.Sprintf("Engine %s trails installed Chrome %s by %d %s (rebase recommended for security and protocol currency).", strings.TrimSpace(engineVersion), strings.TrimSpace(referenceVersion), diff, unit)
+	return fmt.Sprintf("Engine %s trails installed Chrome %s by %d %s (rebase recommended for security and protocol currency).", strings.TrimSpace(engineVersion), engineVersionNumber(referenceVersion), diff, unit)
 }

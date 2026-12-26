@@ -2,6 +2,10 @@
 
 Aperture builds its desktop host and controller with Go and Wails 3. The Go module files record Wails, Rod, the official Go MCP SDK, modernc SQLite and their transitive dependencies. The frontend uses React, Lucide, TypeScript and Vite+; `package-lock.json` records the build/test dependency versions. Each component retains its upstream license and notices. The packaged app contains the compiled Go host, React assets and fingerprint worker build inputs; it does not contain Electron, Node.js or the frontend build toolchain.
 
+The Windows view uses an original parser and session controls. Voice interaction and cancellation patterns were studied in [Freefall](https://github.com/walidboulanouar/freefall/tree/a85dec96ac00fbbd59b36a1f308a3b57c9a1c16a) (MIT). No Freefall source or assets are included.
+
+Optional local speech invokes [whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/c331e9ca30b539cb5104150cabd654b6d6cd011c) and a separately installed [multilingual Whisper base model](https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1). The source installer retains the executable’s license alongside the installed files. See the [Whisper project](https://github.com/openai/whisper) for model terms. Neither the executable nor the model is bundled in the app or release archives.
+
 Optional local recording invokes a separately installed FFmpeg executable, from `APERTURE_FFMPEG_PATH` or the system `PATH`. FFmpeg is not bundled in the Wails app. Users who distribute an installer with FFmpeg later must assess the exact binary's codec configuration, source and license obligations first.
 
 The native browser setup downloads an official Chrome for Testing release into the private workspace, outside the app bundle. The experimental Docker image downloads a separately versioned fingerprint Chromium binary. [ENGINE-NOTICE.md](docker/ENGINE-NOTICE.md) records the worker's exact release, SHA-256, source/binary distinction, selected preset, known defects and sandbox limitations. [FINGERPRINT-LICENSE.txt](docker/FINGERPRINT-LICENSE.txt) preserves the inspected upstream source notice. Chromium component notices remain available at `chrome://credits`.
@@ -10,7 +14,7 @@ Reference projects were cloned under ignored `.references/` for research. The in
 
 The separate source-built native Canvas engine uses pinned Chromium, ungoogled Chromium and macOS platform patches, plus the owned Canvas text patch. [Native engine notices](engine/NOTICE.md) identify the exact inputs and retain their license texts. Keep Chromium's generated dependency credits with any distributed engine bundle. Its local build receipt and full-bundle manifest record provenance and integrity; ad-hoc signing is not notarized distribution.
 
-This local draft has not been publicly distributed, signed or sold. Exact engine/encoder source obligations and notices are a release requirement in the commercial blueprint.
+A source publication does not establish signed desktop distribution. Check the candidate’s [release evidence](docs/RELEASE.md) before distributing a binary.
 
 ## Go networking and text packages
 

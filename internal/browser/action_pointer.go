@@ -16,6 +16,11 @@ func waitActionReady(ctx context.Context, el *nodeHandle, requireEnabled, requir
 	waiting, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	for step := 0; ; step++ {
+		// A guarded tab can lose focus while its target remains hidden.
+		// Check on every poll instead of waiting for the visibility deadline.
+		if err := checkContext(ctx); err != nil {
+			return err
+		}
 		res, err := el.Context(waiting).Evaluate(rod.Eval(`function(reqEnabled,reqPointer){const r=this.getBoundingClientRect(),s=getComputedStyle(this);if(!this.isConnected||r.width<=0||r.height<=0||s.display==='none'||s.visibility==='hidden'||s.opacity==='0')return 'hidden';if(reqEnabled&&(this.matches(':disabled')||this.getAttribute('aria-disabled')==='true'))return 'disabled';if(reqPointer&&s.pointerEvents==='none')return 'nopointer';return 'ok'}`, requireEnabled, requirePointer))
 		if err != nil {
 			return err
@@ -200,7 +205,9 @@ func instantAction(ctx context.Context, s *running, p *pageState, guard *targetG
 			return nil
 		}
 		cursor := p.pointer()
-		markDispatch(ctx)
+		if err := markDispatch(ctx); err != nil {
+			return err
+		}
 		return (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseWheel, X: cursor.x, Y: cursor.y, DeltaX: x, DeltaY: *a.Y, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx))
 	case "pointer":
 		if a.X == nil || a.Y == nil {

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/cdp"
@@ -59,7 +58,14 @@ func (c *coordinatorTransport) Call(ctx context.Context, session, method string,
 		paused := target != nil && !target.resumed
 		s.mu.Unlock()
 		if paused {
-			calling, cancel := context.WithTimeout(ctx, 2*time.Second)
+			timeout := targetSetupTimeout
+			// A cold renderer can need more than two seconds to resume when
+			// browsers start together. Keep the normal five-second target
+			// budget for that acknowledgement only. Never retry the command.
+			if method == (proto.RuntimeRunIfWaitingForDebugger{}).ProtoReq() {
+				timeout = targetCallTimeout
+			}
+			calling, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			return c.CDPClient.Call(calling, session, method, params)
 		}
@@ -102,10 +108,11 @@ type orderedReply struct {
 // wire before that resume.
 type orderedSocket struct {
 	cdp.WebSocketable
-	writeMu sync.Mutex
-	next    atomic.Int64
-	waiting atomic.Int64
-	pending sync.Map // int -> chan orderedReply
+	writeMu        sync.Mutex
+	next           atomic.Int64
+	waiting        atomic.Int64
+	pending        sync.Map // int -> chan orderedReply
+	droppedConsole atomic.Int64
 }
 
 func (w *orderedSocket) Send(data []byte) error {
@@ -147,6 +154,36 @@ func (w *orderedSocket) forget(id int) {
 	}
 }
 
+// Chrome sends the method before event parameters. Inspect only the
+// envelope, never a string inside a page-provided payload. Unknown field
+// order is passed through so a response cannot be mistaken for a log.
+func oversizedConsoleEvent(data []byte) bool {
+	if len(data) <= diagnosticPageBytes {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(data[:512]))
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return false
+	}
+	for range 2 {
+		key, err := dec.Token()
+		if err != nil || (key != "method" && key != "sessionId") {
+			return false
+		}
+		value, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if key == "method" {
+			return value == "Runtime.consoleAPICalled" || value == "Runtime.exceptionThrown"
+		}
+		if _, ok := value.(string); !ok {
+			return false
+		}
+	}
+	return false
+}
+
 func (w *orderedSocket) Read() ([]byte, error) {
 	for {
 		data, err := w.WebSocketable.Read()
@@ -159,6 +196,12 @@ func (w *orderedSocket) Read() ([]byte, error) {
 				return true
 			})
 			return nil, err
+		}
+		// Avoid parsing and copying multi-megabyte logs on the single
+		// reader that also delivers every navigation and input response.
+		if oversizedConsoleEvent(data) {
+			w.droppedConsole.Add(1)
+			continue
 		}
 		if w.waiting.Load() == 0 {
 			return data, nil

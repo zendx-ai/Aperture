@@ -23,6 +23,21 @@ func focusedCheck(id string, packages []string, tests ...string) check {
 
 func acceptanceChecks() []check {
 	return []check{
+		focusedCheck("windows_and_collection", []string{"./internal/domain", "./internal/browser", "./internal/workspace", "./internal/api", "./internal/agent"},
+			"TestExpectedTargetWireContract", "TestRealExpectedTargetRejectsDelayedInput",
+			"TestCoordinatorResumeAllowsSlowRendererButHonorsCancellation", "TestCoordinatorInitialPageSetupBudgetIsLimitedToStartup", "TestMCPToolsHaveCommandReferenceRows",
+			"TestGuardedHumanTakeoverPreservesAgentScope", "TestLiveTabsKeepOpeningOrderAcrossReadsAndRemoval",
+			"TestHumanExpectedTargetChecksGenerationAfterQueue", "TestHumanExpectedTargetRejectsStaleCommandsAndBindsReplay",
+			"TestRealExtractUsefulBoundedRecords", "TestCollectionLimitCountsUsefulRecords",
+			"TestAppendedCollectionKeepsClippingEvidence", "TestSuccessfulResponseLargerThanFormerLimit",
+			"TestReviewedFillStopsWhenFocusOrSensitivityChanges", "TestCompactStateKeepsCollectionReadLimits",
+			"TestOversizedConsoleEventsDoNotQueueAheadOfBrowserReplies", "TestWave12RealConsoleFloodDoesNotBlockCoordinator",
+			"TestTabSummaryReusesTargetListUntilPageChanges", "TestCoordinatorBootstrapSetupBoundsRetainedPage",
+			"TestCommittedPageReservesTimeForReadinessProbe",
+			"TestEngineVersionReadsDuringNativeLaunch", "TestCoordinatorNewBackgroundWindowGetsContentGeometry",
+			"TestVoiceLocalTranscription", "TestVoiceRejectsInvalidInputsAndPrivateErrors",
+			"TestVoiceDeadlineCancellationBusyAndOutputBounds", "TestVoiceUnavailableAndHTTPBoundary",
+			"TestShippedAgentTaskCollectsMultipleRowsAcrossPages", "TestAgentWindowTargetAndCollectionOptions", "TestShippedSkillRecipesMatchCommandContract", "TestShippedSkillMarkdownLinksResolve"),
 		focusedCheck("private_data", []string{"./internal/api", "./internal/workspace", "./internal/proxyrelay"},
 			"TestTokenScopesRotationAndDiagnostics", "TestRejectsUnsafePrivateTokenFiles",
 			"TestAPIRejectsExposedDirectoryWithoutRepairingItSilently", "TestRepeatedAuthenticationRemainsDeniedUntilTokenPersistenceRecovers",
@@ -32,7 +47,9 @@ func acceptanceChecks() []check {
 		focusedCheck("profile_isolation", []string{"./internal/browser", "./internal/workspace"},
 			"TestDuplicateProfileSeparatesOriginStorage", "TestConcurrentProfilesSeparateOriginStorageAcrossRestartAndRestore",
 			"TestQuickSessionsSeparateOriginStorageAndDiscardOnStop", "TestArchiveImportWithPortableCookiesInNativeChrome",
-			"TestArchiveRecoveryBeforeRuntimeLaunch", "TestArchiveImportCleanupSurvivesLaunchAndShutdownFailure"),
+			"TestArchiveRecoveryBeforeRuntimeLaunch", "TestArchiveImportCleanupSurvivesLaunchAndShutdownFailure",
+			"TestPortableArchivePolicyRejectsUnsafeCompatibilityBeforeLaunch", "TestPortableExportRejectsUnverifiedChromeStateBeforeWriting"),
+		{id: "portable_chrome", cmd: []string{"env", "APERTURE_TEST_PORTABLE_REGULAR_CHROME=1", "go", "test", "-json", "./internal/workspace", "-count=1"}, tests: []string{"TestRealRegularChromePortableArchiveReopensSavedState"}},
 		focusedCheck("configuration_integrity", []string{"./internal/api", "./internal/workspace", "./internal/browser"},
 			"TestStrictJSONRoutesPreserveErrorBodies", "TestProfileConfigurationRejectsAmbiguousFields",
 			"TestAmbiguousConfigurationCannotCreateOrReplaceState", "TestTaskConfigurationRejectsAmbiguousRowsAndBindings",
@@ -63,6 +80,7 @@ func requiredChecks(binary, logDir string) []check {
 		{id: "docs", cmd: []string{"npm", "run", "docs:check"}},
 		{id: "types", cmd: []string{"npm", "run", "typecheck"}},
 		{id: "lint", cmd: []string{"npm", "run", "check"}},
+		{id: "ui_unit", cmd: []string{"npm", "run", "-s", "test:ui"}, verify: requireUIUnitEvidence},
 		{id: "engine_tools", cmd: []string{"npm", "run", "-s", "test:engine-tools"}, verify: func(output []byte) error {
 			stderr, err := os.ReadFile(filepath.Join(logDir, "engine_tools.stderr.log"))
 			if err != nil {

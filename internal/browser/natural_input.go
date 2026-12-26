@@ -196,7 +196,9 @@ func (p *pageState) moveTrajectory(ctx context.Context, guard *targetGuard, revi
 				return err
 			}
 		}
-		markDispatch(ctx)
+		if err := markDispatch(ctx); err != nil {
+			return err
+		}
 		if e := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseMoved, X: pos.x, Y: pos.y, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx)); e != nil {
 			return e
 		}
@@ -213,7 +215,9 @@ func (p *pageState) movePointerInstant(ctx context.Context, guard *targetGuard, 
 		return err
 	}
 	zero := 0
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	if err := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseMoved, X: x, Y: y, Button: proto.InputMouseButtonNone, Buttons: &zero}).Call(p.page.Context(ctx)); err != nil {
 		return err
 	}
@@ -228,14 +232,16 @@ func (in *inputSession) click(ctx context.Context, x, y float64, button proto.In
 	if err := in.p.inputCheck(ctx, in.guard, in.revision); err != nil {
 		return err
 	}
-	// A timed-out press may have reached Chrome, so retain its release before dispatch.
-	in.held, in.heldAt = button, point{x, y}
 	buttons := 1
 	if button == proto.InputMouseButtonRight {
 		buttons = 2
 	}
 	page := in.p.page.Context(ctx)
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
+	// A timed-out press may have reached Chrome, so retain its release before dispatch.
+	in.held, in.heldAt = button, point{x, y}
 	if err := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMousePressed, X: x, Y: y, Button: button, Buttons: &buttons, ClickCount: 1}).Call(page); err != nil {
 		return err
 	}
@@ -462,7 +468,9 @@ func naturalScroll(ctx context.Context, in *inputSession, a domain.BrowserAction
 		if e = p.inputCheck(ctx, in.guard, in.revision); e != nil {
 			return e
 		}
-		markDispatch(ctx)
+		if err := markDispatch(ctx); err != nil {
+			return err
+		}
 		if e = (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseWheel, X: cursor.x, Y: cursor.y, DeltaX: dx, DeltaY: dy, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx)); e != nil {
 			return e
 		}
@@ -738,7 +746,9 @@ func naturalType(ctx context.Context, in *inputSession, text string, fill, mac b
 					return e
 				}
 			} else {
-				markDispatch(ctx)
+				if err := markDispatch(ctx); err != nil {
+					return err
+				}
 				if e = page.InsertText(cluster); e != nil {
 					return e
 				}

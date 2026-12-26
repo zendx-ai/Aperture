@@ -66,6 +66,7 @@ export type Notify = (message: string, kind?: "success" | "error") => void;
 export type View =
   | "attention"
   | "browser"
+  | "windows"
   | "proxies"
   | "templates"
   | "tasks"

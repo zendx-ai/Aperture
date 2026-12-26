@@ -177,6 +177,7 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	delete(r.stopped, in.SessionID)
 	if in.Profile.Engine == "chromium" {
 		r.nativeVersion = s.version
+		r.nativeVersionPath = s.enginePolicy.Executable
 	}
 	r.mu.Unlock()
 	// prepare already enforced scope after the startup document; a reported
@@ -432,6 +433,7 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 	s.runtime = r
 	s.cdpEndpoint = transport.endpoint
 	s.sendCDP = transport.socket.send
+	s.transportConsoleDrops = &transport.socket.droppedConsole
 	transport.mu.Lock()
 	transport.owner = s
 	transport.mu.Unlock()

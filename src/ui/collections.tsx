@@ -1,10 +1,10 @@
 import { PendingLabel } from "./pending-label";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { ChevronDown, Download, Layers3, Search, Trash2 } from "lucide-react";
-import type { CollectionSummary, WorkspaceState } from "../shared/types";
+import type { CollectionRecord, CollectionSummary, WorkspaceState } from "../shared/types";
 import { usePagedCommand } from "./use-paged-command";
-import { query, useClient } from "./client";
-import { OpenInProfile } from "./open-in-profile";
+import { query, useClient, type Execute } from "./client";
+import { ProfileLink } from "./open-in-profile";
 import { download, pageLabel } from "./common";
 import { color, date, Empty, profileName, safeUrl } from "./library.common";
 
@@ -20,14 +20,16 @@ function recordPreview(text: string) {
 }
 
 export function CollectionsPage({
+  initialId = null,
   state,
   onBrowse,
 }: {
+  initialId?: string | null;
   state: WorkspaceState;
   onBrowse: () => void;
 }) {
   const [search, setSearch] = useState("");
-  const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null);
+  const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(initialId);
   const collections = state.collections
     .filter((item) => `${item.name} ${item.query}`.toLowerCase().includes(search.toLowerCase()))
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -135,6 +137,7 @@ function CollectionDetail({
 }) {
   const { execute, pendingTarget } = useClient();
   const busy = pendingTarget({ collectionId: collection.id });
+  const profilePending = pendingTarget({ profileId: collection.profileId });
   const {
     items: records,
     nextCursor,
@@ -145,7 +148,7 @@ function CollectionDetail({
   } = usePagedCommand(
     async (input, signal) => {
       const result = await query(
-        { type: "collection.records", collectionId: collection.id, input },
+        { type: "collection.records", collectionId: collection.id, input, omitState: true },
         signal,
       );
       if (!result.data.collectionRecords)
@@ -283,50 +286,14 @@ function CollectionDetail({
               </thead>
               <tbody>
                 {records.map((record, index) => (
-                  <tr key={record.id}>
-                    <td>
-                      <div className="record-content">
-                        <span className="record-index">{index + 1}</span>
-                        <div>
-                          {record.text.length > 280 ? (
-                            <details className="record-expanded">
-                              <summary>
-                                {recordPreview(record.text)}… <span>Read more</span>
-                              </summary>
-                              <p>{record.text}</p>
-                            </details>
-                          ) : (
-                            <p>{record.text}</p>
-                          )}
-                          <small className="record-parent">
-                            {record.query === null
-                              ? "Query not recorded (legacy)"
-                              : `Query: ${record.query || "(empty)"}`}
-                          </small>
-                          {record.parentId && (
-                            <small className="record-parent">Reply to {record.parentId}</small>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      <span className="source-link" title={record.sourceUrl}>
-                        {pageLabel(record.sourceUrl)}
-                      </span>
-                      {safeUrl(record.sourceUrl) && (
-                        <OpenInProfile profileId={collection.profileId} url={record.sourceUrl} />
-                      )}
-                      {safeUrl(record.href) && record.href && (
-                        <div className="record-item-link">
-                          <small>Item link</small>
-                          <OpenInProfile profileId={collection.profileId} url={record.href} />
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <time dateTime={record.capturedAt}>{date(record.capturedAt)}</time>
-                    </td>
-                  </tr>
+                  <CollectionRow
+                    key={record.id}
+                    {...record}
+                    index={index}
+                    profileId={collection.profileId}
+                    execute={execute}
+                    profilePending={profilePending}
+                  />
                 ))}
               </tbody>
             </table>
@@ -334,7 +301,11 @@ function CollectionDetail({
         </>
       ) : (
         <div className="compact-empty">
-          <p>No records matched this collection.</p>
+          <p>
+            {collection.omittedByReadLimit
+              ? "No records saved within the text and node limits."
+              : "No records matched this collection."}
+          </p>
           <span>
             Its query and capture boundary are still retained. Adjust the selector in the browser to
             collect again.
@@ -358,3 +329,74 @@ function CollectionDetail({
     </>
   );
 }
+
+// Pass scalar record fields so a paginated refresh can reuse unchanged rows
+// even when the response contains newly decoded objects.
+const CollectionRow = memo(function CollectionRow({
+  index,
+  profileId,
+  execute,
+  profilePending,
+  ...record
+}: CollectionRecord & {
+  index: number;
+  profileId: string;
+  execute: Execute;
+  profilePending: boolean;
+}) {
+  return (
+    <tr>
+      <td>
+        <div className="record-content">
+          <span className="record-index">{index + 1}</span>
+          <div>
+            {record.text.length > 280 ? (
+              <details className="record-expanded">
+                <summary>
+                  {recordPreview(record.text)}… <span>Read more</span>
+                </summary>
+                <p>{record.text}</p>
+              </details>
+            ) : (
+              <p>{record.text}</p>
+            )}
+            <small className="record-parent">
+              {record.query === null
+                ? "Query not recorded (legacy)"
+                : `Query: ${record.query || "(empty)"}`}
+            </small>
+            {record.truncated && <small className="badge warning">Text clipped</small>}
+            {record.parentId && <small className="record-parent">Reply to {record.parentId}</small>}
+          </div>
+        </div>
+      </td>
+      <td>
+        <span className="source-link" title={record.sourceUrl}>
+          {pageLabel(record.sourceUrl)}
+        </span>
+        {safeUrl(record.sourceUrl) && (
+          <ProfileLink
+            profileId={profileId}
+            execute={execute}
+            pending={profilePending}
+            url={record.sourceUrl}
+          />
+        )}
+        {safeUrl(record.href) && record.href && (
+          <div className="record-item-link">
+            <small>Item link</small>
+            <ProfileLink
+              profileId={profileId}
+              execute={execute}
+              pending={profilePending}
+              url={record.href}
+            />
+          </div>
+        )}
+      </td>
+      <td>
+        <time dateTime={record.capturedAt}>{date(record.capturedAt)}</time>
+      </td>
+    </tr>
+  );
+});

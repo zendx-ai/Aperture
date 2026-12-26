@@ -446,6 +446,22 @@ func TestWave12RealConsoleFloodDoesNotBlockCoordinator(t *testing.T) {
 	if err != nil || len(started.Pages) != 1 {
 		t.Fatalf("flood page: %v %#v", err, started)
 	}
+	// Ensure a large event actually reached the shared reader before timing
+	// the second page. Loss must be visible even with no retained entries.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		logs, err := r.Console(ctx, id, domain.DiagnosticQuery{Limit: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if logs.DroppedBefore != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("oversized console frames produced no loss indicator")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	bounded, done := context.WithTimeout(ctx, 3*time.Second)
 	defer done()
 	if err := r.Act(bounded, id, domain.BrowserAction{Type: "newPage", URL: started.Pages[0].URL}); err != nil {

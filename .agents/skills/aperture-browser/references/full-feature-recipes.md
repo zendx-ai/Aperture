@@ -1,6 +1,6 @@
 # Aperture Full-Feature Agent Recipes
 
-All commands below use `aperture cli …` (replace with `npm run cli -- …` from a source checkout). Every `command '<json>'` payload accepts optional `"omitState": true` (default in CLI/MCP) and `"requestId": "<unique-id>"` where idempotency applies. Replace ALL_CAPS placeholders with IDs returned by the service.
+All commands below use `aperture cli …` (replace `aperture cli` with `npm run -s cli --` from a source checkout). Every `command '<json>'` payload accepts optional `"omitState": true` (default in CLI/MCP) and `"requestId": "<unique-id>"` where idempotency applies. Replace ALL_CAPS placeholders with IDs returned by the service.
 
 Never pass secrets inside prompts or public logs. Keep `APERTURE_TOKEN_FILE` at mode `0600` inside a `0700` directory.
 
@@ -78,7 +78,7 @@ aperture cli command '{"type":"proxy.list","limit":100}'
 aperture cli command '{"type":"proxy.create","requestId":"px-001","input":{"name":"EU Sticky","line":"socks5://USER:PASS@proxy.example:1080"}}'
 
 # Bulk paste 1..1000 proxy lines (duplicates: skip | create)
-aperture cli command '{"type":"proxy.paste","requestId":"px-paste-001","input":{"lines":"http://u:p@h1:8080\nsocks5://h2:1080","duplicates":"skip"}}'
+aperture cli command '{"type":"proxy.paste","requestId":"px-paste-001","input":{"lines":["http://u:p@h1:8080","socks5://h2:1080"],"duplicates":"skip"}}'
 
 # Update metadata or connection (connection edits fail with proxy_in_use while reserved sessions exist;
 # changing endpoint when credentials exist requires explicit credential choice)
@@ -206,8 +206,17 @@ aperture cli command '{"type":"session.attention","sessionId":"SESSION_ID","reas
 ## 6. Collections, Checkpoints, Encrypted Archives, Retention & Artifacts
 
 ```sh
-# Collections (run to extract, read to page, delete to remove)
-aperture cli collect SESSION_ID article
+# Collections (run to extract/export, read to page, admin to delete)
+aperture cli collect SESSION_ID article --limit 25 --name "Articles" --query "Local articles"
+# Append to the same profile. Use a real known count only when one exists.
+aperture cli collect SESSION_ID article --append COLLECTION_ID --limit 25 --expected-count 5
+# Copy fresh values from the session and observation before using either guard.
+target='{"generation":1,"pageId":"PAGE_ID","revision":0}'
+aperture cli act SESSION_ID '{"type":"scroll","y":500}' --expected-target "$target" --request-id inspect-001
+aperture cli collect SESSION_ID 'main li' --limit 20 --expected-target "$target"
+# Use the current ref and snapshot ID together after reviewing an ordinary Search field.
+reviewed='{"generation":1,"pageId":"PAGE_ID","revision":0,"reviewedSnapshotId":"SNAPSHOT_ID"}'
+aperture cli act SESSION_ID '{"type":"fill","ref":"SEARCH_REF","text":"Example"}' --expected-target "$reviewed" --request-id search-fill-001
 aperture cli command '{"type":"session.extract","sessionId":"SESSION_ID","input":{"selector":"[data-record]","name":"Search results","query":"q=test","limit":200,"expectedCount":50}}'
 aperture cli command '{"type":"collection.records","collectionId":"COLLECTION_ID","input":{"limit":100}}'
 aperture cli command '{"type":"collection.export","collectionId":"COLLECTION_ID","format":"json"}'   # json | csv | markdown
@@ -226,20 +235,24 @@ aperture cli command '{"type":"retention.update","input":{"enabled":true,"operat
 aperture cli command '{"type":"retention.preview"}'
 aperture cli command '{"type":"retention.prune","previewId":"PREVIEW_ID","requestId":"prune-001"}'
 
-# Encrypted profile archive export / import over HTTP (admin; max 2 GiB import)
-curl -fsS -H "Authorization: Bearer $(cat "$APERTURE_TOKEN_FILE")" \
-  -H "Content-Type: application/json" \
+# Use a private directory and files supplied by the operator. EXPORT_JSON holds
+# the passphrase and includeProxyCredentials=false. PASSPHRASE_FILE contains
+# exactly the same passphrase bytes without a trailing newline.
+set +x
+umask 077
+archive_request() {
+  printf 'Authorization: Bearer %s\n' "$(cat "$APERTURE_TOKEN_FILE")" | curl -fsS -H @- -H "X-Aperture-Client: $APERTURE_CLIENT" "$@"
+}
+archive_request -H "Content-Type: application/json" \
   -X POST "$APERTURE_URL/api/archives/PROFILE_ID" \
-  -d '{"passphrase":"STRONG_PASSPHRASE","includeProxyCredentials":false}' \
-  -o profile-export.aperture.zip
-
-curl -fsS -H "Authorization: Bearer $(cat "$APERTURE_TOKEN_FILE")" \
-  -X POST "$APERTURE_URL/api/archives" \
-  -F "passphrase=STRONG_PASSPHRASE" \
-  -F "archive=@profile-export.aperture.zip"
+  --data-binary "@$EXPORT_JSON" -o profile-export.aperture.zip
+archive_request -X POST "$APERTURE_URL/api/archives" \
+  -F "passphrase=<$PASSPHRASE_FILE" -F "archive=@profile-export.aperture.zip"
 ```
 
-Pre-existing archive note: `archive.go` currently excludes engine policy metadata, so restored native Chromium profiles containing browser state may require `profile.enginePolicy` review (`human-only`).
+Extraction captures the current page only. Use explicit `limit` (1–500; default 200) and inspect `terminationReason`, capture provenance and `completeness`; `expectedCount` is an assertion to check, not proof of the website’s total. For paginated work, use the Tasks skill and read every output cursor.
+
+A stateful native Chromium archive requires compatible regular Chrome and system-keychain metadata. Import rejects incompatible, newer or unverified state before publishing a profile. On `legacy_engine_review_required`, a person should review the original profile and export it again from a supported setup. Do not alter the archive or assign an engine policy on the operator’s behalf.
 
 ---
 
@@ -271,10 +284,10 @@ aperture cli detach SESSION_ID                           # leaves session in att
 | `/api/events` | `GET` | `read` | SSE stream (`Last-Event-ID`; header auth only, no query token). |
 | `/api/command` | `POST` | command-dependent | Full tagged command dispatcher. |
 | `/api/uploads` | `POST` | `run` | Multipart file upload (`file`, max 20 MiB) → `fileId`. |
-| `/api/artifacts/:id/file` | `GET` | `read` (`admin` for checkpoints) | Download saved artifact bytes. |
+| `/api/artifacts/:id/file` | `GET` | `read` (`admin` for checkpoints, cookie exports/rollback and portable archives) | Download saved artifact bytes. |
 | `/api/archives/:id` | `POST` | `admin` | Stream encrypted `.aperture.zip` export. |
 | `/api/archives` | `POST` | `admin` | Multipart encrypted archive import (max 2 GiB). |
-| `/api/diagnostics/preview`, `/api/diagnostics/export` | `GET`/`POST` | `admin` | Preview or export redacted diagnostics bundle. |
+| `/api/diagnostics/preview`, `/api/diagnostics/export` | `GET`/`POST` | human UI only | Preview or export redacted diagnostics bundle. |
 | `/api/sessions/:id/preview.jpg` | `GET` | `read` | Latest session preview JPEG. |
 | `/api/sessions/:id/screencast` | `GET` (WS) | human UI only | Interactive live screencast. |
 
@@ -288,8 +301,10 @@ When any of these is required, call `session.attention` (or wait for `waiting-hu
 - `session.takeover`, `session.resume`, `session.show`, `session.reopen`, `session.record`, `session.dialog`, `session.pick`
 - `settings.update` (including `enableAllEnhancedDefaults`, `echoTimezoneField`, `inputRules`, `maxSessions`)
 - `proxy.acceptCountry` (required before `strictProxy: true` launch)
+- Diagnostics preview/export (`/api/diagnostics/*`), client setup and credential management
+- Windows view and microphone controls (trusted human UI only; no CLI/MCP equivalent)
 - `profile.enginePolicy`
-- Enabling `allowUnattendedWrites: true` or disabling `strictProxy: false`
+- Enabling `allowUnattendedWrites: true` or changing an existing profile from strict proxy enforcement to `strictProxy: false`
 - `action: { type: "dialog", policy: "auto" }` on an agent-controlled session
 - `profile.bulk` actions `start` and `stop`
 - `run.accept`, `run.unaccept`

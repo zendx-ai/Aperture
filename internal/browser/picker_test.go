@@ -99,7 +99,7 @@ window.addEventListener('click', (e) => {
 		t.Fatal(err)
 	}
 
-	preview, err := r.PreviewWithMeta(humanCtx, sid)
+	preview, err := r.PreviewWithMeta(humanCtx, sid, domain.PreviewForPicker)
 	if err != nil {
 		t.Fatalf("PreviewWithMeta: %v", err)
 	}
@@ -107,6 +107,10 @@ window.addEventListener('click', (e) => {
 		t.Fatalf("incomplete preview metadata: %+v", preview)
 	}
 
+	overview, err := r.PreviewWithMeta(humanCtx, sid, domain.PreviewForOverview)
+	if err != nil || len(overview.Data) == 0 || overview.PageID != preview.PageID || overview.PreviewFrameID != "" || overview.DocKey != "" || overview.CSSWidth != 0 {
+		t.Fatalf("overview needs page identity without a picker receipt: %v", err)
+	}
 	coordsOf := func(expr string) (float64, float64) {
 		ev, err := r.Evaluate(ctx, sid, domain.EvaluateInput{World: domain.WorldPage, Expression: expr})
 		if err != nil {
@@ -266,7 +270,7 @@ window.addEventListener('click', (e) => {
 	}
 
 	// Fresh scrolled preview picks correctly using viewport coordinates.
-	scrolledPreview, err := r.PreviewWithMeta(humanCtx, sid)
+	scrolledPreview, err := r.PreviewWithMeta(humanCtx, sid, domain.PreviewForPicker)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +348,7 @@ window.addEventListener('click', (e) => {
 	if err := r.Act(humanCtx, sid, domain.BrowserAction{Type: "navigate", URL: sameSrv.URL + "/page"}); err != nil {
 		t.Fatal(err)
 	}
-	samePreview, err := r.PreviewWithMeta(humanCtx, sid)
+	samePreview, err := r.PreviewWithMeta(humanCtx, sid, domain.PreviewForPicker)
 	if err != nil {
 		t.Fatal(err)
 	}

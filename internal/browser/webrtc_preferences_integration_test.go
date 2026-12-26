@@ -138,12 +138,12 @@ async function gather() {
 		if err != nil || !ready.Confirmed {
 			t.Fatalf("ICE fixture did not finish: %+v, %v", ready, err)
 		}
-		rows, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#ice"})
-		if err != nil || len(rows) != 1 {
+		capture, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#ice"})
+		if err != nil || len(capture.Records) != 1 {
 			t.Fatalf("ICE fixture result unavailable: %v", err)
 		}
 		var result iceResult
-		if err = json.Unmarshal([]byte(rows[0].Text), &result); err != nil || result.Error != "" {
+		if err = json.Unmarshal([]byte(capture.Records[0].Text), &result); err != nil || result.Error != "" {
 			t.Fatalf("ICE fixture error: %q, %v", result.Error, err)
 		}
 		return result

@@ -65,15 +65,34 @@ func playwrightEvidence(required []string, allowUninstalledCanvas bool) func([]b
 
 func playwrightChecks(binary, outputDir string) []check {
 	const clientCase = ": identity, popup, OOPIF, dialog, download policy, disconnect, revoke and takeover"
+	uiCases := []string{
+		"only the launch URL grants the trusted interface",
+		"connecting Claude Code shows a run-scoped configuration without its secret",
+		"revocation errors refresh access state and diagnostics save the reviewed bytes",
+		"a name-only edit preserves a shared proxy without credentials",
+		"a name-only edit preserves a shared proxy outside the summary",
+		"saved profiles have no mode and a kept Quick session survives Stop",
+		"window board routes typed commands to the displayed target and reviews multi-window collection",
+		"voice ignores interim and late transcripts, never reuses a closed target and protects other controllers",
+		"interrupting multi-window work blocks duplicate sends and leaves later windows untouched",
+		"push to talk stops on release, drops incomplete speech and cancels when the operator switches windows",
+		"collection presets preserve bounds, profile destinations and current-page context",
+		"Windows cancels reviewed input on disconnection and restores live previews after reconnect",
+		"four live windows fit on desktop with a bounded preview queue and touch navigation",
+		"window review refuses foreign frame input and changed controls on the same page",
+		"window input rechecks the reviewed control after focus and pointer entry",
+		"collection reports a node limit before the first readable text",
+		"live preview refreshes a changed document even without a workspace command",
+		"a delayed local microphone never starts after losing focus",
+		"a delayed browser microphone never starts after losing focus",
+	}
+	for _, lang := range []struct{ env, name string }{{"APERTURE_TEST_VOICE_WAV", "en"}, {"APERTURE_TEST_VOICE_ZH_WAV", "zh"}} {
+		if os.Getenv(lang.env) != "" {
+			uiCases = append(uiCases, "recorded speech reaches only window two through the local recognizer ("+lang.name+")")
+		}
+	}
 	return []check{
-		{id: "ui", cmd: []string{"npm", "run", "-s", "test:e2e", "--", "--forbid-only", "--reporter=json", "--output", filepath.Join(outputDir, "ui-artifacts")}, verify: playwrightEvidence([]string{
-			"only the launch URL grants the trusted interface",
-			"connecting Claude Code shows a run-scoped configuration without its secret",
-			"revocation errors refresh access state and diagnostics save the reviewed bytes",
-			"a name-only edit preserves a shared proxy without credentials",
-			"a name-only edit preserves a shared proxy outside the summary",
-			"saved profiles have no mode and a kept Quick session survives Stop",
-		}, os.Getenv("APERTURE_TEST_NATIVE_CANVAS_EXPORT") == "")},
+		{id: "ui", cmd: []string{"npm", "run", "-s", "test:e2e", "--", "--forbid-only", "--reporter=json", "--output", filepath.Join(outputDir, "ui-artifacts")}, verify: playwrightEvidence(uiCases, os.Getenv("APERTURE_TEST_NATIVE_CANVAS_EXPORT") == "")},
 		{id: "external_clients", cmd: []string{"env", "APERTURE_RELEASE_APP=" + binary, "node_modules/.bin/playwright", "test", "--config", "tests/external/playwright.config.ts", "--reporter=json", "--output", filepath.Join(outputDir, "client-artifacts")}, verify: playwrightEvidence([]string{
 			"Playwright" + clientCase, "Puppeteer" + clientCase,
 			"Browser desk external takeover reports inspection and preserves attention",

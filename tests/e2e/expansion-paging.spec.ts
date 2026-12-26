@@ -71,6 +71,7 @@ test("Collections and Activity load 1,000 rows through opaque HTTP cursors and k
   await page.route("**/api/command", async (route) => {
     const command = route.request().postDataJSON();
     if (command.type === "collection.records") {
+      expect(command.omitState).toBe(true);
       if (slowRefresh) await new Promise((resolve) => setTimeout(resolve, 1600));
       const start = command.input?.cursor ? recordCursors.get(command.input?.cursor) : 0;
       if (start === undefined) throw new Error("Unknown collection cursor.");
@@ -91,6 +92,7 @@ test("Collections and Activity load 1,000 rows through opaque HTTP cursors and k
       });
     }
     if (command.type === "operation.list") {
+      expect(command.omitState).toBe(true);
       const lastId = command.input?.cursor
         ? operationCursors.get(command.input?.cursor)
         : undefined;

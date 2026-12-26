@@ -77,9 +77,9 @@ func TestRealNativeBrowserWorkspaceFlow(t *testing.T) {
 	if e != nil || !verified.Confirmed {
 		t.Fatalf("verification: %+v, %v", verified, e)
 	}
-	records, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "[data-record]"})
-	if e != nil || len(records) != 1 || records[0].SourceURL == "" {
-		t.Fatalf("records: %+v, %v", records, e)
+	capture, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "[data-record]"})
+	if e != nil || len(capture.Records) != 1 || capture.Records[0].SourceURL == "" {
+		t.Fatalf("records: %+v, %v", capture.Records, e)
 	}
 	shot, e := r.Screenshot(ctx, id)
 	if e != nil || len(shot) < 1000 {
@@ -387,8 +387,11 @@ func TestEngineVersionReadsDuringNativeLaunch(t *testing.T) {
 		t.Fatal(e)
 	}
 	engines, e := r.Engines(ctx)
-	if e != nil || engines[0].Version == nil || *engines[0].Version != info.Version {
-		t.Fatalf("engine version diverged from launched browser: %+v %v", engines, e)
+	if e != nil || len(engines) == 0 || engines[0].Version == nil {
+		t.Fatalf("missing engine version after launch: %v", e)
+	}
+	if *engines[0].Version != info.Version {
+		t.Fatalf("engine version %q diverged from launched browser %q", *engines[0].Version, info.Version)
 	}
 }
 

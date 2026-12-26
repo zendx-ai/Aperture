@@ -10,6 +10,15 @@ import (
 	"time"
 )
 
+// Human state refresh and preflight inspect the live tab just as human input
+// does. Agent reads keep the original origin restrictions.
+func inspectionContext(ctx context.Context, p domain.Principal) context.Context {
+	if p.Kind == "human" && p.ID != "" {
+		return domain.HumanInputContext(ctx)
+	}
+	return ctx
+}
+
 func (w *Workspace) State(ctx context.Context) (domain.WorkspaceState, error) {
 	return w.StateFor(ctx, domain.Principal{})
 }
@@ -64,6 +73,11 @@ func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (doma
 	if err := ctx.Err(); err != nil {
 		return domain.WorkspaceState{}, err
 	}
+	principal := domain.Principal{}
+	if len(viewer) != 0 {
+		principal = viewer[0]
+	}
+	inspect := inspectionContext(ctx, principal)
 	live := map[string]domain.RuntimeSessionInfo{}
 	sessions, err := w.sessions()
 	if err != nil {
@@ -73,7 +87,7 @@ func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (doma
 		if s.Status != "running" {
 			continue
 		}
-		info, err := w.runtime.Info(ctx, s.ID)
+		info, err := w.runtime.Info(inspect, s.ID)
 		if err == nil {
 			live[s.ID] = info
 		} else {
@@ -217,10 +231,6 @@ func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (doma
 		}
 	}
 	state.RunsOmitted = state.RunCount - len(state.Runs)
-	principal := domain.Principal{}
-	if len(viewer) != 0 {
-		principal = viewer[0]
-	}
 	attention, e := w.listAttention(domain.Command{}, principal)
 	if e != nil {
 		return state, e

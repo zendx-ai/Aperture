@@ -129,6 +129,16 @@ func TestConcurrentSendProtectsLeasesAndKeepsRequestsConcurrent(t *testing.T) {
 	}
 }
 
+func TestCompactStateKeepsCollectionReadLimits(t *testing.T) {
+	view := CompactState(domain.WorkspaceState{Collections: []domain.CollectionSummary{
+		{ID: "partial", OmittedByReadLimit: true, TextClipped: true},
+	}})
+	data, err := json.Marshal(view)
+	if err != nil || !bytes.Contains(data, []byte(`"omittedByReadLimit":true`)) || !bytes.Contains(data, []byte(`"textClipped":true`)) {
+		t.Fatal("compact agent state lost an omitted collection match")
+	}
+}
+
 func TestCompactStateKeepsNewestBoundedHistory(t *testing.T) {
 	state := domain.WorkspaceState{Proposals: []domain.Proposal{}, Operations: []domain.Operation{}}
 	for i := 0; i < 30; i++ {

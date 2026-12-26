@@ -63,13 +63,17 @@ func (w *Workspace) executeInputOp(ctx context.Context, c domain.Command, p doma
 	if spec.kind == "session.act" {
 		payloadField = "action"
 	}
-	canonical := canonicalJSON(map[string]any{
+	fingerprint := map[string]any{
 		"type":         c.Type,
 		"sessionId":    c.SessionID,
 		"principalId":  p.ID,
 		"credentialId": p.CredentialID,
 		payloadField:   spec.payload,
-	})
+	}
+	if c.ExpectedTarget != nil {
+		fingerprint["expectedTarget"] = c.ExpectedTarget
+	}
+	canonical := canonicalJSON(fingerprint)
 	h := hash(canonical)
 	key := c.RequestID
 	if c.RequestID != "" {
@@ -129,6 +133,10 @@ func (w *Workspace) executeInputOp(ctx context.Context, c domain.Command, p doma
 	m := w.lock(c.SessionID)
 	m.Lock()
 	defer m.Unlock()
+	ctx, err = w.guardExpectedTarget(ctx, c.SessionID, c.ExpectedTarget, p, c.Lease)
+	if err != nil {
+		return rejected(err)
+	}
 	if err = w.checkGeneration(c.SessionID, p, generation, c.Lease); err != nil {
 		return rejected(err)
 	}

@@ -51,9 +51,9 @@ var commandSpecs = map[string]CommandSpec{
 	"session.release":      {Fields: []string{"sessionId", "lease"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
 	"session.attention":    {Fields: []string{"sessionId", "reason", "lease"}, Required: []string{"sessionId", "reason"}, Authority: AuthorityRun},
 	"session.observe":      {Fields: []string{"sessionId", "pageId", "find", "scope", "interactiveOnly", "maxElements", "diff", "toFile"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
-	"session.act":          {Fields: []string{"sessionId", "action", "lease", "requestId"}, Required: []string{"sessionId", "action"}, Authority: AuthorityRun},
+	"session.act":          {Fields: []string{"sessionId", "action", "lease", "requestId", "expectedTarget"}, Required: []string{"sessionId", "action"}, Authority: AuthorityRun},
 	"session.batch":        {Fields: []string{"sessionId", "input", "lease", "requestId"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
-	"session.extract":      {Fields: []string{"sessionId", "input", "lease"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
+	"session.extract":      {Fields: []string{"sessionId", "input", "lease", "expectedTarget"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
 	"session.screenshot":   {Fields: []string{"sessionId", "image"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
 	"session.record":       {Fields: []string{"sessionId", "enabled"}, Required: []string{"sessionId", "enabled"}, Authority: AuthorityHuman},
 	"profile.enginePolicy": {Fields: []string{"profileId", "input", "requestId"}, Required: []string{"profileId", "input", "requestId"}, Authority: AuthorityHuman},
@@ -268,6 +268,12 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 	}
 	if value.Type == "session.reopen" && value.Display == DisplayHeadless {
 		return fmt.Errorf("display must be window or background when reopening")
+	}
+	if target := value.ExpectedTarget; target != nil && target.ReviewedSnapshotID != "" {
+		a := value.Action
+		if value.Type != "session.act" || a == nil || a.Ref == "" || (a.Type != "click" && a.Type != "fill") {
+			return fmt.Errorf("reviewedSnapshotId requires a session.act click or fill with a ref")
+		}
 	}
 	if err := validateWave2Command(Command(value), fields); err != nil {
 		return err

@@ -309,13 +309,14 @@ type ElementFrame struct {
 	Origin string   `json:"origin"`
 }
 type ElementReference struct {
-	Frame ElementFrame `json:"frame"`
-	Ref   string       `json:"ref"`
-	Role  string       `json:"role"`
-	Name  string       `json:"name"`
-	Tag   string       `json:"tag"`
-	Type  string       `json:"type,omitempty"`
-	Value string       `json:"value,omitempty"`
+	Frame     ElementFrame `json:"frame"`
+	Sensitive bool         `json:"sensitive,omitempty"`
+	Ref       string       `json:"ref"`
+	Role      string       `json:"role"`
+	Name      string       `json:"name"`
+	Tag       string       `json:"tag"`
+	Type      string       `json:"type,omitempty"`
+	Value     string       `json:"value,omitempty"`
 }
 type Observation struct {
 	Baseline           string               `json:"baseline,omitempty"`
@@ -342,6 +343,7 @@ type Observation struct {
 	Elements   []ElementReference `json:"elements"`
 }
 type ResearchRecord struct {
+	Truncated  bool    `json:"truncated,omitempty"`
 	ID         string  `json:"id"`
 	Text       string  `json:"text"`
 	Href       *string `json:"href"`
@@ -354,28 +356,32 @@ type CollectionRecord struct {
 	Query *string `json:"query"`
 }
 type Collection struct {
-	ID                string             `json:"id"`
-	Name              string             `json:"name"`
-	ProfileID         string             `json:"profileId"`
-	Query             string             `json:"query"`
-	Records           []CollectionRecord `json:"records"`
-	Completeness      string             `json:"completeness"`
-	TerminationReason string             `json:"terminationReason"`
-	ExpectedCount     *int               `json:"expectedCount"`
-	CreatedAt         string             `json:"createdAt"`
-	UpdatedAt         string             `json:"updatedAt"`
+	TextClipped        bool               `json:"textClipped,omitempty"`
+	OmittedByReadLimit bool               `json:"omittedByReadLimit,omitempty"`
+	ID                 string             `json:"id"`
+	Name               string             `json:"name"`
+	ProfileID          string             `json:"profileId"`
+	Query              string             `json:"query"`
+	Records            []CollectionRecord `json:"records"`
+	Completeness       string             `json:"completeness"`
+	TerminationReason  string             `json:"terminationReason"`
+	ExpectedCount      *int               `json:"expectedCount"`
+	CreatedAt          string             `json:"createdAt"`
+	UpdatedAt          string             `json:"updatedAt"`
 }
 type CollectionSummary struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	ProfileID         string `json:"profileId"`
-	Query             string `json:"query"`
-	RecordCount       int    `json:"recordCount"`
-	Completeness      string `json:"completeness"`
-	TerminationReason string `json:"terminationReason"`
-	ExpectedCount     *int   `json:"expectedCount"`
-	CreatedAt         string `json:"createdAt"`
-	UpdatedAt         string `json:"updatedAt"`
+	TextClipped        bool   `json:"textClipped,omitempty"`
+	OmittedByReadLimit bool   `json:"omittedByReadLimit,omitempty"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	ProfileID          string `json:"profileId"`
+	Query              string `json:"query"`
+	RecordCount        int    `json:"recordCount"`
+	Completeness       string `json:"completeness"`
+	TerminationReason  string `json:"terminationReason"`
+	ExpectedCount      *int   `json:"expectedCount"`
+	CreatedAt          string `json:"createdAt"`
+	UpdatedAt          string `json:"updatedAt"`
 }
 type CollectionRecordPage struct {
 	Items      []CollectionRecord `json:"items"`
@@ -651,6 +657,7 @@ type CommandResult struct {
 	State *WorkspaceState `json:"state,omitempty"`
 }
 type Command struct {
+	ExpectedTarget   *ExpectedTarget       `json:"expectedTarget,omitempty"`
 	Members          []EvaluationMember    `json:"members,omitempty"`
 	ConsoleCapture   bool                  `json:"consoleCapture,omitempty"`
 	Dialogs          DialogPolicy          `json:"dialogs,omitempty"`
@@ -781,7 +788,7 @@ type BrowserRuntime interface {
 	CDPEndpoint(context.Context, string) (string, error)
 	DraftDigest(context.Context, string, ...Locator) (string, error)
 	Act(context.Context, string, BrowserAction, ...InputPolicy) error
-	Extract(context.Context, string, ExtractInput) ([]ResearchRecord, error)
+	Extract(context.Context, string, ExtractInput) (Extraction, error)
 	Verify(context.Context, string, Verification) (VerificationResult, error)
 	Screenshot(context.Context, string) ([]byte, error)
 	Record(context.Context, string, bool) (*RuntimeArtifact, error)

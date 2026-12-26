@@ -30,6 +30,7 @@ The executable commands live in [package.json](../package.json). Common checks a
 npm run docs:check
 npm run typecheck
 npm run check
+npm run test:ui
 npm test
 npm run build
 npm run test:e2e

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -37,12 +38,12 @@ func sourceAllowed(path string) bool {
 	}
 	for _, part := range strings.Split(path, "/") {
 		switch part {
-		case ".data", ".references", ".scratch", "node_modules", ".git", "graft", "artifacts", "test-results", "playwright-report":
+		case ".data", ".references", ".scratch", ".impeccable", "node_modules", ".git", "graft", "artifacts", "test-results", "playwright-report":
 			return false
 		}
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".log", ".sqlite", ".db", ".webm", ".mp4", ".mov", ".har", ".trace", ".zip", ".tar", ".gz", ".dmg", ".bin", ".pem", ".key":
+	case ".log", ".sqlite", ".db", ".webm", ".wav", ".aiff", ".mp3", ".m4a", ".mp4", ".mov", ".har", ".trace", ".zip", ".tar", ".gz", ".dmg", ".bin", ".pem", ".key":
 		return false
 	}
 	switch filepath.Base(path) {
@@ -66,8 +67,11 @@ func sourceAllowed(path string) bool {
 		}
 		return false
 	}
+	if strings.HasPrefix(path, ".agents/") {
+		return slices.Contains(buildinfo.ShippedSkills(), path)
+	}
 	switch path {
-	case "go.mod", "go.sum", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "playwright.config.ts", "index.html", "THIRD_PARTY_NOTICES.md", "README.md", "PRODUCT.md", "DESIGN.md", "CONTEXT.md", "AGENTS.md", ".gitignore":
+	case "LICENSE", "go.mod", "go.sum", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "playwright.config.ts", "index.html", "THIRD_PARTY_NOTICES.md", "README.md", "PRODUCT.md", "DESIGN.md", "CONTEXT.md", "AGENTS.md", ".gitignore":
 		return true
 	}
 	return false

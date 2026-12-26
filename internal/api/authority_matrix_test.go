@@ -42,8 +42,8 @@ func (matrixBrowser) DraftDigest(context.Context, string, ...domain.Locator) (st
 func (matrixBrowser) Act(context.Context, string, domain.BrowserAction, ...domain.InputPolicy) error {
 	return nil
 }
-func (matrixBrowser) Extract(context.Context, string, domain.ExtractInput) ([]domain.ResearchRecord, error) {
-	return nil, nil
+func (matrixBrowser) Extract(context.Context, string, domain.ExtractInput) (domain.Extraction, error) {
+	return domain.Extraction{}, nil
 }
 func (matrixBrowser) Verify(context.Context, string, domain.Verification) (domain.VerificationResult, error) {
 	return domain.VerificationResult{}, nil
@@ -119,7 +119,10 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 		matrixCase{"events", "GET", "/api/events", "", domain.AuthorityRead},
 		matrixCase{"screencast", "GET", "/api/sessions/missing/screencast", "", domain.AuthorityHuman},
 		matrixCase{"preview", "GET", "/api/sessions/missing/preview.jpg", "", domain.AuthorityRead},
+		matrixCase{"window preview", "GET", "/api/sessions/missing/preview.jpg?overview=1", "", domain.AuthorityHuman},
 		matrixCase{"upload", "POST", "/api/uploads", "", domain.AuthorityRun},
+		matrixCase{"voice", "GET", "/api/voice", "", domain.AuthorityHuman},
+		matrixCase{"voice transcribe", "POST", "/api/voice/transcribe", "", domain.AuthorityHuman},
 		matrixCase{"connection", "GET", "/api/connection", "", domain.AuthorityHuman},
 		matrixCase{"reveal", "POST", "/api/connection/reveal-token", "", domain.AuthorityHuman},
 		matrixCase{"tokens list", "GET", "/api/connection/tokens", "", domain.AuthorityHuman},
@@ -216,7 +219,7 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 		"attention.list": 200, "outcome.reconcile": 409, "reconcile run": 409,
 		"profile.open": 404, "session.attach": 404, "session.detach": 404,
 		"clients list": 200, "clients connect": 200,
-		"operation.list": 200, "task.defaults": 200, "task.list": 200, "run.list": 200, "profile.create": 200, "settings.update": 200, "create unattended": 200, "state": 200, "events": 200, "screencast": 400, "connection": 200, "reveal": 200, "tokens list": 200, "tokens create": 200, "diagnostics preview": 200, "diagnostics export": 200, "external open": 200,
+		"window preview": 404, "voice": 200, "voice transcribe": 415, "operation.list": 200, "task.defaults": 200, "task.list": 200, "run.list": 200, "profile.create": 200, "settings.update": 200, "create unattended": 200, "state": 200, "events": 200, "screencast": 400, "connection": 200, "reveal": 200, "tokens list": 200, "tokens create": 200, "diagnostics preview": 200, "diagnostics export": 200, "external open": 200,
 		"session.bind": 400, "task.preview": 400, "task.save": 400, "profile.enginePolicy": 400, "upload": 400, "session.quick": 409,
 		"health": 200, "bootstrap": 200, "whoami": 200, "unresolved attention": 400, "tokens rotate": 200, "tokens revoke": 200,
 		"proxy.list": 200, "bulk.get": 404, "profile.identity": 404, "proxy.check": 404,

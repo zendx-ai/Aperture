@@ -71,7 +71,7 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 				}
 			}
 		} else if c.OmitState {
-			if e := w.refreshLiveSession(ctx, data.Session); e != nil && domain.CommandAuthorityFor(c) == domain.AuthorityRead {
+			if e := w.refreshLiveSession(inspectionContext(ctx, p), data.Session); e != nil && domain.CommandAuthorityFor(c) == domain.AuthorityRead {
 				return out, e
 			}
 		}
@@ -238,7 +238,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "session.extract":
 		var input domain.ExtractInput
 		if err = strict(c.Input, &input); err == nil {
-			data, err = w.extract(ctx, c.SessionID, input, p, c.Lease)
+			data, err = w.extract(ctx, c.SessionID, input, p, c.Lease, c.ExpectedTarget)
 		}
 	case "session.screenshot":
 		var s domain.Session

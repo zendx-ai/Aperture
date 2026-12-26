@@ -76,7 +76,9 @@ func fillElement(ctx context.Context, guard *targetGuard, text string) error {
 	if text == "" {
 		return pressKey(ctx, guard.page, guard, "Backspace", false)
 	}
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	return page.InsertText(text)
 }
 
@@ -211,7 +213,9 @@ func fillStructuredControl(ctx context.Context, guard *targetGuard, text string)
 	if err := guard.verifyDocument(ctx); err != nil {
 		return err
 	}
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	result, err := el.Context(ctx).Evaluate(rod.Eval(`function(value) { if(this.disabled||this.readOnly||this.getAttribute('aria-disabled')==='true'||this.matches(':disabled'))return false; this.value=value; if(this.value!==value)return false; this.dispatchEvent(new Event('input',{bubbles:true})); this.dispatchEvent(new Event('change',{bubbles:true})); return true }`, text))
 	if err != nil {
 		return err
@@ -258,7 +262,9 @@ func typeElement(ctx context.Context, guard *targetGuard, text string) error {
 				return failure("STALE_OBSERVATION", "Input focus changed while typing.")
 			}
 		}
-		markDispatch(ctx)
+		if err := markDispatch(ctx); err != nil {
+			return err
+		}
 		if e := el.Page().Context(ctx).InsertText(string(character)); e != nil {
 			return e
 		}
@@ -315,23 +321,6 @@ func modifiers(keys []input.Key) int {
 		value |= key.Modifier()
 	}
 	return value
-}
-
-func dispatchKey(ctx context.Context, p *rod.Page, guard *targetGuard, key input.Key, down bool, modifier int) error {
-	kind := proto.InputDispatchKeyEventTypeKeyUp
-	if down {
-		if err := guard.verifyDispatch(ctx); err != nil {
-			return err
-		}
-		kind = proto.InputDispatchKeyEventTypeKeyDown
-	}
-	event := key.Encode(kind, modifier)
-	// Rod looks up macOS editing commands by the bare key, so Meta+A never selected all.
-	if down && key == input.KeyA && modifier&input.ModifierMeta != 0 {
-		event.Commands = []string{"selectAll"}
-	}
-	markDispatch(ctx)
-	return event.Call(p.Context(ctx))
 }
 
 func keyName(value string) (input.Key, bool) {
@@ -406,12 +395,19 @@ func selectOptions(ctx context.Context, guard *targetGuard, a domain.BrowserActi
 		return err
 	}
 	// Focus can run page handlers, so validation is repeated before changing selection.
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	if err := focusActionElement(ctx, guard); err != nil {
 		return err
 	}
 	if err := guard.verifyDocument(ctx); err != nil {
 		return err
+	}
+	if _, guarded := domain.ExpectedTargetFromContext(ctx); guarded {
+		if err := markDispatch(ctx); err != nil {
+			return err
+		}
 	}
 	v, err := el.Context(ctx).Evaluate(rod.Eval(`function(request,byLabel){const check=(`+selectValidation+`).call(this,request,byLabel);if(check.error)return check.error;for(const o of this.options)o.selected=check.selected.includes(o.index);this.dispatchEvent(new Event('input',{bubbles:true}));this.dispatchEvent(new Event('change',{bubbles:true}));return ''}`, *values, a.Labels != nil).ByUser())
 	if err != nil {

@@ -1,14 +1,12 @@
 package agent
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -191,9 +189,14 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 		}
 		return &requestError{status: response.StatusCode, code: problem.Error.Code, message: problem.Error.Message, operationID: problem.Error.OperationID, fingerprint: credentialFingerprint(token), batch: problem.Data.Batch, blockers: blockers}
 	}
-	if err := json.NewDecoder(bufio.NewReaderSize(response.Body, 64<<10)).Decode(out); err != nil {
-		var networkError net.Error
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &networkError) {
+	// Each successful reply is a single JSON value. Read it once to avoid
+	// repeatedly moving the accumulated value as short HTTP chunks arrive.
+	var data bytes.Buffer
+	if _, err := data.ReadFrom(response.Body); err != nil {
+		return &transportError{}
+	}
+	if err := json.NewDecoder(&data).Decode(out); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return &transportError{}
 		}
 		return &workspaceResponseError{err}
@@ -446,6 +449,7 @@ func CompactState(state domain.WorkspaceState) any {
 		collections = append(collections, map[string]any{
 			"id": collection.ID, "name": collection.Name, "profileId": collection.ProfileID, "query": collection.Query,
 			"completeness": collection.Completeness, "terminationReason": collection.TerminationReason, "expectedCount": collection.ExpectedCount,
+			"textClipped": collection.TextClipped, "omittedByReadLimit": collection.OmittedByReadLimit,
 			"createdAt": collection.CreatedAt, "updatedAt": collection.UpdatedAt, "recordCount": collection.RecordCount,
 		})
 	}

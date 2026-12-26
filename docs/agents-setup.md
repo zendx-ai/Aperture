@@ -42,7 +42,9 @@ The project defaults to the current folder. Doctor checks standard user location
 
 Copy [the Aperture Browser skill](../.agents/skills/aperture-browser/SKILL.md) (with its `references/` folder) and [the Tasks skill](../.agents/skills/aperture-tasks/SKILL.md) for complete end-to-end recipes across CLI, MCP, and HTTP — including profiles, proxies, region matching, groups, templates, bulk ops, cookies, CSV import, retention, encrypted archives, and human-only boundaries. For the compact CLI-only quick-start, copy [the CLI skill](agents/aperture-cli/SKILL.md) to `~/.claude/skills/aperture-cli/SKILL.md` for Claude Code or `~/.agents/skills/aperture-cli/SKILL.md` for Codex. Repositories cloned directly already expose `.agents/skills/aperture-browser/SKILL.md` and `.agents/skills/aperture-tasks/SKILL.md`. Keep the frontmatter. [Claude Code skills](https://code.claude.com/docs/en/skills) and [official OpenAI skill locations](https://developers.openai.com/codex/skills) describe discovery.
 
-The skills teach observation, actions, Wave 3 workspace operations, request IDs, uncertainty and human handoff.
+The skills teach observation, actions, workspace operations, request IDs, uncertainty and human handoff. Use the [command reference](reference/commands.md) that matches your installed release. The GitHub links inside a copied skill follow the main branch. The Browser and Tasks skills must remain sibling directories for their cross-links to work.
+
+The Windows view and microphone controls are human operator features in the trusted application, outside CLI/MCP. Agents cannot start listening. Workspace settings, diagnostics export and connection/credential setup also require the human UI; bearer tokens cannot perform these actions.
 
 ## Observe before input
 
@@ -51,6 +53,10 @@ Start from [the API session flow](API.md#session-flow), then observe before inpu
 Use `diff` with the same filters for repeated reads. A full snapshot after frame replacement requires fresh references for the replaced frame. Re-observe after `stale_observation`. Inspect the original receipt after an uncertain submission before retrying.
 
 [Observation options](reference/commands.md#observation-options) defines fields, limits, baseline reasons and frame metadata. [The CLI skill](agents/aperture-cli/SKILL.md) provides commands. Real-browser qualification remains pending.
+
+### Keep work on the intended page
+
+Keep a separate session ID and control grant for each live profile. A number in [Windows](windows.md) helps a person select a preview. It is never an API session ID. For delayed actions or a collection, use [expectedTarget](reference/commands.md#guard-a-delayed-action-or-collection) and handle a stale result by observing again. When a click or fill depends on a specific control, use a fresh `ref` and include the observation’s `snapshotId` as `expectedTarget.reviewedSnapshotId`. A changed or expired control requires a fresh observation. Check the receipt before retrying. See [local benchmarks](agent-benchmarks.md) for measured workloads and batching trade-offs.
 
 ## Handle dialogs and files
 

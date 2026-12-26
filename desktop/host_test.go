@@ -75,8 +75,8 @@ func (b *waitingBrowser) Act(ctx context.Context, _ string, _ domain.BrowserActi
 	<-ctx.Done()
 	return ctx.Err()
 }
-func (b *waitingBrowser) Extract(context.Context, string, domain.ExtractInput) ([]domain.ResearchRecord, error) {
-	return nil, nil
+func (b *waitingBrowser) Extract(context.Context, string, domain.ExtractInput) (domain.Extraction, error) {
+	return domain.Extraction{}, nil
 }
 func (b *waitingBrowser) Verify(context.Context, string, domain.Verification) (domain.VerificationResult, error) {
 	return domain.VerificationResult{}, nil

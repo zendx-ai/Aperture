@@ -36,7 +36,7 @@ type Workspace interface {
 	RevokeCredential(context.Context, string) error
 	Execute(context.Context, domain.Command, domain.Principal) (domain.CommandResult, error)
 	Preview(context.Context, string, domain.Principal) ([]byte, error)
-	PreviewWithMeta(context.Context, string, domain.Principal) (domain.PreviewFrame, error)
+	PreviewWithMeta(context.Context, string, domain.Principal, domain.PreviewUse) (domain.PreviewFrame, error)
 	ArtifactFile(string) (path, name, mime string, err error)
 	ArtifactAuthority(string) (domain.Authority, error)
 	SubscribeEvents(lastEventID string, p domain.Principal, authorize func(workspace.WorkspaceEvent, domain.Principal) (workspace.WorkspaceEvent, bool)) *workspace.EventSubscription
@@ -59,6 +59,7 @@ type Options struct {
 }
 
 type Server struct {
+	speech         *speechService
 	cdpMu          sync.Mutex
 	cdpCommands    sync.WaitGroup
 	cdpConnections map[*cdpConnection]bool
@@ -111,7 +112,7 @@ func New(workspace Workspace, options Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{workspace: workspace, options: options, tokens: tokens, uiToken: uiToken, uiSecret: uiSecret, lab: lab, sseStreams: map[string]int{}, sseDone: make(chan struct{})}, nil
+	return &Server{speech: newSpeechService(), workspace: workspace, options: options, tokens: tokens, uiToken: uiToken, uiSecret: uiSecret, lab: lab, sseStreams: map[string]int{}, sseDone: make(chan struct{})}, nil
 }
 
 // LaunchURL opens the trusted UI at endpoint. The fragment carrying the
@@ -261,6 +262,8 @@ func (s *Server) principal(r *http.Request) (domain.Principal, *http.Request, fu
 func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
 	path := r.URL.Path
 	switch {
+	case path == "/api/voice" || path == "/api/voice/transcribe":
+		s.voiceRoute(w, r, principal)
 	case strings.HasPrefix(path, "/api/connection/tokens"):
 		s.tokenRoutes(w, r, principal)
 	case path == "/api/diagnostics/preview" || path == "/api/diagnostics/export":
@@ -355,8 +358,13 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		}
 		var frame domain.PreviewFrame
 		var err error
-		if r.URL.Query().Get("pick") == "1" && principal.Kind == "human" {
-			frame, err = s.workspace.PreviewWithMeta(r.Context(), id, principal)
+		if r.URL.Query().Get("overview") == "1" {
+			if !requireAuthority(w, r, principal, domain.AuthorityHuman) {
+				return
+			}
+			frame, err = s.workspace.PreviewWithMeta(r.Context(), id, principal, domain.PreviewForOverview)
+		} else if r.URL.Query().Get("pick") == "1" && principal.Kind == "human" {
+			frame, err = s.workspace.PreviewWithMeta(r.Context(), id, principal, domain.PreviewForPicker)
 			if errors.Is(err, domain.ErrNotImplemented) {
 				err = nil
 			}
@@ -378,6 +386,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		w.Header().Set("Content-Type", contentType)
 		if frame.PageID != "" {
 			w.Header().Set("X-Aperture-Page-Id", frame.PageID)
+			if r.URL.Query().Get("overview") == "1" {
+				w.Header().Set("X-Aperture-Page-Revision", strconv.Itoa(frame.Revision))
+			}
 		}
 		if frame.DocKey != "" {
 			w.Header().Set("X-Aperture-Doc-Key", frame.DocKey)

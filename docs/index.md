@@ -8,6 +8,8 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 
 ## Use Aperture
 
+[Work across windows](windows.md) to open two practice browsers, direct one by number and collect from both.
+
 1. [Install and launch](../README.md#quick-start).
 2. [Complete the practice workflow](guide.md): collect five records, export them, review a note and restore a checkpoint.
    [Repeat a collection Task](tasks.md): configure a source, recover a Run and compare saved results.
@@ -18,6 +20,8 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 The interactive page opens directly in a browser from this checkout. In a source viewer that displays HTML text, download/open the file or use the local preview instructions in [Documentation maintenance](DOCUMENTATION.md#preview-and-check).
 
 ## Connect an agent
+
+[Measure agent workloads](agent-benchmarks.md) with a local form and a 30,000-row fixture.
 
 - [Connection and API guide](API.md): HTTP authentication, CLI/MCP, ownership, observations and declared writes.
 - [Client setup guide](agents-setup.md): scoped token files, five client configurations, doctor and the Agent Skills.

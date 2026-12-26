@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -56,15 +57,17 @@ type ArchiveManifest struct {
 }
 
 type archivePayloadMeta struct {
-	Format           string              `json:"format"`
-	Version          int                 `json:"version"`
-	Profile          domain.Profile      `json:"profile"`
-	Proxy            *domain.Proxy       `json:"proxy,omitempty"`
-	ProxyCredentials *domain.ProxySecret `json:"proxyCredentials,omitempty"`
-	Files            []savedFile         `json:"files"`
+	PortableEngine   *domain.PortableProfileEngine `json:"portableEngine,omitempty"`
+	Format           string                        `json:"format"`
+	Version          int                           `json:"version"`
+	Profile          domain.Profile                `json:"profile"`
+	Proxy            *domain.Proxy                 `json:"proxy,omitempty"`
+	ProxyCredentials *domain.ProxySecret           `json:"proxyCredentials,omitempty"`
+	Files            []savedFile                   `json:"files"`
 }
 
 type PreparedArchiveExport struct {
+	portableEngine   *domain.PortableProfileEngine
 	w                *Workspace
 	profile          domain.Profile
 	profileDir       string
@@ -179,6 +182,14 @@ func (w *Workspace) PrepareArchiveExport(ctx context.Context, profileID, passphr
 	}
 	files = filterPortableArchiveFiles(files)
 
+	var portableEngine *domain.PortableProfileEngine
+	if runtime, ok := w.runtime.(domain.PortableProfileEngineRuntime); ok && profile.Engine == "chromium" {
+		portableEngine, err = runtime.DescribePortableProfileEngine(profileDir)
+		if err != nil {
+			release()
+			return nil, asError(err)
+		}
+	}
 	engineVer := w.lastEngineVersion(profile.ID)
 	manifest := ArchiveManifest{
 		Format:             archiveFormat,
@@ -198,6 +209,7 @@ func (w *Workspace) PrepareArchiveExport(ctx context.Context, profileID, passphr
 		Exclusions:         append([]string{}, portableArchiveExclusions...),
 	}
 	return &PreparedArchiveExport{
+		portableEngine:   portableEngine,
 		w:                w,
 		profile:          profile,
 		profileDir:       profileDir,
@@ -287,6 +299,7 @@ func (p *PreparedArchiveExport) WriteArchive(dst io.Writer) error {
 func (p *PreparedArchiveExport) writeInnerTar(pw *io.PipeWriter) error {
 	tw := tar.NewWriter(pw)
 	meta := archivePayloadMeta{
+		PortableEngine:   p.portableEngine,
 		Format:           archiveFormat,
 		Version:          1,
 		Profile:          p.profile,
@@ -422,13 +435,13 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 	if err != nil {
 		return nil, nil, fail("invalid_archive", "Archive manifest could not be read.", 400)
 	}
-	manifestRaw, err := io.ReadAll(io.LimitReader(mr, 1<<20))
+	manifestRaw, err := io.ReadAll(io.LimitReader(mr, (1<<20)+1))
 	mr.Close()
 	if err != nil {
 		return nil, nil, fail("invalid_archive", "Archive manifest could not be read.", 400)
 	}
 	var manifest ArchiveManifest
-	if err := json.Unmarshal(manifestRaw, &manifest); err != nil || manifest.Format != archiveFormat || manifest.Version != 1 || manifest.Schema != archiveSchema || manifest.KDF != "pbkdf2-sha256" || manifest.Iterations != archiveIterations || manifest.ChunkBytes != archiveChunkSize {
+	if len(manifestRaw) > 1<<20 || decodeArchiveMetadata(manifestRaw, &manifest) != nil || manifest.Format != archiveFormat || manifest.Version != 1 || manifest.Schema != archiveSchema || manifest.KDF != "pbkdf2-sha256" || manifest.Iterations != archiveIterations || manifest.ChunkBytes != archiveChunkSize {
 		return nil, nil, fail("invalid_archive", "Unsupported archive manifest format.", 400)
 	}
 
@@ -578,6 +591,22 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 		newProfile.ProxyID = &px.ID
 	} else {
 		newProfile.ProxyID = nil
+	}
+
+	if meta.PortableEngine != nil && (meta.Profile.Engine != "chromium" || manifest.Engine != "chromium") {
+		return nil, nil, fail("engine_policy_invalid", "Portable regular Chrome metadata does not match the archived engine.", 400)
+	}
+	if newProfile.Engine == "chromium" {
+		if admission, ok := w.runtime.(domain.PortableProfileEngineRuntime); ok {
+			if err := admission.PreparePortableProfileEngine(ctx, stageDir, meta.PortableEngine); err != nil {
+				if asError(err).Code == "legacy_engine_review_required" {
+					return nil, nil, fail("legacy_engine_review_required", "This archive lacks verified Chrome compatibility. Review the original source profile and export it again. Without the source profile this archive cannot be restored automatically.", 409)
+				}
+				return nil, nil, asError(err)
+			}
+		} else if meta.PortableEngine != nil {
+			return nil, nil, fail("engine_policy_unsupported", "This runtime cannot admit portable engine compatibility.", 409)
+		}
 	}
 
 	finalDir := filepath.Join(w.dataDir, "profiles", newProfile.ID)
@@ -851,7 +880,7 @@ func untarArchivePayload(r io.Reader, dstDir string) (*archivePayloadMeta, []dom
 				return nil, nil, fail("invalid_archive", "Archive metadata could not be read.", 400)
 			}
 			var m archivePayloadMeta
-			if err := json.Unmarshal(raw, &m); err != nil {
+			if err := decodeArchiveMetadata(raw, &m); err != nil {
 				return nil, nil, fail("invalid_archive", "Archive metadata is invalid.", 400)
 			}
 			meta = &m
@@ -1079,4 +1108,13 @@ func (w *Workspace) lastEngineVersion(profileID string) *string {
 		return nil
 	}
 	return &latest
+}
+
+// Apply the same canonical key and duplicate checks as other configuration
+// imports. Typed decoding alone would accept aliases or take the last value.
+func decodeArchiveMetadata(raw []byte, out any) error {
+	if err := domain.CheckConfigFields(raw, out); err != nil {
+		return err
+	}
+	return domain.DecodeStrict(bytes.NewReader(raw), out)
 }

@@ -208,3 +208,56 @@ func TestPrivateSourceSnapshotPreservesDirtyInputsAndExcludesPrivateWork(t *test
 		t.Fatal("tampered retained source accepted")
 	}
 }
+
+func TestSourceSnapshotRetainsOnlyShippedSkillFilesAndLicense(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if output, err := exec.Command("git", "init", "--quiet").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, output)
+	}
+	expected := []string{
+		"LICENSE",
+		".agents/skills/aperture-browser/SKILL.md",
+		".agents/skills/aperture-browser/references/full-feature-recipes.md",
+		".agents/skills/aperture-browser/references/mcp-tools.md",
+		".agents/skills/aperture-tasks/SKILL.md",
+	}
+	excluded := []string{
+		".agents/skills/unrelated/SKILL.md",
+		".agents/skills/aperture-browser/references/private-notes.md",
+		".agents/skills/aperture-tasks/recording.wav",
+		"docs/.impeccable/review.md",
+		"scripts/recorded-command.wav",
+	}
+	for _, path := range append(expected, excluded...) {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(path), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hash, err := release.SourceHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := buildinfo.Info{Version: "1.2.3", Revision: "0123456789012345678901234567890123456789", Platform: "darwin/amd64"}
+	snapshot := filepath.Join(t.TempDir(), "Test.source")
+	if err := release.CaptureSource(snapshot, build, hash); err != nil {
+		t.Fatal(err)
+	}
+	restored := filepath.Join(t.TempDir(), "restored")
+	if err := release.RestoreSource(snapshot, restored, hash, build); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range expected {
+		data, err := os.ReadFile(filepath.Join(restored, path))
+		if err != nil || string(data) != path {
+			t.Errorf("shipped input missing: %s", path)
+		}
+	}
+	for _, path := range excluded {
+		if _, err := os.Stat(filepath.Join(restored, path)); !os.IsNotExist(err) {
+			t.Errorf("private input included: %s", path)
+		}
+	}
+}

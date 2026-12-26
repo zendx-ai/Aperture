@@ -6,15 +6,22 @@ Use the [complete command reference](reference/commands.md) for exact fields, de
 
 ## HTTP
 
+The trusted Windows view can use [local speech](windows.md#local-speech). `POST /api/voice/transcribe` accepts `language=en` (default) or `zh`, `Content-Type: audio/wav`, a 44-byte RIFF/WAVE PCM header and up to 20 seconds of mono 16 kHz signed 16-bit little-endian audio. It returns `{"text":"..."}`. The controller accepts this request only with a human UI session. A busy recognizer returns 409. Unsupported input, missing configuration and recognizer errors are surfaced separately. Transcription never performs a browser action.
+
+Use an [expected target](reference/commands.md#guard-a-delayed-action-or-collection) on `session.act` or `session.extract` to reject changed sessions, active tabs and document revisions.
+
 | Route | Result |
 | --- | --- |
 | `GET /api/health` | Service version and readiness; no authentication required |
 | `GET /api/bootstrap` | Establish the local human UI cookie after Host/Origin checks; the app calls this during startup |
 | `GET /api/whoami` | This token’s `{credentialId, name, scope, client, clientNote}`; `client` is caller-supplied |
+| `GET /api/voice` | Human UI only. Returns local recognition availability and an optional setup message. No executable or model paths. |
+| `POST /api/voice/transcribe?language=en` | Human UI only. Accepts one canonical PCM WAV recording and returns text. See [Windows and voice](windows.md). |
 | `GET /api/state` | Profiles, engines, sessions, collection summaries, proposals, bounded operation history, artifacts, checkpoints and settings |
 | `GET /api/events` | Server-Sent Events stream for committed workspace changes (`Last-Event-ID`, bounded queue, 15s heartbeat, up to 8 streams/credential; `read` scope) |
 | `POST /api/command` | One typed workspace command returning `data` and an optional `state` summary. |
-| `GET /api/sessions/:id/preview.jpg` | Current page image (PNG content type); requires `read` authority, like observation |
+| `GET /api/sessions/:id/preview.jpg?overview=1` | Human-only live image with `X-Aperture-Page-Id` and `X-Aperture-Page-Revision`. Check both against current session state before showing the image. Overview images have no coordinate-picking receipt. |
+| `GET /api/sessions/:id/preview.jpg` | Current page image. Read the response MIME type. Requires `read` authority, like observation |
 | `GET /api/sessions/:id/screencast` | WebSocket interactive screencast for human-controlled worker sessions (`human` UI cookie only; admin tokens rejected; single viewer; serialized fenced input) |
 | `GET /api/artifacts/:id/file` | Stored kind determines authority: ordinary outputs read, checkpoint/cookie/archive payloads admin, unknown kinds rejected; supports byte ranges for video seeking |
 | `POST /api/uploads` | Multipart field `file`, up to 20 MiB; returns `fileId`, byte count and SHA-256 for an exact file binding or upload action |
@@ -346,7 +353,10 @@ Frames arrive as JSON text messages `{type: "frame", pageId, docKey, frameId, or
 | `GET /api/artifacts/:id/file: unknown kind` | Denied | None | None | Fail closed before opening a file |
 | `POST /api/uploads` | `run` | None | None | Bounded private staging; use requires control |
 | `POST /api/archives/:id` | `admin` (`human` with credentials) | None | None | Streaming `APSTRM01` STREAM ZIP export binding manifest SHA-256 hash (`includeProxyCredentials` requires human; aborts on stream error) |
-| `POST /api/archives` | `admin` | None | None | Streaming multipart encrypted archive import (2 GiB limit, 8–1024 byte passphrase; resets `strictProxy`, excludes host engine policy, verifies cookies before publishing) |
+| `POST /api/archives` | `admin` | None | None | Streaming multipart encrypted archive import (2 GiB limit, 8–1024 byte passphrase; resets `strictProxy`, excludes host launch paths, checks [engine compatibility](guide.md#portable-engine-compatibility) and verifies cookies before publishing) |
+| `GET /api/sessions/:id/preview.jpg?overview=1` | `human` | None | None | Read-only tile, no picker metadata |
+| `GET /api/voice` | `human` | None | None | Checks local configuration without starting the microphone |
+| `POST /api/voice/transcribe` | `human` | None | None | One request at a time. No automatic dispatch or provider fallback |
 | `GET /api/connection` | `human` | None | None | UI cookie |
 | `GET /api/connection/tokens` | `human` | None | None | UI cookie |
 | `POST /api/connection/tokens` | `human` | None | None | UI cookie; name and token scope validated |
@@ -451,7 +461,7 @@ Default isolated evaluation uses `Page.createIsolatedWorld` and its numeric cont
 
 The isolated world separates JavaScript globals only; it shares the DOM, origin and network privileges, so it is not a security sandbox.
 
-`session.console` and `session.network` require read authority without a lease, including during external attachment. Both accept `pageId?`, `cursor?` and `limit?` from 1–200, default 50, and return `{enabled, items, nextCursor, droppedBefore, redaction?}` inside the respective data field. Histories keep at most 500 entries and 1 MiB per page and kind, with a shared 4 MiB session total. Cursors report new entries and network updates. A request update replaces its buffered version with a newer ID; use `requestId` and `startedAt` to associate updates. Histories remain in memory only and are discarded when the runtime session ends.
+`session.console` and `session.network` require read authority without a lease, including during external attachment. Both accept `pageId?`, `cursor?` and `limit?` from 1–200, default 50, and return `{enabled, items, nextCursor, droppedBefore, redaction?}` inside the respective data field. Histories keep at most 500 entries and 1 MiB per page and kind, with a shared 4 MiB session total. Cursors report new entries and network updates. A request update replaces its buffered version with a newer ID; use `requestId` and `startedAt` to associate updates. Histories remain in memory only and are discarded when the runtime session ends. Console and exception event frames over 1 MiB may be dropped at the transport. Check `droppedBefore` even when the returned history is empty.
 
 Console capture requires `consoleCapture: true` on `session.start` or `session.quick`; MCP `aperture_start` accepts the same flag, and CLI start/quick accepts `--console-capture`. Without it, `session.console` returns `enabled: false` with an empty items array. Reopen starts a new session with capture disabled; use an explicit start/quick opt-in to capture again. Network capture stays on. Aperture-owned page and iframe connections enable the Runtime domain for explicit console capture or page-world evaluation; external clients and user-opened DevTools may enable it independently. Aperture consumes protocol values and previews without explicitly invoking getters or stringification. Browser serialization may have observable effects; console capture can increase detectability. Network history contains metadata only, without headers or bodies. Before buffering, redaction strips URL credentials/query/fragment, known injected secrets, authorization and cookie values, and recognized assignments such as `password=`, `token=` and `api_key=`. Free-text secrets cannot be recognized exhaustively. See [the complete result and cursor contract](reference/commands.md#evaluate-and-buffered-diagnostics).
 

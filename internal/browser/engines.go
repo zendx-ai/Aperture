@@ -53,16 +53,24 @@ func (r *Runtime) readBundleVersionCached(executable string) string {
 }
 
 func (r *Runtime) referenceChromeVersion() string {
-	paths := r.nativeCandidates("new")
-	if len(paths) > 0 {
-		if version := r.readBundleVersionCached(paths[0]); version != "" {
-			return version
-		}
+	return r.chromeVersionFor(r.nativeCandidates("new"))
+}
+
+func (r *Runtime) chromeVersionFor(paths []string) string {
+	if len(paths) == 0 {
+		return ""
 	}
+	installed := r.readBundleVersionCached(paths[0])
 	r.mu.Lock()
-	version := r.nativeVersion
+	product, launchedPath := r.nativeVersion, r.nativeVersionPath
 	r.mu.Unlock()
-	return version
+	// Preserve the product reported by the live browser only while it
+	// matches the selected executable and its current bundle version.
+	_, version, _ := strings.Cut(product, "/")
+	if launchedPath == paths[0] && (installed == "" || installed == version) {
+		return product
+	}
+	return installed
 }
 
 type nativeDiscovery struct {
@@ -110,13 +118,13 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 		capture = append(capture, "recording")
 	}
 	status := make([]domain.EngineStatus, 0, len(engineSpecs))
-	refVersion := r.referenceChromeVersion()
+	paths := r.nativeCandidates("new")
+	refVersion := r.chromeVersionFor(paths)
 	for _, kind := range []domain.EngineKind{"chromium", "fingerprint", "native-fingerprint"} {
 		spec := engineSpecs[kind]
 		card := domain.EngineStatus{DisplayModes: kind.DisplayModes(), ID: kind, Name: spec.name, Description: spec.description, EngineFamily: spec.family, Qualification: spec.qualification, KeychainMode: spec.keychain, Capabilities: append(append([]string{}, spec.capabilities...), capture...)}
 		switch kind {
 		case "chromium":
-			paths := r.nativeCandidates("new")
 			card.Available = len(paths) > 0
 			if card.Available {
 				policy := nativeProfilePolicy{Family: engineFamily(paths[0]), KeychainMode: "system"}

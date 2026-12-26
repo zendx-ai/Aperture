@@ -241,6 +241,7 @@ test("narrow navigation reaches every page and returns to a usable profile list"
     await page.setViewportSize({ width: 390, height: 844 });
     const pages = page.getByRole("combobox", { name: "Go to page" });
     const destinations = {
+      windows: ".windows-page",
       attention: ".activity-page h2",
       tasks: ".task-list-item, .task-list-empty:not([role=status])",
       proxies: "[data-testid=add-proxy-button]",
@@ -314,7 +315,7 @@ test("page search works from the keyboard without taking over an open editor", a
   await trigger.click();
   const search = dialog.getByRole("combobox", { name: "Search pages" });
   await expect(search).toBeFocused();
-  await expect(dialog.getByRole("option")).toHaveCount(12);
+  await expect(dialog.getByRole("option")).toHaveCount(13);
   await search.fill("unknown-page");
   await expect(dialog.getByRole("status")).toContainText("No pages match");
   await page.keyboard.press("Escape");

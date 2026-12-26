@@ -8,6 +8,7 @@ export function EnginePolicy({ state }: { state: WorkspaceState }) {
     (profile) =>
       profile.engine === "chromium" &&
       !profile.disposable &&
+      !profile.trashedAt &&
       !state.sessions.some((session) => session.profileId === profile.id && occupied(session)),
   );
   const [profileId, setProfileId] = useState("");
@@ -25,21 +26,21 @@ export function EnginePolicy({ state }: { state: WorkspaceState }) {
 
   return (
     <section className="settings-section">
-      <div className="section-heading">
+      <div className="settings-description">
         <h3>Browser compatibility recovery</h3>
         <p>
           Use this when an existing profile stops with an engine-policy review error. Stop the
           profile first.
         </p>
+        <p className="field-help">
+          Aperture creates a checkpoint before recording your choice. Changing the browser family or
+          keychain can make saved website logins unavailable; a checkpoint does not convert
+          credentials. Legacy mock-keychain mode retains old compatibility and is not a secure
+          credential vault.
+        </p>
       </div>
-      <p className="field-help">
-        Aperture creates a checkpoint before recording your choice. Changing the browser family or
-        keychain can make saved website logins unavailable; a checkpoint does not convert
-        credentials. Legacy mock-keychain mode retains old compatibility and is not a secure
-        credential vault.
-      </p>
       <form
-        className="settings-form"
+        className="settings-controls"
         onSubmit={async (event) => {
           event.preventDefault();
           const result = await runCommand(
@@ -99,7 +100,7 @@ export function EnginePolicy({ state }: { state: WorkspaceState }) {
             <option value="legacy-mock">Legacy mock keychain</option>
           </select>
         </label>
-        <label className="task-checkbox">
+        <label className="checkbox-field align-start">
           <input
             type="checkbox"
             checked={acknowledged}

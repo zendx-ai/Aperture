@@ -79,8 +79,8 @@ func (f *retentionFakeBrowser) Act(context.Context, string, domain.BrowserAction
 	f.actCalls++
 	return nil
 }
-func (f *retentionFakeBrowser) Extract(context.Context, string, domain.ExtractInput) ([]domain.ResearchRecord, error) {
-	return nil, nil
+func (f *retentionFakeBrowser) Extract(context.Context, string, domain.ExtractInput) (domain.Extraction, error) {
+	return domain.Extraction{}, nil
 }
 func (f *retentionFakeBrowser) Verify(context.Context, string, domain.Verification) (domain.VerificationResult, error) {
 	return domain.VerificationResult{}, nil

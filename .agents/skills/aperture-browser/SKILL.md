@@ -11,12 +11,12 @@ Aperture separates **agent-operable commands** from **human-only safety gates**.
 
 ## 1. Connect & Check Authority
 
-Keep the generated environment together (from **Connections → Connect a client** or local setup):
+Use the generated environment from **Connections → Connect a client** as a unit. Copy the full token file path exactly. Its filename is encoded and cannot be inferred from the display name or client ID. The following values are placeholders.
 
 ```sh
 export APERTURE_URL=http://127.0.0.1:4318
 export APERTURE_DATA_DIR=/absolute/path/to/workspace
-export APERTURE_TOKEN_FILE=/absolute/path/to/clients/<hex>.token
+export APERTURE_TOKEN_FILE="/absolute/path/copied/from/Connections"
 export APERTURE_CLIENT=my-agent-1
 unset APERTURE_TOKEN   # avoid overriding APERTURE_TOKEN_FILE
 ```
@@ -25,28 +25,29 @@ unset APERTURE_TOKEN   # avoid overriding APERTURE_TOKEN_FILE
    ```sh
    aperture doctor --project /absolute/project/folder
    ```
-   From a source checkout, use `npm run cli -- doctor` (or `go run ./cmd/aperture doctor`).
-2. Confirm scope and identity:
+   From a source checkout, use `go run ./cmd/aperture doctor` (or `npm run cli -- doctor`). For other commands below, replace `aperture cli` with `npm run -s cli --`.
+2. Confirm scope and identity (the header reads the private token file without printing it):
    ```sh
-   curl -fsS -H "Authorization: Bearer $(cat "$APERTURE_TOKEN_FILE")" "$APERTURE_URL/api/whoami"
+   set +x
+   printf 'Authorization: Bearer %s\n' "$(cat "$APERTURE_TOKEN_FILE")" | curl -fsS -H @- -H "X-Aperture-Client: $APERTURE_CLIENT" "$APERTURE_URL/api/whoami"
    ```
-   - `read`: workspace state, observations, diagnostics (`console`/`network`), downloads, collections, Run outputs, attention inbox, proxy list/identity report, bulk status.
-   - `run`: everything in `read` plus launching/stopping sessions, acquiring/recovering control, acting/batching/evaluating/binding, uploading files, screenshots, extracting collections, checking proxies, creating/verifying proposals, and running/exporting existing Tasks.
+   - `read`: workspace state, observations, diagnostics (`console`/`network`), downloads, collection reads, Run outputs, attention inbox, proxy list/identity report, bulk status.
+   - `run`: everything in `read` plus launching/stopping sessions, acquiring/recovering control, acting/batching/evaluating/binding, uploading files, screenshots, observation snapshots (`toFile`), extracting/exporting collections, checking proxies, creating/verifying proposals, and running/exporting existing Tasks.
    - `admin`: everything in `run` plus `profile.*` mutations (except `allowUnattendedWrites: true` and disabling `strictProxy`), `proxy.create/update/delete/paste/rotate`, `group.*`, `template.*`, `profile.bulk` (except `start`/`stop`), `cookie.export/import`, `profile.importCsv`, `checkpoint.*`, `archive` export/import, `artifact.delete`, `task.save/archive/delete`, `run.delete`, `retention.*`, `profile.keep`, and `session.attach/detach`.
 3. Never print token contents, lease tokens, proxy passwords, or single-use external CDP tickets in logs or replies.
 4. Assign a distinct `APERTURE_CLIENT` per concurrent agent. CLI and MCP store private grants under `<data-dir>/clients/` and hold an exclusive owner lock during operations; a running MCP server's grants cannot be borrowed by another process.
 
-## 2. Start the Workspace Service (if not running)
+## 2. Reach the designated service
 
-If `doctor` reports no running loopback service:
+Use the bare loopback origin from the generated connection. The launch URL with a fragment is a human credential. Never read, log, forward or reuse it. If the designated service is offline, use the operator’s existing service manager or have the operator launch Aperture.
+
+For an explicitly authorized, existing agent-only workspace on a fixed port, a supervisor can start the controller with standard output redirected before process launch. Keep the exact assigned directory, port and asset directory. Do not start a second service or replace an unreachable remote endpoint.
 
 ```sh
-aperture serve --data-dir "$APERTURE_DATA_DIR" --port 4318 --asset-dir /path/to/dist
-# Or from checkout:
-npm run build && npm start
+aperture serve --data-dir "$APERTURE_DATA_DIR" --port 4318 --asset-dir /absolute/path/to/dist >/dev/null
 ```
 
-Port `0` selects a free port for isolated test runs. Only one controller process may open a given `APERTURE_DATA_DIR`.
+Run `aperture doctor` again using the assigned origin and file-backed credential. Leave provisioning and missing credentials to the human Connections flow.
 
 ## 3. Core Browser Loop
 
@@ -74,7 +75,16 @@ Port `0` selects a free port for isolated test runs. Only one controller process
    aperture cli act SESSION_ID '{"type":"click","ref":"CURRENT_REF"}' --request-id click-submit-001
    aperture cli batch SESSION_ID '{"actions":[{"type":"fill","selector":"#q","text":"query"},{"type":"press","key":"Enter"}],"observe":{"maxElements":50}}' --request-id search-001
    ```
-   Re-observe after `stale_observation`. Narrow selectors after `target_ambiguous`. Use `select` for `<select>` controls and `upload` (after `aperture cli upload /abs/file`) for file inputs.
+   For more than one window, track each session by its ID. Never infer a destination from the active tile in the human interface. Capture its current `session.generation` and the observed `pageId` and `revision`. Pass this exact object to `act` or `collect` with `--expected-target`, or as `expectedTarget` in MCP and HTTP. Replace all three sample values with fresh ones, including a zero revision if present.
+   ```sh
+   target='{"generation":3,"pageId":"PAGE_ID","revision":5}'
+   aperture cli collect SESSION_ID article --limit 25 --query "Visible articles" --expected-target "$target"
+   ```
+   For a reviewed click or fill by `ref` in the main document, add `reviewedSnapshotId` to that target object using the same complete observation’s `snapshotId`. This binds the label, type and role to a cached, non-sensitive control. Use fresh evidence if it expires. Omit this extra field for collection, selectors and other action types.
+
+   Inspect `added`, `duplicates`, `collection.completeness` and `collection.terminationReason`. Check `collection.omittedByReadLimit`, `collection.textClipped` and record-level `truncated` flags. Clipping can cause distinct long rows to share a duplicate key. Narrow the selector if the text reader hit its limit. A bounded capture may be partial. For pagination or a repeatable schema, use the Tasks skill. Use a batch only when all actions are known in advance and no intermediate observation is required.
+
+   Re-observe after `stale_target` or `stale_observation`. Narrow selectors after `target_ambiguous`. Use `select` for `<select>` controls and `upload` (after `aperture cli upload /abs/file`) for file inputs.
 5. For consequential/irreversible writes, submit a **proposal** instead of a blind click:
    ```sh
    aperture cli command '{"type":"proposal.create","sessionId":"SESSION_ID","title":"Submit order","requestId":"order-prop-001","action":{"type":"click","selector":"#submit"},"verification":{"selector":"#receipt","text":"Confirmed","timeoutMs":5000}}'
@@ -84,6 +94,10 @@ Port `0` selects a free port for isolated test runs. Only one controller process
    ```sh
    aperture cli stop SESSION_ID
    ```
+
+### Handoff to a person
+
+Windows, speech capture, settings, access grants and approval dialogs belong to the human operator. An agent uses its own scope and control grant. If a human owns a session or is reviewing a dialog, wait for explicit handoff. Never read the local UI’s bootstrap credential or use voice endpoints to issue agent commands.
 
 ## 4. Handle Failures & Uncertainty
 
@@ -108,9 +122,11 @@ Port `0` selects a free port for isolated test runs. Only one controller process
 - **Safe maintenance:** Cookie/archive maintenance selects supported display modes from the admitted profile snapshot (including `window` for `fingerprint`). Pre-mutation cookie import failures and non-mutating empty merges release their request reservation; crashes/dual write failures recover to `operation_uncertain` on workspace restart.
 - **Runtime discovery honesty:** Default `isolated` `session.evaluate` leaves CDP `Runtime` disabled; `world: "page"` evaluation and `--console-capture` enable it until session stop (`runtimeEnabled: true`).
 
+The Windows view (numbered session previews) and microphone controls are human operator features in the trusted application, outside CLI and MCP. Agents cannot start listening or issue voice commands. Workspace settings are human-only; inspect them in state and request operator changes when needed.
+
 ## 6. Reference Index
 
 - Complete CLI, `command` JSON, and HTTP recipes for **every** feature (profiles, proxies, groups, templates, bulk, cookies, CSV, sessions, observation v2, all 18 actions, collections, checkpoints, archives, retention, external CDP, and full human-only matrix): [`references/full-feature-recipes.md`](references/full-feature-recipes.md)
 - All 28 MCP tools and when to drop down to CLI `command` / HTTP: [`references/mcp-tools.md`](references/mcp-tools.md)
 - Repeatable durable Tasks & Runs end-to-end: [`../aperture-tasks/SKILL.md`](../aperture-tasks/SKILL.md)
-- Authoritative wire specification: [`../../../docs/reference/commands.md`](../../../docs/reference/commands.md)
+- Authoritative wire specification: [Command reference](https://github.com/zendx-ai/Aperture/blob/main/docs/reference/commands.md) or the matching release’s local `docs/reference/commands.md`

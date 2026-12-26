@@ -503,6 +503,8 @@ func TestCoordinatorBootstrapSetupBoundsRetainedPage(t *testing.T) {
 			deadline, ok := ctx.Deadline()
 			if !ok || time.Until(deadline) > 8*time.Second {
 				t.Error("bootstrap Page.enable outlives its setup deadline")
+			} else if time.Until(deadline) <= targetCallTimeout {
+				t.Error("cold browser startup is using the shorter live-call timeout")
 			}
 		case "Runtime.evaluate":
 			return []byte(`{"result":{"type":"object","objectId":"window"}}`), nil
@@ -520,6 +522,61 @@ func TestCoordinatorBootstrapSetupBoundsRetainedPage(t *testing.T) {
 	page, err := s.browser.PageFromTarget(identity.probeTargetID)
 	if err != nil || page.GetContext().Err() != nil {
 		t.Fatalf("retained bootstrap page inherited a cancelled setup context: %v", err)
+	}
+}
+
+func TestTabSummaryReusesTargetListUntilPageChanges(t *testing.T) {
+	var refreshes int
+	var duringList func()
+	var stallGeometry bool
+	peer := &coordinatorPeer{call: func(ctx context.Context, _, method string, _ any) ([]byte, error) {
+		switch method {
+		case "Target.attachToTarget":
+			return []byte(`{"sessionId":"child-session"}`), nil
+		case "Target.getTargets":
+			if duringList != nil {
+				duringList()
+			}
+			return []byte(`{"targetInfos":[{"targetId":"child","type":"page","url":"https://example.test/first","title":"First"}]}`), nil
+		case "Target.getTargetInfo":
+			refreshes++
+			return []byte(`{"targetInfo":{"targetId":"child","type":"page","url":"https://example.test/next","title":"Next"}}`), nil
+		case "Page.getFrameTree":
+			if stallGeometry {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "about:blank")
+	target.included = true
+	close(target.done)
+	page, err := s.browser.PageFromTarget(target.info.TargetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.addPage(page)
+	s.lastMemory = time.Now()
+	r := New(t.TempDir())
+	defer r.runtimeCancel()
+	r.sessions["fixture"] = s
+	refreshes = 0
+	info, err := r.Info(t.Context(), "fixture")
+	if err != nil || len(info.Pages) != 1 || info.Pages[0].Title != "First" || refreshes != 0 {
+		t.Fatalf("a stable tab needed an additional metadata call: %d %v", refreshes, err)
+	}
+	duringList = func() { p.routeChanged("child") }
+	latest, err := r.Info(t.Context(), "fixture")
+	if err != nil || len(latest.Pages) != 1 || latest.Pages[0].Title != "Next" || latest.Pages[0].URL != "https://example.test/next" || latest.Pages[0].Revision <= info.Pages[0].Revision || refreshes != 1 {
+		t.Fatalf("navigation during a listing returned stale metadata: %+v %v", latest.Pages, err)
+	}
+	stallGeometry = true
+	short, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	partial, err := r.Info(short, "fixture")
+	if err != nil || len(partial.Pages) != 1 || partial.Geometry == nil || partial.Geometry.Verified || partial.Geometry.Reason != "measurement_failed" {
+		t.Fatalf("slow geometry must be visible without losing the current tab list: %+v %v", partial.Geometry, err)
 	}
 }
 
@@ -547,8 +604,11 @@ func TestCoordinatorNewBackgroundWindowGetsContentGeometry(t *testing.T) {
 				width, height = 1280, 720
 			}
 			return []byte(fmt.Sprintf(`{"result":{"type":"object","value":{"innerWidth":%d,"innerHeight":%d,"outerWidth":1420,"outerHeight":940,"screenWidth":1920,"screenHeight":1080,"devicePixelRatio":1,"availWidth":1920,"availHeight":1050}}}`, width, height)), nil
-		case "Browser.getWindowForTarget", "Browser.getWindowBounds":
+		case "Browser.getWindowForTarget":
 			return []byte(`{"windowId":1,"bounds":{"width":1420,"height":940,"windowState":"normal"}}`), nil
+		case "Browser.getWindowBounds":
+			t.Error("window metadata already included current bounds")
+			return []byte(`{"bounds":{"width":1420,"height":940,"windowState":"normal"}}`), nil
 		case "Browser.setWindowBounds":
 			resizes++
 		}
@@ -685,6 +745,30 @@ func (f *fakeOrderedWS) Read() ([]byte, error) {
 	return next, nil
 }
 
+func TestOversizedConsoleEventsDoNotQueueAheadOfBrowserReplies(t *testing.T) {
+	large := strings.Repeat("x", diagnosticPageBytes+1)
+	reply := []byte(`{"result":{"method":"Runtime.consoleAPICalled","data":"` + large + `"},"id":18}`)
+	ordinary := []byte(`{"method":"Runtime.consoleAPICalled","params":{"args":[]}}`)
+	ws := &orderedSocket{WebSocketable: &fakeOrderedWS{frames: [][]byte{
+		[]byte(`{"method":"Runtime.consoleAPICalled","params":{"args":[{"value":"` + large + `"}]}}`),
+		[]byte(`{"sessionId":"abc","method":"Runtime.exceptionThrown","params":{"exceptionDetails":{"text":"` + large + `"}}}`),
+		reply, ordinary,
+	}}}
+	for _, want := range [][]byte{reply, ordinary} {
+		got, err := ws.Read()
+		if err != nil || string(got) != string(want) {
+			t.Fatal("a large diagnostic blocked a reply or a non-diagnostic was filtered")
+		}
+	}
+	s := &running{transportConsoleDrops: &ws.droppedConsole}
+	d := &sessionDiagnostics{}
+	s.diagnosticDropsLocked(d)
+	s.diagnosticDropsLocked(d)
+	if d.consoleDropped != 2 || d.next != 2 || d.networkDropped != 0 {
+		t.Fatal("transport console losses must advance only console history, exactly once")
+	}
+}
+
 func TestDiagnosticPreviewBoundedHandlesUnserializableNumbersAndOrderedSocketIDOrder(t *testing.T) {
 	for _, want := range []string{"NaN", "Infinity", "-Infinity", "-0"} {
 		got := diagnosticPreviewBounded(consoleArgPreview{
@@ -712,6 +796,49 @@ func TestDiagnosticPreviewBoundedHandlesUnserializableNumbersAndOrderedSocketIDO
 		}
 	default:
 		t.Fatal("orderedSocket skipped valid reply whose id appeared after byte 48")
+	}
+}
+
+func TestCommittedPageReservesTimeForReadinessProbe(t *testing.T) {
+	probes := 0
+	peer := &coordinatorPeer{call: func(ctx context.Context, _, method string, _ any) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		switch method {
+		case "Target.attachToTarget":
+			return []byte(`{"sessionId":"child-session"}`), nil
+		case "Page.getFrameTree":
+			return []byte(`{"frameTree":{"frame":{"id":"child","loaderId":"new","securityOrigin":"https://example.test","url":"https://example.test/"}}}`), nil
+		case "Page.createIsolatedWorld":
+			return []byte(`{"executionContextId":11}`), nil
+		case "Runtime.evaluate":
+			probes++
+			return []byte(`{"result":{"type":"object","objectId":"doc"}}`), nil
+		case "DOM.describeNode":
+			return []byte(`{"node":{"backendNodeId":12}}`), nil
+		}
+		return []byte(`{}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "https://example.test")
+	s.input.ConsoleCapture = true
+	target.loading = &documentReadiness{frame: "child", loader: "new", ready: make(chan struct{})}
+	page, err := s.browser.PageFromTarget(target.info.TargetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.addPage(page)
+	// A slow deferred script can hold DOMContentLoaded on an interactive page.
+	for _, ready := range []bool{false, true} {
+		if ready {
+			target.loading.signal()
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		err := waitDocumentFor(ctx, p, "new", "old")
+		cancel()
+		if err != nil || probes != 1 {
+			t.Fatalf("ready=%v, expected one fallback and one event fast path, probes=%d error=%v", ready, probes, err)
+		}
 	}
 }
 
@@ -800,6 +927,77 @@ func TestGeolocationManualOverrideFailureRemainsDenied(t *testing.T) {
 			}
 			if len(permissions) == 0 || permissions[len(permissions)-1] != proto.BrowserPermissionSettingDenied {
 				t.Fatalf("manual geolocation failure did not force denied permission: %v", permissions)
+			}
+		})
+	}
+}
+
+func TestCoordinatorResumeAllowsSlowRendererButHonorsCancellation(t *testing.T) {
+	// Starting multiple independent Chrome profiles can take longer than the
+	// ordinary setup deadline before a renderer answers the initial resume.
+	for _, tc := range []struct {
+		name                     string
+		parent, minimum, maximum time.Duration
+	}{
+		{"cold renderer", 15 * time.Second, 2 * time.Second, 5 * time.Second},
+		{"shorter caller", time.Second, 0, time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var resumes int
+			peer := &coordinatorPeer{call: func(ctx context.Context, _, method string, _ any) ([]byte, error) {
+				if method == "Runtime.runIfWaitingForDebugger" {
+					resumes++
+					deadline, ok := ctx.Deadline()
+					if left := time.Until(deadline); !ok || left <= tc.minimum || left > tc.maximum {
+						t.Errorf("unexpected resume budget: %v", left)
+					}
+				}
+				return []byte("{}"), nil
+			}}
+			s, target := coordinatorFixture(t, peer, "page", "about:blank")
+			target.waiting = true
+			target.bootstrap = true
+			s.browser = rod.New().NoDefaultDevice().Monitor("").ControlURL("").Client(&coordinatorTransport{CDPClient: peer, owner: s})
+			if err := s.browser.Connect(); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), tc.parent)
+			defer cancel()
+			if err := s.releaseTarget(ctx, target); err != nil || resumes != 1 || !target.resumed {
+				t.Fatalf("resume failed: %v, calls=%d", err, resumes)
+			}
+		})
+	}
+}
+
+func TestCoordinatorInitialPageSetupBudgetIsLimitedToStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind       string
+		launched         bool
+		minimum, maximum time.Duration
+	}{
+		{"initial page", "page", false, 2 * time.Second, 5 * time.Second},
+		{"later page", "page", true, 0, 2 * time.Second},
+		{"subframe", "iframe", false, 0, 2 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stop := errors.New("fixture ends before publishing a target")
+			peer := &coordinatorPeer{call: func(ctx context.Context, _, method string, _ any) ([]byte, error) {
+				if method == "Target.setAutoAttach" {
+					deadline, ok := ctx.Deadline()
+					if left := time.Until(deadline); !ok || left <= tc.minimum || left > tc.maximum {
+						t.Errorf("unexpected initial page setup deadline: %v", left)
+					}
+					return nil, stop
+				}
+				return []byte("{}"), nil
+			}}
+			s, target := coordinatorFixture(t, peer, tc.kind, "about:blank")
+			s.launched = tc.launched
+			s.sendCDP = peer.send
+			client := targetSession{s, target.session, t.Context()}
+			if err := s.configurePausedTarget(t.Context(), client, target); !errors.Is(err, stop) {
+				t.Fatalf("setup failure lost: %v", err)
 			}
 		})
 	}

@@ -344,9 +344,9 @@ window.__load = %d;
 	}
 
 	// Verify isolated Extract succeeds on the hooked page.
-	recs, err := r.Extract(ctx, in.SessionID, domain.ExtractInput{Selector: "#rec"})
-	if err != nil || len(recs) != 1 || recs[0].Text != "Record 1" {
-		t.Fatalf("isolated Extract failed: err=%v recs=%+v", err, recs)
+	capture, err := r.Extract(ctx, in.SessionID, domain.ExtractInput{Selector: "#rec"})
+	if err != nil || len(capture.Records) != 1 || capture.Records[0].Text != "Record 1" {
+		t.Fatalf("isolated Extract failed: err=%v recs=%+v", err, capture.Records)
 	}
 
 	// Initial openPage leaves about:blank at history index 0 before navigating to StartURL:
@@ -360,18 +360,18 @@ window.__load = %d;
 	if err := r.Act(ctx, in.SessionID, domain.BrowserAction{Type: "forward"}); err != nil {
 		t.Fatalf("forward from initial about:blank failed: %v", err)
 	}
-	recs, err = r.Extract(ctx, in.SessionID, domain.ExtractInput{Selector: "#rec"})
-	if err != nil || len(recs) != 1 || recs[0].Text != "Record 1" {
-		t.Fatalf("forward back to start page failed: err=%v recs=%+v", err, recs)
+	capture, err = r.Extract(ctx, in.SessionID, domain.ExtractInput{Selector: "#rec"})
+	if err != nil || len(capture.Records) != 1 || capture.Records[0].Text != "Record 1" {
+		t.Fatalf("forward back to start page failed: err=%v recs=%+v", err, capture.Records)
 	}
 
 	// Reload uses CDP Page.reload despite hooked globals.
 	if err := r.Act(ctx, in.SessionID, domain.BrowserAction{Type: "reload"}); err != nil {
 		t.Fatalf("CDP reload failed: %v", err)
 	}
-	recs, err = r.Extract(ctx, in.SessionID, domain.ExtractInput{Selector: "#rec"})
-	if err != nil || len(recs) != 1 || !strings.HasPrefix(recs[0].Text, "Record ") {
-		t.Fatalf("reload did not load fresh document: err=%v recs=%+v", err, recs)
+	capture, err = r.Extract(ctx, in.SessionID, domain.ExtractInput{Selector: "#rec"})
+	if err != nil || len(capture.Records) != 1 || !strings.HasPrefix(capture.Records[0].Text, "Record ") {
+		t.Fatalf("reload did not load fresh document: err=%v recs=%+v", err, capture.Records)
 	}
 
 	// Navigate -> /second -> delayed /slow? check slow history back/forward commit wait.

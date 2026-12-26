@@ -558,17 +558,20 @@ func observationChanges(before, after domain.Observation) *domain.ObservationDif
 	return diff
 }
 
-func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput) ([]domain.ResearchRecord, error) {
+func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput) (domain.Extraction, error) {
 	s, e := r.get(id)
 	if e != nil {
-		return nil, e
+		return domain.Extraction{}, e
 	}
 	if e = s.checkDialog(); e != nil {
-		return nil, e
+		return domain.Extraction{}, e
 	}
-	p, e := s.current("")
+	if e = s.checkExpectedTarget(ctx); e != nil {
+		return domain.Extraction{}, e
+	}
+	p, e := s.current(expectedPageID(ctx))
 	if e != nil {
-		return nil, e
+		return domain.Extraction{}, e
 	}
 	p.attachLocator(s)
 	observing, stop := s.interruptOnDialog(ctx, p.id)
@@ -577,12 +580,15 @@ func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput
 	doc, e := p.topDocument(observing)
 	if e != nil {
 		if dErr := s.checkDialog(); dErr != nil {
-			return nil, dErr
+			return domain.Extraction{}, dErr
 		}
-		return nil, e
+		return domain.Extraction{}, e
 	}
 	if !domain.IsHumanInput(ctx) && !s.evaluationOrigin(doc) {
-		return nil, failure("scope_violation", "The active page is outside allowedOrigins.")
+		return domain.Extraction{}, failure("scope_violation", "The active page is outside allowedOrigins.")
+	}
+	if e = s.checkExpectedTarget(ctx); e != nil {
+		return domain.Extraction{}, e
 	}
 	selector := in.Selector
 	if selector == "" {
@@ -594,56 +600,95 @@ func (r *Runtime) Extract(ctx context.Context, id string, in domain.ExtractInput
 	}
 	limit = min(max(limit, 1), 1000)
 	var snapshot struct {
-		Records []struct {
-			Text string  `json:"text"`
-			Href *string `json:"href"`
+		OmittedByReadLimit bool `json:"omittedByReadLimit"`
+		Records            []struct {
+			Truncated bool    `json:"truncated"`
+			Text      string  `json:"text"`
+			Href      *string `json:"href"`
 		} `json:"records"`
 		SourceURL string `json:"sourceUrl"`
 	}
-	e = frameJSON(observing, p, doc, `function(selector,limit) {
-`+jsVisible+`
+	e = frameJSON(observing, p, doc, `function(selector,limit,defaultSelector) {
+`+jsPublish+`
  const sourceUrl=location.href;
- const records=Array.from(document.querySelectorAll(selector)).filter(visible).slice(0,limit).map(e=>{const link=e.matches('a[href]')?e:e.querySelector('a[href]');return {text:(e.innerText||e.textContent||'').trim().slice(0,8000),href:link&&/^https?:/.test(link.href)?link.href:null}});
- return {records,sourceUrl};
-}`, []any{selector, limit}, &snapshot)
+ const records=[];
+ const rendered=e=>visible(e)&&(!e.checkVisibility||e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
+ const webLink=e=>{
+   const candidates=e.matches('a[href]')?[e]:e.querySelectorAll('a[href]');
+   for(const a of candidates)if(/^https?:/.test(a.href)&&rendered(a))return a.href;
+   return null;
+ };
+ // Keep the browser's line breaks on ordinary pages. innerText can include
+ // transparent descendants and initial values of sensitive form controls.
+ const recordText=e=>{
+   const children=e.querySelectorAll('*');
+   if(e.shadowRoot||children.length>=5000)return safeText(e,false);
+   for (const child of children) {
+     if(child.shadowRoot||sensitive(child)||getComputedStyle(child).opacity==='0')return safeText(e,false);
+   }
+   return {text:(e.innerText??'').trim(),limited:false};
+ };
+ let parent=null,omittedByReadLimit=false;
+ for(const e of document.querySelectorAll(selector)) {
+   if(defaultSelector&&parent&&parent.contains(e))continue;
+   if(!rendered(e)||sensitive(e))continue;
+   const href=webLink(e);
+   let {text,limited}=recordText(e);
+   if(!text&&!href){
+     if(limited)omittedByReadLimit=true;
+     continue;
+   }
+   const truncated=limited||text.length>8000;
+   text=text.slice(0,8000);
+   const end=text.charCodeAt(text.length-1);
+   if(end>=0xD800&&end<=0xDBFF)text=text.slice(0,-1);
+   records.push({text,href,truncated});
+   parent=e;
+   if(records.length>=limit)break;
+ }
+ return {records,sourceUrl,omittedByReadLimit};
+}`, []any{selector, limit, in.Selector == ""}, &snapshot)
 	if e != nil {
 		if dErr := s.checkDialog(); dErr != nil {
-			return nil, dErr
+			return domain.Extraction{}, dErr
 		}
 		var coded *Error
 		if errors.As(e, &coded) {
-			return nil, e
+			return domain.Extraction{}, e
 		}
-		return nil, failure("EXTRACTION_FAILED", scrub(e, s.input.Proxy))
+		return domain.Extraction{}, failure("EXTRACTION_FAILED", scrub(e, s.input.Proxy))
 	}
 	if _, e = p.currentDocument(observing, doc); e != nil {
 		if dErr := s.checkDialog(); dErr != nil {
-			return nil, dErr
+			return domain.Extraction{}, dErr
 		}
-		return nil, e
+		return domain.Extraction{}, e
+	}
+	if e = s.checkExpectedTarget(ctx); e != nil {
+		return domain.Extraction{}, e
 	}
 	changed := revision != p.rev()
 	if changed {
-		return nil, failure("STALE_OBSERVATION", "The document changed during collection. Read the current page again.")
+		return domain.Extraction{}, failure("STALE_OBSERVATION", "The document changed during collection. Read the current page again.")
 	}
 	if !domain.IsHumanInput(ctx) {
 		if e = s.verifyScope(ctx); e != nil {
-			return nil, e
+			return domain.Extraction{}, e
 		}
 	}
 	capturedAt := now()
 	records := make([]domain.ResearchRecord, 0, len(snapshot.Records))
 	for _, item := range snapshot.Records {
-		if strings.TrimSpace(item.Text) == "" {
+		if strings.TrimSpace(item.Text) == "" && item.Href == nil {
 			continue
 		}
 		if item.Href != nil {
 			u := domain.PublicURL(*item.Href)
 			item.Href = &u
 		}
-		records = append(records, domain.ResearchRecord{ID: uuid.NewString(), Text: item.Text, Href: item.Href, SourceURL: domain.PublicURL(snapshot.SourceURL), CapturedAt: capturedAt})
+		records = append(records, domain.ResearchRecord{ID: uuid.NewString(), Text: item.Text, Truncated: item.Truncated, Href: item.Href, SourceURL: domain.PublicURL(snapshot.SourceURL), CapturedAt: capturedAt})
 	}
-	return records, nil
+	return domain.Extraction{Records: records, OmittedByReadLimit: snapshot.OmittedByReadLimit}, nil
 }
 func (r *Runtime) Verify(ctx context.Context, id string, v domain.Verification) (domain.VerificationResult, error) {
 	if v.Ref == "" && v.Selector == "" && v.Text == "" && v.URLIncludes == "" {

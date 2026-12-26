@@ -39,9 +39,9 @@ func TestFillFileControlRejectsBeforeDispatch(t *testing.T) {
 			if ownerErrorCode(err) != "INVALID_FILE" {
 				t.Errorf("file fill: %v", err)
 			}
-			rows, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#events"})
-			if err != nil || len(rows) != 1 || rows[0].Text != "[]" {
-				t.Fatalf("file rejection dispatched focus or input: %+v %v", rows, err)
+			capture, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#events"})
+			if err != nil || len(capture.Records) != 1 || capture.Records[0].Text != "[]" {
+				t.Fatalf("file rejection dispatched focus or input: %+v %v", capture.Records, err)
 			}
 		})
 	}
@@ -70,9 +70,9 @@ func TestSelectFillUsesCurrentContextForStoredReference(t *testing.T) {
 			if err = r.Act(action, id, domain.BrowserAction{Type: "select", Ref: ref, Revision: &ob.Revision, Values: new([]string{"b"})}); err != nil {
 				t.Fatalf("expired observation context affected action: %v", err)
 			}
-			rows, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#selected"})
-			if err != nil || len(rows) != 1 || rows[0].Text != "b" {
-				t.Fatalf("select result: %+v %v", rows, err)
+			capture, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#selected"})
+			if err != nil || len(capture.Records) != 1 || capture.Records[0].Text != "b" {
+				t.Fatalf("select result: %+v %v", capture.Records, err)
 			}
 		})
 	}
@@ -99,13 +99,13 @@ func TestSelectFillDoesNotWaitForPageRAF(t *testing.T) {
 			if err := r.Act(action, id, domain.BrowserAction{Type: "select", Selector: "#choice", Values: new([]string{"a", "b"})}); err != nil {
 				t.Fatalf("select waited for page RAF: %v", err)
 			}
-			rows, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#events"})
-			if err != nil || len(rows) != 1 {
-				t.Fatalf("select events: %+v %v", rows, err)
+			capture, err := r.Extract(ctx, id, domain.ExtractInput{Selector: "#events"})
+			if err != nil || len(capture.Records) != 1 {
+				t.Fatalf("select events: %+v %v", capture.Records, err)
 			}
 			var events [][]json.RawMessage
-			if err = json.Unmarshal([]byte(rows[0].Text), &events); err != nil || rows[0].Text != `[["input",["a","b"]],["change",["a","b"]]]` {
-				t.Fatalf("select events or multiple selection changed: %s %v", rows[0].Text, err)
+			if err = json.Unmarshal([]byte(capture.Records[0].Text), &events); err != nil || capture.Records[0].Text != `[["input",["a","b"]],["change",["a","b"]]]` {
+				t.Fatalf("select events or multiple selection changed: %s %v", capture.Records[0].Text, err)
 			}
 		})
 	}
@@ -152,9 +152,9 @@ func TestClickHoverOverlayRefusesPress(t *testing.T) {
 		t.Fatalf("hover overlay did not reject click: %v", err)
 	}
 	for _, sel := range []string{"#receipt", "#shield-receipt"} {
-		rows, extErr := r.Extract(ctx, id, domain.ExtractInput{Selector: sel})
-		if extErr != nil || len(rows) != 1 || rows[0].Text != "clean" {
-			t.Fatalf("hover overlay click altered %s: %+v %v", sel, rows, extErr)
+		capture, extErr := r.Extract(ctx, id, domain.ExtractInput{Selector: sel})
+		if extErr != nil || len(capture.Records) != 1 || capture.Records[0].Text != "clean" {
+			t.Fatalf("hover overlay click altered %s: %+v %v", sel, capture.Records, extErr)
 		}
 	}
 }
@@ -199,9 +199,9 @@ func TestNavigateClientRedirectAndDownload(t *testing.T) {
 		if err != nil {
 			t.Fatalf("navigate %s failed: %v", path, err)
 		}
-		rows, extErr := r.Extract(ctx, id, domain.ExtractInput{Selector: "#landed"})
-		if extErr != nil || len(rows) != 1 || rows[0].Text != "arrived" {
-			t.Fatalf("navigate %s landing mismatch: %+v %v", path, rows, extErr)
+		capture, extErr := r.Extract(ctx, id, domain.ExtractInput{Selector: "#landed"})
+		if extErr != nil || len(capture.Records) != 1 || capture.Records[0].Text != "arrived" {
+			t.Fatalf("navigate %s landing mismatch: %+v %v", path, capture.Records, extErr)
 		}
 		navCtx, navCancel = context.WithTimeout(ctx, 5*time.Second)
 		err = r.Act(navCtx, id, domain.BrowserAction{Type: "navigate", URL: server.URL + "/"})
@@ -247,9 +247,9 @@ func TestCheckedClickRevalidatesTheHitPoint(t *testing.T) {
 			if !checked || !errors.As(err, &coded) || !strings.EqualFold(coded.CodeValue(), "target_not_found") {
 				t.Fatalf("moved target was not rejected after validation, checked=%v err=%v", checked, err)
 			}
-			rows, err := rt.Extract(ctx, id, domain.ExtractInput{Selector: "#receipt"})
-			if err != nil || len(rows) != 1 || rows[0].Text != "untouched" {
-				t.Fatalf("unexpected press after reflow: %v %v", rows, err)
+			capture, err := rt.Extract(ctx, id, domain.ExtractInput{Selector: "#receipt"})
+			if err != nil || len(capture.Records) != 1 || capture.Records[0].Text != "untouched" {
+				t.Fatalf("unexpected press after reflow: %v %v", capture.Records, err)
 			}
 		})
 	}

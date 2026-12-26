@@ -35,8 +35,12 @@ func (s *running) probeNativeIdentity(parent context.Context) (*nativeIdentity, 
 	if err != nil {
 		return nil, err
 	}
-	// Enable with the probe deadline before Rod retains a session-lifetime Page.
-	if err = (proto.PageEnable{}).Call(targetSession{s, target.session, ctx}); err != nil {
+	// The cold browser can still be loading its internal page. Bound this
+	// handshake separately from live calls and keep the overall probe deadline.
+	enabling, done := context.WithTimeout(ctx, 8*time.Second)
+	_, err = browser.Call(enabling, string(target.session), (proto.PageEnable{}).ProtoReq(), proto.PageEnable{})
+	done()
+	if err != nil {
 		return nil, err
 	}
 	page, err := browser.PageFromTarget(created.TargetID)

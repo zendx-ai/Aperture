@@ -81,7 +81,7 @@ func (r *Runtime) Preview(ctx context.Context, id string) ([]byte, error) {
 	return r.screenshot(ctx, id, !domain.IsHumanInput(ctx), proto.PageCaptureScreenshotFormatJpeg, new(75))
 }
 
-func (r *Runtime) PreviewWithMeta(ctx context.Context, id string) (domain.PreviewFrame, error) {
+func (r *Runtime) PreviewWithMeta(ctx context.Context, id string, use domain.PreviewUse) (domain.PreviewFrame, error) {
 	s, e := r.get(id)
 	if e != nil {
 		return domain.PreviewFrame{}, e
@@ -97,6 +97,25 @@ func (r *Runtime) PreviewWithMeta(ctx context.Context, id string) (domain.Previe
 	p, e := s.current("")
 	if e != nil {
 		return domain.PreviewFrame{}, e
+	}
+	if use == domain.PreviewForOverview {
+		// No point input is possible on a tile. Avoid DOM/geometry reads,
+		// picker highlight changes and retaining snapshots across the grid.
+		revision := p.rev()
+		image, err := p.page.Context(ctx).Timeout(8*time.Second).Screenshot(false, &proto.PageCaptureScreenshot{
+			Format: proto.PageCaptureScreenshotFormatJpeg, Quality: new(68), OptimizeForSpeed: true,
+		})
+		if err != nil {
+			return domain.PreviewFrame{}, wrapAction(err, s.input.Proxy)
+		}
+		current, err := s.current("")
+		if err != nil {
+			return domain.PreviewFrame{}, err
+		}
+		if current != p || p.rev() != revision {
+			return domain.PreviewFrame{}, failure("STALE_PREVIEW", "The active page changed during the preview.")
+		}
+		return domain.PreviewFrame{Data: image, MIMEType: "image/jpeg", PageID: p.id, Revision: revision}, nil
 	}
 	scoped := !domain.IsHumanInput(ctx)
 	var image []byte

@@ -32,6 +32,8 @@ const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <key>CFBundleVersion</key><string>%s</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Aperture records your voice only when you choose to dictate a workspace command.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Aperture transcribes speech when you choose voice control.</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 `
@@ -83,7 +85,7 @@ func run(args []string) error {
 	if err = uiBuild.Run(); err != nil {
 		return fmt.Errorf("build current UI assets: %w", err)
 	}
-	for _, needed := range []string{filepath.Join("dist", "index.html"), filepath.Join("docker", "Dockerfile"), filepath.Join("docker", "entrypoint.sh"), filepath.Join("docker", "ENGINE-NOTICE.md"), filepath.Join("docker", "FINGERPRINT-LICENSE.txt"), "THIRD_PARTY_NOTICES.md"} {
+	for _, needed := range []string{filepath.Join("dist", "index.html"), filepath.Join("docker", "Dockerfile"), filepath.Join("docker", "entrypoint.sh"), filepath.Join("docker", "ENGINE-NOTICE.md"), filepath.Join("docker", "FINGERPRINT-LICENSE.txt"), "THIRD_PARTY_NOTICES.md", "LICENSE"} {
 		if _, err := os.Stat(needed); err != nil {
 			return fmt.Errorf("required build asset %s is missing: %w", needed, err)
 		}
@@ -154,8 +156,10 @@ func run(args []string) error {
 	if err := relayBuild.Run(); err != nil {
 		return fmt.Errorf("build worker proxy relay: %w", err)
 	}
-	if err := copyTree("THIRD_PARTY_NOTICES.md", filepath.Join(resources, "THIRD_PARTY_NOTICES.md")); err != nil {
-		return err
+	for _, name := range []string{"THIRD_PARTY_NOTICES.md", "LICENSE"} {
+		if err := copyTree(name, filepath.Join(resources, name)); err != nil {
+			return err
+		}
 	}
 	afterHash, err := release.SourceHash()
 	if err != nil {

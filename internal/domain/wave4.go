@@ -149,6 +149,7 @@ type PickResult struct {
 }
 
 type PreviewFrame struct {
+	Revision       int
 	Data           []byte
 	MIMEType       string
 	PageID         string
@@ -208,8 +209,16 @@ type ScreencastRuntime interface {
 	ReleaseScreencastInputs(sessionID string)
 }
 
+// Overview frames identify a tab but cannot be used as point-picking receipts.
+type PreviewUse uint8
+
+const (
+	PreviewForPicker PreviewUse = iota
+	PreviewForOverview
+)
+
 type PreviewMetadataRuntime interface {
-	PreviewWithMeta(ctx context.Context, sessionID string) (PreviewFrame, error)
+	PreviewWithMeta(ctx context.Context, sessionID string, use PreviewUse) (PreviewFrame, error)
 }
 
 func validateWave4Command(c *Command, _ map[string]json.RawMessage) error {

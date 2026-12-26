@@ -10,7 +10,7 @@ Qualification is separate. A feature is qualified only for the dated candidate, 
 
 ## Current capabilities
 
-The guide covers all twelve main pages. Use the [command reference](reference/commands.md) for the 97 registered commands and 28 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
+The guide covers all thirteen main pages. Use the [command reference](reference/commands.md) for the 97 registered commands and 28 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
 
 | Capability | What the user or agent can do | Owning instructions and limits |
 | --- | --- | --- |
@@ -30,6 +30,7 @@ The guide covers all twelve main pages. Use the [command reference](reference/co
 | Dialogs/uploads | Apply dialog policy, answer human dialogs, stage regular files and upload by reference | [Files/dialogs](reference/commands.md#dialogs-downloads-and-ad-hoc-scope); staging is bounded and human response does not itself resume control |
 | Downloads/screenshots | Inspect completed/interrupted downloads, retrieve artifacts, save PNG or request MCP JPEG | [Reference](reference/commands.md), [API](API.md); status, size and engine limits apply |
 | Recording | Start/stop built-in local WebM recording | [Practice guide](guide.md), [Support](SUPPORT.md); requires FFmpeg, separate from Agent Cast |
+| Windows and voice | View multiple live sessions, address them by number and confirm changes. Use typed commands, opt-in local speech or a compatible browser provider. | [Windows and voice](windows.md). Human UI only. Local recognition requires a configured model and executable. |
 | Collections | Capture visible records, append/deduplicate, page rows, open sources, export JSON/CSV/Markdown and delete | [Practice guide](guide.md), [commands](reference/commands.md); provenance and capture bounds remain attached |
 | Task configuration | Read defaults, save/version/archive/restore Tasks, preview current page and configure bounded collection | [Tasks](tasks.md), [reference](reference/commands.md); admin-authorized save does not require human approval on every call |
 | Durable Runs | Start, read, pause/resume/cancel/repeat; inspect events and retained records | [Tasks](tasks.md), [ADR 0003](adr/0003-durable-task-runs.md); immutable revisions, epochs, budgets and partial progress apply |

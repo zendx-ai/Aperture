@@ -148,7 +148,9 @@ func (p *pageState) ensureEdgeCursor(ctx context.Context, guard *targetGuard, re
 		return err
 	}
 	zero := 0
-	markDispatch(ctx)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	if err := (proto.InputDispatchMouseEvent{
 		Type:    proto.InputDispatchMouseEventTypeMouseMoved,
 		X:       edge.x,
@@ -175,8 +177,10 @@ func imeComposeAndCommit(ctx context.Context, in *inputSession, cluster string, 
 	}
 	page := in.p.page.Context(ctx)
 	n := utf16Count(cluster)
+	if err := markDispatch(ctx); err != nil {
+		return err
+	}
 	in.composing = true
-	markDispatch(ctx)
 	if err := (proto.InputImeSetComposition{
 		Text:           cluster,
 		SelectionStart: n,
@@ -192,6 +196,9 @@ func imeComposeAndCommit(ctx context.Context, in *inputSession, cluster string, 
 		return err
 	}
 	if err := in.guard.verifyDocumentAndFocus(ctx); err != nil {
+		return err
+	}
+	if err := markDispatch(ctx); err != nil {
 		return err
 	}
 	in.composing = false

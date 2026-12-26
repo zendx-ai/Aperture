@@ -5,6 +5,8 @@ import { occupied } from "./common";
 import {
   Component,
   StrictMode,
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useRef,
@@ -21,6 +23,7 @@ import {
   Clock3,
   FolderOpen,
   PanelsTopLeft,
+  LayoutGrid,
   ListChecks,
   Network,
   History,
@@ -37,23 +40,35 @@ import {
   Zap,
 } from "lucide-react";
 import type { Profile } from "../shared/types";
+import { useWindowNumbers } from "./window-model";
 import { Workspace } from "./workspace";
 import { PageSwitcher } from "./page-switcher";
 import { ProfileEditor } from "./profile-editor";
-import { ProxiesPage } from "./proxies";
-import { TemplatesPage } from "./templates";
-import { TrashPage } from "./trash";
-import { CollectionsPage } from "./collections";
-import { ActivityPage } from "./activity";
-import { ArtifactsPage } from "./artifacts";
-import { CheckpointsPage } from "./checkpoints";
-import { ConnectionsPage } from "./connections";
-import { SettingsPage, useSettingsDraft } from "./settings";
-import { Tasks } from "./tasks";
+import { useSettingsDraft } from "./settings-draft";
 import { AttentionPage } from "./attention";
 import "./styles.css";
 
+const ProxiesPage = lazy(() => import("./proxies").then((m) => ({ default: m.ProxiesPage })));
+const TemplatesPage = lazy(() => import("./templates").then((m) => ({ default: m.TemplatesPage })));
+const ConnectionsPage = lazy(() =>
+  import("./connections").then((m) => ({ default: m.ConnectionsPage })),
+);
+const SettingsPage = lazy(() => import("./settings").then((m) => ({ default: m.SettingsPage })));
+const Tasks = lazy(() => import("./tasks").then((m) => ({ default: m.Tasks })));
+const CollectionsPage = lazy(() =>
+  import("./collections").then((m) => ({ default: m.CollectionsPage })),
+);
+const CheckpointsPage = lazy(() =>
+  import("./checkpoints").then((m) => ({ default: m.CheckpointsPage })),
+);
+const ArtifactsPage = lazy(() => import("./artifacts").then((m) => ({ default: m.ArtifactsPage })));
+const ActivityPage = lazy(() => import("./activity").then((m) => ({ default: m.ActivityPage })));
+const TrashPage = lazy(() => import("./trash").then((m) => ({ default: m.TrashPage })));
+const WindowBoard = lazy(() => import("./window-board"));
 type PageContext = ComponentProps<typeof Workspace> & {
+  slots: ReturnType<typeof useWindowNumbers>;
+  collectionId: string | null;
+  rememberWindow: (id: string, profileId: string) => void;
   settingsDraft: ReturnType<typeof useSettingsDraft>;
   onBrowse: () => void;
   onAttention: () => void;
@@ -91,6 +106,21 @@ const navigation: Record<
     description: "Manage profiles and control live sessions.",
     render: (app) => <Workspace {...app} />,
   },
+  windows: {
+    label: "Windows",
+    icon: LayoutGrid,
+    description: "View live browsers together and direct them by voice or text.",
+    render: (app) => (
+      <WindowBoard
+        slots={app.slots}
+        state={app.state}
+        preferredId={app.selectedSessionId}
+        onOpenSession={app.onSelectSession}
+        onCollections={app.openCollection}
+        rememberWindow={app.rememberWindow}
+      />
+    ),
+  },
   proxies: {
     label: "Proxies",
     icon: Network,
@@ -124,13 +154,16 @@ const navigation: Record<
     label: "Tasks",
     icon: ListChecks,
     description: "Set up repeatable collections and review each run.",
-    render: (app) => <Tasks state={app.state} onOpenSession={app.onSelectSession} />,
+    // Tasks retains its draft when hidden and is mounted separately below.
+    render: () => null,
   },
   collections: {
     label: "Collections",
     icon: Layers3,
     description: "Review saved records, sources and exports.",
-    render: (app) => <CollectionsPage state={app.state} onBrowse={app.onBrowse} />,
+    render: (app) => (
+      <CollectionsPage initialId={app.collectionId} state={app.state} onBrowse={app.onBrowse} />
+    ),
   },
   operations: {
     label: "Activity",
@@ -187,7 +220,7 @@ const navigation: Record<
   },
 };
 const sections = [
-  { title: "Workspace", views: ["browser", "attention", "tasks"] },
+  { title: "Workspace", views: ["browser", "windows", "attention", "tasks"] },
   { title: "Profiles", views: ["proxies", "templates", "checkpoints", "trash"] },
   { title: "Research", views: ["collections", "artifacts", "operations"] },
   { title: "System", views: ["connections", "settings"] },
@@ -241,6 +274,12 @@ function NavButton({
 function App() {
   const settingsDraft = useSettingsDraft();
   const [view, setView] = useState<View>("browser");
+  const [openedTasks, setOpenedTasks] = useState(false);
+  const [collectionId, setCollectionId] = useState<string | null>(null);
+  useEffect(() => {
+    if (view !== "collections") setCollectionId(null);
+    if (view === "tasks") setOpenedTasks(true);
+  }, [view]);
   const [attentionFocusId, setAttentionFocusId] = useState<string | null>(null);
   const onAttentionFocusHandled = useCallback(() => setAttentionFocusId(null), []);
   useEffect(() => {
@@ -360,11 +399,18 @@ function App() {
     if (result?.data.session) selectSession(result.data.session.id, result.data.session.profileId);
   }
   async function quickSession() {
-    const result = await execute({ type: "session.quick", engine: state?.settings.defaultEngine });
-    if (result?.data.session) selectSession(result.data.session.id, result.data.session.profileId);
+    const inGrid = view === "windows";
+    const engine = state?.settings.defaultEngine;
+    const result = await execute({
+      type: "session.quick",
+      engine,
+      ...(inGrid && engine !== "fingerprint" ? { display: "headless" as const } : {}),
+    });
+    if (result?.data.session && !inGrid)
+      selectSession(result.data.session.id, result.data.session.profileId);
   }
   async function practice() {
-    if (practiceActive) return;
+    if (practiceActive || atCapacity || connectionError) return;
     setPracticeActive(true);
     try {
       const profileResult = await execute({
@@ -395,6 +441,8 @@ function App() {
   const trashCount = state?.profiles.filter((profile) => !!profile.trashedAt).length ?? 0;
   const activeProfiles = state?.profiles.filter((profile) => !profile.trashedAt) ?? [];
   const activeSessions = state?.sessions.filter(occupied) ?? [];
+  const atCapacity = !!state && activeSessions.length >= state.settings.maxSessions;
+  const slots = useWindowNumbers(activeSessions);
   const attentionCount = state?.attention?.count ?? 0;
   const selectedRetained =
     activeProfiles.some((profile) => profile.id === selectedProfileId) ||
@@ -462,11 +510,19 @@ function App() {
           <div className="rail-bottom">
             <button
               className="nav-item practice-nav"
-              title={practiceStarting ? "Starting practice browser…" : "Open practice workspace"}
+              title={
+                atCapacity
+                  ? "Stop a session or change Local capacity in Settings."
+                  : practiceStarting
+                    ? "Starting practice browser…"
+                    : "Open practice workspace"
+              }
               aria-label={practiceStarting ? "Starting practice browser…" : "Practice workspace"}
               onClick={() => void practice()}
               disabled={
                 practiceStarting ||
+                atCapacity ||
+                !!connectionError ||
                 !state?.engines.some((engine) => engine.id === "chromium" && engine.available)
               }
             >
@@ -521,9 +577,13 @@ function App() {
               )}
               <button
                 className="button secondary"
-                title="Start a temporary browser. Save it before stopping to keep its data."
+                title={
+                  atCapacity
+                    ? "Session limit reached. Stop a session or change Local capacity in Settings."
+                    : "Start a temporary browser. Save it before stopping to keep its data."
+                }
                 onClick={() => void quickSession()}
-                disabled={!state || quickStarting}
+                disabled={!state || quickStarting || atCapacity || !!connectionError}
                 aria-label={quickStarting ? "Starting browser…" : undefined}
               >
                 <Zap size={15} />
@@ -597,12 +657,43 @@ function App() {
               )
             ) : (
               <>
-                <div hidden={view !== "tasks"}>
-                  <Tasks state={state} onOpenSession={selectSession} active={view === "tasks"} />
-                </div>
-                {view !== "tasks" &&
-                  navigation[view].render({
+                {(openedTasks || view === "tasks") && (
+                  <div hidden={view !== "tasks"}>
+                    <Suspense
+                      fallback={
+                        <div className="center-state" role="status">
+                          Opening Tasks…
+                        </div>
+                      }
+                    >
+                      <Tasks
+                        state={state}
+                        onOpenSession={selectSession}
+                        active={view === "tasks"}
+                      />
+                    </Suspense>
+                  </div>
+                )}
+                <Suspense
+                  key={view}
+                  fallback={
+                    <div className="center-state" role="status">
+                      Opening {viewTitle}…
+                    </div>
+                  }
+                >
+                  {navigation[view].render({
                     settingsDraft,
+                    slots,
+                    collectionId,
+                    openCollection: (id) => {
+                      setCollectionId(id);
+                      setView("collections");
+                    },
+                    rememberWindow: (id, profileId) => {
+                      setSelectedProfileId(profileId);
+                      setSelectedSessionId(id);
+                    },
                     state,
                     selectedProfileId: effectiveProfileId,
                     selectedSessionId: selectedRetained ? selectedSessionId : null,
@@ -621,6 +712,7 @@ function App() {
                     attentionFocusId,
                     onAttentionFocusHandled,
                   })}
+                </Suspense>
               </>
             )}
           </main>

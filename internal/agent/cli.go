@@ -27,11 +27,11 @@ const Usage = `Aperture CLI
   observe <session-id> [--page page-id] [--find text] [--scope-ref ref|--scope-selector selector] [--interactive-only true|false] [--max-elements 1..500] [--diff] [--to-file]
   evaluate <session-id> <expression> [--page ID] [--frame SELECTOR] [--world isolated|page] [--timeout 1..30000] [--request-id ID]
   console|network <session-id> [--page ID] [--cursor CURSOR] [--limit 1..200]
-  act <session-id> <action-json> [--request-id ID]
+  act <session-id> <action-json> [--request-id ID] [--expected-target JSON]
   batch <session-id> <batch-json> [--request-id ID]
   upload <absolute-path>
   downloads <session-id>
-  collect <session-id> [selector]
+  collect <session-id> [selector] [--limit 1..500] [--name TEXT] [--query TEXT] [--append COLLECTION_ID] [--expected-count N] [--expected-target JSON]
   stop <session-id>
   tasks [search]
   task-defaults
@@ -44,7 +44,7 @@ const Usage = `Aperture CLI
   events <run-id> [cursor]
   compare <run-id> [baseline-run-id]
   repeat|pause|cancel <run-id>
-  resume <run-id> <epoch> [note] [attention-id]
+  resume <run-id> <epoch> [note]
   run-export <run-id> <json|csv|markdown>
   command <command-json>
 
@@ -141,14 +141,7 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	case "console", "network":
 		command, err = cliDiagnosticCommand(args[0], args[1:])
 	case "act":
-		if len(args) != 3 && (len(args) != 5 || args[3] != "--request-id" || args[4] == "") {
-			return fmt.Errorf("act requires session-id, action JSON, and optional --request-id ID")
-		}
-		var action domain.BrowserAction
-		if err := domain.DecodeStrict(strings.NewReader(arg(2)), &action); err != nil {
-			return err
-		}
-		command = domain.Command{Type: "session.act", SessionID: arg(1), Action: &action, RequestID: arg(4)}
+		command, err = cliActCommand(args[1:])
 	case "batch":
 		if len(args) != 3 && (len(args) != 5 || args[3] != "--request-id" || args[4] == "") {
 			return fmt.Errorf("batch requires session-id, batch JSON, and optional --request-id ID")
@@ -162,11 +155,7 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	case "downloads":
 		command = domain.Command{Type: "session.downloads", SessionID: arg(1)}
 	case "collect":
-		selector := arg(2)
-		if selector == "" {
-			selector = "article"
-		}
-		command, err = collectCommand(collectInput{SessionID: arg(1), Selector: selector, Name: "CLI collection"})
+		command, err = cliCollectCommand(args[1:])
 	case "stop":
 		command, err = controlCommand(client.Owner)(controlInput{Operation: "stop", SessionID: arg(1)})
 	case "command":
@@ -201,10 +190,13 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	case "resume":
 		var epoch int
 		epoch, err = strconv.Atoi(arg(2))
-		if err != nil || epoch < 1 {
-			return fmt.Errorf("resume requires run-id, current epoch, optional note and attention-id")
+		if err != nil || epoch < 1 || arg(1) == "" {
+			return fmt.Errorf("resume requires run-id, current epoch and an optional note")
 		}
-		command, err = runCommand(runToolInput{Operation: "resume", RunID: arg(1), ExpectedEpoch: epoch, Note: arg(3), AttentionID: arg(4)})
+		if len(args) > 4 {
+			return fmt.Errorf("a person must resolve attention in the Aperture app")
+		}
+		command, err = runCommand(runToolInput{Operation: "resume", RunID: arg(1), ExpectedEpoch: epoch, Note: arg(3)})
 	case "run-export":
 		command, err = runCommand(runToolInput{Operation: "export", RunID: arg(1), Format: arg(2)})
 	default:

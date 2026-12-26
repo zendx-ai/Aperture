@@ -114,8 +114,8 @@ window.requestAnimationFrame=()=>0;
 		t.Fatalf("%s fill did not reach its target: %+v, %v", engine, confirmed, err)
 	}
 	change, err := r.Extract(ctx, sessionID, domain.ExtractInput{Selector: "#change"})
-	if err != nil || len(change) != 1 || change[0].Text != "unchanged" {
-		t.Fatalf("%s text fill fired change before blur: %+v, %v", engine, change, err)
+	if err != nil || len(change.Records) != 1 || change.Records[0].Text != "unchanged" {
+		t.Fatalf("%s text fill fired change before blur: %+v, %v", engine, change.Records, err)
 	}
 	clickCtx, clickCancel := context.WithTimeout(ctx, 8*time.Second)
 	defer clickCancel()
@@ -127,8 +127,8 @@ window.requestAnimationFrame=()=>0;
 		t.Fatalf("%s click did not reach its target: %+v, %v", engine, confirmed, err)
 	}
 	change, err = r.Extract(ctx, sessionID, domain.ExtractInput{Selector: "#change"})
-	if err != nil || len(change) != 1 || change[0].Text != "changed:bounded focus" {
-		t.Fatalf("%s blur did not deliver native change: %+v, %v", engine, change, err)
+	if err != nil || len(change.Records) != 1 || change.Records[0].Text != "changed:bounded focus" {
+		t.Fatalf("%s blur did not deliver native change: %+v, %v", engine, change.Records, err)
 	}
 	naturalClickCtx, naturalClickCancel := context.WithTimeout(ctx, 12*time.Second)
 	defer naturalClickCancel()
@@ -154,8 +154,8 @@ window.requestAnimationFrame=()=>0;
 		t.Fatalf("%s empty fill failed to clear its target: %+v, %v", engine, confirmed, err)
 	}
 	keys, err := r.Extract(ctx, sessionID, domain.ExtractInput{Selector: "#keys"})
-	if err != nil || len(keys) != 1 || keys[0].Text != "balance:0" {
-		t.Fatalf("%s empty fill left Backspace pressed: %+v, %v", engine, keys, err)
+	if err != nil || len(keys.Records) != 1 || keys.Records[0].Text != "balance:0" {
+		t.Fatalf("%s empty fill left Backspace pressed: %+v, %v", engine, keys.Records, err)
 	}
 	richCtx, richCancel := context.WithTimeout(ctx, 8*time.Second)
 	defer richCancel()
@@ -166,8 +166,8 @@ window.requestAnimationFrame=()=>0;
 	if err != nil || !confirmed.Confirmed {
 		t.Fatalf("%s contenteditable fill failed: %+v, %v", engine, confirmed, err)
 	}
-	records, err := r.Extract(ctx, sessionID, domain.ExtractInput{Selector: "#rich"})
-	if err != nil || len(records) != 1 || records[0].Text != "replaced" {
-		t.Fatalf("%s contenteditable fill did not replace previous text: %+v, %v", engine, records, err)
+	capture, err := r.Extract(ctx, sessionID, domain.ExtractInput{Selector: "#rich"})
+	if err != nil || len(capture.Records) != 1 || capture.Records[0].Text != "replaced" {
+		t.Fatalf("%s contenteditable fill did not replace previous text: %+v, %v", engine, capture.Records, err)
 	}
 }

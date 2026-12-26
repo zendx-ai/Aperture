@@ -303,14 +303,14 @@ func TestNaturalInputTrustedEventsAndCancellation(t *testing.T) {
 		t.Fatal(e)
 	}
 	timingRecords, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#timing"})
-	if e != nil || len(timingRecords) != 1 {
-		t.Fatalf("timing extraction: %+v %v", timingRecords, e)
+	if e != nil || len(timingRecords.Records) != 1 {
+		t.Fatalf("timing extraction: %+v %v", timingRecords.Records, e)
 	}
 	var keyTimes []struct {
 		Key string  `json:"key"`
 		At  float64 `json:"at"`
 	}
-	if e = json.Unmarshal([]byte(timingRecords[0].Text), &keyTimes); e != nil {
+	if e = json.Unmarshal([]byte(timingRecords.Records[0].Text), &keyTimes); e != nil {
 		t.Fatal(e)
 	}
 	var sameTotal, oppositeTotal float64
@@ -469,12 +469,12 @@ func TestStructuredInputsFillInBothModes(t *testing.T) {
 		if e = r.Act(ctx, id, domain.BrowserAction{Type: "fill", Selector: "#focus-lock", Text: "2026-12-31"}); e == nil {
 			t.Fatalf("%s fill mutated a structured input made readonly on focus", mode)
 		}
-		records, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#state"})
-		if e != nil || len(records) != 1 {
-			t.Fatalf("%s state %+v: %v", mode, records, e)
+		capture, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#state"})
+		if e != nil || len(capture.Records) != 1 {
+			t.Fatalf("%s state %+v: %v", mode, capture.Records, e)
 		}
 		var actual map[string]string
-		if e = json.Unmarshal([]byte(records[0].Text), &actual); e != nil {
+		if e = json.Unmarshal([]byte(capture.Records[0].Text), &actual); e != nil {
 			t.Fatal(e)
 		}
 		for kind, want := range values {
@@ -505,9 +505,9 @@ func inputState(t *testing.T, r *Runtime, ctx context.Context, id string) struct
 	} `json:"events"`
 } {
 	t.Helper()
-	records, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#state"})
-	if e != nil || len(records) != 1 {
-		t.Fatalf("events extract: %+v %v", records, e)
+	capture, e := r.Extract(ctx, id, domain.ExtractInput{Selector: "#state"})
+	if e != nil || len(capture.Records) != 1 {
+		t.Fatalf("events extract: %+v %v", capture.Records, e)
 	}
 	var state struct {
 		Value  string `json:"value"`
@@ -517,7 +517,7 @@ func inputState(t *testing.T, r *Runtime, ctx context.Context, id string) struct
 			X, Y, At       float64
 		} `json:"events"`
 	}
-	if e = json.Unmarshal([]byte(records[0].Text), &state); e != nil {
+	if e = json.Unmarshal([]byte(capture.Records[0].Text), &state); e != nil {
 		t.Fatal(e)
 	}
 	return state
