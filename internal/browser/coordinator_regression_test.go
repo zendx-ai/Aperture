@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -978,28 +979,39 @@ func TestCoordinatorResumeAllowsSlowRendererButHonorsCancellation(t *testing.T) 
 	}
 }
 
-func TestCoordinatorInitialPageSetupBudgetIsLimitedToStartup(t *testing.T) {
+func TestCoordinatorSetupBudgetCoversFreshRenderers(t *testing.T) {
 	for _, tc := range []struct {
-		name, kind       string
-		launched         bool
-		parent           proto.TargetSessionID
-		minimum, maximum time.Duration
+		name, kind string
+		engine     domain.EngineKind
+		launched   bool
+		running    bool
+		parent     proto.TargetSessionID
+		cold       bool
 	}{
-		{"initial page", "page", false, "", 2 * time.Second, 5 * time.Second},
-		{"later page", "page", true, "", 0, 2 * time.Second},
-		{"unowned subframe", "iframe", false, "", 0, 2 * time.Second},
-		{"startup frame", "iframe", false, "main", 2 * time.Second, 5 * time.Second},
-		{"nested startup frame", "iframe", false, "intermediate", 2 * time.Second, 5 * time.Second},
-		{"unrelated startup tab", "iframe", false, "other", 0, 2 * time.Second},
-		{"later frame", "iframe", true, "main", 0, 2 * time.Second},
+		{name: "initial page", kind: "page", cold: true},
+		{name: "initial worker browser page", kind: "page", engine: "fingerprint", cold: true},
+		{name: "fresh native tab", kind: "page", launched: true, cold: true},
+		{name: "fresh Canvas tab", kind: "page", engine: "native-fingerprint", launched: true, cold: true},
+		{name: "already running tab", kind: "page", launched: true, running: true},
+		{name: "worker browser tab", kind: "page", engine: "fingerprint", launched: true},
+		{name: "unowned subframe", kind: "iframe"},
+		{name: "startup frame", kind: "iframe", parent: "main", cold: true},
+		{name: "nested startup frame", kind: "iframe", parent: "intermediate", cold: true},
+		{name: "unrelated startup tab", kind: "iframe", parent: "other"},
+		{name: "later frame", kind: "iframe", launched: true, parent: "main"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			want := 2 * time.Second
+			if tc.cold {
+				want = 5 * time.Second
+			}
+			var start time.Time
 			stop := errors.New("fixture ends before publishing a target")
 			peer := &coordinatorPeer{call: func(ctx context.Context, _, method string, _ any) ([]byte, error) {
 				if method == "Target.setAutoAttach" {
 					deadline, ok := ctx.Deadline()
-					if left := time.Until(deadline); !ok || left <= tc.minimum || left > tc.maximum {
-						t.Errorf("unexpected initial page setup deadline: %v", left)
+					if !ok || deadline.Before(start.Add(want)) || deadline.After(time.Now().Add(want)) {
+						t.Errorf("expected a %v setup budget, deadline %v after start", want, deadline.Sub(start))
 					}
 					return nil, stop
 				}
@@ -1007,6 +1019,10 @@ func TestCoordinatorInitialPageSetupBudgetIsLimitedToStartup(t *testing.T) {
 			}}
 			s, target := coordinatorFixture(t, peer, tc.kind, "about:blank")
 			s.launched = tc.launched
+			target.waiting = !tc.running
+			if tc.engine != "" {
+				s.input.Profile.Engine = tc.engine
+			}
 			if tc.parent != "" {
 				s.addPage(&rod.Page{SessionID: "main", TargetID: "initial-tab"})
 				target.parent = tc.parent
@@ -1015,10 +1031,52 @@ func TestCoordinatorInitialPageSetupBudgetIsLimitedToStartup(t *testing.T) {
 			}
 			s.sendCDP = peer.send
 			client := targetSession{s, target.session, t.Context()}
+			start = time.Now()
 			if err := s.configurePausedTarget(t.Context(), client, target); !errors.Is(err, stop) {
 				t.Fatalf("setup failure lost: %v", err)
 			}
 		})
+	}
+}
+
+func TestFreshTabSetupHonorsParentCancellation(t *testing.T) {
+	parent, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	deadline, _ := parent.Deadline()
+	peer := &coordinatorPeer{call: func(ctx context.Context, _, method string, _ any) ([]byte, error) {
+		if method == "Target.setAutoAttach" {
+			if got, ok := ctx.Deadline(); !ok || got.After(deadline) {
+				t.Fatal("setup outlived its parent deadline")
+			}
+			cancel()
+			return nil, ctx.Err()
+		}
+		return []byte("{}"), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "about:blank")
+	s.launched = true
+	client := targetSession{s, target.session, parent}
+	err := s.configurePausedTarget(parent, client, target)
+	if !errors.Is(err, context.Canceled) || len(s.pages) != 0 {
+		t.Fatalf("cancelled setup: pages=%d err=%v", len(s.pages), err)
+	}
+}
+
+func TestCoordinatorClosesUnconfiguredFreshTab(t *testing.T) {
+	peer := &coordinatorPeer{call: func(_ context.Context, _, method string, _ any) ([]byte, error) {
+		if method == "Target.setAutoAttach" {
+			return nil, context.DeadlineExceeded
+		}
+		return []byte(`{"success":true}`), nil
+	}}
+	s, target := coordinatorFixture(t, peer, "page", "about:blank")
+	s.launched = true
+	s.configureTarget(t.Context(), target)
+	if !errors.Is(target.err, context.DeadlineExceeded) || target.resumed || len(s.pages) != 0 {
+		t.Fatalf("failed setup: resumed=%v pages=%d err=%v", target.resumed, len(s.pages), target.err)
+	}
+	if !slices.Contains(peer.calls, "Target.closeTarget") || slices.Contains(peer.calls, "Runtime.runIfWaitingForDebugger") || slices.Contains(peer.calls, "Browser.close") {
+		t.Fatalf("expected only the failed tab to close without resume: %v", peer.calls)
 	}
 }
 

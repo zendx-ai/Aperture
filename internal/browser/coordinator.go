@@ -477,14 +477,14 @@ func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t 
 	}
 	timeout := targetSetupTimeout
 	if isFrame {
-		// The starting page and its out-of-process descendants can all
-		// need cold renderers. Unrelated frames and later tabs retain
-		// the shorter deadline. All setup still completes before resume.
+		// A newly paused native tab may need a cold renderer even after
+		// session startup. An attachment to an already running tab does not.
 		s.mu.Lock()
 		launching := !s.launched
 		active := s.pages[s.active]
 		s.mu.Unlock()
-		if launching && (isPage || s.ownsSession(active, t.parent)) {
+		freshNativeTab := isPage && t.waiting && s.input.Profile.Engine.IsNative()
+		if freshNativeTab || launching && (isPage || s.ownsSession(active, t.parent)) {
 			timeout = targetCallTimeout
 		}
 	}

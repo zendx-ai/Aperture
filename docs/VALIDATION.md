@@ -1,5 +1,20 @@
 # Validation record
 
+## Fresh native tabs · 2026-12-27
+
+The `5bf87d0` audit exposed a failure when creating a tab under system load. A separate trace found that three of four new tabs reached the two-second setup deadline. The earlier startup policy described below covered the first page and its startup frames.
+
+A new native page that Chrome pauses for configuration now has the same five seconds for grouped setup acknowledgements as the first page. The surrounding page-opening operation has separate deadlines. After launch, an attachment to an already running tab, a later subframe and a later tab in the Linux worker retain two seconds. The coordinator proceeds as soon as the required replies arrive. A shorter parent deadline still wins. No configuration step is skipped and no navigation is retried.
+
+A local test delayed the grouped setup acknowledgement by 2.3 seconds. The old build refused the tab before any request reached the fixture. With the correction the page loaded once, its control verified, and the session contained two pages. Severe contention can still prevent a browser from starting within its separate launch deadline.
+
+The three-file Go manifest has SHA-256 `918c38ba2b75970b2c44b86de0afef64a48f9f1249a649b679200a35e148701b`. To verify this snapshot, run the following command.
+
+```sh
+shasum -a 256 internal/browser/coordinator.go internal/browser/coordinator_regression_test.go \
+  internal/release/checks.go | shasum -a 256
+```
+
 ## Moving frame owners · 2026-12-27
 
 The packaged `6c7858c` run exposed an intermittent success in `TestObservationV2MovingAncestorRefusesClick/instant`. A second local fixture holds a frame in one position between animation steps. Before the correction, both instant and paced element clicks reported success during this active movement. Matching coordinates alone were insufficient.
