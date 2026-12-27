@@ -2,8 +2,10 @@ package workspace_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"aperture/internal/domain"
 	"aperture/internal/workspace"
@@ -43,6 +45,24 @@ func TestRunComparisonRequiresSameLoadingPolicy(t *testing.T) {
 	task := run(t, w, domain.Command{Type: "task.save", RequestID: "policy-save", Input: raw(map[string]any{"name": "Compare", "config": taskConfig(p.ID)})}, human).Data.Task
 	first := run(t, w, domain.Command{Type: "run.start", RequestID: "policy-first", TaskID: task.ID}, human).Data.Run
 	waitRun(t, w, first.ID, "completed")
+	// Results can be complete while the Run is still releasing its browser.
+	// Wait for the same stopped-profile condition required by the editor.
+	until := time.Now().Add(5 * time.Second)
+	for {
+		state, err := w.State(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(state.Sessions, func(s domain.Session) bool {
+			return s.ProfileID == p.ID && (s.Status == "starting" || s.Status == "running" || s.CleanupPending)
+		}) {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("completed Run did not release its browser")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	run(t, w, domain.Command{Type: "profile.update", ProfileID: p.ID, Input: raw(map[string]any{"pageLoading": domain.PageLoading{Rules: []domain.ResourceRule{{Action: "block", Resource: "script", Pattern: "*"}}}})}, human)
 	second := run(t, w, domain.Command{Type: "run.repeat", RequestID: "policy-repeat", RunID: first.ID}, human).Data.Run
 	waitRun(t, w, second.ID, "completed")
