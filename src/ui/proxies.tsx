@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
   CheckCircle2,
   ClipboardPaste,
@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import type {
   Blocker,
-  IdentitySuggestions,
   ItemOutcome,
   Proxy,
   ProxyInput,
@@ -25,6 +24,12 @@ import { COMMAND_LIMITS as limits } from "../shared/limits";
 import { useClient } from "./client";
 import { occupied } from "./common";
 import { ApiError } from "./request";
+import {
+  ExitComparison,
+  useProxyInventory,
+  type ProxySuggestions,
+  suggestionsFor,
+} from "./proxy-inventory";
 
 type CredentialAction = "keep" | "replace" | "clear";
 type ChangeIPAction = "keep" | "replace" | "clear";
@@ -42,7 +47,7 @@ export function ProxiesPage({
   state: WorkspaceState;
   onSelectProfile: (id: string) => void;
 }) {
-  const { execute, pendingTarget } = useClient();
+  const { execute, pendingTarget, notify } = useClient();
   const [editor, setEditor] = useState<"new" | Proxy | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Proxy | null>(null);
@@ -53,13 +58,11 @@ export function ProxiesPage({
   const [rotateStatus, setRotateStatus] = useState<
     Record<string, { rotation?: RotationOutcome; error?: string; blockers?: Blocker[] }>
   >({});
-  const [suggestionsByProxy, setSuggestionsByProxy] = useState<
-    Record<string, IdentitySuggestions | null>
-  >({});
-  const [pagedProxies, setPagedProxies] = useState<Proxy[] | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-
-  const proxies = pagedProxies ?? state.proxies ?? [];
+  const [suggestionsByProxy, setSuggestionsByProxy] = useState<Record<string, ProxySuggestions>>(
+    {},
+  );
+  const inventory = useProxyInventory(state.proxies, state.proxyCount);
+  const { proxies } = inventory;
   const trashedCountMap = new Map<string, number>();
   const profilesByProxy = new Map<string, WorkspaceState["profiles"]>();
   for (const profile of state.profiles) {
@@ -73,39 +76,19 @@ export function ProxiesPage({
     profilesByProxy.set(profile.proxyId, list);
   }
 
-  async function loadAllPages() {
-    setLoadingMore(true);
-    try {
-      const items: Proxy[] = [];
-      let cursor = "";
-      do {
-        const res = await execute({
-          type: "proxy.list",
-          cursor: cursor || undefined,
-          limit: 500,
-        });
-        const page = res?.data.proxies;
-        if (!page) break;
-        items.push(...page.items);
-        cursor = page.nextCursor;
-      } while (cursor);
-      setPagedProxies(items);
-    } finally {
-      setLoadingMore(false);
-    }
-  }
-
   async function runCheck(proxy: Proxy) {
-    const res = await execute(
-      { type: "proxy.check", proxyId: proxy.id },
-      { success: "Proxy echo check finished." },
-    );
-    if (res) {
-      setSuggestionsByProxy((cur) => ({
-        ...cur,
-        [proxy.id]: res.data.suggestions ?? null,
-      }));
+    const res = await execute({ type: "proxy.check", proxyId: proxy.id });
+    if (!res) return;
+    const check = res.data.proxy?.lastCheck;
+    if (!check || check.error || !check.exitIp) {
+      notify(check?.error || "The proxy check returned no address.", "error");
+    } else {
+      notify("Proxy check completed.");
     }
+    setSuggestionsByProxy((cur) => ({
+      ...cur,
+      [proxy.id]: { proxy: res.data.proxy, suggestions: res.data.suggestions },
+    }));
   }
 
   async function runRotate(proxy: Proxy) {
@@ -129,7 +112,7 @@ export function ProxiesPage({
       if (res.data.suggestions) {
         setSuggestionsByProxy((cur) => ({
           ...cur,
-          [proxy.id]: res.data.suggestions ?? null,
+          [proxy.id]: { proxy: res.data.proxy, suggestions: res.data.suggestions },
         }));
       }
     }
@@ -169,7 +152,6 @@ export function ProxiesPage({
     );
     if (res) {
       setDeleteTarget(null);
-      setPagedProxies(null);
     }
   }
 
@@ -205,22 +187,37 @@ export function ProxiesPage({
         </div>
       </div>
 
-      {state.proxiesTruncated && !pagedProxies && (
+      {(inventory.truncated || inventory.loading) && (
         <div className="inline-confirmation" role="status">
           <span>
-            Showing the newest {state.proxies.length} of {state.proxyCount} proxies.
+            {inventory.loading
+              ? "Refreshing saved connections…"
+              : `Showing the newest ${state.proxies.length} of ${state.proxyCount} proxies.`}
           </span>
           <button
             type="button"
             className="button secondary"
-            disabled={loadingMore}
-            onClick={() => void loadAllPages()}
+            disabled={inventory.loading}
+            onClick={inventory.loadAll}
           >
-            {loadingMore ? "Loading…" : "Load all proxies"}
+            {inventory.loading ? "Loading…" : "Load all proxies"}
           </button>
         </div>
       )}
 
+      {inventory.error && (
+        <div className="inline-error" role="alert">
+          {inventory.error} Showing only the newest connections.{" "}
+          <button
+            className="text-button"
+            type="button"
+            disabled={inventory.loading}
+            onClick={inventory.retry}
+          >
+            Retry loading
+          </button>
+        </div>
+      )}
       {!proxies.length ? (
         <div className="compact-empty">
           <Globe2 size={26} />
@@ -228,7 +225,7 @@ export function ProxiesPage({
           <span>Add or paste HTTP, HTTPS, or SOCKS5 proxies to reuse across profiles.</span>
         </div>
       ) : (
-        <div className="collection-list" data-testid="proxy-list">
+        <div className="proxy-list" data-testid="proxy-list">
           {proxies.map((proxy) => {
             const assigned = profilesByProxy.get(proxy.id) ?? [];
             const trashedCount = trashedCountMap.get(proxy.id) ?? 0;
@@ -236,7 +233,7 @@ export function ProxiesPage({
             const activeUsing = state.sessions.some((s) => s.proxyId === proxy.id && occupied(s));
             const isDeleting = deleteTarget?.id === proxy.id;
             const rotState = rotateStatus[proxy.id];
-            const suggestion = suggestionsByProxy[proxy.id];
+            const suggestion = suggestionsFor(proxy, suggestionsByProxy[proxy.id]);
             const canAcceptCountry =
               !!proxy.lastCheck &&
               proxy.lastCheck.revision === proxy.revision &&
@@ -290,10 +287,16 @@ export function ProxiesPage({
                             <button
                               key={p.id}
                               type="button"
-                              className="button secondary small"
+                              className="button secondary small proxy-profile-link"
                               onClick={() => onSelectProfile(p.id)}
                             >
                               {p.name}
+                              {p.expectedProxyIp && (
+                                <span className="proxy-expected">
+                                  Expected {p.expectedProxyIp} ·{" "}
+                                  <ExitComparison proxy={proxy} expected={p.expectedProxyIp} />
+                                </span>
+                              )}
                             </button>
                           ))}
                         </div>
@@ -311,8 +314,9 @@ export function ProxiesPage({
                     <dd>
                       {proxy.lastCheck ? (
                         proxy.lastCheck.error ? (
-                          <span className="badge warning">
-                            Failed (rev {proxy.lastCheck.revision}): {proxy.lastCheck.error}
+                          <span className="error-text">
+                            Check failed · {proxy.lastCheck.error}{" "}
+                            <small>{new Date(proxy.lastCheck.checkedAt).toLocaleString()}</small>
                           </span>
                         ) : (
                           <div>
@@ -321,7 +325,11 @@ export function ProxiesPage({
                               {proxy.lastCheck.country
                                 ? ` · ${proxy.lastCheck.country}`
                                 : " · Country unknown"}{" "}
-                              · {proxy.lastCheck.latencyMs} ms (one observed request)
+                              · {proxy.lastCheck.latencyMs} ms
+                              <small>
+                                {new Date(proxy.lastCheck.checkedAt).toLocaleString()} · One
+                                observed request
+                              </small>
                             </span>
                             {suggestion && (
                               <div>
@@ -498,6 +506,7 @@ export function ProxiesPage({
 
       {editor && (
         <ProxyEditorDialog
+          key={editor === "new" ? "new" : editor.id + ":" + editor.revision}
           proxy={editor === "new" ? null : editor}
           inUse={
             editor !== "new" && state.sessions.some((s) => s.proxyId === editor.id && occupied(s))
@@ -506,16 +515,12 @@ export function ProxiesPage({
           onClose={() => setEditor(null)}
           onSaved={() => {
             setEditor(null);
-            setPagedProxies(null);
           }}
         />
       )}
 
       {pasteOpen && (
-        <ProxyPasteDialog
-          onClose={() => setPasteOpen(false)}
-          onSaved={() => setPagedProxies(null)}
-        />
+        <ProxyPasteDialog onClose={() => setPasteOpen(false)} onSaved={inventory.retry} />
       )}
     </div>
   );
@@ -664,6 +669,12 @@ function ProxyEditorDialog({
   onSaved: () => void;
 }) {
   const { execute } = useClient();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const current = dialog.current;
+    current?.showModal();
+    return () => current?.close();
+  }, []);
   const [inputMode, setInputMode] = useState<"line" | "fields">(proxy ? "fields" : "line");
   const [name, setName] = useState(proxy?.name ?? "");
   const [line, setLine] = useState("");
@@ -704,6 +715,7 @@ function ProxyEditorDialog({
     }
 
     const input: ProxyInput = {
+      expectedRevision: proxy?.revision,
       tags: parsedTags,
     };
     if (name.trim()) {
@@ -786,12 +798,10 @@ function ProxyEditorDialog({
 
   return (
     <dialog
-      open
+      ref={dialog}
       className="profile-dialog"
       aria-labelledby="proxy-editor-title"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
+      onCancel={onClose}
     >
       <form onSubmit={(e) => void handleSubmit(e)}>
         <header className="dialog-heading">

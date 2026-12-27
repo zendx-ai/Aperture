@@ -311,7 +311,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "retention.prune":
 		data.RetentionPrune, err = w.pruneRetention(ctx, c, p)
 	case "proxy.list":
-		data.Proxies, err = w.listProxies(c)
+		data.Proxies, err = w.listProxies(ctx, c)
 	case "proxy.check":
 		data, err = w.checkProxy(ctx, c.ProxyID)
 	case "proxy.create":

@@ -36,8 +36,8 @@ aperture cli command '{
 # Partial update (profile must be inactive/stopped)
 aperture cli command '{"type":"profile.update","profileId":"PROFILE_ID","input":{"notes":"Updated","tags":["research"]}}'
 
-# Clear optional fields explicitly
-aperture cli command '{"type":"profile.update","profileId":"PROFILE_ID","input":{"proxyId":null,"groupId":null,"geolocation":null}}'
+# Only when explicitly requested, remove both the proxy and its IP requirement and clear the other optional fields
+aperture cli command '{"type":"profile.update","profileId":"PROFILE_ID","input":{"proxyId":null,"expectedProxyIp":null,"groupId":null,"geolocation":null}}'
 
 # Duplicate config (website state is NOT copied; new seed; unattended writes disabled)
 aperture cli command '{"type":"profile.duplicate","profileId":"PROFILE_ID"}'
@@ -74,15 +74,15 @@ Notes:
 # List saved proxies (paged)
 aperture cli command '{"type":"proxy.list","limit":100}'
 
-# Create one proxy (HTTP, HTTPS, or SOCKS5; credentials are sealed at rest)
-aperture cli command '{"type":"proxy.create","requestId":"px-001","input":{"name":"EU Sticky","line":"socks5://USER:PASS@proxy.example:1080"}}'
+# Private provisioning. Feed one authorized JSON command prepared by trusted software.
+# $PRIVATE_COMMAND_FILE contains a proxy.create, proxy.update or proxy.paste command.
+# For proxy.create and proxy.paste include a unique top-level requestId. Reuse only for an identical retry.
+# For proxy.update, always send input.expectedRevision from the reviewed connection.
+# Keep the file outside the repository, restricted to the operator.
+aperture cli command - < "$PRIVATE_COMMAND_FILE"
 
-# Bulk paste 1..1000 proxy lines (duplicates: skip | create)
-aperture cli command '{"type":"proxy.paste","requestId":"px-paste-001","input":{"lines":["http://u:p@h1:8080","socks5://h2:1080"],"duplicates":"skip"}}'
-
-# Update metadata or connection (connection edits fail with proxy_in_use while reserved sessions exist;
-# changing endpoint when credentials exist requires explicit credential choice)
-aperture cli command '{"type":"proxy.update","proxyId":"PROXY_ID","input":{"name":"EU Sticky 2","scheme":"http","host":"proxy2.example","port":8080,"username":"USER","password":"PASS"}}'
+# Example without credentials for an allowlisted network
+aperture cli command '{"type":"proxy.create","requestId":"px-001","input":{"name":"Office gateway","scheme":"http","host":"gateway.example","port":8080}}'
 
 # Run a fresh echo check (returns exit IP, country, optional timezone, and identity suggestions)
 aperture cli command '{"type":"proxy.check","proxyId":"PROXY_ID"}'
@@ -92,6 +92,25 @@ aperture cli command '{"type":"proxy.rotate","proxyId":"PROXY_ID","requestId":"r
 
 # Delete an unused proxy (returns proxy_in_use blockers if referenced by any profile or nonterminal Run)
 aperture cli command '{"type":"proxy.delete","proxyId":"PROXY_ID"}'
+```
+
+### Fixed exit workflow
+
+1. Use `run` for ordinary work. A trusted `admin` can explicitly bind, replace or remove the check on a stopped profile. Use the provider’s assigned exit address. A gateway host, plan name, country or transient observation is insufficient. Do not put passwords, signed URLs or account API keys into tool calls. For private provisioning, use the CLI stdin command above or an authenticated loopback client. `proxy.paste` accepts 1–1,000 lines in the 2 MiB command limit. Inspect each `pasteOutcomes` entry. Supply a stable top-level `requestId` for both creation and paste. A duplicate matches endpoint plus username and might have an old password.
+2. Use `aperture_proxy` with `{"operation":"list","limit":100}`. Follow `proxies.nextCursor` until empty. Use `{"operation":"check","proxyId":"PROXY_ID"}`. Require a current `proxy.lastCheck` with the same revision, no error and the approved exit address.
+3. For an inactive profile use `{"operation":"bind","profileId":"PROFILE_ID","proxyId":"PROXY_ID","expectedProxyIp":"203.0.113.24"}`. For a new profile, provide both fields to `aperture_create_profile`. Replace the documentation address with the approved assignment. Verify the returned profile before starting.
+4. Use `aperture_start` with the saved profile ID and approved origins. Confirm `session.route.proxyId`, `revision`, `exitIp`, `checkedAt` and `stale=false`. The route describes one check. If a later observation differs, stop the authorized session and report the discrepancy. Never change the expectation to match an unexpected exit.
+5. Only on an explicit request to remove the check, use `{"operation":"unpin","profileId":"PROFILE_ID"}`. It preserves the assigned proxy and any strict country requirement.
+
+For a shared workspace, send `proxyGuard` on `bind` or `unpin`, or in `profile.update.input`. For example, when the profile previously had no proxy and no IP requirement, add `"proxyGuard":{"selectedId":"PROXY_ID","revision":1}` using the actual selected revision. For an existing assignment also include `assignedId` and the previous `expectedProxyIp` when present. Add `check` with the complete successful `lastCheck` if the edit depends on that observation. A conflict means another client changed a reviewed value. Never override the guard automatically.
+
+The equivalent non-secret CLI operations use the same JSON as loopback HTTP.
+
+```sh
+aperture cli command '{"type":"profile.update","profileId":"PROFILE_ID","input":{"proxyId":"PROXY_ID","expectedProxyIp":"203.0.113.24"}}'
+aperture cli start PROFILE_ID --display headless --allowed-origin https://portal.example
+# Separate maintenance operation on a stopped profile, only when authorized
+aperture cli command '{"type":"profile.update","profileId":"PROFILE_ID","input":{"expectedProxyIp":null}}'
 ```
 
 - **Strict exit-country pinning:** `proxy.acceptCountry` is **human-only**. After running `proxy.check`, ask the operator to review and accept the observed country on the current revision before enabling `strictProxy`.

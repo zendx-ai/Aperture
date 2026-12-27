@@ -81,7 +81,7 @@ func Open(path string) (*Store, error) {
 	}
 	if fresh {
 		err = st.Transaction(func(tx *Tx) error {
-			_, e := tx.tx.Exec(schema + operationSchema + wave3Schema + "; PRAGMA user_version=5;")
+			_, e := tx.tx.Exec(schema + operationSchema + wave3Schema + proxyIndexSchema + fmt.Sprintf(" PRAGMA user_version=%d;", schemaVersion))
 			return e
 		})
 	} else {

@@ -63,6 +63,8 @@ Connect and verify the local credential using the Browser skill first. `read` ca
    # Repeat historical snapshot even if the Task was edited/archived:
    aperture cli repeat RUN_ID
    ```
+   If the profile has an `expectedProxyIp`, use the [fixed exit workflow](../aperture-browser/references/full-feature-recipes.md#fixed-exit-workflow) before queuing a Run. Every new browsing launch checks the address. A changed requirement invalidates the queued profile configuration. Stop on an IP mismatch and verify the assignment.
+
    Runs always launch in `window` mode (or virtual Xvfb for `fingerprint`) and pin `EffectiveTimezone`/`EffectiveLocale` on the first successful launch (`identityPinned: true`). Subsequent restarts that detect matched proxy region drift stop in `waiting-human` with `attention.code: "proxy_region_changed"`.
 5. **Poll status and read all pages** (`read`):
    ```sh

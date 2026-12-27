@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,7 +46,25 @@ func suffixedName(name, suffix string) string {
 	}
 	return strings.TrimSpace(name) + suffix
 }
+func canonicalProxyIP(value string) (string, error) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(value))
+	if err != nil || addr.Zone() != "" || !addr.Unmap().IsGlobalUnicast() {
+		problem := fail("validation_error", "Enter one IPv4 or IPv6 address without a range, zone or port.", 400)
+		problem.Details = &domain.ValidationDetails{Field: "input.expectedProxyIp"}
+		return "", problem
+	}
+	return addr.Unmap().String(), nil
+}
+
 func validateProfile(p domain.Profile) error {
+	if p.ExpectedProxyIP != "" {
+		if p.ProxyID == nil || *p.ProxyID == "" {
+			return fail("validation_error", "Assign a proxy or explicitly remove the expected proxy IP first.", 400)
+		}
+		if ip, err := canonicalProxyIP(p.ExpectedProxyIP); err != nil || ip != p.ExpectedProxyIP {
+			return fail("validation_error", "Invalid saved proxy exit IP.", 400)
+		}
+	}
 	if len(strings.TrimSpace(p.Name)) < 1 || textLength(p.Name) > 100 || textLength(p.Notes) > 4000 || len(p.Tags) > 30 || textLength(p.StartURL) > 8000 {
 		return fail("validation_error", "Profile settings are invalid.", 400)
 	}
@@ -85,6 +104,40 @@ func validateProfile(p domain.Profile) error {
 	}
 	return validURL(p.StartURL)
 }
+
+// Call under lifecycleMu, before assembling a new connection from a draft.
+func (w *Workspace) checkProxyEdit(p domain.Profile, input domain.ProfileInput) error {
+	guard := input.ProxyGuard
+	if guard == nil {
+		return nil
+	}
+	var assigned string
+	if p.ProxyID != nil {
+		assigned = *p.ProxyID
+	}
+	if guard.AssignedID != assigned || guard.ExpectedProxyIP != p.ExpectedProxyIP {
+		return fail("proxy_changed", "This profile’s proxy assignment changed. Reopen the profile to review it before saving.", 409)
+	}
+	if guard.SelectedID == "" {
+		if guard.Revision != 0 || guard.Check != nil {
+			return fail("validation_error", "A connection revision or check requires a selected proxy ID.", 400)
+		}
+		return nil
+	}
+	if guard.Revision < 1 || (input.ProxyID != nil && *input.ProxyID != guard.SelectedID) {
+		return fail("validation_error", "Supply the selected proxy ID and its positive revision.", 400)
+	}
+	selected, err := get[domain.Proxy](w.store, "proxy", guard.SelectedID, "Proxy not found.")
+	if err != nil || selected.Revision != guard.Revision {
+		return fail("proxy_changed", "The selected connection changed. Review the current server and credentials before saving.", 409)
+	}
+	if guard.Check != nil && (selected.LastCheck == nil || *guard.Check != *selected.LastCheck ||
+		selected.LastCheck.Revision != selected.Revision || selected.LastCheck.Error != "") {
+		return fail("proxy_changed", "The proxy check changed. Review the latest check before using its suggestions.", 409)
+	}
+	return nil
+}
+
 func (w *Workspace) resolveProfileProxyInput(engine domain.EngineKind, input domain.ProfileInput, raw map[string]json.RawMessage) (proxyID *string, provided bool, createdProxy *domain.Proxy, createdSecret *string, err error) {
 	_, idSpecified := raw["proxyId"]
 	_, lineSpecified := raw["proxyLine"]
@@ -97,7 +150,7 @@ func (w *Workspace) resolveProfileProxyInput(engine domain.EngineKind, input dom
 	}
 	nonEmptyID := input.ProxyID != nil && strings.TrimSpace(*input.ProxyID) != ""
 	nonEmptyLine := input.ProxyLine != nil && strings.TrimSpace(*input.ProxyLine) != ""
-	if nonEmptyID && nonEmptyLine {
+	if idSpecified && lineSpecified {
 		return nil, true, nil, nil, fail("validation_error", "Provide either proxyId or proxyLine, not both.", 400)
 	}
 	if lineSpecified {
@@ -176,6 +229,9 @@ func (w *Workspace) createProfileLocked(input domain.ProfileInput, fields map[st
 	if input.AllowUnattendedWrites != nil && *input.AllowUnattendedWrites && principal.Kind != "human" {
 		return nil, fail("human_required", "Only a person can enable unattended declared writes.", 403)
 	}
+	if err := w.checkProxyEdit(domain.Profile{}, input); err != nil {
+		return nil, err
+	}
 	at := now()
 	settings, _ := w.settings()
 	p := domain.Profile{
@@ -197,7 +253,9 @@ func (w *Workspace) createProfileLocked(input domain.ProfileInput, fields map[st
 		CreatedAt:    at,
 		UpdatedAt:    at,
 	}
-	mergeProfile(&p, input, fields)
+	if err := mergeProfile(&p, input, fields); err != nil {
+		return nil, err
+	}
 	if !p.Engine.IsNative() && input.HardwareMode == nil && p.HardwareMode == domain.HardwareSameClass {
 		p.HardwareMode = domain.HardwareNative
 	}
@@ -267,7 +325,16 @@ func setIf[T any](dst *T, src *T) {
 		*dst = *src
 	}
 }
-func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]json.RawMessage) {
+func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]json.RawMessage) error {
+	if input.ExpectedProxyIP != nil {
+		ip, err := canonicalProxyIP(*input.ExpectedProxyIP)
+		if err != nil {
+			return err
+		}
+		p.ExpectedProxyIP = ip
+	} else if _, present := raw["expectedProxyIp"]; present {
+		p.ExpectedProxyIP = ""
+	}
 	if input.Name != nil {
 		p.Name = strings.TrimSpace(*input.Name)
 	}
@@ -304,6 +371,7 @@ func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]j
 			p.Geolocation = &g
 		}
 	}
+	return nil
 }
 func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []byte, principal domain.Principal, saveReceipt func(*store.Tx) error) (*domain.Profile, error) {
 	w.lifecycleMu.Lock()
@@ -324,11 +392,16 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 	if p.StrictProxy && input.StrictProxy != nil && !*input.StrictProxy && principal.Kind != "human" {
 		return nil, fail("human_required", "Only a person can disable strict proxy enforcement.", 403)
 	}
+	if err = w.checkProxyEdit(p, input); err != nil {
+		return nil, err
+	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
 	oldEngine := p.Engine
 	oldProxyID := p.ProxyID
-	mergeProfile(&p, input, fields)
+	if err = mergeProfile(&p, input, fields); err != nil {
+		return nil, err
+	}
 	proxyID, proxySet, newProxy, newProxySecret, err := w.resolveProfileProxyInput(p.Engine, input, fields)
 	if err != nil {
 		return nil, err
@@ -435,6 +508,9 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 		geo = &g
 	}
 	input := domain.ProfileInput{Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, HardwareMode: &hardwareMode, BehaviorMode: &behaviorMode, ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, MatchProxyTimezone: &matchProxyTimezone, MatchProxyLocale: &matchProxyLocale, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
+	if p.ExpectedProxyIP != "" {
+		input.ExpectedProxyIP = &p.ExpectedProxyIP
+	}
 	return w.createProfileLocked(input, nil, principal, false)
 }
 func (w *Workspace) deleteProfile(id string, disposableOnly bool) error {

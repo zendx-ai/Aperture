@@ -25,6 +25,8 @@ _Avoid_: Quick profile; saved profiles are always persistent.
 
 **Route**: The exit address and country observed for one request through a proxy at a stated time. It does not describe later traffic through a rotating proxy.
 
+**Expected exit IP** is the address a profile requires a fresh route check to report before browsing. It can differ from the proxy’s gateway address.
+
 **Template**: Saved profile settings for creating new profiles, without a name, seed, proxy or website state.
 
 **Trash**: Deleted items that can still be restored. Purging removes an item permanently and is refused while other retained items depend on it.

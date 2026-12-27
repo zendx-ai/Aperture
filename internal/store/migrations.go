@@ -7,7 +7,13 @@ import (
 	"path/filepath"
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
+
+// Older readers would ignore a profile's expected exit IP. Raise the
+// minimum reader version when adding the ordered public inventory index.
+const proxyCreated = "COALESCE(json_extract(data,'$.createdAt'),'')"
+const proxyIndexSchema = `CREATE INDEX IF NOT EXISTS proxy_created ON documents(` + proxyCreated + `,id) WHERE kind='proxy';`
+
 const operationSchema = `
  CREATE TABLE operations(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, session_id TEXT, data TEXT NOT NULL);
  CREATE INDEX operations_created ON operations(created_at,id);
@@ -559,6 +565,7 @@ var migrations = []migration{
 	 SELECT id,COALESCE(json_extract(data,'$.createdAt'),''),COALESCE(json_extract(data,'$.status'),''),json_extract(data,'$.sessionId'),data FROM documents WHERE kind='operation';
 	 DELETE FROM documents WHERE kind='operation';`},
 	{5, wave3SQL + wave3Schema},
+	{6, proxyIndexSchema},
 }
 
 func (s *Store) migrate(path string, version int) error {

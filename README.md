@@ -18,7 +18,7 @@
   <img alt="Go 1.26+" src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat-square&logo=go&logoColor=white" />
   <img alt="Wails 3" src="https://img.shields.io/badge/Wails-3-184fce?style=flat-square" />
   <img alt="React 19" src="https://img.shields.io/badge/React-19-15213a?style=flat-square&logo=react&logoColor=61DAFB" />
-  <img alt="MCP Tools" src="https://img.shields.io/badge/MCP-29%20Tools-364561?style=flat-square" />
+  <img alt="MCP Tools" src="https://img.shields.io/badge/MCP-30%20Tools-364561?style=flat-square" />
   <a href="LICENSE"><img alt="License: MITNC-1.0" src="https://img.shields.io/badge/License-MITNC--1.0-52647d?style=flat-square" /></a>
 </p>
 
@@ -40,7 +40,7 @@
 
 | Isolated Identities | Built for AI Agents | Evidence Over Guesswork |
 | --- | --- | --- |
-| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (29 tools)**, **loopback HTTP (98 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
+| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (30 tools)**, **loopback HTTP (98 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
 
 ---
 
@@ -103,7 +103,7 @@ Manage profiles, groups, tags, proxies, live sessions, input pacing, human takeo
 | --- | --- |
 | **Windows & Voice** | Stable session numbers, bounded live previews, keyboard and voice commands in English and Mandarin, review before changes and explicit local or browser recognition. |
 | **Profiles & Fleet** | Persistent profiles with search, tags, groups, templates (`1–100` profile instantiation), CSV batch import, duplication, tracked bulk actions, Trash/restore/purge, cookie export/import (JSON & Netscape), encrypted portable ZIP archives, and disposable Quick sessions. |
-| **Proxies & Region Matching** | Reusable HTTP, HTTPS, and SOCKS5 proxies with encrypted credentials, loopback & container-local relays (no CDP Fetch interception), bulk paste, exit checks, rotation URLs, opt-in strict exit-country verification (`strictProxy`), and ephemeral launch-time `matchProxyTimezone` / `matchProxyLocale`. |
+| **Proxies & Region Matching** | Save HTTP, HTTPS or SOCKS5 connections with encrypted credentials. [Require a fixed exit IP](docs/proxy-pools.md) per profile, check routes, import a list, or verify a country before launch. Native browsers use a local relay. The Linux worker uses its own relay. |
 | **Multi-Engine Runtimes** | Regular **Native Chromium**, explicit source-built **Native Canvas Privacy** (Intel macOS, transform-safe Canvas text variation), and experimental **Docker Linux Worker** (`aperture/fingerprint:150.0.7871.186`). Actual engine capabilities and qualification are surfaced in the UI. |
 | **Input & Live Control** | `Fast`, `Natural`, and website-specific pacing rules; opt-in `human` motor persona and `same-class` hardware coherence ([ADR 0007](docs/adr/0007-hardening-and-same-class-options.md)); revocable leases, human takeover, Attention inbox, desktop notices, dialogs, uploads (`20 MiB`), managed downloads, PNG screenshots, and optional WebM recording. |
 | **Observation & Automation** | Filtered/diff DOM observations, frame and open-shadow locators, 18 `BrowserAction` variants, `session.batch`, exact bindings, isolated-world `evaluate`, redacted console/network histories, interactive element picker, live SSE updates, and exclusive Playwright/Puppeteer CDP attachment. |
@@ -122,7 +122,7 @@ flowchart LR
   subgraph Callers["People & AI Agents"]
     UI["Wails Desktop / Web UI"]
     CLI["aperture CLI & Skills"]
-    MCP["stdio MCP (29 Tools)"]
+    MCP["stdio MCP (30 Tools)"]
     EXT["External Playwright / Puppeteer"]
   end
 
@@ -236,7 +236,7 @@ This repository ships ready-to-use Agent Skills so coding agents can operate all
 
 | Skill | Purpose |
 | --- | --- |
-| [`.agents/skills/aperture-browser/SKILL.md`](.agents/skills/aperture-browser/SKILL.md) | End-to-end guide covering `doctor`, scope tiers, display rules, observe→act→verify→stop loop, idempotency, uncertainty recovery, [full CLI/HTTP recipes](.agents/skills/aperture-browser/references/full-feature-recipes.md), and [all 29 MCP tools](.agents/skills/aperture-browser/references/mcp-tools.md). |
+| [`.agents/skills/aperture-browser/SKILL.md`](.agents/skills/aperture-browser/SKILL.md) | End-to-end guide covering `doctor`, scope tiers, display rules, observe→act→verify→stop loop, idempotency, uncertainty recovery, [full CLI/HTTP recipes](.agents/skills/aperture-browser/references/full-feature-recipes.md), and [all 30 MCP tools](.agents/skills/aperture-browser/references/mcp-tools.md). |
 | [`.agents/skills/aperture-tasks/SKILL.md`](.agents/skills/aperture-tasks/SKILL.md) | Durable multi-page Tasks & Runs (`task.defaults`/`save`/`preview`/`archive`/`delete`, `run.start`/`repeat`/`resume`/`compare`/`export`/`delete`, pagination, and `session.bind`). |
 | [`docs/agents/aperture-cli/SKILL.md`](docs/agents/aperture-cli/SKILL.md) | Compact CLI-only quick-start reference. |
 
@@ -315,7 +315,7 @@ All release artifacts ship with `SHA256SUMS.txt`. Manual dry-runs are available 
 | [Tasks Guide](docs/tasks.md) | Versioned Tasks, durable Runs, pagination recovery, and baseline diffs |
 | [API & Agent Contract](docs/API.md) | HTTP auth, CLI/MCP, leases, proposals, errors, and external CDP |
 | [Client Setup Guide](docs/agents-setup.md) | Five agent client configurations, `doctor`, and Agent Skills |
-| [Command Reference](docs/reference/commands.md) | All 98 commands, 18 browser actions, and 29 MCP tool mappings |
+| [Command Reference](docs/reference/commands.md) | All 98 commands, 18 browser actions, and 30 MCP tool mappings |
 | [Architecture](docs/ARCHITECTURE.md) & [ADRs](docs/adr/) | Subsystem responsibilities and accepted design decisions |
 | [Feature Coverage](docs/FEATURES.md) & [Support Matrix](docs/SUPPORT.md) | Source status, engine capabilities, and qualification limits |
 | [Privacy Boundaries](docs/privacy-boundaries.md) | What stays isolated vs what websites can still observe |

@@ -1,4 +1,4 @@
-# Aperture MCP Tools Reference (All 29 Tools)
+# Aperture MCP Tools Reference (All 30 Tools)
 
 Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `npm run -s mcp`). MCP holds the credential/client owner lock for the process lifetime and attaches private leases automatically.
 
@@ -6,7 +6,8 @@ Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `np
 | --- | --- | --- |
 | `aperture_workspace` | `read` | Compact workspace state (omits Task/Run lists and collection rows). |
 | `aperture_open` | `run` | `profile.open` (`profileId`, `url`, `requestId?`). |
-| `aperture_create_profile` | `admin` | `profile.create` (full `ProfileInput`, incl. `hardwareMode`, `behaviorMode`, `matchProxyTimezone`, `matchProxyLocale`, `strictProxy`, `proxyId`/`proxyLine`). |
+| `aperture_proxy` | `read` for list, `run` for check, `admin` for bind and unpin | Use `operation=list` with optional `cursor` and `limit` (1–500), `check` with `proxyId`, `bind` with `profileId`, `proxyId` and `expectedProxyIp`, or `unpin` with `profileId`. Bind and unpin require an inactive profile. Both accept `proxyGuard` to verify the profile assignment, selected proxy revision and optionally the reviewed check. Unpin leaves the connection assigned. See the [fixed exit workflow](full-feature-recipes.md#fixed-exit-workflow). |
+| `aperture_create_profile` | `admin` | `profile.create` (full `ProfileInput`, incl. `hardwareMode`, `behaviorMode`, `matchProxyTimezone`, `matchProxyLocale`, `strictProxy`, `expectedProxyIp`, `proxyId`/`proxyLine`). |
 | `aperture_start` | `run` | `session.start` (with `profileId`) or `session.quick` (without); defaults `display: "headless"` (pass `"window"` for `fingerprint`). Accepts `dialogs`, `allowedOrigins`, `consoleCapture`, `inputMode`. |
 | `aperture_control` | `run` (`admin` for `attach`/`detach`) | `acquire` (accepts `inputMode`), `recover` (`requestId?`), `attach` (`requestId?`), `detach`, `release`, `stop`, `attention` (`reason?`). |
 | `aperture_set_input_mode` | `run` | `session.pacing` (`rules` \| `instant` \| `natural`). |
@@ -37,8 +38,8 @@ Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `np
 ## Operations Outside MCP (Use CLI `command` or HTTP)
 
 There is no arbitrary command-dispatch MCP tool. Use `aperture cli command '<json>'` or `POST /api/command` for:
-- `profile.update`, `profile.duplicate`, `profile.keep`, `profile.trash`, `profile.restore`, `profile.purge`, `profile.importCsv`, `profile.identity`, `profile.bulk`, `bulk.get`
-- `proxy.list`, `proxy.create`, `proxy.update`, `proxy.delete`, `proxy.paste`, `proxy.check`, `proxy.rotate`
+- General `profile.update` beyond fixed IP assignment, `profile.duplicate`, `profile.keep`, `profile.trash`, `profile.restore`, `profile.purge`, `profile.importCsv`, `profile.identity`, `profile.bulk`, `bulk.get`
+- `proxy.create`, `proxy.update`, `proxy.delete`, `proxy.paste`, `proxy.rotate`. Supply credentials via a private pipe to `aperture cli command -` or a trusted HTTP client.
 - `group.create`, `group.update`, `group.delete`
 - `template.create`, `template.update`, `template.delete`, `template.instantiate`
 - `cookie.export`, `cookie.import`

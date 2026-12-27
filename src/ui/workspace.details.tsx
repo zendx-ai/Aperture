@@ -1,4 +1,5 @@
 import { PendingLabel } from "./pending-label";
+import { ExitObservation, useProxyInventory } from "./proxy-inventory";
 import { sessionTime as time } from "./session-status";
 import { useClient } from "./client";
 import { Row, bytes } from "./common";
@@ -24,10 +25,15 @@ export function DetailsPanel({
   onSelectProfile: (id: string) => void;
 }) {
   const { profile, session, engine, live, engineVersion, reserved } = selection;
+  const { execute, pendingTarget, state } = useClient();
+  const inventory = useProxyInventory(
+    proxies,
+    state?.proxyCount ?? proxies.length,
+    profile?.proxyId ?? undefined,
+  );
   const linkedProxy = profile?.proxyId
-    ? proxies.find((item) => item.id === profile.proxyId)
+    ? inventory.proxies.find((item) => item.id === profile.proxyId)
     : undefined;
-  const { execute, pendingTarget } = useClient();
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   return (
     <>
@@ -129,10 +135,14 @@ export function DetailsPanel({
                   <Row label="Proxy">
                     {linkedProxy ? (
                       <>
-                        <span>
-                          {linkedProxy.scheme}://{linkedProxy.host}:{linkedProxy.port} (rev{" "}
-                          {linkedProxy.revision})
-                        </span>
+                        <strong>{linkedProxy.name}</strong>
+                        <small>
+                          {linkedProxy.scheme}://
+                          {linkedProxy.host.includes(":")
+                            ? `[${linkedProxy.host}]`
+                            : linkedProxy.host}
+                          :{linkedProxy.port} · Rev {linkedProxy.revision}
+                        </small>
                         {linkedProxy.hasPassword && <small>Authenticated · password hidden</small>}
                         {profile.strictProxy && (
                           <small>
@@ -144,11 +154,30 @@ export function DetailsPanel({
                         )}
                       </>
                     ) : profile.proxyId ? (
-                      profile.proxyId
+                      inventory.loading ? (
+                        "Loading connection…"
+                      ) : (
+                        <>
+                          Connection unavailable.{" "}
+                          {inventory.error && (
+                            <button type="button" className="text-button" onClick={inventory.retry}>
+                              Retry loading
+                            </button>
+                          )}
+                        </>
+                      )
                     ) : (
                       "Direct connection"
                     )}
                   </Row>
+                  {profile.expectedProxyIp && (
+                    <Row label="Required exit IP">
+                      {profile.expectedProxyIp}
+                      {linkedProxy && (
+                        <ExitObservation proxy={linkedProxy} expected={profile.expectedProxyIp} />
+                      )}
+                    </Row>
+                  )}
                   {session?.route && (
                     <Row label="Observed route">
                       {session.route.exitIp || "Unknown IP"}

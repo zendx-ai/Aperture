@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 
@@ -48,6 +50,7 @@ const Usage = `Aperture CLI
   resume <run-id> <epoch> [note]
   run-export <run-id> <json|csv|markdown>
   command <command-json>
+  command -    read one JSON command from stdin (up to 2 MiB). Use for private inputs.
 
 Open the Aperture workspace first. APERTURE_URL, APERTURE_DATA_DIR and APERTURE_CLIENT select the connection. Declared submissions use proposal.create; review pending proposals in the app.
 `
@@ -162,9 +165,7 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	case "stop":
 		command, err = controlCommand(client.Owner)(controlInput{Operation: "stop", SessionID: arg(1)})
 	case "command":
-		if err := domain.DecodeStrict(strings.NewReader(arg(1)), &command); err != nil {
-			return err
-		}
+		command, err = cliJSONCommand(args[1:], os.Stdin)
 	case "tasks":
 		command, err = taskCommand(taskToolInput{Operation: "list", Query: arg(1)})
 	case "task-defaults":
@@ -214,6 +215,26 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	}
 	printJSON(out, PublicResult(result))
 	return nil
+}
+
+func cliJSONCommand(args []string, stdin io.Reader) (domain.Command, error) {
+	var cmd domain.Command
+	if len(args) != 1 {
+		return cmd, fmt.Errorf("command requires one JSON argument or - for stdin")
+	}
+	if args[0] != "-" {
+		err := domain.DecodeStrict(strings.NewReader(args[0]), &cmd)
+		return cmd, err
+	}
+	data, err := io.ReadAll(io.LimitReader(stdin, domain.MaxCommandBytes+1))
+	if err != nil || len(data) > domain.MaxCommandBytes {
+		return cmd, fmt.Errorf("cannot read command from stdin within the 2 MiB limit")
+	}
+	if domain.DecodeStrict(bytes.NewReader(data), &cmd) != nil {
+		// Decoder errors can quote private input, including an invalid field name.
+		return domain.Command{}, fmt.Errorf("expected one valid Aperture JSON command on stdin, including requestId where required")
+	}
+	return cmd, nil
 }
 
 func cliStartInput(args []string, saved bool) (startInput, error) {

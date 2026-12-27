@@ -141,7 +141,8 @@ func NewMCPServer(client *Client) *mcp.Server {
 		}
 		return nil, result, nil
 	})
-	mcp.AddTool(server, tool("aperture_create_profile", "Create a durable isolated browser profile. Read engine availability and capabilities first: chromium uses the host browser, fingerprint uses a Linux worker, and native-fingerprint uses source-built native Chromium with Canvas text variation.", false), call(client, func(input domain.ProfileInput) (domain.Command, error) {
+	mcp.AddTool(server, tool("aperture_proxy", "List saved connections (read), check one proxyId (run), bind an inactive profileId to proxyId and expectedProxyIp, or unpin only the IP requirement on profileId (admin). Check proxy.lastCheck.error and exitIp. Bind and unpin accept proxyGuard for the previous assignment and selected revision. An observation covers one request. Never submit passwords or provider tokens.", false), call(client, proxyCommand))
+	mcp.AddTool(server, tool("aperture_create_profile", "Create a durable isolated browser profile. Use a saved proxyId with expectedProxyIp to check a fixed exit before launch. Read engine availability and capabilities first: chromium uses the host browser, fingerprint uses a Linux worker, and native-fingerprint uses source-built native Chromium with Canvas text variation.", false), call(client, func(input domain.ProfileInput) (domain.Command, error) {
 		raw, _ := json.Marshal(input)
 		return domain.Command{Type: "profile.create", Input: raw}, nil
 	}))
@@ -249,6 +250,16 @@ func expectedTargetSchema(allowReview bool) *jsonschema.Schema {
 
 func tool(name, description string, readOnly bool) *mcp.Tool {
 	t := &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly}}
+	if name == "aperture_proxy" {
+		schema, err := jsonschema.For[proxyToolInput](nil)
+		if err != nil {
+			panic(err)
+		}
+		schema.Properties["operation"].Enum = []any{"list", "check", "bind", "unpin"}
+		schema.Properties["limit"].Minimum = new(float64(1))
+		schema.Properties["limit"].Maximum = new(float64(500))
+		t.InputSchema = schema
+	}
 	if name == "aperture_control" {
 		schema, err := jsonschema.For[controlInput](nil)
 		if err != nil {
@@ -395,6 +406,10 @@ func toolError(err error) (*mcp.CallToolResult, any, error) {
 	problem := map[string]any{"error": err.Error()}
 	var reqErr *requestError
 	if errors.As(err, &reqErr) {
+		problem["code"] = reqErr.code
+		if reqErr.proxyIPMismatch != nil {
+			problem["proxyIpMismatch"] = reqErr.proxyIPMismatch
+		}
 		if reqErr.operationID != "" {
 			problem["operationId"] = reqErr.operationID
 		}

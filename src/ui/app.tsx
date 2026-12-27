@@ -729,7 +729,7 @@ function App() {
               profileEditor === "new" ? { newProfile: true } : { profileId: profileEditor.id },
             )}
             onClose={closeEditor}
-            onSave={async (input) => {
+            onSave={async (input, onError) => {
               const generation = editorGeneration.current;
               const result = await execute(
                 profileEditor === "new"
@@ -738,7 +738,10 @@ function App() {
                       input,
                     }
                   : { type: "profile.update", profileId: profileEditor.id, input },
-                { success: profileEditor === "new" ? "Profile created." : "Profile saved." },
+                {
+                  success: profileEditor === "new" ? "Profile created." : "Profile saved.",
+                  onError,
+                },
               );
               if (result && generation === editorGeneration.current) {
                 closeEditor();

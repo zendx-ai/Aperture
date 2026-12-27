@@ -8,7 +8,6 @@ import type {
   GeolocationPolicy,
   HardwareMode,
   IdentityProvenance,
-  IdentitySuggestions,
   InteractionMode,
   Profile,
   ProfileInput,
@@ -17,8 +16,15 @@ import type {
   WorkspaceSettings,
 } from "../shared/types";
 import { COMMAND_LIMITS as limits, PROFILE_NAME_MAX_LENGTH } from "../shared/limits";
-import { ClientContext, query } from "./client";
-import { errorMessage } from "./common";
+import { ClientContext } from "./client";
+import { ApiError } from "./request";
+import {
+  ExitObservation,
+  useProxyInventory,
+  type ProxySuggestions,
+  sameObservation,
+  suggestionsFor,
+} from "./proxy-inventory";
 import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { resolveProfileEngine } from "./profile-engine";
 import "./profile-editor.css";
@@ -39,7 +45,10 @@ interface Props {
   >;
   busy: boolean;
   onClose: () => void;
-  onSave: (input: ProfileInput) => Promise<void>;
+  onSave: (
+    input: ProfileInput,
+    onError: (message: string, error: unknown) => void,
+  ) => Promise<void>;
 }
 
 type ProxyCredentials = "keep" | "replace" | "clear";
@@ -64,17 +73,12 @@ export function ProfileEditor({
   const client = useContext(ClientContext);
   const groups = client?.state?.groups ?? [];
   const dialog = useRef<HTMLDialogElement>(null);
-  const [resolvedProxy, setResolvedProxy] = useState<Proxy>();
-  const [proxyLoadError, setProxyLoadError] = useState("");
-  const [proxyReload, setProxyReload] = useState(0);
-  const availableProxies =
-    resolvedProxy && !proxies.some((item) => item.id === resolvedProxy.id)
-      ? [...proxies, resolvedProxy]
-      : proxies;
-  const currentProxy = profile?.proxyId
-    ? availableProxies.find((item) => item.id === profile.proxyId)
-    : undefined;
-  const currentProxyServer = formatProxyServer(currentProxy);
+  const ipField = useRef<HTMLInputElement>(null);
+  const [ipError, setIpError] = useState("");
+  const [failedCheck, setFailedCheck] = useState<{
+    evidence: string;
+    message: string;
+  }>();
   const [name, setName] = useState(profile?.name ?? "");
   const [notes, setNotes] = useState(profile?.notes ?? "");
   const [tags, setTags] = useState(profile?.tags.join(", ") ?? "");
@@ -93,10 +97,13 @@ export function ProfileEditor({
   const [timezoneSource, setTimezoneSource] = useState<"proxy" | "manual" | "unknown">(
     profile?.identitySources?.timezone ?? (profile ? "unknown" : "manual"),
   );
-  const [suggestions, setSuggestions] = useState<IdentitySuggestions | null>(null);
+  const [offer, setOffer] = useState<ProxySuggestions>();
+  const [appliedFrom, setAppliedFrom] = useState<Proxy>();
   const checkSeqRef = useRef(0);
   const [suggestedZonePick, setSuggestedZonePick] = useState("");
   const [strictProxy, setStrictProxy] = useState(profile?.strictProxy ?? false);
+  const [requireExitIp, setRequireExitIp] = useState(Boolean(profile?.expectedProxyIp));
+  const [expectedProxyIp, setExpectedProxyIp] = useState(profile?.expectedProxyIp ?? "");
   const [matchProxyTimezone, setMatchProxyTimezone] = useState(
     profile ? Boolean(profile.matchProxyTimezone) : (settings.defaultMatchProxyTimezone ?? false),
   );
@@ -131,15 +138,34 @@ export function ProfileEditor({
   const [writes, setWrites] = useState(profile?.allowUnattendedWrites ?? false);
   const [proxyEnabled, setProxyEnabled] = useState(!!profile?.proxyId);
   const [selectedProxyId, setSelectedProxyId] = useState<string>(profile?.proxyId ?? "__new__");
+  const inventory = useProxyInventory(
+    proxies,
+    client?.state?.proxyCount ?? proxies.length,
+    proxyEnabled && selectedProxyId !== "__new__" ? selectedProxyId : undefined,
+  );
+  const availableProxies = inventory.proxies;
   const activeProxy =
     selectedProxyId && selectedProxyId !== "__new__"
       ? availableProxies.find((item) => item.id === selectedProxyId)
       : undefined;
-  const activeProxyServer = formatProxyServer(activeProxy);
-  const [proxyServer, setProxyServer] = useState(currentProxyServer);
-  const [proxyCredentials, setProxyCredentials] = useState<ProxyCredentials>(
-    profile?.proxyId ? "keep" : "clear",
-  );
+  const evidence =
+    activeProxy && JSON.stringify([activeProxy.id, activeProxy.revision, activeProxy.lastCheck]);
+  const checkError = failedCheck && failedCheck.evidence === evidence ? failedCheck.message : "";
+  const [reviewed, setReviewed] = useState(activeProxy);
+  // An assigned proxy outside the summary resolves asynchronously. Freeze
+  // the first reviewed revision until the operator explicitly selects again.
+  useEffect(() => {
+    if (activeProxy && !reviewed) setReviewed(activeProxy);
+  }, [activeProxy, reviewed]);
+  const connection = reviewed ?? activeProxy;
+  const proxyChanged =
+    proxyEnabled && !!activeProxy && connection?.revision !== activeProxy.revision;
+  const activeProxyServer = formatProxyServer(connection);
+  const [editedServer, setProxyServer] = useState<string>();
+  const proxyServer = editedServer ?? activeProxyServer;
+  const [editedCredentials, setProxyCredentials] = useState<ProxyCredentials>();
+  const proxyCredentials =
+    editedCredentials ?? (connection?.hasUsername || connection?.hasPassword ? "keep" : "clear");
   const [proxyUsername, setProxyUsername] = useState("");
   const [proxyPassword, setProxyPassword] = useState("");
   const [validation, setValidation] = useState("");
@@ -162,44 +188,48 @@ export function ProfileEditor({
     (proxyCredentials === "clear" && !activeProxy?.hasUsername && !activeProxy?.hasPassword);
   const proxyConfigChanged = proxyServerChanged || !proxyCredentialsUnchanged;
 
-  useEffect(() => {
-    if (!proxyUnresolved) return;
-    const proxyId = selectedProxyId;
-    const controller = new AbortController();
-    setProxyLoadError("");
-    void (async () => {
-      try {
-        let cursor = "";
-        const seen = new Set<string>();
-        do {
-          const result = await query(
-            { type: "proxy.list", limit: 500, cursor: cursor || undefined },
-            controller.signal,
-          );
-          controller.signal.throwIfAborted();
-          const page = result.data.proxies;
-          if (!page) throw new Error("The service returned no saved proxies.");
-          const saved = page.items.find((item) => item.id === proxyId);
-          if (saved) {
-            setResolvedProxy(saved);
-            setProxyServer(formatProxyServer(saved));
-            return;
-          }
-          cursor = page.nextCursor;
-          if (cursor && seen.has(cursor))
-            throw new Error("The service returned a repeated proxy cursor.");
-          seen.add(cursor);
-        } while (cursor);
-        throw new Error(
-          "The saved proxy could not be found. Choose another proxy or turn the proxy off.",
-        );
-      } catch (error) {
-        if (!controller.signal.aborted)
-          setProxyLoadError(errorMessage(error, "The saved proxy could not be loaded."));
-      }
-    })();
-    return () => controller.abort();
-  }, [proxyUnresolved, selectedProxyId, proxyReload]);
+  const suggestions = proxyChanged ? undefined : suggestionsFor(activeProxy, offer);
+  const usesSuggestion = localeSource === "proxy" || timezoneSource === "proxy";
+  const staleSuggestion =
+    !!appliedFrom && usesSuggestion && !sameObservation(activeProxy, appliedFrom);
+  const checking = !!activeProxy && !!client?.pendingTarget({ proxyId: activeProxy.id });
+  async function checkConnection(proxyId: string) {
+    if (!client) return;
+    const seq = ++checkSeqRef.current;
+    setOffer(undefined);
+    setFailedCheck(undefined);
+    const res = await client.execute(
+      { type: "proxy.check", proxyId },
+      {
+        onError: (message) => {
+          if (checkSeqRef.current === seq && evidence) setFailedCheck({ evidence, message });
+        },
+      },
+    );
+    if (checkSeqRef.current !== seq || !res) return;
+    const sug = res.data.suggestions ?? null;
+    setOffer({ proxy: res.data.proxy, suggestions: res.data.suggestions });
+    if (sug?.timezones.length) setSuggestedZonePick(sug.timezones[0]);
+  }
+
+  function resetCheck() {
+    checkSeqRef.current += 1;
+    setOffer(undefined);
+    setFailedCheck(undefined);
+  }
+
+  function selectConnection(id: string) {
+    resetCheck();
+    if (localeSource === "proxy") setLocaleSource("unknown");
+    if (timezoneSource === "proxy") setTimezoneSource("unknown");
+    setSelectedProxyId(id);
+    setReviewed(availableProxies.find((item) => item.id === id));
+    setProxyServer(undefined);
+    setProxyCredentials(undefined);
+    setProxyUsername("");
+    setProxyPassword("");
+    setValidation("");
+  }
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -219,8 +249,18 @@ export function ProfileEditor({
       setValidation("Set a locale and timezone for this profile.");
       return;
     }
+    if (proxyChanged || staleSuggestion) return;
     if (proxyUnresolved) {
       setValidation("Wait for the saved proxy to load, or choose another proxy.");
+      return;
+    }
+    if (requireExitIp && !proxyEnabled) {
+      setValidation("Keep the proxy enabled or turn off the fixed exit IP requirement first.");
+      return;
+    }
+    if (requireExitIp && !expectedProxyIp.trim()) {
+      setIpError("Enter the fixed exit IP assigned by your provider.");
+      ipField.current?.focus();
       return;
     }
     if (proxyEnabled && !proxyServer.trim()) {
@@ -300,6 +340,13 @@ export function ProfileEditor({
       startUrl: startUrl.trim() || "about:blank",
       allowUnattendedWrites: writes,
       identitySources,
+      proxyGuard: {
+        assignedId: profile?.proxyId ?? undefined,
+        expectedProxyIp: profile?.expectedProxyIp,
+        selectedId: proxyEnabled ? connection?.id : undefined,
+        revision: proxyEnabled ? connection?.revision : undefined,
+        check: proxyEnabled && usesSuggestion ? (appliedFrom?.lastCheck ?? undefined) : undefined,
+      },
     };
     if (!profile || (profile.groupId ?? "") !== groupId) {
       input.groupId = groupId || null;
@@ -318,6 +365,10 @@ export function ProfileEditor({
     }
     if (!profile || strictProxy !== profile.strictProxy) {
       input.strictProxy = strictProxy;
+    }
+    const exitIp = requireExitIp ? expectedProxyIp.trim() : null;
+    if (exitIp !== (profile?.expectedProxyIp ?? null)) {
+      input.expectedProxyIp = exitIp;
     }
     if (proxyEnabled) {
       if (!profile || matchProxyTimezone !== Boolean(profile.matchProxyTimezone)) {
@@ -353,7 +404,14 @@ export function ProfileEditor({
         input.proxyLine = proxyServer.trim();
       }
     }
-    await onSave(input);
+    await onSave(input, (message, error) => {
+      if (error instanceof ApiError && error.field === "input.expectedProxyIp") {
+        setIpError(message);
+        ipField.current?.focus();
+        return;
+      }
+      setValidation(message);
+    });
   }
 
   return (
@@ -380,11 +438,6 @@ export function ProfileEditor({
           </button>
         </header>
         <div className="dialog-body">
-          {validation && (
-            <div className="inline-error" role="alert">
-              {validation}
-            </div>
-          )}
           <section className="profile-editor-section" aria-labelledby="profile-basics-heading">
             <h3 id="profile-basics-heading">Profile details</h3>
             <label className="field">
@@ -694,9 +747,14 @@ export function ProfileEditor({
               </label>
             </div>
           </details>
-          <details className="form-details" open={proxyEnabled || strictProxy}>
+          <details className="form-details" open={proxyEnabled || strictProxy || requireExitIp}>
             <summary>
-              Proxy connection{proxyEnabled && <span className="badge neutral">Configured</span>}
+              Proxy connection
+              {proxyEnabled && (
+                <span className="badge neutral">
+                  {requireExitIp ? "Fixed IP check" : "Configured"}
+                </span>
+              )}
             </summary>
             <div className="details-fields">
               <label className="checkbox-field">
@@ -705,9 +763,9 @@ export function ProfileEditor({
                   checked={proxyEnabled}
                   onChange={(event) => {
                     const enabled = event.target.checked;
-                    checkSeqRef.current += 1;
-                    setSuggestions(null);
+                    resetCheck();
                     setProxyEnabled(enabled);
+                    setValidation("");
                     if (!enabled) {
                       setMatchProxyTimezone(false);
                       setMatchProxyLocale(false);
@@ -737,26 +795,7 @@ export function ProfileEditor({
                     Saved proxy
                     <select
                       value={selectedProxyId}
-                      onChange={(event) => {
-                        const nextId = event.target.value;
-                        checkSeqRef.current += 1;
-                        setSuggestions(null);
-                        if (nextId !== selectedProxyId) {
-                          if (localeSource === "proxy") setLocaleSource("unknown");
-                          if (timezoneSource === "proxy") setTimezoneSource("unknown");
-                        }
-                        setSelectedProxyId(nextId);
-                        if (nextId === "__new__") {
-                          setProxyServer("");
-                          setProxyCredentials("clear");
-                          return;
-                        }
-                        const picked = availableProxies.find((item) => item.id === nextId);
-                        setProxyServer(formatProxyServer(picked));
-                        setProxyCredentials(
-                          picked && (picked.hasUsername || picked.hasPassword) ? "keep" : "clear",
-                        );
-                      }}
+                      onChange={(event) => selectConnection(event.target.value)}
                     >
                       {proxyUnresolved && (
                         <option value={selectedProxyId}>Loading saved proxy…</option>
@@ -770,29 +809,57 @@ export function ProfileEditor({
                       <option value="__new__">Create from proxy line…</option>
                     </select>
                   </label>
-                  {proxyUnresolved && proxyLoadError && (
-                    <p className="inline-error" role="alert">
-                      {proxyLoadError}{" "}
+                  {proxyChanged && (
+                    <div className="inline-error" role="alert">
+                      The saved connection changed while you were editing. Review the new server and
+                      re-enter any credentials.{" "}
                       <button
-                        type="button"
                         className="text-button"
-                        onClick={() => setProxyReload((value) => value + 1)}
+                        type="button"
+                        onClick={() => selectConnection(selectedProxyId)}
                       >
-                        Retry loading
+                        Review updated connection
                       </button>
+                    </div>
+                  )}
+                  {(inventory.truncated || inventory.loading) && (
+                    <button
+                      className="text-button"
+                      type="button"
+                      disabled={inventory.loading}
+                      onClick={inventory.loadAll}
+                    >
+                      {inventory.loading ? "Loading saved proxies…" : "Load all saved proxies"}
+                    </button>
+                  )}
+                  {(inventory.error || (proxyUnresolved && !inventory.loading)) && (
+                    <p className="inline-error" role="alert">
+                      {inventory.error ||
+                        "This saved proxy is unavailable. Choose a different connection."}{" "}
+                      {inventory.error && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={inventory.loading}
+                          onClick={inventory.retry}
+                        >
+                          Retry loading
+                        </button>
+                      )}
                     </p>
                   )}
                   <label className="field">
                     Proxy server
                     <input
                       value={proxyServer}
-                      disabled={proxyUnresolved}
+                      disabled={proxyUnresolved || proxyChanged}
                       onChange={(event) => {
-                        checkSeqRef.current += 1;
-                        setSuggestions(null);
+                        resetCheck();
                         if (localeSource === "proxy") setLocaleSource("unknown");
                         if (timezoneSource === "proxy") setTimezoneSource("unknown");
                         setProxyServer(event.target.value);
+                        setProxyUsername("");
+                        setProxyPassword("");
                       }}
                       placeholder="http://proxy.example:8080 or user:pass@host:port"
                       required={proxyEnabled}
@@ -803,17 +870,18 @@ export function ProfileEditor({
                     Proxy credentials
                     <select
                       value={proxyCredentials}
-                      disabled={proxyUnresolved}
+                      disabled={proxyUnresolved || proxyChanged}
                       onChange={(event) => {
                         const value = event.target.value;
                         if (value === "keep" || value === "replace" || value === "clear") {
-                          checkSeqRef.current += 1;
-                          setSuggestions(null);
+                          resetCheck();
                           if (value !== "keep") {
                             if (localeSource === "proxy") setLocaleSource("unknown");
                             if (timezoneSource === "proxy") setTimezoneSource("unknown");
                           }
                           setProxyCredentials(value);
+                          setProxyUsername("");
+                          setProxyPassword("");
                         }
                       }}
                     >
@@ -830,8 +898,7 @@ export function ProfileEditor({
                           autoComplete="off"
                           value={proxyUsername}
                           onChange={(event) => {
-                            checkSeqRef.current += 1;
-                            setSuggestions(null);
+                            resetCheck();
                             if (localeSource === "proxy") setLocaleSource("unknown");
                             if (timezoneSource === "proxy") setTimezoneSource("unknown");
                             setProxyUsername(event.target.value);
@@ -846,8 +913,7 @@ export function ProfileEditor({
                           autoComplete="new-password"
                           value={proxyPassword}
                           onChange={(event) => {
-                            checkSeqRef.current += 1;
-                            setSuggestions(null);
+                            resetCheck();
                             if (localeSource === "proxy") setLocaleSource("unknown");
                             if (timezoneSource === "proxy") setTimezoneSource("unknown");
                             setProxyPassword(event.target.value);
@@ -860,12 +926,12 @@ export function ProfileEditor({
                   <div className="field-help">
                     <LockKeyhole size={12} />
                     <span>
-                      {(activeProxy ?? currentProxy)?.hasUsername
+                      {activeProxy?.hasUsername
                         ? "A username is saved securely."
                         : "No username is saved."}
                     </span>
                     <span>
-                      {(activeProxy ?? currentProxy)?.hasPassword
+                      {activeProxy?.hasPassword
                         ? "A password is saved securely."
                         : "No password is saved."}
                     </span>
@@ -877,6 +943,88 @@ export function ProfileEditor({
                         : ""}
                     </span>
                   </div>
+                </>
+              )}
+              {(proxyEnabled || requireExitIp) && (
+                <label className="checkbox-field align-start">
+                  <input
+                    type="checkbox"
+                    aria-label="Require a fixed exit IP"
+                    aria-describedby="fixed-exit-help"
+                    checked={requireExitIp}
+                    onChange={(event) => {
+                      setRequireExitIp(event.target.checked);
+                      setIpError("");
+                      setValidation("");
+                    }}
+                  />
+                  <span>
+                    Require a fixed exit IP
+                    <small id="fixed-exit-help">
+                      {proxyEnabled
+                        ? "Check once before each launch or reopen. A failed or mismatched check blocks launch. Later IP changes won’t stop a running browser."
+                        : `Keep the proxy enabled or turn off this requirement to remove ${expectedProxyIp || "the fixed IP"}.`}
+                    </small>
+                  </span>
+                </label>
+              )}
+              {proxyEnabled && requireExitIp && (
+                <div className="field">
+                  <label htmlFor="expected-exit-ip">Expected exit IP</label>
+                  <input
+                    ref={ipField}
+                    id="expected-exit-ip"
+                    type="text"
+                    placeholder="203.0.113.24 or 2001:db8::24"
+                    value={expectedProxyIp}
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) => {
+                      setExpectedProxyIp(event.target.value);
+                      setIpError("");
+                    }}
+                    aria-invalid={!!ipError}
+                    aria-describedby={
+                      ipError ? "fixed-exit-error fixed-exit-help" : "fixed-exit-help"
+                    }
+                  />
+                  {ipError && (
+                    <span className="error-text" id="fixed-exit-error" role="alert">
+                      {ipError}
+                    </span>
+                  )}
+                </div>
+              )}
+              {proxyEnabled && !proxyChanged && activeProxy && client && (
+                <div className="proxy-check-controls">
+                  <button
+                    type="button"
+                    className="button secondary small"
+                    disabled={proxyConfigChanged || checking}
+                    onClick={() => void checkConnection(activeProxy.id)}
+                  >
+                    {checking ? "Checking…" : "Check proxy"}
+                  </button>
+                  {proxyConfigChanged ? (
+                    <small className="muted">Save connection changes before checking.</small>
+                  ) : checking ? (
+                    <span role="status">Waiting for the exit address…</span>
+                  ) : checkError ? (
+                    <div role="alert" className="inline-error">
+                      {checkError}
+                    </div>
+                  ) : (
+                    <ExitObservation
+                      proxy={activeProxy}
+                      expected={requireExitIp && !ipError ? expectedProxyIp.trim() : undefined}
+                      draft={expectedProxyIp.trim() !== profile?.expectedProxyIp}
+                    />
+                  )}
+                </div>
+              )}
+              {proxyEnabled && (
+                <>
                   <label className="checkbox-field align-start">
                     <input
                       type="checkbox"
@@ -921,36 +1069,24 @@ export function ProfileEditor({
                       </small>
                     </span>
                   </label>
-                  {selectedProxyId !== "__new__" && activeProxy && client && (
-                    <div className="button-row">
+                  {!proxyChanged && staleSuggestion && (
+                    <div className="inline-error" role="alert">
+                      The check supporting the suggested settings changed. Review the locale and
+                      timezone before saving.{" "}
                       <button
+                        className="text-button"
                         type="button"
-                        className="button secondary small"
-                        disabled={proxyConfigChanged}
-                        title={
-                          proxyConfigChanged
-                            ? "Save proxy server and credential changes before checking."
-                            : undefined
-                        }
                         onClick={() => {
-                          const reqSeq = ++checkSeqRef.current;
-                          void client
-                            .execute({ type: "proxy.check", proxyId: activeProxy.id })
-                            .then((res) => {
-                              if (checkSeqRef.current !== reqSeq) return;
-                              const sug = res?.data.suggestions ?? null;
-                              setSuggestions(sug);
-                              if (sug?.timezones.length) {
-                                setSuggestedZonePick(sug.timezones[0]);
-                              }
-                            });
+                          if (localeSource === "proxy") setLocaleSource("manual");
+                          if (timezoneSource === "proxy") setTimezoneSource("manual");
+                          setAppliedFrom(undefined);
                         }}
                       >
-                        Check proxy &amp; load identity suggestions
+                        Keep as manual settings
                       </button>
                     </div>
                   )}
-                  {suggestions && (
+                  {suggestions && !staleSuggestion && (
                     <div className="engine-note" role="status">
                       <div>
                         <strong>Suggested for {suggestions.country}</strong>
@@ -962,6 +1098,7 @@ export function ProfileEditor({
                               onClick={() => {
                                 setTimezone(suggestions.timezones[0]);
                                 setTimezoneSource("proxy");
+                                setAppliedFrom(activeProxy);
                               }}
                             >
                               Use timezone {suggestions.timezones[0]}
@@ -987,6 +1124,7 @@ export function ProfileEditor({
                                   if (suggestedZonePick) {
                                     setTimezone(suggestedZonePick);
                                     setTimezoneSource("proxy");
+                                    setAppliedFrom(activeProxy);
                                   }
                                 }}
                               >
@@ -1002,6 +1140,7 @@ export function ProfileEditor({
                                 if (suggestions.locale) {
                                   setLocale(suggestions.locale);
                                   setLocaleSource("proxy");
+                                  setAppliedFrom(activeProxy);
                                 }
                               }}
                             >
@@ -1046,7 +1185,13 @@ export function ProfileEditor({
           </details>
         </div>
         <footer className="dialog-footer">
-          <span>Website state stays with this profile.</span>
+          {validation ? (
+            <div className="inline-error" role="alert">
+              {validation}
+            </div>
+          ) : (
+            <span>Website state stays with this profile.</span>
+          )}
           <div className="button-row wrap">
             {profile && client && !saveTemplateOpen && (
               <button
@@ -1107,7 +1252,9 @@ export function ProfileEditor({
             <button
               type="submit"
               className="button primary"
-              disabled={busy || creationBlocked || proxyUnresolved}
+              disabled={
+                busy || creationBlocked || proxyUnresolved || proxyChanged || staleSuggestion
+              }
             >
               <PendingLabel
                 type={profile ? "profile.update" : "profile.create"}

@@ -291,7 +291,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 	case path == "/api/events" && r.Method == http.MethodGet:
 		s.eventsRoute(w, r, principal)
 	case path == "/api/command" && r.Method == http.MethodPost:
-		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+		r.Body = http.MaxBytesReader(w, r.Body, domain.MaxCommandBytes)
 		var command domain.Command
 		err := domain.DecodeStrict(r.Body, &command)
 		if err != nil && !errors.Is(err, domain.ErrTrailingJSON) {
@@ -755,6 +755,12 @@ func writeWorkspaceError(w http.ResponseWriter, err error) {
 	var withBlockers interface{ BlockersValue() []domain.Blocker }
 	if errors.As(err, &withBlockers) && len(withBlockers.BlockersValue()) > 0 {
 		details["blockers"] = withBlockers.BlockersValue()
+	}
+	var mismatch interface {
+		ProxyIPMismatchValue() *domain.ProxyIPMismatch
+	}
+	if errors.As(err, &mismatch) && mismatch.ProxyIPMismatchValue() != nil {
+		details["proxyIpMismatch"] = mismatch.ProxyIPMismatchValue()
 	}
 	if len(details) > 0 {
 		inner["details"] = details

@@ -55,6 +55,7 @@ export interface Proxy extends ProxyEndpoint {
 }
 
 export interface ProxyInput {
+  expectedRevision?: number;
   name?: string;
   line?: string | null;
   server?: string | null;

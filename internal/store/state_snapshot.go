@@ -57,10 +57,18 @@ func (s *Store) ReadState(ctx context.Context) (StateSnapshot, error) {
    EXISTS(SELECT 1 FROM documents WHERE kind='task'),
    EXISTS(SELECT 1 FROM documents WHERE kind='run'),
    (SELECT COUNT(*) FROM documents WHERE kind='reconciliation'),
+   (SELECT COUNT(*) FROM documents WHERE kind='proxy'),
    EXISTS(SELECT 1 FROM operations WHERE status IN `+unsettledStatuses+`)`).
-		Scan(&settings, &tasks, &runs, &state.ReconciliationCount, &unsettled)
+		Scan(&settings, &tasks, &runs, &state.ReconciliationCount, &state.ProxyCount, &unsettled)
 	if err != nil {
 		return StateSnapshot{}, err
+	}
+	if state.ProxyCount > 0 {
+		state.Proxies, err = proxyWindow(ctx, tx, "", "", 500)
+		if err != nil {
+			return StateSnapshot{}, err
+		}
+		state.ProxiesTruncated = len(state.Proxies) < state.ProxyCount
 	}
 	if settings != nil {
 		result.HasSettings = true
@@ -110,11 +118,11 @@ type rowsQueryer interface {
 	Query(string, ...any) (*sql.Rows, error)
 }
 
-// A single ordered scan replaces eight statements. Large collections, runs,
+// A single ordered scan replaces seven statements. Proxies, collections, runs,
 // operations and private document kinds keep their own bounded projections.
 func readStateDocuments(tx *sql.Tx, state *domain.WorkspaceState) error {
 	rows, err := tx.Query(`SELECT kind,data FROM documents
-  WHERE kind IN ('profile','proxy','group','template','bulk','proposal','artifact','checkpoint')
+  WHERE kind IN ('profile','group','template','bulk','proposal','artifact','checkpoint')
   ORDER BY rowid DESC`)
 	if err != nil {
 		return err
@@ -137,8 +145,6 @@ func readStateDocuments(tx *sql.Tx, state *domain.WorkspaceState) error {
 		switch kind {
 		case "profile":
 			err = appendDocument(&state.Profiles, raw)
-		case "proxy":
-			err = appendDocument(&state.Proxies, raw)
 		case "group":
 			err = appendDocument(&state.Groups, raw)
 		case "template":

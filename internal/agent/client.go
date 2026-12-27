@@ -48,13 +48,14 @@ var ownerName = regexp.MustCompile(`^[\w .:@-]{1,100}$`)
 var errDiagnosticTools = errors.New("the diagnostic server does not run tools; connect a normal Aperture MCP server")
 
 type requestError struct {
-	status      int
-	code        string
-	message     string
-	operationID string
-	fingerprint string
-	batch       *domain.BatchResult
-	blockers    []domain.Blocker
+	status          int
+	code            string
+	message         string
+	operationID     string
+	fingerprint     string
+	batch           *domain.BatchResult
+	blockers        []domain.Blocker
+	proxyIPMismatch *domain.ProxyIPMismatch
 }
 
 type transportError struct{}
@@ -78,6 +79,9 @@ func (e *resumeNotesError) Unwrap() error { return e.cause }
 
 func (e *requestError) Error() string {
 	message := e.code + ": " + e.message
+	if d := e.proxyIPMismatch; d != nil {
+		message += fmt.Sprintf(" Expected %s, observed %s at %s.", d.Expected, d.Observed, d.CheckedAt)
+	}
 	if e.status == 401 {
 		message += " The credential was rejected; reconnect or rotate this client's token in Connections."
 	}
@@ -165,12 +169,10 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 		var problem struct {
 			Data  domain.CommandData `json:"data"`
 			Error struct {
-				Code        string `json:"code"`
-				Message     string `json:"message"`
-				OperationID string `json:"operationId"`
-				Details     *struct {
-					Blockers []domain.Blocker `json:"blockers"`
-				} `json:"details"`
+				Code        string                   `json:"code"`
+				Message     string                   `json:"message"`
+				OperationID string                   `json:"operationId"`
+				Details     domain.ValidationDetails `json:"details"`
 			} `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&problem)
@@ -183,11 +185,11 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 		if problem.Error.Message == "" {
 			problem.Error.Message = "request failed"
 		}
-		var blockers []domain.Blocker
-		if problem.Error.Details != nil {
-			blockers = problem.Error.Details.Blockers
+		return &requestError{
+			status: response.StatusCode, code: problem.Error.Code, message: problem.Error.Message,
+			operationID: problem.Error.OperationID, fingerprint: credentialFingerprint(token), batch: problem.Data.Batch,
+			blockers: problem.Error.Details.Blockers, proxyIPMismatch: problem.Error.Details.ProxyIPMismatch,
 		}
-		return &requestError{status: response.StatusCode, code: problem.Error.Code, message: problem.Error.Message, operationID: problem.Error.OperationID, fingerprint: credentialFingerprint(token), batch: problem.Data.Batch, blockers: blockers}
 	}
 	// Each successful reply is a single JSON value. Read it once to avoid
 	// repeatedly moving the accumulated value as short HTTP chunks arrive.

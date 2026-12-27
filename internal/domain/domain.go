@@ -185,6 +185,7 @@ type Profile struct {
 	TrashedAt             *string             `json:"trashedAt"`
 	Purging               bool                `json:"purging"`
 	StrictProxy           bool                `json:"strictProxy"`
+	ExpectedProxyIP       string              `json:"expectedProxyIp,omitempty"`
 	MatchProxyTimezone    bool                `json:"matchProxyTimezone,omitempty"`
 	MatchProxyLocale      bool                `json:"matchProxyLocale,omitempty"`
 	Geolocation           *GeolocationPolicy  `json:"geolocation,omitempty"`
@@ -227,6 +228,8 @@ type ProfileInput struct {
 	ProxyLine             *string             `json:"proxyLine,omitempty"`
 	GroupID               *string             `json:"groupId,omitempty"`
 	StrictProxy           *bool               `json:"strictProxy,omitempty"`
+	ExpectedProxyIP       *string             `json:"expectedProxyIp,omitempty"`
+	ProxyGuard            *ProxyEditGuard     `json:"proxyGuard,omitempty"`
 	MatchProxyTimezone    *bool               `json:"matchProxyTimezone,omitempty"`
 	MatchProxyLocale      *bool               `json:"matchProxyLocale,omitempty"`
 	Geolocation           *GeolocationPolicy  `json:"geolocation,omitempty"`

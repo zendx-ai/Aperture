@@ -63,7 +63,7 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Tools) != 29 {
+	if len(listed.Tools) != len(buildinfo.ShippedMCPTools()) {
 		t.Fatalf("got %d MCP tools", len(listed.Tools))
 	}
 	for _, tool := range listed.Tools {
@@ -98,6 +98,50 @@ func TestMCPToolsUseLocalCommandContract(t *testing.T) {
 	}
 	if created.IsError || received.Type != "profile.create" || !strings.Contains(string(received.Input), "Research") {
 		t.Fatalf("MCP command mismatch: %#v %#v", created, received)
+	}
+	for _, tc := range []struct {
+		args        map[string]any
+		kind, input string
+	}{
+		{map[string]any{"operation": "list", "limit": 25, "cursor": "page-2"}, "proxy.list", ""},
+		{map[string]any{"operation": "check", "proxyId": "exit-1"}, "proxy.check", ""},
+		{map[string]any{"operation": "bind", "profileId": "p-1", "proxyId": "exit-1", "expectedProxyIp": "203.0.113.4"}, "profile.update", `{"expectedProxyIp":"203.0.113.4","proxyId":"exit-1"}`},
+		{map[string]any{"operation": "unpin", "profileId": "p-1"}, "profile.update", `{"expectedProxyIp":null}`},
+	} {
+		received = domain.Command{}
+		result, e := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_proxy", Arguments: tc.args})
+		if e != nil || result.IsError || received.Type != tc.kind {
+			t.Fatalf("proxy %v: %v %#v", tc.args["operation"], e, result)
+		}
+		switch tc.kind {
+		case "proxy.list":
+			if received.Limit == nil || *received.Limit != 25 || received.Cursor != "page-2" {
+				t.Fatal("proxy pagination lost")
+			}
+		case "proxy.check":
+			if received.ProxyID != "exit-1" {
+				t.Fatal("wrong saved proxy")
+			}
+		case "profile.update":
+			if received.ProfileID != "p-1" || string(received.Input) != tc.input {
+				t.Fatalf("unexpected binding payload %s", received.Input)
+			}
+		}
+	}
+	for _, args := range []map[string]any{
+		{"operation": "bind", "profileId": "p-1", "proxyId": "exit-1"},
+		{"operation": "bind", "profileId": "p-1", "proxyId": " ", "expectedProxyIp": "203.0.113.4"},
+		{"operation": "unpin", "profileId": "p-1", "proxyId": "exit-1"},
+		{"operation": "check", "proxyId": "exit-1", "profileId": "p-1"},
+		{"operation": "list", "limit": 501},
+		{"operation": "list", "password": "fixture"},
+		{"operation": "acceptCountry", "proxyId": "exit-1"},
+	} {
+		received = domain.Command{}
+		result, e := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_proxy", Arguments: args})
+		if e != nil || !result.IsError || received.Type != "" {
+			t.Fatalf("invalid %v reached a request: %s, %v", args["operation"], received.Type, e)
+		}
 	}
 	run, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_run", Arguments: map[string]any{"operation": "start", "taskId": "task-1", "requestId": "retry-run-1"}})
 	if err != nil || run.IsError || received.Type != "run.start" || received.TaskID != "task-1" || received.RequestID != "retry-run-1" {

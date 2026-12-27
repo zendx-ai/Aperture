@@ -8,14 +8,16 @@ export function usePagedCommand<T extends { id: string }>(
     input: { cursor?: string; limit: number },
     signal: AbortSignal,
   ) => Promise<ResourcePage<T>>,
-  revision: string,
+  revision: string | readonly T[],
   fallback: string,
   newestFirstTotal?: number,
+  minimumLimit = 0,
 ) {
   const [items, setItems] = useState<T[]>([]);
   const loaded = useRef(0);
   const previousTotal = useRef(newestFirstTotal);
-  const [limit, setLimit] = useState(100);
+  const [requested, setLimit] = useState(100);
+  const limit = Math.max(requested, minimumLimit);
   const [nextCursor, setNextCursor] = useState("");
   const [settledLimit, setSettledLimit] = useState(0);
   const [loadError, setLoadError] = useState("");
@@ -94,6 +96,9 @@ export function usePagedCommand<T extends { id: string }>(
     loading: settledLimit < limit,
     loadError,
     loadMore: () => setLimit(Math.max(limit, loaded.current) + 100),
-    retry: () => setReload((value) => value + 1),
+    retry: () => {
+      setSettledLimit(0);
+      setReload((value) => value + 1);
+    },
   };
 }

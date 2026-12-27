@@ -157,6 +157,7 @@ export const WAVE3_KEYS = {
     "trashedAt",
     "purging",
     "strictProxy",
+    "expectedProxyIp",
     "matchProxyTimezone",
     "matchProxyLocale",
     "geolocation",

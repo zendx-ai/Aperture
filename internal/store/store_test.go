@@ -18,7 +18,7 @@ func TestOpenRejectsNewerSchemaBeforeMutating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`CREATE TABLE future_state(value TEXT); INSERT INTO future_state VALUES('retained'); PRAGMA user_version=6;`); err != nil {
+	if _, err = db.Exec(`CREATE TABLE future_state(value TEXT); INSERT INTO future_state VALUES('retained'); PRAGMA user_version=7;`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -26,7 +26,7 @@ func TestOpenRejectsNewerSchemaBeforeMutating(t *testing.T) {
 	if opened != nil {
 		opened.Close()
 	}
-	if err == nil || !strings.Contains(err.Error(), "workspace schema 6 is newer than supported version 5") {
+	if err == nil || !strings.Contains(err.Error(), "workspace schema 7 is newer than supported version 6") {
 		t.Errorf("newer workspace opened: %v", err)
 	}
 	db, err = sql.Open("sqlite", path)
@@ -45,7 +45,7 @@ func TestOpenRejectsNewerSchemaBeforeMutating(t *testing.T) {
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 6 {
+	if version != 7 {
 		t.Errorf("newer version changed to %d", version)
 	}
 	var journal string
@@ -225,7 +225,7 @@ func TestV3MigrationPreservesSavedProfilesAndBackup(t *testing.T) {
 	db, _ = sql.Open("sqlite", path)
 	defer db.Close()
 	db.QueryRow("PRAGMA user_version").Scan(&version)
-	if version != 5 {
+	if version != 6 {
 		t.Fatalf("version %d", version)
 	}
 }

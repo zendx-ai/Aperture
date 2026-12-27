@@ -92,6 +92,17 @@ type ProxyCheck struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// ProxyEditGuard is a precondition for one save, never stored on a profile.
+// AssignedID and ExpectedProxyIP describe the profile before editing. The
+// selected connection may be a different one or the basis for an inline copy.
+type ProxyEditGuard struct {
+	AssignedID      string      `json:"assignedId,omitempty"`
+	ExpectedProxyIP string      `json:"expectedProxyIp,omitempty"`
+	SelectedID      string      `json:"selectedId,omitempty"`
+	Revision        int         `json:"revision,omitempty"`
+	Check           *ProxyCheck `json:"check,omitempty"`
+}
+
 type ProxyCountryAcceptance struct {
 	Country    string `json:"country"`
 	Revision   int    `json:"revision"`
@@ -161,6 +172,7 @@ type Route struct {
 }
 
 type ProxyInput struct {
+	ExpectedRevision *int     `json:"expectedRevision,omitempty"`
 	Name             *string  `json:"name,omitempty"`
 	Line             *string  `json:"line,omitempty"`
 	Server           *string  `json:"server,omitempty"`
@@ -240,6 +252,7 @@ type ProfileExecutionIdentity struct {
 	ProxyRevision      int                `json:"proxyRevision,omitempty"`
 	Geolocation        *GeolocationPolicy `json:"geolocation,omitempty"`
 	StrictProxy        bool               `json:"strictProxy"`
+	ExpectedProxyIP    string             `json:"expectedProxyIp,omitempty"`
 	MatchProxyTimezone bool               `json:"matchProxyTimezone,omitempty"`
 	MatchProxyLocale   bool               `json:"matchProxyLocale,omitempty"`
 	HardwareMode       HardwareMode       `json:"hardwareMode,omitempty"`

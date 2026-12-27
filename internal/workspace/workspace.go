@@ -65,6 +65,12 @@ func (e *Error) FieldPathValue() string {
 	}
 	return e.Details.Field
 }
+func (e *Error) ProxyIPMismatchValue() *domain.ProxyIPMismatch {
+	if e.Details == nil {
+		return nil
+	}
+	return e.Details.ProxyIPMismatch
+}
 
 func hasErrorCode(err error, code string) bool {
 	var e *Error
@@ -909,7 +915,7 @@ func strict(raw json.RawMessage, out any) error {
 	allowedNullPath := func(path string) bool {
 		switch out.(type) {
 		case *domain.ProfileInput:
-			return path == "proxyId" || path == "proxyLine" || path == "groupId" || path == "geolocation" || path == "identitySources"
+			return path == "proxyId" || path == "proxyLine" || path == "expectedProxyIp" || path == "groupId" || path == "geolocation" || path == "identitySources"
 		case *domain.ProxyInput:
 			return path == "line" || path == "server" || path == "changeIpUrl" || path == "username" || path == "password"
 		case *domain.TemplateInput:

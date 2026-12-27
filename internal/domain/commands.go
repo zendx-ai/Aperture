@@ -7,6 +7,9 @@ import (
 	"slices"
 )
 
+// MaxCommandBytes bounds a single JSON command on the wire and on CLI stdin.
+const MaxCommandBytes = 2 << 20
+
 // Scope is a credential's token scope. Human authority is never a token scope.
 type Scope string
 

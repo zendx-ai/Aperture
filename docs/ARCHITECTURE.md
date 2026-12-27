@@ -55,6 +55,8 @@ Run export snapshots stored metadata, its public projection and a record waterma
 
 Store opening checks the schema version before schema or journal changes and initializes ordinary and Run tables in one transaction. A newer schema is refused. Active-Run queries retain terminal Runs with pending cleanup, and their terminal status set comes from the domain type.
 
+[ADR 0009](adr/0009-fixed-proxy-exit.md) describes the fixed IP check and why schema 6 sets a minimum reader version. A proxy list page and its total come from one read transaction. The workspace summary reads at most the latest 500 proxy documents in its own snapshot. Neither query selects credential material.
+
 ## Runtime boundaries
 
 Native Chromium uses its real host identity. The fingerprint worker starts a pinned Linux binary under a bounded local container with stable profile configuration. Its selected seed does not imply full device simulation. The known canvas and software-rendering limitations are in the engine notice.

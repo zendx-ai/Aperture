@@ -232,7 +232,12 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		w.lifecycleMu.Unlock()
 		return data, err
 	}
-	settings, _ := w.settings()
+	settings, err := w.settings()
+	if err != nil {
+		unlockProxy()
+		w.lifecycleMu.Unlock()
+		return data, err
+	}
 	sessions, _ := w.sessions()
 	count := 0
 	for _, s := range sessions {
@@ -256,13 +261,16 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 	if pinLocale {
 		matchedLocale = startOptions.PinnedLocale
 	}
-	wantsRegionMatch := startOptions.Purpose != domain.LaunchMaintenance && ((profile.MatchProxyTimezone && !pinTimezone) || (profile.MatchProxyLocale && !pinLocale))
-	if (profile.StrictProxy || wantsRegionMatch) && startOptions.Purpose != domain.LaunchMaintenance {
+	wantsRegionMatch := (profile.MatchProxyTimezone && !pinTimezone) || (profile.MatchProxyLocale && !pinLocale)
+	if (profile.StrictProxy || profile.ExpectedProxyIP != "" || wantsRegionMatch) && startOptions.Purpose != domain.LaunchMaintenance {
 		if resolvedProxyEntity == nil {
 			unlockProxy()
 			w.lifecycleMu.Unlock()
 			if profile.StrictProxy {
 				return data, fail("strict_check_failed", "Strict proxy mode requires an assigned proxy.", 409)
+			}
+			if profile.ExpectedProxyIP != "" {
+				return data, fail("proxy_ip_check_failed", "An expected exit IP requires an assigned proxy.", 409)
 			}
 			return data, fail("proxy_match_failed", "Matching proxy timezone or locale requires an assigned proxy.", 409)
 		}
@@ -296,15 +304,30 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		proxyMu = w.proxyLock(snapProxyID)
 		proxyMu.Lock()
 		proxyLocked = true
+		if err := ctx.Err(); err != nil {
+			doneBusy()
+			releaseProfile()
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			return data, asError(err)
+		}
 		curProxy, curSec, readErr := w.readProxySecret(snapProxyID)
-		_, _, _ = w.saveProxyCheckAndRoutesLocked(snapProxyID, snapRev, check)
+		_, curSettings, commitErr := w.commitProxyCheckLocked(snapProxyID, settings, check)
+		if commitErr == nil {
+			// The observation remains visible even when a mismatch prevents
+			// session creation, so there might be no session event to refresh it.
+			w.events.Publish("state", map[string]any{"command": "proxy.check"})
+		}
 		doneBusy()
 		releaseProfile()
 
 		curProfile, profErr := w.profile(profileID)
-		if profErr != nil || readErr != nil || curProfile.Purging || curProfile.TrashedAt != nil || curProfile.ProxyID == nil || *curProfile.ProxyID != snapProxyID || curProxy.Revision != snapRev || curProfile.StrictProxy != profile.StrictProxy || curProfile.MatchProxyTimezone != profile.MatchProxyTimezone || curProfile.MatchProxyLocale != profile.MatchProxyLocale || (curProfile.StrictProxy && (curProxy.AcceptedProxyCountry == nil || curProxy.AcceptedProxyCountry.Revision != snapRev || curProxy.AcceptedProxyCountry.Country != expectedCountry)) {
+		if commitErr != nil || readErr != nil || profErr != nil || !sameProxyPolicy(profile, curProfile, curProxy, snapRev, expectedCountry) {
 			unlockProxy()
 			w.lifecycleMu.Unlock()
+			if profile.ExpectedProxyIP != "" {
+				return data, fail("proxy_ip_check_failed", "Could not confirm the current proxy and exit IP check. Review the connection and check it again.", 409)
+			}
 			if profile.StrictProxy {
 				return data, fail("strict_check_failed", "Proxy configuration or country acceptance changed during strict launch verification.", 409)
 			}
@@ -315,7 +338,7 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 			w.lifecycleMu.Unlock()
 			return data, asCodedWorkspaceError(accErr, "proxy_unsupported", 400)
 		}
-		settings, _ = w.settings()
+		settings = curSettings
 		allSessions, _ := w.sessions()
 		activeCount := 0
 		for _, s := range allSessions {
@@ -335,6 +358,9 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		if check.Error != "" {
 			unlockProxy()
 			w.lifecycleMu.Unlock()
+			if profile.ExpectedProxyIP != "" {
+				return data, fail("proxy_ip_check_failed", "Could not verify the expected proxy IP. "+check.Error, 409)
+			}
 			if profile.StrictProxy {
 				return data, fail("strict_check_failed", "Strict proxy check failed: "+check.Error, 409)
 			}
@@ -351,6 +377,15 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 			unlockProxy()
 			w.lifecycleMu.Unlock()
 			return data, fail("strict_check_failed", "Strict proxy country mismatch: expected "+expectedCountry+", got "+check.Country+".", 409)
+		}
+		if profile.ExpectedProxyIP != "" && check.ExitIP != profile.ExpectedProxyIP {
+			unlockProxy()
+			w.lifecycleMu.Unlock()
+			problem := fail("proxy_ip_mismatch", "Exit IP mismatch. Review the assignment in Proxies before starting again.", 409)
+			problem.Details = &domain.ValidationDetails{ProxyIPMismatch: &domain.ProxyIPMismatch{
+				Expected: profile.ExpectedProxyIP, Observed: check.ExitIP, CheckedAt: check.CheckedAt,
+			}}
+			return data, problem
 		}
 		launchRoute = &domain.Route{
 			ProxyID:   snapProxyID,

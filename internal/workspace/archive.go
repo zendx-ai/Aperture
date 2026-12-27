@@ -529,10 +529,6 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 	} else {
 		newProfile.Timezone = "UTC"
 	}
-	if err := validateProfile(newProfile); err != nil {
-		return nil, nil, err
-	}
-
 	var newProxy *domain.Proxy
 	var sealedProxy string
 	if meta.Proxy != nil {
@@ -591,6 +587,9 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 		newProfile.ProxyID = &px.ID
 	} else {
 		newProfile.ProxyID = nil
+	}
+	if err := validateProfile(newProfile); err != nil {
+		return nil, nil, err
 	}
 
 	if meta.PortableEngine != nil && (meta.Profile.Engine != "chromium" || manifest.Engine != "chromium") {

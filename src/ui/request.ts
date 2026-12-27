@@ -5,6 +5,7 @@ export class ApiError extends Error {
   readonly definiteResponse: boolean;
   readonly operationId?: string;
   readonly blockers?: Blocker[];
+  readonly field?: string;
 
   constructor(
     message: string,
@@ -12,12 +13,14 @@ export class ApiError extends Error {
     definiteResponse = false,
     operationId?: string,
     blockers?: Blocker[],
+    field?: string,
   ) {
     super(message);
     this.code = code;
     this.definiteResponse = definiteResponse;
     this.operationId = operationId;
     this.blockers = blockers;
+    this.field = field;
     this.name = "ApiError";
   }
 }
@@ -57,16 +60,21 @@ export async function requestJson<T>(
     });
     if (!response.ok) {
       const fallback = errors.fallback ?? `The request failed (${response.status}).`;
+      const mismatch = data.error?.details?.proxyIpMismatch;
+      const message = mismatch
+        ? `Expected ${mismatch.expected}, observed ${mismatch.observed}. Review this connection in Proxies.`
+        : data.error?.message;
       throw new ApiError(
         data.error?.code === "request_in_progress"
           ? "Still working. Retry the same action to check its outcome."
-          : data.error?.message || fallback,
+          : message || fallback,
         data.error?.code,
         data.error?.code !== "request_in_progress",
         data.error?.operationId,
         Array.isArray(data.error?.details?.blockers)
           ? (data.error.details.blockers as Blocker[])
           : undefined,
+        data.error?.details?.field,
       );
     }
     return data as T;

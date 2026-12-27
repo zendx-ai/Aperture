@@ -34,7 +34,7 @@ unset APERTURE_TOKEN   # avoid overriding APERTURE_TOKEN_FILE
    - `read`: workspace state, observations, diagnostics (`console`/`network`), downloads, collection reads, Run outputs, attention inbox, proxy list/identity report, bulk status.
    - `run`: everything in `read` plus launching/stopping sessions, acquiring/recovering control, acting/batching/evaluating/binding, uploading files, screenshots, observation snapshots (`toFile`), extracting/exporting collections, checking proxies, creating/verifying proposals, and running/exporting existing Tasks.
    - `admin`: everything in `run` plus `profile.*` mutations (except `allowUnattendedWrites: true` and disabling `strictProxy`), `proxy.create/update/delete/paste/rotate`, `group.*`, `template.*`, `profile.bulk` (except `start`/`stop`), `cookie.export/import`, `profile.importCsv`, `checkpoint.*`, `archive` export/import, `artifact.delete`, `task.save/archive/delete`, `run.delete`, `retention.*`, `profile.keep`, and `session.attach/detach`.
-3. Never print token contents, lease tokens, proxy passwords, or single-use external CDP tickets in logs or replies.
+3. Keep tokens, proxy usernames, passwords, rotation URLs and external CDP tickets out of command arguments, agent messages and logs. A trusted process can send a private command to `aperture cli command -` on stdin.
 4. Assign a distinct `APERTURE_CLIENT` per concurrent agent. CLI and MCP store private grants under `<data-dir>/clients/` and hold an exclusive owner lock during operations; a running MCP server's grants cannot be borrowed by another process.
 
 ## 2. Reach the designated service
@@ -115,6 +115,9 @@ If an element click reports an animating frame, wait for the layout to settle an
 | `request_in_progress` | Same `requestId` is still executing. | Wait and retry the **identical** command with the same `requestId`. |
 | `request_conflict` / `idempotency_conflict` | Same `requestId` reused with different command/payload. | Choose a new `requestId` only for a genuinely new intent. |
 | `replay_expired` | Historical receipt was pruned or predates principal scoping. | Inspect live state before issuing a new request. |
+| `proxy_changed` | Another client changed the assignment, endpoint or observation covered by `proxyGuard`. | Read the profile and proxy again. Confirm the intended assignment before saving again. |
+| `proxy_ip_mismatch` | The new exit differs from the required address. | Stop. Verify the approved assignment. Never unpin or replace the value to force a launch. |
+| `proxy_ip_check_failed` / `proxy_check_changed` | The connection or echo settings changed, or the check failed. | Inspect the saved proxy, revision and error. Verify the route again after correcting the cause. |
 | `strict_check_failed` / `proxy_match_failed` | Launch exit-country check failed or drifted. | Run `proxy.check`, inspect exit country/revision, or ask a human to approve `proxy.acceptCountry` after verifying the endpoint. |
 | `rotation_uncertain` | `proxy.rotate` dispatched without persisting completion. | Check current proxy route (`proxy.check`); do not blindly re-rotate with the same ID. |
 | `display_unsupported` | Chosen display mode is not advertised by that engine. | Use `--display window` for `fingerprint`, or check `state.engines`. |
@@ -124,7 +127,8 @@ If an element click reports an animating frame, wait for the layout to settle an
 
 - **Same-session identity invariance:** `EffectiveTimezone` and `EffectiveLocale` are pinned once at launch and preserved across `session.reopen` as long as `ProxyID` and `ProxyRevision` are unchanged; changing the proxy or its revision causes re-matching. OS-installed fonts stay host-authentic.
 - **Opt-in region matching:** `matchProxyTimezone` / `matchProxyLocale` require an assigned proxy, run a fresh check at launch, and apply values ephemerally without overwriting saved profile fields.
-- **Strict same-country IP:** `strictProxy` verifies the check request at launch/reopen against human-accepted `acceptedProxyCountry`; upstream rotating pools can still drift mid-session.
+- **Fixed exit IP.** Use `aperture_proxy` to list saved proxies, check the route and bind the approved `proxyId` and `expectedProxyIp` to an inactive profile. Compare the assigned IP with the returned `session.route.exitIp`. Launch and reopen check one request. Subsequent routing depends on the provider. See the [agent recipe](references/full-feature-recipes.md#fixed-exit-workflow).
+- **Strict country check.** The independent `strictProxy` setting requires a person to accept the observed country on the current revision. A country match alone allows different addresses.
 - **Exact configuration validation:** Repeated JSON keys, miscapitalized fields, conflicting `proxyId`/`proxyLine`, and `enableAllEnhancedDefaults` collisions are rejected before mutation.
 - **Safe maintenance:** Cookie/archive maintenance selects supported display modes from the admitted profile snapshot (including `window` for `fingerprint`). Pre-mutation cookie import failures and non-mutating empty merges release their request reservation; crashes/dual write failures recover to `operation_uncertain` on workspace restart.
 - **Runtime discovery honesty:** Default `isolated` `session.evaluate` leaves CDP `Runtime` disabled; `world: "page"` evaluation and `--console-capture` enable it until session stop (`runtimeEnabled: true`).
@@ -134,6 +138,6 @@ The Windows view (numbered session previews) and microphone controls are human o
 ## 6. Reference Index
 
 - Complete CLI, `command` JSON, and HTTP recipes for **every** feature (profiles, proxies, groups, templates, bulk, cookies, CSV, sessions, observation v2, all 18 actions, collections, checkpoints, archives, retention, external CDP, and full human-only matrix): [`references/full-feature-recipes.md`](references/full-feature-recipes.md)
-- All 29 MCP tools and when to drop down to CLI `command` / HTTP: [`references/mcp-tools.md`](references/mcp-tools.md)
+- All 30 MCP tools and when to drop down to CLI `command` / HTTP: [`references/mcp-tools.md`](references/mcp-tools.md)
 - Repeatable durable Tasks & Runs end-to-end: [`../aperture-tasks/SKILL.md`](../aperture-tasks/SKILL.md)
 - Authoritative wire specification: [Command reference](https://github.com/zendx-ai/Aperture/blob/main/docs/reference/commands.md) or the matching release’s local `docs/reference/commands.md`

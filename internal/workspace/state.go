@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 
@@ -140,17 +139,6 @@ func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (doma
 		if info, ok := live[s.ID]; ok && s.Status == "running" && !s.CleanupPending {
 			applyLiveSession(s, info)
 		}
-	}
-	sort.Slice(state.Proxies, func(i, j int) bool {
-		if state.Proxies[i].CreatedAt != state.Proxies[j].CreatedAt {
-			return state.Proxies[i].CreatedAt > state.Proxies[j].CreatedAt
-		}
-		return state.Proxies[i].ID > state.Proxies[j].ID
-	})
-	state.ProxyCount = len(state.Proxies)
-	if len(state.Proxies) > 500 {
-		state.Proxies = state.Proxies[:500]
-		state.ProxiesTruncated = true
 	}
 	state.BulkOperations = limitSettled(state.BulkOperations, 50, func(b domain.BulkOperation) bool {
 		return b.Status == "running" || b.Status == "pending"

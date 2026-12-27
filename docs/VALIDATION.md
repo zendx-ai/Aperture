@@ -1,5 +1,16 @@
 # Validation record
 
+## Fixed proxy exit checks · 2026-12-27
+
+The working change based on `b8c4d664b9a1` was exercised on Intel macOS using local HTTP fixtures. See [the provider comparison](proxy-pools.md) for documentation scope and [ADR 0009](adr/0009-fixed-proxy-exit.md) for the upgrade decision. No paid account, user profile or external portal was used.
+
+- A controller test started real Chrome through an authenticated fixture. An address change within the same country blocked the first launch before a page request. A matching check allowed the next launch and the agent verified the page title. The MCP error carried the addresses and check time. Only the admin credential could edit the requirement.
+- The initial checks exposed ambiguous echo fields, a stale observation after changing settings, conflicting null proxy inputs and a missing refresh event after a blocked agent launch. The workspace regressions now require rejection before dispatch and test the corresponding operator notification.
+- The focused Playwright cases, including trusted launch, exercised the profile and proxy screens. The new cases checked invalid-address recovery at 390 pixels, selection outside the 500-item summary, a failed check and a subsequent success, and an independent client changing the observed address. The new layout eliminated a nested 170-pixel scroll region. A second client changed a saved endpoint during credential entry and reassigned the profile before an IP edit. The editor kept the original destination, cleared the draft on review and rejected the stale assignment. Another check replaced a pending suggestion, and the earlier recommendation became unavailable. These are browser UI observations, separate from desktop distribution checks.
+- The storage suite passed under the race detector. The upgrade case opened an existing v5 fixture twice, checked both databases, and found one private backup. It verified the original proxy secret and profile assignment without assigning an expected IP to an existing profile. The page test used 503 saved entries and verified ordering across a deletion and a later insertion.
+
+The release workflow requires these cases. Source-level checks do not establish Apple signing, clean installation, continuous routing or compatibility with every provider plan.
+
 ## Fresh native tabs · 2026-12-27
 
 The `5bf87d0` audit exposed a failure when creating a tab under system load. A separate trace found that three of four new tabs reached the two-second setup deadline. The earlier startup policy described below covered the first page and its startup frames.
@@ -8,7 +19,7 @@ A new native page that Chrome pauses for configuration now has the same five sec
 
 A local test delayed the grouped setup acknowledgement by 2.3 seconds. The old build refused the tab before any request reached the fixture. With the correction the page loaded once, its control verified, and the session contained two pages. Severe contention can still prevent a browser from starting within its separate launch deadline.
 
-The three-file Go manifest has SHA-256 `918c38ba2b75970b2c44b86de0afef64a48f9f1249a649b679200a35e148701b`. To verify this snapshot, run the following command.
+The three-file Go manifest has SHA-256 `918c38ba2b75970b2c44b86de0afef64a48f9f1249a649b679200a35e148701b`. For these three files, run the following command from a checkout of `b8c4d664b9a1`. The release gate list has since changed.
 
 ```sh
 shasum -a 256 internal/browser/coordinator.go internal/browser/coordinator_regression_test.go \
@@ -21,7 +32,7 @@ The packaged `6c7858c` run exposed an intermittent success in `TestObservationV2
 
 The first fix missed an outer frame that ran in the same process as its parent. The revised check visits every embedding element and converts coordinates only at process boundaries. Tests cover same-process, cross-process and mixed frame chains. They check that hover still works, the initial refusal precedes input dispatch, and the child receives a single press, release and click after the movement pauses while a color animation continues. The release gate also exercises the original moving-frame case and a stationary nested frame.
 
-The corrective Go snapshot has manifest SHA-256 `19baf11f18c9cf99a8bc1d92a5c8a5e915c7a575f538d42c76e77e2fba4d2860`. To check that snapshot from the repository root, run the following command.
+The corrective Go snapshot has manifest SHA-256 `19baf11f18c9cf99a8bc1d92a5c8a5e915c7a575f538d42c76e77e2fba4d2860`. For these five files, run the following command from a checkout of `5bf87d02bdae`. Later revisions changed the release gate list.
 
 ```sh
 shasum -a 256 internal/browser/actions.go internal/browser/input_guard.go \

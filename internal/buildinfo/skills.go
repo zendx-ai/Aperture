@@ -22,6 +22,7 @@ func ShippedMCPTools() []string {
 		"aperture_create_profile", "aperture_downloads", "aperture_evaluate",
 		"aperture_export", "aperture_network", "aperture_observe",
 		"aperture_open", "aperture_operations", "aperture_propose_write",
+		"aperture_proxy",
 		"aperture_rows", "aperture_run", "aperture_run_output",
 		"aperture_save_task", "aperture_screenshot", "aperture_set_input_mode",
 		"aperture_start", "aperture_tasks", "aperture_upload",

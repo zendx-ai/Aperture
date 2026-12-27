@@ -17,6 +17,7 @@ import type {
   GroupInput,
   IdentityProvenance,
   ProxyInput,
+  ProxyCheck,
   TemplateInput,
 } from "./wave3.types";
 
@@ -73,6 +74,14 @@ export interface ProfileInput {
   proxyLine?: string | null;
   groupId?: string | null;
   strictProxy?: boolean;
+  expectedProxyIp?: string | null;
+  proxyGuard?: {
+    assignedId?: string;
+    expectedProxyIp?: string;
+    selectedId?: string;
+    revision?: number;
+    check?: ProxyCheck;
+  };
   matchProxyTimezone?: boolean;
   matchProxyLocale?: boolean;
   geolocation?: GeolocationPolicy | null;

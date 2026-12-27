@@ -23,6 +23,7 @@ The interactive page opens directly in a browser from this checkout. In a source
 
 [Measure agent workloads](agent-benchmarks.md) with a local form and a 30,000-row fixture.
 
+- [Proxy pools and fixed IPs](proxy-pools.md) covers provider compatibility, secret handling and per-profile checks.
 - [Connection and API guide](API.md): HTTP authentication, CLI/MCP, ownership, observations and declared writes.
 - [Client setup guide](agents-setup.md): scoped token files, five client configurations, doctor and the Agent Skills.
 - [Aperture Browser skill](../.agents/skills/aperture-browser/SKILL.md) and [Tasks skill](../.agents/skills/aperture-tasks/SKILL.md): complete agent-operable CLI/MCP/HTTP recipes and explicit human-only boundaries.
@@ -35,6 +36,7 @@ The interactive page opens directly in a browser from this checkout. In a source
 - [Contributor workflow](CONTRIBUTING.md): the local Ask Matt route from a request to reviewed work.
 - [Domain glossary](../CONTEXT.md): use these terms in code, tickets and explanations.
 - [Architecture](ARCHITECTURE.md) and [ADR 0001](adr/0001-wails-go-runtime.md): responsibilities and the Go/Wails decision.
+- [Fixed proxy exit decision](adr/0009-fixed-proxy-exit.md) explains the profile guard and workspace compatibility.
 - [Proxy credential relay decision](adr/0006-native-proxy-credential-relay.md): native loopback relay and container-local worker proxy relay.
 - [Hardening & same-class options decision](adr/0007-hardening-and-same-class-options.md): isolated checks, webdriver hygiene, `hardwareMode` and `behaviorMode`.
 - [Durable Tasks decision](adr/0003-durable-task-runs.md): immutable Run snapshots, fencing, evidence and bounded recipes.

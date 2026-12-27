@@ -353,6 +353,7 @@ func TestPortableArchiveRoundTripAndTamperRejection(t *testing.T) {
 		Type: "profile.create",
 		Input: raw(map[string]any{
 			"name":                  "Portable Src",
+			"expectedProxyIp":       "198.51.100.41",
 			"proxyId":               px.ID,
 			"allowUnattendedWrites": true,
 		}),
@@ -405,6 +406,9 @@ func TestPortableArchiveRoundTripAndTamperRejection(t *testing.T) {
 	}
 	if importedProf.ID == prof.ID || importedProf.AllowUnattendedWrites || importedPx == nil || importedPx.ID == px.ID || !importedPx.HasPassword {
 		t.Fatalf("imported profile/proxy contract failed: prof=%+v px=%+v", importedProf, importedPx)
+	}
+	if importedProf.ExpectedProxyIP != "198.51.100.41" || importedProf.ProxyID == nil || *importedProf.ProxyID != importedPx.ID {
+		t.Fatal("import lost the expected exit IP or its connection")
 	}
 	gotHistory, err := os.ReadFile(filepath.Join(dir2, "profiles", importedProf.ID, "Default", "History"))
 	if err != nil || !bytes.Equal(gotHistory, bigPayload) {

@@ -217,7 +217,7 @@ func parseEchoResponse(body []byte, contentType, ipField, countryField, timezone
 	var rawIP, rawCountry, rawTimezone string
 	if strings.Contains(strings.ToLower(contentType), "json") || strings.HasPrefix(trimmed, "{") {
 		var obj map[string]any
-		if json.Unmarshal([]byte(trimmed), &obj) != nil || obj == nil {
+		if json.Unmarshal(body, &obj) != nil || obj == nil || domain.CheckConfigFields(body, map[string]json.RawMessage{}) != nil {
 			return "", "", "", errors.New("Echo response returned malformed JSON.")
 		}
 		if v, ok := obj[ipField].(string); ok {
@@ -236,11 +236,16 @@ func parseEchoResponse(body []byte, contentType, ipField, countryField, timezone
 			}
 		}
 	} else {
+		seen := make(map[string]bool, 3)
 		for _, line := range strings.Split(trimmed, "\n") {
 			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-			if !ok {
+			if !ok || k == "" || (k != ipField && k != countryField && k != timezoneField) {
 				continue
 			}
+			if seen[k] {
+				return "", "", "", errors.New("Echo response repeated a route field.")
+			}
+			seen[k] = true
 			switch k {
 			case ipField:
 				rawIP = strings.TrimSpace(v)
@@ -254,7 +259,7 @@ func parseEchoResponse(body []byte, contentType, ipField, countryField, timezone
 		}
 	}
 	addr, addrErr := netip.ParseAddr(rawIP)
-	if addrErr != nil {
+	if addrErr != nil || addr.Zone() != "" {
 		return "", "", "", errors.New("Echo response did not include a valid IP address.")
 	}
 	exitIP = addr.Unmap().String()
@@ -270,6 +275,40 @@ func parseEchoResponse(body []byte, contentType, ipField, countryField, timezone
 		timezone = canon
 	}
 	return exitIP, country, timezone, nil
+}
+
+func sameEchoSettings(a, b domain.WorkspaceSettings) bool {
+	return a.EchoURL == b.EchoURL && a.EchoIPField == b.EchoIPField &&
+		a.EchoCountryField == b.EchoCountryField && a.EchoTimezoneField == b.EchoTimezoneField
+}
+
+// A controller check is only fresh for the endpoint and echo configuration
+// it used. Call with lifecycleMu and the proxy lock held after the request.
+func (w *Workspace) commitProxyCheckLocked(id string, settings domain.WorkspaceSettings, check domain.ProxyCheck) (domain.Proxy, domain.WorkspaceSettings, error) {
+	current, err := w.settings()
+	if err != nil {
+		return domain.Proxy{}, current, err
+	}
+	if sameEchoSettings(settings, current) {
+		saved, applied, err := w.saveProxyCheckAndRoutesLocked(id, check.Revision, check)
+		if applied || err != nil {
+			return saved, current, err
+		}
+	}
+	return domain.Proxy{}, current, fail("proxy_check_changed", "Proxy or echo settings changed during verification. Check the current connection again.", 409)
+}
+
+// A launch releases its locks for the network call. A successful observation
+// only applies to the profile, proxy revision and policy that requested it.
+func sameProxyPolicy(before, after domain.Profile, proxy domain.Proxy, revision int, country string) bool {
+	if after.Purging || after.TrashedAt != nil || before.ProxyID == nil || after.ProxyID == nil ||
+		*after.ProxyID != *before.ProxyID || proxy.ID != *before.ProxyID || proxy.Revision != revision ||
+		after.ExpectedProxyIP != before.ExpectedProxyIP || after.StrictProxy != before.StrictProxy ||
+		after.MatchProxyTimezone != before.MatchProxyTimezone || after.MatchProxyLocale != before.MatchProxyLocale {
+		return false
+	}
+	acc := proxy.AcceptedProxyCountry
+	return !after.StrictProxy || (acc != nil && acc.Revision == revision && acc.Country == country)
 }
 
 func (w *Workspace) performProxyCheck(ctx context.Context, rev int, ep domain.ProxyEndpoint, ps domain.ProxySecret, settings domain.WorkspaceSettings) domain.ProxyCheck {
@@ -406,25 +445,33 @@ func (w *Workspace) checkProxy(ctx context.Context, proxyID string) (domain.Comm
 	proxyMu := w.proxyLock(proxyID)
 	proxyMu.Lock()
 	pr, ps, err := w.readProxySecret(proxyID)
-	settings, _ := w.settings()
+	settings, settingsErr := w.settings()
 	proxyMu.Unlock()
 	w.lifecycleMu.Unlock()
 	if err != nil {
 		return domain.CommandData{}, err
+	}
+	if settingsErr != nil {
+		return domain.CommandData{}, settingsErr
 	}
 
 	check := w.performProxyCheck(ctx, pr.Revision, pr.ProxyEndpoint, ps, settings)
 
 	w.lifecycleMu.Lock()
 	proxyMu.Lock()
-	saved, applied, err := w.saveProxyCheckAndRoutesLocked(proxyID, pr.Revision, check)
+	if err := ctx.Err(); err != nil {
+		proxyMu.Unlock()
+		w.lifecycleMu.Unlock()
+		return domain.CommandData{}, asError(err)
+	}
+	saved, _, err := w.commitProxyCheckLocked(proxyID, settings, check)
 	proxyMu.Unlock()
 	w.lifecycleMu.Unlock()
 	if err != nil {
 		return domain.CommandData{}, err
 	}
 	var sug *domain.IdentitySuggestions
-	if applied && check.Error == "" {
+	if check.Error == "" {
 		sug = suggestIdentityForCheck(check.Country, check.Timezone)
 	}
 	return domain.CommandData{
@@ -658,18 +705,27 @@ func (w *Workspace) rotateProxy(ctx context.Context, c domain.Command, principal
 
 	w.lifecycleMu.Lock()
 	proxyMu.Lock()
+	if ctx.Err() != nil {
+		// The provider request was already reserved. Keep its durable
+		// uncertain result, without publishing a cancelled route check.
+		proxyMu.Unlock()
+		w.lifecycleMu.Unlock()
+		return domain.CommandData{}, uncertainRotationError()
+	}
 	// A concurrent edit or deletion may have replaced the checked revision.
 	// Preserve the original evidence without overwriting the current proxy.
 	snapshot := publicProxy(pr)
 	snapshot.LastCheck = &check
 	snapshot.UpdatedAt = now()
+	currentSettings, settingsErr := w.settings()
+	echoCurrent := settingsErr == nil && sameEchoSettings(settings, currentSettings)
 	err = w.store.Transaction(func(tx *store.Tx) error {
 		var current domain.Proxy
 		exists, e := tx.Get("proxy", c.ProxyID, &current)
 		if e != nil {
 			return e
 		}
-		if exists && current.Revision == pr.Revision {
+		if exists && current.Revision == pr.Revision && echoCurrent {
 			current.LastCheck = &check
 			current.UpdatedAt = snapshot.UpdatedAt
 			if e = tx.Set("proxy", c.ProxyID, current, nil); e != nil {

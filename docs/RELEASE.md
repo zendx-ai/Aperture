@@ -78,6 +78,8 @@ The release command accepts `--qualification` with a JSON attestation from that 
 
 ## Update manually and retain a recovery path
 
+**Schema 6** adds the ordered proxy index and prevents an earlier controller from opening profiles whose IP requirement it cannot enforce. Before upgrading, allow room for the SQLite backup and keep a full copy of the stopped workspace. The automatic `.pre-v6` file contains the previous database only. It excludes profile files, keys and later changes. Never lower `user_version` to run an old application.
+
 1. Verify the new ZIP checksum, Developer ID signature, stapled notarization and passing release report before stopping the current app.
 2. Stop active browser work and quit Aperture. Retain the previous app bundle and a complete private workspace backup, including the original workspace key and browser profile directories. Protect the backup as private data.
 3. Replace the application and start it against the existing workspace. Verify saved profiles, task history and required login state before resuming work.

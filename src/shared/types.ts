@@ -115,6 +115,7 @@ export interface Profile {
   trashedAt: string | null;
   purging: boolean;
   strictProxy: boolean;
+  expectedProxyIp?: string;
   matchProxyTimezone?: boolean;
   matchProxyLocale?: boolean;
   geolocation?: GeolocationPolicy;

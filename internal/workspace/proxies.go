@@ -1,10 +1,10 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/url"
-	"sort"
 	"strings"
 
 	"aperture/internal/domain"
@@ -306,7 +306,7 @@ func itoa(v int) string {
 	return string(buf[i:])
 }
 
-func (w *Workspace) listProxies(c domain.Command) (*domain.ProxyPage, error) {
+func (w *Workspace) listProxies(ctx context.Context, c domain.Command) (*domain.ProxyPage, error) {
 	limit := 100
 	if c.Limit != nil {
 		limit = *c.Limit
@@ -315,33 +315,16 @@ func (w *Workspace) listProxies(c domain.Command) (*domain.ProxyPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	var all []domain.Proxy
-	if err := w.store.List("proxy", &all); err != nil {
+	items, total, err := w.store.Proxies(ctx, cursor.CreatedAt, cursor.ID, limit+1)
+	if err != nil {
 		return nil, err
 	}
-	sort.Slice(all, func(i, j int) bool {
-		if all[i].CreatedAt != all[j].CreatedAt {
-			return all[i].CreatedAt > all[j].CreatedAt
-		}
-		return all[i].ID > all[j].ID
-	})
-	filtered := make([]domain.Proxy, 0, len(all))
-	for _, p := range all {
-		if cursor.CreatedAt != "" && (p.CreatedAt > cursor.CreatedAt || (p.CreatedAt == cursor.CreatedAt && p.ID >= cursor.ID)) {
-			continue
-		}
-		filtered = append(filtered, publicProxy(p))
+	page := &domain.ProxyPage{Items: items[:min(limit, len(items))], Total: total}
+	for i := range page.Items {
+		page.Items[i] = publicProxy(page.Items[i])
 	}
-	end := min(limit, len(filtered))
-	page := &domain.ProxyPage{
-		Items: filtered[:end],
-		Total: len(all),
-	}
-	if page.Items == nil {
-		page.Items = []domain.Proxy{}
-	}
-	if end < len(filtered) {
-		last := filtered[end-1]
+	if len(items) > limit {
+		last := page.Items[limit-1]
 		page.NextCursor = encodeResourceCursor(resourceCursor{
 			Kind:      "proxy",
 			CreatedAt: last.CreatedAt,
@@ -355,6 +338,9 @@ func (w *Workspace) createProxy(c domain.Command, principal domain.Principal) (d
 	var input domain.ProxyInput
 	if err := strict(c.Input, &input); err != nil {
 		return domain.CommandData{}, err
+	}
+	if input.ExpectedRevision != nil {
+		return domain.CommandData{}, fail("validation_error", "expectedRevision is only valid for an existing connection.", 400)
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(c.Input, &fields)
@@ -436,6 +422,9 @@ func (w *Workspace) updateProxy(id string, raw json.RawMessage) (*domain.Proxy, 
 	pr, ps, err := w.readProxySecretForUpdate(id, fields)
 	if err != nil {
 		return nil, err
+	}
+	if input.ExpectedRevision != nil && *input.ExpectedRevision != pr.Revision {
+		return nil, fail("proxy_changed", "The connection changed while you were editing. Close this editor and review the current endpoint before replacing credentials.", 409)
 	}
 	resolved, err := resolveProxyMutationInput(input, fields, &pr, &ps)
 	if err != nil {
