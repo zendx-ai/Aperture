@@ -1,5 +1,21 @@
 # Validation record
 
+## Follow-up checks for menus and file reports · 2026-12-28
+
+The desktop workflow clicked outside a menu over the live preview and verified that the click stayed in the workspace. It also navigated while the menu was open and verified that the old actions disappeared. A script on the local fixture changed its own route while the file list was open. A stale rule could not overwrite the clipboard. The field menu pasted a numeric viewport width inside the profile editor.
+
+An isolated workspace test held inspection open while an external client reserved control. The read was rejected and the attachment waited for inspection to finish. Additional tests kept byte counts when redaction hid an address, checked missing chunks and evictions in another tab, and distinguished acknowledged file actions from failed or saturated requests. The restart test used an Intel Mac with both legacy and current test bundles. Apple Silicon still requires a run on that hardware.
+
+## Desktop menus, website rules and file sizes · 2026-12-27
+
+On an Intel Mac, Playwright exercised the right-click menu on all 13 workspace pages. A second profile was edited and moved to Trash while the first remained selected. The test cancelled permanent deletion, restored the second profile and checked both identities. Keyboard coverage includes the menu key combination, End, focus return and closing the menu inside a dialog. The tests cover the production frontend in Chromium.
+
+A local Chrome fixture served the same script to two top-level websites. One site blocked the script and a framed image, the other loaded both. The report included measured transfers, a chunked body and an image placeholder. A fresh document in the same tab excluded requests from the previous load. A separate desktop test copied a file rule from the report, checked two origins, saved it between sessions and verified zero transferred bytes and no second request to the server. The file list was checked at 1440 × 940 and 860 × 620.
+
+Eight desktop tests passed together, including startup authorization. They covered pause and resume, Quick session instructions, reloading with the file dialog open, repeating a deletion request without losing the confirmation and removing a disposable test profile after its checkpoint blocker was resolved. The focused Go run passed 31 top-level tests with the race detector, including network event loss, redaction and controller changes.
+
+The Native Canvas regression fixture checks the previously observed, verified Intel build, a newer profile version, a moved executable and a modified bundle. The version command tests distinguish a missing executable, a timeout, an unsuccessful exit and an invalid reply without exposing process output. A synthetic workspace did not reproduce the original intermittent failure on the earlier installation. The cause of that incident remains unconfirmed.
+
 ## Page loading and test-site responses · 2026-12-27
 
 An HTTP fixture counted incoming requests from Chrome. An image without a file extension and an image inside a frame used local placeholders. The server received neither request. A logo exception reached it once. The rendered photo retained its alt text and its 210 × 95 CSS pixel box. The page also skipped media, an optional script and a matching GET while the POST to the same path succeeded. An independent profile loaded normally. Chrome exposed the fixture’s fetch request as XHR, so that rule category covers both names.

@@ -207,6 +207,8 @@ export function ScreencastViewer({ session, onNotify }: { session: Session; onNo
   }
 
   function handlePointerUp(event: PointerEvent<HTMLImageElement>) {
+    // A menu or another surface may have received this gesture's press.
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
     if (moveRafRef.current !== null) {
       cancelAnimationFrame(moveRafRef.current);
       moveRafRef.current = null;
@@ -215,9 +217,7 @@ export function ScreencastViewer({ session, onNotify }: { session: Session; onNo
       sendInput(queuedMoveRef.current);
       queuedMoveRef.current = null;
     }
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
+    event.currentTarget.releasePointerCapture(event.pointerId);
     const pt = pointerCoords(event);
     if (!pt) return;
     sendInput({

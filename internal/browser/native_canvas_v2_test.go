@@ -48,6 +48,9 @@ func canvasV2RecipeFixture(t *testing.T, platform, gnSuffix string, omit ...stri
 	for _, required := range layout.required {
 		files[required] = []byte("fixture required file")
 	}
+	if platform == "darwin-amd64" || platform == "darwin-arm64" {
+		files["Contents/Info.plist"] = []byte("<plist><dict><key>CFBundleShortVersionString</key><string>" + nativeCanvasVersion + "</string></dict></plist>")
+	}
 	for _, binaryPath := range layout.binaries {
 		files[binaryPath] = launcher
 	}
@@ -68,6 +71,10 @@ func canvasV2RecipeFixture(t *testing.T, platform, gnSuffix string, omit ...stri
 			mode = 0644
 		}
 		if err := os.WriteFile(path, data, mode); err != nil {
+			t.Fatal(err)
+		}
+		// The manifest specifies exact modes, independent of the caller's umask.
+		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)
 		}
 		entries = append(entries, nativeCanvasEntry{Path: name, Type: "file", Size: int64(len(data)), Mode: uint32(mode), SHA256: sha256Hex(data)})

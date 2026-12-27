@@ -3,6 +3,7 @@ package browser
 import (
 	"aperture/internal/domain"
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -159,19 +160,39 @@ func (r *Runtime) ConfigureProfileEngine(ctx context.Context, dir string, policy
 var browserVersionPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)\.(\d+)\b`)
 
 func checkBrowserDowngrade(ctx context.Context, path, previous string) error {
+	return probeBrowserDowngrade(ctx, path, previous, 15*time.Second)
+}
+
+func probeBrowserDowngrade(ctx context.Context, path, previous string, timeout time.Duration) error {
 	old := browserVersionPattern.FindStringSubmatch(previous)
 	if len(old) == 0 {
 		return nil
 	}
-	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	check, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	b, err := exec.CommandContext(check, path, "--version").Output()
-	if err != nil {
-		return failure("ENGINE_VERSION_UNAVAILABLE", "The selected browser version could not be checked before opening the profile.")
+	cmd := exec.CommandContext(check, path, "--version")
+	cmd.WaitDelay = time.Second
+	b, err := cmd.Output()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	next := browserVersionPattern.FindStringSubmatch(string(b))
+	if check.Err() != nil || errors.Is(err, exec.ErrWaitDelay) {
+		return failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeTimeout)
+	}
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeExit)
+		}
+		return failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeStart)
+	}
+	return compareBrowserVersions(old, string(b))
+}
+
+func compareBrowserVersions(old []string, current string) error {
+	next := browserVersionPattern.FindStringSubmatch(current)
 	if len(next) == 0 {
-		return failure("ENGINE_VERSION_UNAVAILABLE", "The selected browser returned an unrecognized version.")
+		return failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeFormat)
 	}
 	for i := 1; i <= 4; i++ {
 		a, _ := strconv.Atoi(old[i])
@@ -233,7 +254,23 @@ func (r *Runtime) canvasPolicy(ctx context.Context, dir string) (nativeProfilePo
 	if readErr != nil {
 		return policy, readErr
 	}
-	if err = checkBrowserDowngrade(ctx, path, last); err != nil {
+	// The selected build has just passed verification of its pinned manifest
+	// and all bundle files. Reuse a previously observed version only for the
+	// same executable and a matching macOS bundle version. Still check the
+	// profile's Last Version, which can be newer than the saved observation.
+	if err = ctx.Err(); err != nil {
+		return policy, err
+	}
+	if runtime.GOOS == "darwin" && prior.Executable == path && browserVersionPattern.FindString(prior.LastVersion) == nativeCanvasVersion && r.readBundleVersionCached(path) == nativeCanvasVersion {
+		old := browserVersionPattern.FindStringSubmatch(last)
+		if len(old) == 0 {
+			return policy, failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeFormat)
+		}
+		err = compareBrowserVersions(old, nativeCanvasVersion)
+	} else {
+		err = checkBrowserDowngrade(ctx, path, last)
+	}
+	if err != nil {
 		return policy, err
 	}
 	return nativeProfilePolicy{Schema: 1, Executable: path, Family: "native-fingerprint", KeychainMode: "system"}, nil

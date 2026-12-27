@@ -169,6 +169,7 @@ export function ProxiesPage({
           <button
             type="button"
             className="button secondary"
+            data-view-action="Import proxies"
             onClick={() => setPasteOpen(true)}
             data-testid="paste-proxies-button"
           >
@@ -178,6 +179,7 @@ export function ProxiesPage({
           <button
             type="button"
             className="button primary"
+            data-view-action="Add proxy"
             onClick={() => setEditor("new")}
             data-testid="add-proxy-button"
           >
@@ -248,6 +250,8 @@ export function ProxiesPage({
               <section
                 key={proxy.id}
                 className="section-panel proxy-card"
+                data-menu-scope={proxy.name}
+                data-copy-id={proxy.id}
                 data-testid={`proxy-card-${proxy.id}`}
               >
                 <div className="section-heading">
@@ -394,6 +398,7 @@ export function ProxiesPage({
                     className="button secondary"
                     disabled={pendingTarget({ proxyId: proxy.id })}
                     onClick={() => void runCheck(proxy)}
+                    data-menu-action="Check proxy"
                   >
                     <CheckCircle2 size={14} />
                     Check proxy
@@ -443,6 +448,7 @@ export function ProxiesPage({
                       setDeleteError(null);
                       setEditor(proxy);
                     }}
+                    data-menu-action="Edit proxy"
                   >
                     <Pencil size={14} />
                     Edit
@@ -452,8 +458,10 @@ export function ProxiesPage({
                     className="button secondary danger"
                     onClick={() => {
                       setDeleteError(null);
-                      setDeleteTarget(isDeleting ? null : proxy);
+                      setDeleteTarget(proxy);
                     }}
+                    data-menu-action="Delete proxy"
+                    data-menu-danger=""
                   >
                     <Trash2 size={14} />
                     Delete

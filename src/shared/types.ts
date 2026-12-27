@@ -417,6 +417,7 @@ export interface IdentitySuggestions {
 export interface CommandData extends TaskCommandData {
   decision?: import("./loading.types").LoadingDecision;
   overrides?: import("./loading.types").PageOverrides;
+  files?: import("./loading.types").PageFiles;
   pick?: import("./wave4.types").PickResult;
   retention?: RetentionSettings;
   retentionPreview?: import("./wave4.types").RetentionPreview;

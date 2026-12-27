@@ -414,7 +414,7 @@ func (w *Workspace) rejectExternalCommand(c domain.Command) error {
 			}
 			id = p.SessionID
 		}
-	case "session.act", "session.batch", "session.bind", "session.extract", "session.overrides", "session.rows", "session.evaluate", "session.observe", "session.screenshot", "task.preview", "session.record", "session.pacing", "session.acquire", "session.release", "session.attention", "session.dialog", "session.pick":
+	case "session.act", "session.batch", "session.bind", "session.extract", "session.overrides", "session.files", "session.rows", "session.evaluate", "session.observe", "session.screenshot", "task.preview", "session.record", "session.pacing", "session.acquire", "session.release", "session.attention", "session.dialog", "session.pick":
 	default:
 		return nil
 	}

@@ -21,6 +21,7 @@ def resources():
     )
     html = f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <title>Reading room</title><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/layout.css">
 <h1>Reading room</h1><p id="edition">Waiting for the site script</p>
 <main>{cards}</main>

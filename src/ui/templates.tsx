@@ -203,7 +203,12 @@ export function TemplatesPage({
     <div className="library-page">
       <div className="library-toolbar">
         <div className="button-row">
-          <button type="button" className="button primary" onClick={() => startNew("custom")}>
+          <button
+            type="button"
+            className="button primary"
+            data-view-action="New template"
+            onClick={() => startNew("custom")}
+          >
             <Plus size={14} /> New template
           </button>
           {activeProfiles.length > 0 && (
@@ -513,7 +518,12 @@ export function TemplatesPage({
             const isInstantiating = instantiateTarget?.id === tpl.id;
             const busy = pendingTarget({ templateId: tpl.id });
             return (
-              <article className="checkpoint-row" key={tpl.id}>
+              <article
+                className="checkpoint-row"
+                key={tpl.id}
+                data-menu-scope={tpl.name}
+                data-copy-id={tpl.id}
+              >
                 <div className="checkpoint-title">
                   <div>
                     <h3>{tpl.name}</h3>
@@ -535,8 +545,10 @@ export function TemplatesPage({
                       type="button"
                       className="button primary small"
                       disabled={busy}
+                      data-menu-action="Create profiles from template"
                       onClick={() => {
-                        setInstantiateTarget(isInstantiating ? null : tpl);
+                        if (isInstantiating) return;
+                        setInstantiateTarget(tpl);
                         setInstantiateCount(5);
                       }}
                     >
@@ -547,6 +559,7 @@ export function TemplatesPage({
                       className="button secondary small"
                       disabled={busy}
                       onClick={() => startEdit(tpl)}
+                      data-menu-action="Edit template"
                     >
                       <Pencil size={13} /> Edit
                     </button>
@@ -554,7 +567,9 @@ export function TemplatesPage({
                       type="button"
                       className="button quiet small"
                       disabled={busy}
-                      onClick={() => setDeleteTarget(isDeleting ? null : tpl)}
+                      onClick={() => setDeleteTarget(tpl)}
+                      data-menu-action="Delete template"
+                      data-menu-danger=""
                     >
                       <Trash2 size={13} /> Delete
                     </button>

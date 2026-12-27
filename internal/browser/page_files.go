@@ -1,0 +1,167 @@
+package browser
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	"aperture/internal/domain"
+	"github.com/go-rod/rod/lib/proto"
+)
+
+// Only the decimal byte count is retained. The response header map is never
+// copied into diagnostics, and this value is not a measurement of body bytes.
+func declaredBodyLength(headers proto.NetworkHeaders) *int64 {
+	for key, value := range headers {
+		if !strings.EqualFold(key, "Content-Length") {
+			continue
+		}
+		size, err := strconv.ParseUint(strings.TrimSpace(value.Str()), 10, 53)
+		if err == nil {
+			return new(int64(size))
+		}
+	}
+	return nil
+}
+
+// Called only on the diagnostic worker with the buffer locked. Chunk events
+// update private counters without reordering network cursors on every chunk.
+func (d *sessionDiagnostics) fileEntry(pageID, requestID string) *domain.DiagnosticEntry {
+	if p := d.pages[pageID]; p != nil {
+		for i := len(p.network.items) - 1; i >= 0; i-- {
+			e := &p.network.items[i]
+			if e.RequestID == requestID && !e.File.Redirect {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+func (event queuedDiagnostic) confirmBody(file *domain.FileEvidence) {
+	file.HasBody = file.HasBody && file.ChunkLossAtStart == event.lostChunks
+}
+
+func fileRow(e domain.DiagnosticEntry) domain.PageFile {
+	f := domain.PageFile{ID: e.ID, URL: e.URL, Method: e.Method, Resource: strings.ToLower(e.Type), Status: e.Status, DeclaredBytes: e.File.Declared}
+	if e.File.HasTransfer {
+		f.TransferBytes = new(e.Bytes)
+	}
+	switch {
+	case e.File.Decision.Action == "unconfirmed":
+		f.Outcome = "unconfirmed"
+		f.Status = 0
+		f.TransferBytes, f.DeclaredBytes = nil, nil
+	case e.FinishedAt == "":
+		f.Outcome = "pending"
+	case e.File.Decision.Action == "block":
+		f.Outcome = "blocked"
+		f.Rule = e.File.Decision.Rule
+		f.TransferBytes = new(int64(0))
+	case e.Failed:
+		f.Outcome = "failed"
+	case e.File.Decision.Action == "placeholder":
+		f.Outcome = "placeholder"
+		f.TransferBytes = new(int64(0))
+		f.DeclaredBytes = nil
+	case e.File.Redirect:
+		f.Outcome = "redirect"
+	case e.File.Cached:
+		f.Outcome = "cached"
+	case e.File.ServiceWorker:
+		f.Outcome = "service-worker"
+	case e.Status >= 400:
+		f.Outcome = "http-error"
+	default:
+		f.Outcome = "loaded"
+	}
+	if e.FinishedAt != "" && !e.Failed && !e.File.Redirect && e.File.Decision.Action == "" {
+		if e.Method == "HEAD" || e.Status == 204 || e.Status == 205 {
+			f.BodyBytes = new(int64(0))
+		} else if e.File.HasBody {
+			f.BodyBytes = new(e.File.Delivered)
+		}
+	}
+	return f
+}
+
+// A tab survives reloads. The committed loader identifies the specific document
+// whose requests the caller asked to see, even when the URL stayed the same.
+func (r *Runtime) PageFiles(ctx context.Context, id, pageID string) (*domain.PageFiles, error) {
+	s, err := r.get(id)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.checkDialog(); err != nil {
+		return nil, err
+	}
+	page, err := s.current(pageID)
+	if err != nil {
+		return nil, err
+	}
+	reading, cancel := context.WithTimeout(ctx, targetCallTimeout)
+	defer cancel()
+	revision := page.rev()
+	frame, err := fileDocument(reading, page)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.allowsURL(frame.URL); err != nil {
+		return nil, err
+	}
+	result := s.filesForDocument(page.id, frame)
+	result.Revision = revision
+	checked, err := fileDocument(reading, page)
+	if err != nil {
+		return nil, err
+	}
+	if current, e := s.current(pageID); e != nil || current != page || page.rev() != revision || checked.LoaderID != frame.LoaderID || checked.URL != frame.URL {
+		return nil, failure("stale_observation", "The page changed while reading files. Refresh the list.")
+	}
+	return result, nil
+}
+
+func fileDocument(ctx context.Context, p *pageState) (*proto.PageFrame, error) {
+	tree, err := (proto.PageGetFrameTree{}).Call(p.page.Context(ctx))
+	if err != nil {
+		return nil, inspectionError(ctx, err)
+	}
+	if tree == nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil || tree.FrameTree.Frame.LoaderID == "" {
+		return nil, failure("stale_observation", "Wait for the page to finish opening and refresh the file list.")
+	}
+	return tree.FrameTree.Frame, nil
+}
+
+func (s *running) filesForDocument(pageID string, frame *proto.PageFrame) *domain.PageFiles {
+	s.diagnosticMu.Lock()
+	d := s.diagnosticsLocked()
+	s.diagnosticDropsLocked(d)
+	result := &domain.PageFiles{PageID: pageID, Items: []domain.PageFile{}, DroppedBefore: d.networkDropped}
+	var rows []domain.DiagnosticEntry
+	if p := d.pages[pageID]; p != nil {
+		for _, entry := range p.network.items {
+			if entry.File.HTTP && entry.File.Loader == string(frame.LoaderID) {
+				rows = append(rows, entry)
+			}
+		}
+	}
+	s.diagnosticMu.Unlock()
+	result.URL = domain.DiagnosticTextLimit(domain.PublicURL(d.redactor.URL(frame.URL)), 2048)
+	result.Site, _ = domain.CanonicalOrigin(result.URL)
+	if d.redactor.Degraded() {
+		result.Redaction = "degraded"
+	}
+	for _, e := range rows {
+		f := fileRow(e)
+		// Reapply redaction in case a later operation registered another value.
+		f.URL = domain.PublicURL(d.redactor.URL(f.URL))
+		if _, err := domain.CanonicalOrigin(f.URL); err != nil {
+			f.URL = "[redacted URL]"
+		}
+		if result.Redaction == "" {
+			f.BlockRule = f.SuggestBlock(result.Site)
+		}
+		result.Items = append(result.Items, f)
+	}
+	return result
+}

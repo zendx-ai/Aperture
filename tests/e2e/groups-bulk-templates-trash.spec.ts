@@ -111,7 +111,8 @@ test("groups, persistent profile filters, bulk actions, templates, and trash lif
 
   await page.getByRole("button", { name: /^Trash\b/ }).click();
   const seedTrashCardAgain = page.locator(".checkpoint-row").filter({ hasText: seedName });
-  await seedTrashCardAgain.getByRole("button", { name: "Delete permanently", exact: true }).click();
+  await seedTrashCardAgain.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete permanently", exact: true }).click();
   await seedTrashCardAgain
     .getByRole("button", { name: "Confirm permanent delete", exact: true })
     .click();

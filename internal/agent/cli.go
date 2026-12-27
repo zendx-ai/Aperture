@@ -20,7 +20,7 @@ const Usage = `Aperture CLI
   create <name>
   start <profile-id> [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
   quick [url] [--save-bandwidth] [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
-  loading preview - | loading set <profile-id> - | loading reset <profile-id>
+  loading preview - | loading block <profile-id> - | loading set <profile-id> - | loading reset <profile-id>
   overrides <session-id> list | source <source-id> | disable <source-id> | clear | discard
   overrides <session-id> preview-file <source-id> <file or -> | preview-replace <source-id> -
   overrides <session-id> enable <preview-id>
@@ -33,6 +33,7 @@ const Usage = `Aperture CLI
   observe <session-id> [--page page-id] [--find text] [--scope-ref ref|--scope-selector selector] [--interactive-only true|false] [--max-elements 1..500] [--diff] [--to-file]
   evaluate <session-id> <expression> [--page ID] [--frame SELECTOR] [--world isolated|page] [--timeout 1..30000] [--request-id ID]
   console|network <session-id> [--page ID] [--cursor CURSOR] [--limit 1..200]
+  files <session-id> [--page ID] [--find URL_TEXT] [--limit 1..500]
   act <session-id> <action-json> [--request-id ID] [--expected-target JSON]
   batch <session-id> <batch-json> [--request-id ID]
   upload <absolute-path>
@@ -118,7 +119,11 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		}
 		command, err = openCommand(openInput{ProfileID: arg(1), URL: arg(2), RequestID: arg(4)})
 	case "loading":
-		command, err = cliLoading(args[1:], os.Stdin)
+		if arg(1) == "block" {
+			command, err = cliBlockFile(ctx, client, args[2:], os.Stdin)
+		} else {
+			command, err = cliLoading(args[1:], os.Stdin)
+		}
 	case "overrides":
 		command, err = cliOverrides(args[1:], os.Stdin)
 	case "quick":
@@ -152,6 +157,8 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		command, err = cliEvaluateCommand(args[1:])
 	case "console", "network":
 		command, err = cliDiagnosticCommand(args[0], args[1:])
+	case "files":
+		command, err = cliFiles(args[1:])
 	case "act":
 		command, err = cliActCommand(args[1:])
 	case "batch":

@@ -90,6 +90,22 @@ Website downloads use managed private storage and explicit status. Agents read s
 
 ## 1. Start a saved profile
 
+### Right-click menus and profile deletion
+
+In **Browser**, right-click a profile name or select its **⋯** button. The menu names the profile you clicked, even when another profile is selected. Choose **Edit profile**, **Duplicate profile**, **Save checkpoint** or **Copy profile ID**. A running profile offers **View session**. If you have control, choose **Stop session** before editing or removing a saved profile.
+
+![A saved profile’s menu showing Start session, Edit profile, Duplicate profile, Save checkpoint, Copy profile ID and Move to Trash](assets/profile-menu.jpg)
+
+**To remove a saved profile**, choose **Move to Trash**, check the name in the confirmation and confirm. **Details → Profile actions** offers the same option. If the browser is still stopping, wait for cleanup. A temporary Quick session is discarded on stop unless you save it first.
+
+**To undo or finish deletion**, open **Trash** in the sidebar. Right-click the profile and choose **Restore** to return it to Browser. Choose **Delete permanently** only if you intend to erase the stored profile. Checkpoints, artifacts and other work linked to the profile can prevent permanent deletion. Review the listed dependencies and the confirmation before proceeding.
+
+![The Trash menu with Restore and Delete permanently in separate groups](assets/trash-menu.jpg)
+
+Across the workspace, right-click a window, task, connection or result for its available actions. Right-click an empty area for page commands and **Find a page**. Text fields offer editing actions. Right-clicking inside the live website stays with that website. To use a keyboard, focus the item, press **Shift+F10** or the menu key, use the arrows, then press **Enter**. **Esc** dismisses the menu.
+
+### Browse with a saved profile
+
 Choose **Practice workspace** in the sidebar or the question mark beside the page selector on a narrow screen. Aperture creates a persistent practice Profile and starts a native Chromium Session at `/lab`.
 
 Check the selected profile, engine label and **You have control** status before acting. The desktop window is the trusted interface; the live preview shows a separate browser process. A saved profile retains website state after its session stops. Saved profiles are always persistent and have no mode selector. **Quick session** discards its browser data when you choose **Stop** and cleanup succeeds. While it runs, choose **Save as profile**, enter a name and choose **Save profile** to retain that identity and its browser data after Stop.
@@ -98,11 +114,17 @@ Commands disable controls for the affected identity while they run. You can edit
 
 If a session fails, its saved failure reason appears on the profile and in the browser desk. Deleting the selected profile or stopping an unsaved Quick session selects the next retained profile, or shows the normal empty workspace.
 
+To see what loaded, select the live tab, then open **Details → Page files**. Sort by **Transfer** to find costly requests or by **Body** to find large decoded resources. See [how to block a file on one website](page-loading.md#block-a-file-on-one-website).
+
 ![A saved practice profile running in native Chromium, with human control and identity details](assets/practice-session.jpg)
 
 If the engine is unavailable, follow [browser setup troubleshooting](TROUBLESHOOTING.md). Keep the native engine selected for this first walkthrough; the fingerprint worker has separate setup and validation requirements.
 
 The Browser desk offers **Show window** for a native window or background session. It activates the window and rechecks its content size. A headless session offers **Reopen in a window** instead. Review the confirmation: open pages and unsaved form input may be lost. Reopen keeps the same profile, including an unsaved Quick session, and gives you control of a new session. Finish a controlling Run and resolve cleanup before reopening.
+
+**To pause the live preview**, use the pause icon beside **Capture**, or right-click the viewer’s footer and choose **Pause preview**. Aperture stops requesting preview images and hides the manual input controls. The browser, active task and any recording keep running. Choose **Resume preview** to see a fresh image and interact again. For several windows, use [Pause previews](windows.md#choose-a-destination) on the Windows page.
+
+![A running browser with the viewer menu open above the footer, including Pause preview and Capture screenshot](assets/viewer-menu.jpg)
 
 Agents default to headless. Regular Chrome skips [desktop suggestions and link prediction](agent-benchmarks.md#headless-chrome-and-large-pages) in headless mode and in macOS background mode. Start in **Window** mode to keep those features. **Show window** preserves launch settings. Chrome can come forward when a page opens a popup or alert, or when a new tab opens. The Linux worker's window lives inside Xvfb and is available through the workspace preview, without a native Show action.
 

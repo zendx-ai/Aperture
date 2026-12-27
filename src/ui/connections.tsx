@@ -76,7 +76,7 @@ export function ConnectionsPage() {
       ) : (
         connection && (
           <>
-            <section className="settings-section">
+            <section data-menu-scope="Local endpoint" className="settings-section">
               <div className="settings-description">
                 <h3 id="connection-endpoint" className="section-jump-target" tabIndex={-1}>
                   Local endpoint
@@ -88,6 +88,8 @@ export function ConnectionsPage() {
                   <code>{connection.endpoint}</code>
                   <button
                     className="icon-button"
+                    data-menu-action="Copy service endpoint"
+                    data-menu-copy=""
                     aria-label="Copy service endpoint"
                     onClick={() => void copy(connection.endpoint, "Endpoint")}
                   >

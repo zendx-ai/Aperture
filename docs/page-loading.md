@@ -16,9 +16,42 @@ Use **Page loading** when you need text and links without large downloads. Apply
 4. Save the profile and start it. **Browser → Details** shows the configured settings, response traffic and any block, placeholder and error counts.
 5. Compare the records you need against normal loading. A site can rely on a script, font or image event even when the content looks unimportant. Stop the profile and use **Reset page loading** to remove these settings.
 
-![Page loading with Save bandwidth enabled and a preview showing that the first rule blocks a promotional script](assets/page-loading.jpg)
+![Page loading with Save bandwidth enabled and a promotional script blocked on a single website](assets/page-loading.jpg)
 
 A placeholder keeps the original image element, its alternate text and sizing supplied by the page. It has a small, generic intrinsic size. The original dimensions are unknowable without the image or metadata. The browser keeps the video element, but no playable data is supplied. A blocked resource can trigger a site error handler. Sites using streaming manifests or JavaScript to request media can require a **Fetch and XHR** rule.
+
+## Block a file on one website
+
+Suppose two sites use the same `https://assets.example.org/optional.js`. You can skip that script on `https://news.example.org` while keeping it on the other site.
+
+**Using a Quick session?** Choose **Save as profile** before stopping to keep the session’s data or reuse its settings. Stopping a temporary browser discards its data.
+
+1. Open the page in the saved profile. Under **Browser → Details**, select **Page files**. You can filter by URL, status or type. Select **Transfer** for the largest network responses or **Body** for the largest decoded files. **Refresh** updates the list without reloading the page. If the page changes, refresh before copying a rule. The search and any file type still available stay selected.
+2. Right-click the file and choose **Copy block rule**, or use **Copy rule** in the row. Check the website and the path. If the clipboard is unavailable, copy the displayed JSON manually.
+3. Stop the profile. Open **⋯ → Edit profile → Page loading → Paste file rule**. Paste the JSON and choose **Insert rule**. This puts the new rule first. Check the order of any existing exceptions.
+4. In **Test a request**, use the file’s type and URL. For **Website loading the file**, try the intended website and then the second website. Confirm both decisions before saving.
+5. Start the profile and revisit the page. Verify **Blocked**, **0 B** transferred and the content you need. To undo the change, remove just that rule on the stopped profile.
+
+![The Page files dialog lists each request, type, outcome, transfer and decoded size with an action to copy a website rule](assets/page-files.jpg)
+
+You can also add a rule by hand. Set **Only on this website** to the exact top-level origin, including the scheme and any non-default port. The origin covers that website’s pages and their embedded frames. A different subdomain, port or scheme is a different website. The **File URL or pattern** can name an unrelated asset host. Leave the website blank only when the rule should apply everywhere in this profile. A rule for one path covers **all its query variants**.
+
+### Read the byte counts
+
+Each row describes one observed HTTP or HTTPS request. Repeated requests for the same address can have different outcomes. Hover over a size to see its exact byte count.
+
+| Value | Meaning |
+| --- | --- |
+| **Transfer** · `transferBytes` | Browser-reported encoded response bytes, including headers when counted. A local placeholder or a file blocked by Aperture uses zero bytes from the origin. |
+| **Body** · `bodyBytes` | Decoded payload bytes from observed chunks. Compression can make this larger than the transfer. |
+| `declaredBytes` | Optional Content-Length reported by the server. It can differ from both measurements. |
+| **—** · `null` | Unknown, pending or incomplete evidence. Keep this distinct from a measured zero. |
+
+The CLI returns `files.items` in descending transfer order, unknowns last. Check `files.pageId` and `files.revision` when comparing snapshots. Each entry has an ID, a query-free or redacted URL, method, resource type, outcome and available sizes. A block from an explicit policy includes its one-based `rule` number. Eligible GET assets also include a `blockRule`. Documents, submissions, hidden addresses and unsupported resources do not offer one. Outcomes include loaded, cached, service worker, redirected, failed, HTTP error, pending, unconfirmed, blocked and placeholder. **Unconfirmed** means Aperture could not verify a loading decision. The byte counts stay unknown. Refresh and check for loading errors before relying on the result.
+
+`files.total` counts retained rows for this document. `matched`, `knownTransferBytes` and `unknownTransfers` cover the matching rows before the result limit. A positive `droppedBefore` warns that some session events are missing. `redaction: "degraded"` disables rule suggestions. Treat paths as potentially sensitive even when queries are omitted.
+
+The snapshot uses bounded in-memory history, up to 500 entries per page subject to byte and session limits. Reloads and new documents start a new view. Cache hits, background workers and in-flight responses can have incomplete sizes. The list cannot determine the original size of a resource that was never downloaded or predict a proxy bill.
 
 ## Policy fields
 
@@ -26,7 +59,7 @@ A placeholder keeps the original image element, its alternate text and sizing su
 | --- | --- |
 | `images` | `load` (default), `placeholder` or `block` |
 | `blockMedia` | Boolean. Affects browser-classified video and audio requests. |
-| `rules` | Up to 24 ordered objects with `action`, `resource` and `pattern`. |
+| `rules` | Up to 24 ordered objects with `action`, `resource`, `pattern` and optional `site` (one exact HTTP or HTTPS origin). |
 | `hide` | Up to 16 simple CSS selectors, each up to 140 bytes. |
 | `overrideOrigin` | One exact test origin such as `https://preview.example.org` or `http://127.0.0.1:8100`. Omit it for ordinary collection. |
 
@@ -34,7 +67,7 @@ Rules apply to HTTP and HTTPS GET requests made by managed pages and frames. The
 
 To skip a promotion, identify its optional resource on a page you are authorized to collect. Select **Block** and **Scripts**, enter a pattern such as `https://assets.example.org/promos/*`, then try the full script URL under **Test a request**. Keep a specific exception above a wider block. Use the arrow buttons to reorder a rule. Keyboard focus follows the rule.
 
-Choose `image`, `media`, `script`, `stylesheet`, `font`, or `fetch`. Fetch and XHR share one category because Chromium may classify both as XHR at the point of interception. The API also accepts `xhr` for that category.
+Choose `image`, `media`, `script`, `stylesheet`, `font`, `fetch`, `other` or `any`. Other covers the browser’s Other category. Any file type matches the supported categories only. For a preview, supply the actual resource type and include `site` whenever the policy has a website-specific rule. Fetch and XHR share one category because Chromium may classify both as XHR at the point of interception. The API also accepts `xhr` for that category.
 
 | Pattern | Matches |
 | --- | --- |
@@ -86,6 +119,37 @@ aperture cli loading reset PROFILE_ID
 ```
 
 Use `pageLoading` in `profile.create.input` or `profile.update.input` and at the top level of `session.quick`. A partial profile update without the field preserves the policy. A null value clears it. For a delayed profile update, use [expectedProfile](reference/commands.md#guard-a-delayed-action-or-collection) with the reviewed profile and connection revision. A queued Run will reject an incompatible policy change. The public [command reference](reference/commands.md) covers scope and errors.
+
+## Block one file with the CLI
+
+Use `read` access to inspect a live page. The page defaults to the active tab. Use `--page PAGE_ID` to select a specific tab. The default limit is 100 and the maximum is 500. The example below assumes an optional script on a site you control. Substitute the actual IDs, website and file address. Keep the output in a private directory.
+
+```sh
+umask 077
+work=$(mktemp -d)
+aperture cli files SESSION_ID --page PAGE_ID --find optional.js --limit 500 > "$work/files.json"
+jq '.files | {pageId, site, url, total, matched, knownTransferBytes, unknownTransfers, droppedBefore, items}' "$work/files.json"
+```
+
+After reviewing the list, select one exact rule. Stop if the site, file or resource does not match or the command reports ambiguity.
+
+```sh
+jq -e '[.files.items[].blockRule | select(.site == "https://news.example.org" and
+  .pattern == "https://assets.example.org/optional.js" and .resource == "script")]
+  | if length == 1 then .[0] else error("Choose one exact file") end' \
+  "$work/files.json" > "$work/rule.json"
+jq '{pageLoading:{rules:[.]},site,resource,url:.pattern}' "$work/rule.json" |
+  aperture cli loading preview -
+```
+
+Confirm that the preview returns `block` and that a sample from the other website returns the expected decision. This previews the single rule in isolation. Stop the intended profile’s session with its controlling client, then add the rule with `admin` access.
+
+```sh
+aperture cli stop SESSION_ID
+aperture cli loading block PROFILE_ID - < "$work/rule.json"
+```
+
+The command preserves other profile settings, inserts the exact rule first and guards against concurrent changes. It rejects wildcards and missing website constraints. If the profile changed, review it again. Start a new session to verify the resulting page, file outcome and collection. For a wider pattern or an exception, review the full profile policy before using `loading set`.
 
 ## Preview and enable
 

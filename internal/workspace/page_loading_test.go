@@ -1,15 +1,122 @@
 package workspace_test
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"aperture/internal/browser"
 	"aperture/internal/domain"
 	"aperture/internal/workspace"
 )
+
+type fileReadBrowser struct {
+	externalBrowser
+	entered, finish, external chan struct{}
+	once                      sync.Once
+}
+
+func (b *fileReadBrowser) PageFiles(ctx context.Context, _, page string) (*domain.PageFiles, error) {
+	select {
+	case b.entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-b.finish:
+		return &domain.PageFiles{PageID: page}, nil
+	}
+}
+
+func (b *fileReadBrowser) ControlChanged(_ string, kind string, _ int) {
+	if kind == "external" {
+		b.once.Do(func() { close(b.external) })
+	}
+}
+
+func TestPageFilesDrainsBeforeExternalControl(t *testing.T) {
+	b := &fileReadBrowser{externalBrowser: externalBrowser{newFake()}, entered: make(chan struct{}, 1), finish: make(chan struct{}), external: make(chan struct{})}
+	w, err := workspace.New(t.TempDir(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	p := domain.Principal{Kind: "agent", ID: "file-client", CredentialID: "file-credential"}
+	id := run(t, w, domain.Command{Type: "session.quick"}, p).Data.Session.ID
+	read := domain.Command{Type: "session.files", SessionID: id, OmitState: true}
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	type outcome struct {
+		hasFiles bool
+		err      error
+	}
+	finished := make(chan outcome, 1)
+	go func() { r, e := w.Execute(ctx, read, p); finished <- outcome{r.Data.Files != nil, e} }()
+	select {
+	case <-b.entered:
+	case <-ctx.Done():
+		t.Fatal("inspection did not start")
+	}
+	attached := make(chan error, 1)
+	go func() {
+		_, e := w.Execute(ctx, domain.Command{Type: "session.attach", SessionID: id, RequestID: "file-attach"}, p)
+		attached <- e
+	}()
+	select {
+	case <-b.external:
+	case <-ctx.Done():
+		t.Fatal("attachment was not reserved")
+	}
+	close(b.finish)
+	if r := <-finished; r.hasFiles || code(r.err) != "externally_controlled" {
+		t.Fatalf("inspection crossed an attachment: %+v", r)
+	}
+	if e := <-attached; e != nil {
+		t.Fatal(e)
+	}
+	run(t, w, domain.Command{Type: "session.detach", SessionID: id}, p)
+	run(t, w, domain.Command{Type: "session.stop", SessionID: id}, human)
+	if _, e := w.Execute(ctx, read, p); code(e) != "session_not_running" {
+		t.Fatalf("stopped inspection: %v", e)
+	}
+	select {
+	case <-b.entered:
+		t.Fatal("stopped session reached browser")
+	default:
+	}
+}
+
+type failedVersionBrowser struct {
+	*fakeBrowser
+	message string
+}
+
+func (b *failedVersionBrowser) Launch(context.Context, domain.RuntimeLaunch) (domain.RuntimeSessionInfo, error) {
+	return domain.RuntimeSessionInfo{}, &browser.Error{Code: "ENGINE_VERSION_UNAVAILABLE", Message: b.message}
+}
+
+func TestVersionProbeFailureOnlyExposesKnownReasons(t *testing.T) {
+	for _, message := range []string{domain.VersionProbeStart, domain.VersionProbeExit, domain.VersionProbeFormat, domain.VersionProbeTimeout, domain.VersionProbeExit + " /private/executable"} {
+		w, err := workspace.New(t.TempDir(), &failedVersionBrowser{newFake(), message})
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Version check"})}, human).Data.Profile
+		_, err = w.Execute(t.Context(), domain.Command{Type: "session.start", ProfileID: profile.ID}, human)
+		w.Close()
+		if code(err) != "engine_version_unavailable" || strings.Contains(err.Error(), "/private/") {
+			t.Fatalf("version check returned an unsafe or incorrect error: %v", err)
+		}
+		if !strings.Contains(message, "/private/") && !strings.Contains(err.Error(), message) {
+			t.Errorf("lost safe version check explanation %q: %v", message, err)
+		}
+	}
+}
 
 type overrideRefreshBrowser struct{ *changingEngineLookup }
 
@@ -118,6 +225,49 @@ func TestPageLoadingPolicyAndQuickSessions(t *testing.T) {
 	opened := run(t, w, quick, human).Data.Session
 	verify(&b.launches[1].Profile, true)
 	run(t, w, domain.Command{Type: "session.stop", SessionID: opened.ID}, human)
+}
+
+func TestSiteSpecificFileRulesAndPreview(t *testing.T) {
+	w, err := workspace.New(t.TempDir(), newFake())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	const site = "https://news.example"
+	config := map[string]any{"rules": []any{
+		map[string]any{"site": site, "action": "allow", "resource": "image", "pattern": "https://cdn.example/keep.png"},
+		map[string]any{"site": site, "action": "block", "resource": "any", "pattern": "https://cdn.example/*"},
+	}}
+	profile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "News", "pageLoading": config})}, human).Data.Profile
+	if !strings.Contains(string(raw(profile.PageLoading)), site) {
+		t.Fatal("saved profile lost site")
+	}
+	for _, tc := range []struct {
+		from, kind, path, want string
+		rule                   int
+	}{
+		{site, "script", "banner.js", "block", 2},
+		{site, "image", "keep.png?v=2", "allow", 1},
+		{site, "other", "widget.bin", "block", 2},
+		{site, "stylesheet", "banner.css", "block", 2},
+		{site, "fetch", "catalog.json", "block", 2},
+		{site, "document", "banner.js", "allow", 0},
+		{"http://news.example", "script", "banner.js", "allow", 0},
+		{"https://news.example:8443", "image", "other.png", "allow", 0},
+		{"https://news.example.invalid", "script", "banner.js", "allow", 0},
+	} {
+		sample := map[string]any{"pageLoading": config, "site": tc.from, "resource": tc.kind, "url": "https://cdn.example/" + tc.path}
+		result := run(t, w, domain.Command{Type: "pageLoading.preview", Input: raw(sample), OmitState: true}, agent).Data.Decision
+		if result == nil || result.Action != tc.want || result.Rule != tc.rule {
+			t.Errorf("preview %s %s: %+v", tc.from, tc.kind, result)
+		}
+	}
+	for _, invalid := range []string{"", "https://news.example/path", "file:///Users/demo", "https://person:secret@example.org", "https://*.example.org", "https://news.example/?token=secret"} {
+		sample := map[string]any{"pageLoading": config, "site": invalid, "resource": "image", "url": "https://cdn.example/keep.png"}
+		if _, err = w.Execute(t.Context(), domain.Command{Type: "pageLoading.preview", Input: raw(sample)}, agent); code(err) != "validation_error" || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("bad sample site: %v", err)
+		}
+	}
 }
 
 func TestPageLoadingRejectsInvalidSettingsAndPreviewsWithoutNetwork(t *testing.T) {

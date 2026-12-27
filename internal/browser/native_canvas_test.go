@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ func canvasExportFixture(t *testing.T) string {
 		mode os.FileMode
 	}{
 		"Contents/MacOS/Chromium":    {"fixture launcher; never executed", 0755},
+		"Contents/Info.plist":        {"<plist><dict><key>CFBundleShortVersionString</key><string>" + nativeCanvasVersion + "</string></dict></plist>", 0644},
 		"Contents/Frameworks/Engine": {"fixture framework code", 0644},
 	}
 	var entries []nativeCanvasEntry
@@ -73,6 +75,104 @@ func canvasExportFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+func TestVerifiedCanvasReopenChecksPriorVersionWithoutStartingAProbe(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS bundle version check")
+	}
+	platform, err := nativeCanvasHostPlatform()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run(platform, func(t *testing.T) {
+		export, _ := canvasV2ExportFixture(t, platform)
+		checkVerifiedCanvasReopen(t, export)
+	})
+	if platform == "darwin-amd64" {
+		t.Run("legacy", func(t *testing.T) { checkVerifiedCanvasReopen(t, canvasExportFixture(t)) })
+	}
+}
+
+func checkVerifiedCanvasReopen(t *testing.T, export string) {
+	t.Helper()
+	data, dir := t.TempDir(), t.TempDir()
+	r := New(data)
+	defer r.Close()
+	path, err := SetupNativeCanvas(t.Context(), data, export)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := r.canvasPolicy(t.Context(), dir)
+	if err != nil || policy.Executable != path {
+		t.Fatalf("initial selection failed: %v", err)
+	}
+	policy.LastVersion = "Chrome/" + nativeCanvasVersion
+	if err := privateJSON(enginePolicyPath(dir), policy); err != nil {
+		t.Fatal(err)
+	}
+	// The test executable has no version command. A matching immutable pin,
+	// bundle version and prior successful launch are sufficient for a reopen.
+	if _, err = r.canvasPolicy(t.Context(), dir); err != nil {
+		t.Fatalf("same build attempted an extra process: %v", err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "Last Version"), []byte("151.0.0.0"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var coded *Error
+	if _, err = r.canvasPolicy(t.Context(), dir); !errors.As(err, &coded) || coded.Code != "ENGINE_DOWNGRADE_BLOCKED" {
+		t.Fatalf("newer profile failed to block downgrade: %v", err)
+	}
+	if err = os.Remove(filepath.Join(dir, "Last Version")); err != nil {
+		t.Fatal(err)
+	}
+	policy.Executable = filepath.Join(dir, "not-the-pinned-executable")
+	if err = privateJSON(enginePolicyPath(dir), policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.canvasPolicy(t.Context(), dir); !errors.As(err, &coded) || coded.Code != "ENGINE_VERSION_UNAVAILABLE" {
+		t.Fatalf("moved executable inherited previous probe: %v", err)
+	}
+	if err = os.WriteFile(path, []byte("changed"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.canvasPolicy(t.Context(), dir); !errors.As(err, &coded) || coded.Code != "ENGINE_UNAVAILABLE" {
+		t.Fatalf("changed build passed verification: %v", err)
+	}
+}
+
+func TestBrowserProbeErrorsRemainPrivateAndSpecific(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	path := filepath.Join(t.TempDir(), "private-tool")
+	if err := checkBrowserDowngrade(t.Context(), path, "150.0.0.0"); err == nil || err.Error() != domain.VersionProbeStart {
+		t.Fatalf("missing executable: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 10\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeBrowserDowngrade(t.Context(), path, "150.0.0.0", 100*time.Millisecond); err == nil || err.Error() != domain.VersionProbeTimeout {
+		t.Fatalf("timeout: %v", err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := checkBrowserDowngrade(cancelled, path, "150.0.0.0"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation: %v", err)
+	}
+	for _, tc := range []struct{ name, body, want string }{
+		{"invalid", "echo private-output", "unrecognized"},
+		{"exit", "echo private-output >&2; exit 7", "exited"},
+	} {
+		p := filepath.Join(t.TempDir(), tc.name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+tc.body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		err := checkBrowserDowngrade(t.Context(), p, "150.0.0.0")
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private-output") || strings.Contains(err.Error(), p) {
+			t.Errorf("wrong safe probe error for %s: %v", tc.name, err)
+		}
+	}
 }
 
 func TestNativeCanvasInstallChecksFrameworkAndPreservesCurrentBuild(t *testing.T) {

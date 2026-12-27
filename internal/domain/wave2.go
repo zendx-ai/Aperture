@@ -224,24 +224,25 @@ type EvaluationResult struct {
 	Bytes             int             `json:"bytes"`
 }
 type DiagnosticEntry struct {
-	ID         int64  `json:"id"`
-	RequestID  string `json:"requestId,omitempty"`
-	PageID     string `json:"pageId"`
-	Frame      string `json:"frame,omitempty"`
-	DocKey     string `json:"docKey,omitempty"`
-	At         string `json:"at,omitempty"`
-	Level      string `json:"level,omitempty"`
-	Text       string `json:"text,omitempty"`
-	URL        string `json:"url,omitempty"`
-	Line       int    `json:"line,omitempty"`
-	Method     string `json:"method,omitempty"`
-	Type       string `json:"type,omitempty"`
-	Status     int    `json:"status,omitempty"`
-	Failed     bool   `json:"failed,omitempty"`
-	ErrorText  string `json:"errorText,omitempty"`
-	Bytes      int64  `json:"bytes,omitempty"`
-	StartedAt  string `json:"startedAt,omitempty"`
-	FinishedAt string `json:"finishedAt,omitempty"`
+	File       FileEvidence `json:"-"`
+	ID         int64        `json:"id"`
+	RequestID  string       `json:"requestId,omitempty"`
+	PageID     string       `json:"pageId"`
+	Frame      string       `json:"frame,omitempty"`
+	DocKey     string       `json:"docKey,omitempty"`
+	At         string       `json:"at,omitempty"`
+	Level      string       `json:"level,omitempty"`
+	Text       string       `json:"text,omitempty"`
+	URL        string       `json:"url,omitempty"`
+	Line       int          `json:"line,omitempty"`
+	Method     string       `json:"method,omitempty"`
+	Type       string       `json:"type,omitempty"`
+	Status     int          `json:"status,omitempty"`
+	Failed     bool         `json:"failed,omitempty"`
+	ErrorText  string       `json:"errorText,omitempty"`
+	Bytes      int64        `json:"bytes,omitempty"`
+	StartedAt  string       `json:"startedAt,omitempty"`
+	FinishedAt string       `json:"finishedAt,omitempty"`
 }
 type DiagnosticQuery struct {
 	PageID string `json:"pageId,omitempty"`

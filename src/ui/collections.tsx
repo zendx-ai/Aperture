@@ -76,6 +76,9 @@ export function CollectionsPage({
               key={item.id}
               className={`collection-select ${selectedCollection?.id === item.id ? "selected" : ""}`}
               onClick={() => setSelectedCollectionId(item.id)}
+              data-menu-scope={item.name}
+              data-menu-action="Open collection"
+              data-copy-id={item.id}
             >
               <Layers3 size={17} />
               <span>
@@ -184,7 +187,11 @@ function CollectionDetail({
 
   return (
     <>
-      <div className="library-heading">
+      <div
+        data-menu-scope={collection.name}
+        data-copy-id={collection.id}
+        className="library-heading"
+      >
         <div>
           <h2>{collection.name}</h2>
           <p>
@@ -198,7 +205,7 @@ function CollectionDetail({
         </div>
         <div className="button-row">
           <details className="export-menu">
-            <summary className="button secondary">
+            <summary data-menu-action="Export collection" className="button secondary">
               <Download size={14} />
               Export
               <ChevronDown size={13} />
@@ -220,6 +227,8 @@ function CollectionDetail({
           </details>
           <button
             className="icon-button"
+            data-menu-action="Delete collection"
+            data-menu-danger=""
             aria-label="Delete collection"
             title="Delete collection"
             disabled={busy}

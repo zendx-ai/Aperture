@@ -1,13 +1,17 @@
 # Documentation Image Provenance
 
-All 15 workspace screenshots were captured on 2026-12-27 with the page loading changes based on `57bf132`. Each shows the production frontend in an isolated workspace using synthetic local data. The three brand renders are unchanged. No user accounts, production credentials or external websites appear.
+The 19 workspace screenshots were captured on 27 and 28 December 2026 (Singapore time). The profile, file, loading, practice, task and settings views include the changes based on `c706eb6`. The unchanged Windows and voice views come from the earlier capture based on `57bf132`. Each shows the production frontend in an isolated workspace using synthetic local data. The three brand renders are unchanged. No user accounts, production credentials or external websites appear.
 
 | Image | Source | What it shows |
 | --- | --- | --- |
+| [profile-menu.jpg](profile-menu.jpg) | Real UI capture | Right-click actions on a stopped saved profile, including Move to Trash. |
+| [viewer-menu.jpg](viewer-menu.jpg) | Real UI capture | Live preview actions, including Pause preview and Capture screenshot. |
+| [trash-menu.jpg](trash-menu.jpg) | Real UI capture | Profile recovery and the separate permanent deletion action. |
+| [page-files.jpg](page-files.jpg) | Real UI capture | A current page’s resources, encoded and decoded sizes, placeholders and blocked files. |
 | [quick-saving.jpg](quick-saving.jpg) | Real UI capture | The Quick session menu and its bandwidth-saving option. |
 | [page-file.jpg](page-file.jpg) | Real UI capture | Local file selection and a complete replacement preview. |
 | [voice-connection.jpg](voice-connection.jpg) | Real UI capture | Review of a fixed address on a stopped profile using an example gateway. |
-| [page-loading.jpg](page-loading.jpg) | Real UI capture | Save bandwidth, a script blocking rule, a request preview and an element selector. |
+| [page-loading.jpg](page-loading.jpg) | Real UI capture | Save bandwidth, a script rule scoped to one website and the sample request fields. |
 | [page-overrides.jpg](page-overrides.jpg) | Real UI capture | A pending replacement in a JavaScript file on the local demo site. |
 | [workspace-windows.jpg](workspace-windows.jpg) | Real UI capture | Four live research sessions side by side, selected address and keyboard or voice command entry. |
 | [practice-inspector.jpg](practice-inspector.jpg) | Real UI capture | Collection preset, record limits, duplicate count and link to the saved result. |
@@ -27,8 +31,8 @@ All 15 workspace screenshots were captured on 2026-12-27 with the page loading c
 
 The desktop viewport was 1440 × 940 CSS pixels, with animations disabled and JPEG quality 92. The service launched native Chrome 159.0.8154.113 headlessly on Intel macOS. Use the addresses printed by your own local service when following the guide.
 
-- The practice, task and settings captures used the built-in practice site on port 55949 at 2× scale. They show five saved articles, a synthetic note verified from its receipt and a checkpoint taken after the browser stopped.
+- The practice, task and settings captures used the built-in practice site at 2× scale. They show five saved articles, a synthetic note verified from its receipt and a checkpoint taken after the browser stopped.
 - The Windows, connection review and speech captures used four synthetic research pages on port 56105 at 2× scale. The test connection was reviewed without contacting a provider.
-- The Quick session, Page loading and Page overrides captures used the [local demo](../../scripts/loading-demo.py) on port 62722 at 1× scale. The source comparison used the demo's public script and an in-memory file selected in the editor.
+- The Quick session, profile and viewer menus, Trash, Page files, Page loading and Page overrides captures used the [local demo](../../scripts/loading-demo.py) at 1× scale. The source comparison used the demo's public script and an in-memory file selected in the editor.
 
 To refresh the images, follow [Documentation maintenance](../DOCUMENTATION.md#capture-an-illustration). Inspect the results before publishing and update this record.

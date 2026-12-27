@@ -514,6 +514,9 @@ func (UnimplementedWave3Runtime) ReserveLaunch(string) error { return nil }
 func (UnimplementedWave3Runtime) PageOverrides(string, int, PageOverrideInput) (*PageOverrideResult, error) {
 	return nil, ErrNotImplemented
 }
+func (UnimplementedWave3Runtime) PageFiles(context.Context, string, string) (*PageFiles, error) {
+	return nil, ErrNotImplemented
+}
 func (UnimplementedWave3Runtime) ControlChanged(string, string, int)          {}
 func (UnimplementedWave3Runtime) WindowTakenOver(string)                      {}
 func (UnimplementedWave3Runtime) DialogAttentionResolved(string)              {}

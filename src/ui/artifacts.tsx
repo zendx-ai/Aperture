@@ -109,7 +109,7 @@ export function ArtifactsPage({
             </thead>
             <tbody>
               {artifacts.map((artifact) => (
-                <tr key={artifact.id}>
+                <tr data-menu-scope={artifact.name} data-copy-id={artifact.id} key={artifact.id}>
                   <td>
                     <div className="file-name">
                       {artifact.kind === "screenshot" ? (
@@ -142,6 +142,9 @@ export function ArtifactsPage({
                     <div className="button-row">
                       {(artifact.kind === "screenshot" || artifact.kind === "recording") && (
                         <button
+                          data-menu-action={
+                            selectedArtifact?.id === artifact.id ? "Close preview" : "Preview file"
+                          }
                           className="button small quiet"
                           onClick={() =>
                             setSelectedArtifact(
@@ -156,6 +159,7 @@ export function ArtifactsPage({
                         className="icon-button"
                         href={`/api/artifacts/${encodeURIComponent(artifact.id)}/file`}
                         download={artifact.name}
+                        data-menu-action="Download file"
                         aria-label={`Download ${artifact.name}`}
                       >
                         <Download size={16} />
@@ -187,6 +191,8 @@ export function ArtifactsPage({
                             type="button"
                             className="icon-button"
                             aria-label={`Delete ${artifact.name}`}
+                            data-menu-action="Delete artifact"
+                            data-menu-danger=""
                             title="Delete artifact"
                             disabled={pendingTarget({ artifactId: artifact.id })}
                             onClick={() => setConfirmDeleteId(artifact.id)}

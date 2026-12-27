@@ -18,13 +18,15 @@ type PageLoading struct {
 }
 
 type ResourceRule struct {
-	Action   string `json:"action"`
-	Resource string `json:"resource"`
-	Pattern  string `json:"pattern"`
+	Site     *string `json:"site,omitempty"`
+	Action   string  `json:"action"`
+	Resource string  `json:"resource"`
+	Pattern  string  `json:"pattern"`
 }
 
 type LoadingPreview struct {
 	PageLoading *PageLoading `json:"pageLoading"`
+	Site        string       `json:"site,omitempty"`
 	URL         string       `json:"url"`
 	Resource    string       `json:"resource"`
 }
@@ -34,8 +36,8 @@ type LoadingDecision struct {
 }
 
 type resourceMatch struct {
-	action, resource, origin, suffix string
-	path                             *regexp.Regexp
+	action, resource, origin, suffix, site string
+	path                                   *regexp.Regexp
 }
 
 // LoadingPolicy is immutable during a session. Nil is ordinary browsing.
@@ -43,6 +45,7 @@ type LoadingPolicy struct {
 	images string
 	media  bool
 	rules  []resourceMatch
+	scoped bool
 }
 
 var selectorPart = regexp.MustCompile("^(?:[a-zA-Z][a-zA-Z0-9-]*)?(?:[.#][a-zA-Z_][a-zA-Z0-9_-]*|\\[data-[a-zA-Z][a-zA-Z0-9_-]*\\])+$")
@@ -50,10 +53,22 @@ var pathPattern = regexp.MustCompile("^/[a-zA-Z0-9._,~:/%+=*-]*$")
 
 func validResource(kind string) bool {
 	switch kind {
-	case "image", "media", "script", "stylesheet", "font", "xhr", "fetch":
+	case "image", "media", "script", "stylesheet", "font", "xhr", "fetch", "other":
 		return true
 	}
 	return false
+}
+
+func loadingSite(raw string) (string, error) {
+	origin, err := CanonicalOrigin(raw)
+	if err != nil || len(origin) > 260 || strings.TrimSuffix(raw, "/") != origin {
+		return "", fmt.Errorf("use an exact HTTP or HTTPS website origin without a path, query or credentials")
+	}
+	return origin, nil
+}
+
+func (r resourceMatch) matchesType(resource string) bool {
+	return validResource(resource) && (r.resource == "any" || r.resource == resourceGroup(resource))
 }
 
 // Chrome reports fetch() as XHR at interception time on some releases.
@@ -67,8 +82,15 @@ func resourceGroup(kind string) string {
 
 func compileResource(rule ResourceRule) (resourceMatch, error) {
 	m := resourceMatch{resource: resourceGroup(rule.Resource), action: rule.Action}
-	if !validResource(rule.Resource) || (rule.Action != "block" && rule.Action != "allow") {
+	if (!validResource(rule.Resource) && rule.Resource != "any") || (rule.Action != "block" && rule.Action != "allow") {
 		return m, fmt.Errorf("choose a supported resource and either allow or block")
+	}
+	if rule.Site != nil {
+		origin, err := loadingSite(*rule.Site)
+		if err != nil {
+			return m, err
+		}
+		m.site = origin
 	}
 	if rule.Pattern == "*" {
 		return m, nil
@@ -159,6 +181,7 @@ func (p *PageLoading) Compile() (*LoadingPolicy, error) {
 			return nil, fmt.Errorf("request rule %d: %w", i+1, err)
 		}
 		out.rules = append(out.rules, compiled)
+		out.scoped = out.scoped || compiled.site != ""
 	}
 	if p.Normal() {
 		return nil, nil
@@ -178,14 +201,17 @@ func (p *LoadingPolicy) Filters(resource string) bool {
 		return true
 	}
 	for _, r := range p.rules {
-		if r.resource == resourceGroup(resource) && r.action == "block" {
+		if r.matchesType(resource) && r.action == "block" {
 			return true
 		}
 	}
 	return false
 }
 
-func (p *LoadingPolicy) Decide(resource, method, raw string) LoadingDecision {
+func (p *LoadingPolicy) NeedsSite() bool { return p != nil && p.scoped }
+
+// site is the committed top-level website, not the resource's host or referrer.
+func (p *LoadingPolicy) Decide(resource, method, raw, site string) LoadingDecision {
 	allow := LoadingDecision{Action: "allow"}
 	if p == nil || method != "GET" || !validResource(resource) {
 		return allow
@@ -206,7 +232,7 @@ func (p *LoadingPolicy) Decide(resource, method, raw string) LoadingDecision {
 			path = "/"
 		}
 		for i, r := range p.rules {
-			if resource != r.resource {
+			if !r.matchesType(resource) || r.site != "" && r.site != site {
 				continue
 			}
 			if r.path != nil {
@@ -241,6 +267,13 @@ func (s LoadingPreview) Preview() (*LoadingDecision, error) {
 	if _, err := CanonicalOrigin(s.URL); err != nil || len(s.URL) > 8192 || (!validResource(s.Resource) && s.Resource != "document") {
 		return nil, fmt.Errorf("choose a valid HTTP(S) URL and resource type")
 	}
-	decision := policy.Decide(s.Resource, "GET", s.URL)
+	var site string
+	if s.Site != "" || policy.NeedsSite() {
+		site, err = loadingSite(s.Site)
+		if err != nil {
+			return nil, err
+		}
+	}
+	decision := policy.Decide(s.Resource, "GET", s.URL, site)
 	return &decision, nil
 }

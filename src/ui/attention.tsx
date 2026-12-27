@@ -290,6 +290,8 @@ function AttentionRow({
       tabIndex={-1}
       className="review-card"
       aria-label={item.title || item.id}
+      data-menu-scope={item.title || "Attention"}
+      data-copy-id={item.id}
       data-attention-id={item.id}
     >
       <div className="section-heading">
@@ -408,6 +410,7 @@ function AttentionRow({
             <button
               type="button"
               className="text-button"
+              data-menu-action="Open browser"
               onClick={() => onOpenSession(session.id, session.profileId)}
             >
               Open browser
@@ -418,6 +421,7 @@ function AttentionRow({
               type="button"
               className="button primary"
               disabled={busy}
+              data-menu-action="Review proposal"
               onClick={() => setReview((v) => !v)}
             >
               Review

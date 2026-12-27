@@ -31,7 +31,11 @@ func newLoadingController(settings *domain.PageLoading) (*loadingController, err
 		return nil, nil
 	}
 	c := &loadingController{policy: policy, slots: make(chan struct{}, 32)}
-	for _, kind := range []proto.NetworkResourceType{proto.NetworkResourceTypeImage, proto.NetworkResourceTypeMedia, proto.NetworkResourceTypeScript, proto.NetworkResourceTypeStylesheet, proto.NetworkResourceTypeFont, proto.NetworkResourceTypeXHR, proto.NetworkResourceTypeFetch} {
+	for _, kind := range []proto.NetworkResourceType{
+		proto.NetworkResourceTypeImage, proto.NetworkResourceTypeMedia, proto.NetworkResourceTypeScript,
+		proto.NetworkResourceTypeStylesheet, proto.NetworkResourceTypeFont, proto.NetworkResourceTypeXHR, proto.NetworkResourceTypeFetch,
+		proto.NetworkResourceTypeOther,
+	} {
 		if policy.Filters(strings.ToLower(string(kind))) {
 			for _, scheme := range []string{"https://*", "http://*"} {
 				c.patterns = append(c.patterns, &proto.FetchRequestPattern{URLPattern: scheme, ResourceType: kind, RequestStage: proto.FetchRequestStageRequest})
@@ -72,7 +76,7 @@ func (c *loadingController) install(client targetSession) error {
 	return nil
 }
 
-func (s *running) loadingPaused(ctx context.Context, msg *rod.Message) {
+func (s *running) loadingPaused(ctx context.Context, msg *rod.Message, diagnostics chan queuedDiagnostic) {
 	c := s.loading
 	if c == nil {
 		return
@@ -81,10 +85,27 @@ func (s *running) loadingPaused(ctx context.Context, msg *rod.Message) {
 	if !msg.Load(&event) || event.RequestID == "" {
 		return
 	}
-	s.handleLoadingPause(targetSession{s, msg.SessionID, ctx}, &event)
+	s.handleLoadingPause(targetSession{s, msg.SessionID, ctx}, &event, diagnostics)
 }
 
-func (s *running) handleLoadingPause(client targetSession, event *proto.FetchRequestPaused) {
+func (s *running) loadingSite(session proto.TargetSessionID) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for t := s.targetSessions[session]; t != nil; t = s.targetSessions[t.parent] {
+		if !t.included || t.info == nil {
+			break
+		}
+		if t.info.Type == "page" {
+			return t.topSite
+		}
+		if t.parent == "" {
+			break
+		}
+	}
+	return ""
+}
+
+func (s *running) handleLoadingPause(client targetSession, event *proto.FetchRequestPaused, diagnostics chan<- queuedDiagnostic) {
 	c := s.loading
 	response := event.ResponseStatusCode != nil || event.ResponseErrorReason != ""
 	var epoch uint64
@@ -92,7 +113,11 @@ func (s *running) handleLoadingPause(client targetSession, event *proto.FetchReq
 	var decision domain.LoadingDecision
 	if req := event.Request; req != nil {
 		if !response {
-			decision = c.policy.Decide(strings.ToLower(string(event.ResourceType)), req.Method, req.URL)
+			site := ""
+			if c.policy.NeedsSite() {
+				site = s.loadingSite(client.id)
+			}
+			decision = c.policy.Decide(strings.ToLower(string(event.ResourceType)), req.Method, req.URL, site)
 		}
 		if c.overrides != nil && req.Method == "GET" && (event.ResourceType == proto.NetworkResourceTypeDocument || event.ResourceType == proto.NetworkResourceTypeScript) {
 			key := offeredRequest{client.id, event.NetworkID, req.URL, strings.ToLower(string(event.ResourceType))}
@@ -102,6 +127,14 @@ func (s *running) handleLoadingPause(client targetSession, event *proto.FetchReq
 				checkResponse = c.overrides.admit(key)
 			}
 		}
+	}
+	// A synthetic response can look like a normal HTTP 200 to Network.
+	// Mark it before dispatch, then replace that mark only on acknowledgement.
+	var evidence queuedDiagnostic
+	if diagnostics != nil && event.NetworkID != "" && (decision.Action == "block" || decision.Action == "placeholder") {
+		evidence = queuedDiagnostic{page: s.diagnosticLocation(client.id).page, requestID: string(event.NetworkID)}
+		evidence.decision.Action = "unconfirmed"
+		s.recordFileDecision(diagnostics, evidence)
 	}
 	// Saturated readers must never stall target or dialog events. Always send
 	// a decision. On overflow skip inspection and report the unconfirmed reply.
@@ -113,7 +146,10 @@ func (s *running) handleLoadingPause(client targetSession, event *proto.FetchReq
 			if response && checkResponse {
 				edit = s.offeredOverride(client, event, epoch)
 			}
-			s.resolveLoading(client, event, decision, edit, !response && checkResponse, false)
+			if s.resolveLoading(client, event, decision, edit, !response && checkResponse, false) && evidence.page != "" {
+				evidence.decision = decision
+				s.recordFileDecision(diagnostics, evidence)
+			}
 		}()
 	default:
 		// A missing check cannot preserve an earlier offer. Revoke the
@@ -126,7 +162,18 @@ func (s *running) handleLoadingPause(client targetSession, event *proto.FetchReq
 	}
 }
 
-func (s *running) resolveLoading(client targetSession, event *proto.FetchRequestPaused, decision domain.LoadingDecision, edit *overrideSource, inspect, overflow bool) {
+func (s *running) recordFileDecision(queue chan<- queuedDiagnostic, event queuedDiagnostic) {
+	if event.page == "" {
+		return
+	}
+	select {
+	case queue <- event:
+	default:
+		s.diagnosticNetworkDrops.Add(1)
+	}
+}
+
+func (s *running) resolveLoading(client targetSession, event *proto.FetchRequestPaused, decision domain.LoadingDecision, edit *overrideSource, inspect, overflow bool) bool {
 	c := s.loading
 	id := event.RequestID
 	var wait func(context.Context) error
@@ -172,4 +219,5 @@ func (s *running) resolveLoading(client targetSession, event *proto.FetchRequest
 	case decision.Action == "block":
 		s.metrics.BlockedRequests++
 	}
+	return err == nil && !overflow
 }

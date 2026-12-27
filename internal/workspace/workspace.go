@@ -165,6 +165,12 @@ func asError(err error) *Error {
 			}
 			message := coded.MessageValue()
 			if safe, ok := safeRuntimeMessages[code]; ok {
+				if code == "engine_version_unavailable" {
+					switch message {
+					case domain.VersionProbeTimeout, domain.VersionProbeStart, domain.VersionProbeExit, domain.VersionProbeFormat:
+						safe = message
+					}
+				}
 				var repair interface{ PreferenceRepairValue() bool }
 				if code != "engine_launch_failed" || !errors.As(err, &repair) || !repair.PreferenceRepairValue() {
 					message = safe

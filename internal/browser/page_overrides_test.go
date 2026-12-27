@@ -225,7 +225,7 @@ func TestUnverifiedResponseRevokesPreviousApproval(t *testing.T) {
 			if situation != "full" {
 				e.ResponseStatusCode = new(200)
 			}
-			s.handleLoadingPause(targetSession{ctx: t.Context(), id: key.target, browser: s}, e)
+			s.handleLoadingPause(targetSession{ctx: t.Context(), id: key.target, browser: s}, e, nil)
 			if situation == "old controller" {
 				if p.enabledCount() != 1 || p.preview == nil {
 					t.Fatal("a late response revoked a new controller's edit")
@@ -259,7 +259,7 @@ func TestSaturatedLoadingStillResolvesPauses(t *testing.T) {
 			if kind == "Script" {
 				e.ResponseStatusCode = new(200)
 			}
-			s.handleLoadingPause(targetSession{browser: s, id: "tab", ctx: t.Context()}, e)
+			s.handleLoadingPause(targetSession{browser: s, id: "tab", ctx: t.Context()}, e, nil)
 		}
 	}()
 	select {
@@ -303,9 +303,9 @@ func TestUnrelatedScriptCannotRevokeOnOverload(t *testing.T) {
 		}
 		client := targetSession{ctx: t.Context(), id: "other", browser: s}
 		e := &proto.FetchRequestPaused{NetworkID: "first", FrameID: "frame", RequestID: "asset", ResourceType: "Script", Request: &proto.NetworkRequest{URL: script, Method: "GET"}}
-		s.handleLoadingPause(client, e)
+		s.handleLoadingPause(client, e, nil)
 		e.ResponseStatusCode = new(200)
-		s.handleLoadingPause(client, e)
+		s.handleLoadingPause(client, e, nil)
 		if p.enabledCount() != 1 || p.preview == nil {
 			t.Errorf("unrelated inclusion revoked first site (admissions full=%v)", full)
 		}

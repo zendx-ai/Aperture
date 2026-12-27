@@ -143,20 +143,33 @@ func (r *Runtime) RememberDiagnosticSecrets(id string, values ...string) {
 	}
 }
 
-func (s *running) diagnosticPageID(session proto.TargetSessionID) string {
+type diagnosticLocation struct {
+	page   string
+	epoch  uint64
+	root   proto.PageFrameID
+	loader proto.NetworkLoaderID
+}
+
+func (s *running) diagnosticLocation(session proto.TargetSessionID) (location diagnosticLocation) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if t := s.targetSessions[session]; t != nil {
+		location.epoch = t.documentEpoch
+	}
 	for target := s.targetSessions[session]; target != nil; target = s.targetSessions[target.parent] {
 		for id, page := range s.pages {
 			if page.page.TargetID == target.info.TargetID {
-				return id
+				location.page = id
+				location.root = proto.PageFrameID(target.info.TargetID)
+				location.loader = target.topLoader
+				return location
 			}
 		}
 		if target.parent == "" {
 			break
 		}
 	}
-	return ""
+	return location
 }
 func (s *running) diagnosticEvent(event queuedDiagnostic) {
 	message, page, docKey := event.message, event.page, event.docKey
@@ -164,6 +177,13 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 	defer s.diagnosticMu.Unlock()
 	d := s.diagnosticsLocked()
 	s.diagnosticDropsLocked(d)
+	if event.decision.Action != "" {
+		// The acknowledgement can arrive after Network.loadingFailed.
+		if entry := d.fileEntry(page, event.requestID); entry != nil {
+			entry.File.Decision = event.decision
+		}
+		return
+	}
 	switch message.Method {
 	case "Runtime.executionContextCreated":
 		var e proto.RuntimeExecutionContextCreated
@@ -253,13 +273,52 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 			d.updateRequest(page, string(e.RequestID), func(entry *domain.DiagnosticEntry) {
 				entry.Status = e.RedirectResponse.Status
 				entry.FinishedAt = now()
+				entry.File.Redirect = true
+				if n := e.RedirectResponse.EncodedDataLength; n >= 0 {
+					entry.Bytes = int64(n)
+					entry.File.HasTransfer = true
+				}
 			})
 		}
-		d.append(domain.DiagnosticEntry{RequestID: string(e.RequestID), PageID: page, Frame: string(e.FrameID), DocKey: docKey, Method: e.Request.Method, URL: d.redactor.URL(e.Request.URL), Type: string(e.Type), StartedAt: protocolTime(float64(e.WallTime))}, true)
+		loader := event.topLoader
+		// The document request precedes the navigation commit. Its own
+		// loader is authoritative. Child frames use the enclosing page load.
+		if e.FrameID == event.root && e.LoaderID != "" {
+			loader = e.LoaderID
+		}
+		address := e.Request.URL
+		isHTTP := strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://")
+		d.append(domain.DiagnosticEntry{
+			RequestID: string(e.RequestID), PageID: page, Frame: string(e.FrameID), DocKey: docKey,
+			Method: e.Request.Method, URL: domain.PublicURL(d.redactor.URL(address)), Type: string(e.Type),
+			StartedAt: protocolTime(float64(e.WallTime)),
+			File:      domain.FileEvidence{Loader: string(loader), HTTP: isHTTP, ChunkLossAtStart: event.lostChunks},
+		}, true)
 	case "Network.responseReceived":
 		var e proto.NetworkResponseReceived
 		if message.Load(&e) && e.Response != nil {
-			d.updateRequest(page, string(e.RequestID), func(entry *domain.DiagnosticEntry) { entry.Status = e.Response.Status; entry.Type = string(e.Type) })
+			d.updateRequest(page, string(e.RequestID), func(entry *domain.DiagnosticEntry) {
+				entry.Status = e.Response.Status
+				entry.Type = string(e.Type)
+				entry.File.Cached = entry.File.Cached || e.Response.FromDiskCache || e.Response.FromPrefetchCache
+				entry.File.ServiceWorker = e.Response.FromServiceWorker
+				entry.File.Declared = declaredBodyLength(e.Response.Headers)
+			})
+		}
+	case "Network.requestServedFromCache":
+		var e proto.NetworkRequestServedFromCache
+		if message.Load(&e) {
+			if entry := d.fileEntry(page, string(e.RequestID)); entry != nil && entry.FinishedAt == "" {
+				entry.File.Cached = true
+			}
+		}
+	case "Network.dataReceived":
+		var e proto.NetworkDataReceived
+		if message.Load(&e) && e.DataLength >= 0 {
+			if entry := d.fileEntry(page, string(e.RequestID)); entry != nil && entry.FinishedAt == "" {
+				entry.File.Delivered += int64(e.DataLength)
+				entry.File.HasBody = true
+			}
 		}
 	case "Network.loadingFailed":
 		var e proto.NetworkLoadingFailed
@@ -284,6 +343,8 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 		s.mu.Unlock()
 		d.updateRequest(page, string(e.RequestID), func(entry *domain.DiagnosticEntry) {
 			entry.Bytes = int64(e.EncodedDataLength)
+			entry.File.HasTransfer = e.EncodedDataLength >= 0
+			event.confirmBody(&entry.File)
 			entry.FinishedAt = now()
 		})
 	}
@@ -601,6 +662,11 @@ func (r *Runtime) diagnosticsPage(ctx context.Context, id, kind string, query do
 type queuedDiagnostic struct {
 	message      *rod.Message
 	page, docKey string
+	root         proto.PageFrameID
+	topLoader    proto.NetworkLoaderID
+	decision     domain.LoadingDecision
+	requestID    string
+	lostChunks   uint64
 }
 
 func (s *running) startDiagnostics(ctx context.Context) chan queuedDiagnostic {
@@ -623,24 +689,26 @@ func (s *running) queueDiagnostic(queue chan queuedDiagnostic, message *rod.Mess
 		if !s.input.ConsoleCapture {
 			return
 		}
-	case "Network.requestWillBeSent", "Network.responseReceived", "Network.loadingFinished", "Network.loadingFailed", "Target.detachedFromTarget":
+	case "Network.requestWillBeSent", "Network.responseReceived", "Network.loadingFinished", "Network.loadingFailed", "Network.requestServedFromCache", "Network.dataReceived", "Target.detachedFromTarget":
 	default:
 		return
 	}
-	page := s.diagnosticPageID(message.SessionID)
-	s.mu.Lock()
-	var epoch uint64
-	if t := s.targetSessions[message.SessionID]; t != nil {
-		epoch = t.documentEpoch
+	location := s.diagnosticLocation(message.SessionID)
+	event := queuedDiagnostic{message: message, page: location.page, docKey: fmt.Sprintf("%s:%d", message.SessionID, location.epoch), root: location.root, topLoader: location.loader}
+	// Sample loss on the producing side. A request can be queued but not yet
+	// processed when a later chunk is dropped. History eviction is unrelated.
+	if message.Method == "Network.requestWillBeSent" || message.Method == "Network.loadingFinished" {
+		event.lostChunks = s.diagnosticChunkDrops.Load()
 	}
-	s.mu.Unlock()
-	event := queuedDiagnostic{message: message, page: page, docKey: fmt.Sprintf("%s:%d", message.SessionID, epoch)}
 	select {
 	case queue <- event:
 	default:
 		if strings.HasPrefix(message.Method, "Runtime.") {
 			s.diagnosticConsoleDrops.Add(1)
 		} else {
+			if message.Method == "Network.dataReceived" {
+				s.diagnosticChunkDrops.Add(1)
+			}
 			s.diagnosticNetworkDrops.Add(1)
 		}
 	}

@@ -252,6 +252,7 @@ export function Tasks({
           <h2>Saved tasks</h2>
           <button
             className="button secondary"
+            data-view-action="New task"
             disabled={!defaults}
             onClick={() => {
               dispatch({ type: "new" });
@@ -281,6 +282,9 @@ export function Tasks({
               {tasks.items.map((task) => (
                 <button
                   key={task.id}
+                  data-menu-scope={task.name}
+                  data-copy-id={task.id}
+                  data-menu-action="View task"
                   className={`task-list-item ${selected?.id === task.id ? "selected" : ""}`}
                   aria-current={selected?.id === task.id ? "true" : undefined}
                   onClick={() => void select(task)}
@@ -388,13 +392,21 @@ export function Tasks({
           />
         ) : detail.kind === "task" && selected ? (
           <>
-            <div className="task-heading">
+            <div
+              className="task-heading"
+              data-menu-scope={selected.name}
+              data-copy-id={selected.id}
+            >
               <div>
                 <h2>{selected.name}</h2>
                 <p>{selected.description || selected.config.source.url}</p>
               </div>
               <div className="task-actions">
-                <button className="button secondary" onClick={() => dispatch({ type: "edit" })}>
+                <button
+                  className="button secondary"
+                  data-menu-action="Edit task"
+                  onClick={() => dispatch({ type: "edit" })}
+                >
                   <Pencil size={14} />
                   Edit
                 </button>
@@ -402,6 +414,7 @@ export function Tasks({
                   className="button primary"
                   disabled={busy || selected.archived}
                   onClick={() => void start()}
+                  data-menu-action="Run task"
                 >
                   <Play size={14} />
                   {stillWorking ? "Still working" : busy ? "Starting…" : "Run task"}

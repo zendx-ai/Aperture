@@ -1,0 +1,207 @@
+.files-open {
+  width: 100%;
+}
+.files-dialog {
+  padding: 0;
+  margin: auto;
+  width: min(1030px, calc(100vw - 36px));
+  max-width: 100vw;
+  max-height: 100dvh;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 18px 70px var(--shadow-panel);
+}
+.files-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 40px);
+  font-size: 13px;
+}
+.files-panel .dialog-heading {
+  padding: 18px 22px;
+  gap: 14px;
+  align-items: center;
+}
+.files-panel .dialog-heading > div:first-child,
+.files-panel .dialog-heading p {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.files-panel .dialog-heading .button-row {
+  flex-shrink: 0;
+}
+.files-tools,
+.files-panel footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 22px;
+  flex-wrap: wrap;
+}
+.files-filter {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  flex: 1 1 190px;
+  position: relative;
+  max-width: 340px;
+}
+.files-filter svg {
+  position: absolute;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.files-dialog .files-filter input[type="search"] {
+  padding-left: 33px;
+  width: 100%;
+  min-width: 0;
+}
+.files-tools select {
+  width: auto;
+  min-width: 145px;
+  max-width: 100%;
+}
+.files-summary {
+  margin-left: auto;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.files-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1 1 auto;
+}
+.files-scroll table {
+  border-spacing: 0;
+  table-layout: fixed;
+  width: 100%;
+  min-width: 730px;
+  font-size: 12px;
+}
+.files-scroll th,
+.files-scroll td {
+  text-align: left;
+  vertical-align: middle;
+  padding: 10px 9px;
+  border-bottom: 1px solid var(--line);
+}
+.files-scroll thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-soft);
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+  z-index: 1;
+}
+.files-scroll th button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font: inherit;
+  padding: 2px 0;
+  color: inherit;
+  background: var(--clear);
+}
+.files-scroll th[aria-sort="descending"] button {
+  color: var(--accent);
+}
+.files-scroll :is(th, td):first-child {
+  padding-left: 22px;
+}
+.files-scroll :is(th, td):nth-child(2) {
+  width: 86px;
+  overflow-wrap: anywhere;
+}
+.files-scroll :is(th, td):nth-child(3) {
+  width: 116px;
+}
+.files-scroll :is(th, td):is(:nth-child(4), :nth-child(5)) {
+  width: 88px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.files-scroll :is(th, td):last-child {
+  width: 129px;
+  text-align: right;
+  padding-right: 22px;
+}
+.files-scroll td:first-child :is(strong, span) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-scroll td:first-child span,
+.files-scroll td small {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.files-scroll td small {
+  display: block;
+  margin-top: 2px;
+}
+.files-scroll tbody tr:hover {
+  background: var(--surface-hover);
+}
+.files-scroll td button {
+  white-space: nowrap;
+  color: var(--accent);
+}
+.files-scroll .file-result:is(.blocked, .placeholder, .cached) {
+  color: var(--accent);
+}
+.files-scroll .file-result:is(.failed, .http-error) {
+  color: var(--danger);
+}
+.files-warning,
+.files-empty {
+  padding: 14px 22px;
+  color: var(--muted);
+  line-height: 1.45;
+  margin: 0;
+}
+.files-warning {
+  background: var(--surface-soft);
+}
+.files-panel footer {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.files-panel footer > div {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.files-panel footer b {
+  color: var(--ink);
+}
+.files-panel footer textarea {
+  width: 100%;
+  display: block;
+}
+.loading-options .paste-file-rule {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.paste-file-rule summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.paste-file-rule textarea {
+  margin-block: 8px;
+  display: block;
+  width: 100%;
+}

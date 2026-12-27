@@ -219,6 +219,10 @@ Native viewport dimensions mean content size in CSS pixels. `verified` requires 
 
 ## Page loading
 
+Use `{"type":"session.files","sessionId":"SESSION_ID","pageId":"PAGE_ID","limit":50,"omitState":true}` for the current document in a tab. Omit `pageId` to read the active tab. The reply contains `data.files`. The CLI prints the contents of `data` directly. The returned `pageId` and `revision` identify the snapshot. A read does not fetch the listed files again. A change in control during inspection invalidates the result.
+
+A resource rule can include `site`, the exact top-level HTTP or HTTPS origin. Its `pattern` describes the file, which can come from another host. Include the sample website in `pageLoading.preview.input.site` when testing a scoped policy. Inspect [size semantics and limitations](page-loading.md#block-a-file-on-one-website) before interpreting missing values or applying a rule.
+
 See [Page loading and overrides](page-loading.md) for the exact request fields, site opt-in, CLI commands, authority and examples. Both saved profiles and Quick sessions accept a loading policy. Override previews and enabled resource bodies stay in session memory and never enter ordinary workspace state. A new controller must obtain fresh resources and previews.
 
 ## Authorization matrix
@@ -294,6 +298,7 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `session.evaluate` | `run` | Current control | Frame effective security origin | Pinned context; failed before dispatch, uncertain on exception/timeout/serialization failure after dispatch |
 | `session.console` | `read` | None | Stored metadata only | Buffered, redacted, bounded history; available during external control |
 | `session.network` | `read` | None | Stored metadata only | Buffered request metadata without headers or bodies; available during external control |
+| `session.files` | `read` | None | Current tab URL checked | Snapshot of the committed document. Unavailable under external control. |
 | `session.attach` | `admin` | Revokes prior control and fences Runs | Raw CDP has reduced mediated guarantees | Single-use, credential/session/generation-bound ticket; 60-second admission window |
 | `session.detach` | `admin` | Attachment owner or human | None | Closes relay, invalidates references, inspects with a deadline and enters attention |
 | `profile.open` | `run` | Atomic acquisition or current control | Session allowed origins | Running; no attention, external control, Run owner or cleanup; idempotent receipt |

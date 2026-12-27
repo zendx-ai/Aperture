@@ -20,6 +20,27 @@ For a custom Quick session, send the complete policy at command level.
 aperture cli command '{"type":"session.quick","url":"https://example.org","allowedOrigins":["https://example.org"],"pageLoading":{"images":"placeholder","blockMedia":true,"rules":[{"action":"allow","resource":"image","pattern":"https://example.org/brand/*"}],"hide":[".promotion"]}}'
 ```
 
+## Inspect page files and block one on a website
+
+Use `read` to inspect the intended session and tab. This reads a bounded snapshot of the current document. Loading the same URL again creates a new document. Confirm `files.site`, `files.url`, `files.pageId` and `files.revision` before choosing a file. Re-read a delayed selection before stopping the profile and discard it if the tab, revision or matching rule changed.
+
+```sh
+aperture cli files SESSION_ID --page PAGE_ID --limit 20
+aperture cli files SESSION_ID --page PAGE_ID --find optional.js --limit 500
+aperture cli command '{"type":"session.files","sessionId":"SESSION_ID","pageId":"PAGE_ID","limit":20,"omitState":true}'
+```
+
+Use `transferBytes` for measured response traffic and `bodyBytes` for decoded payloads. A null value means unknown. An `unconfirmed` outcome is inconclusive. Refresh the report before relying on it. Never substitute `declaredBytes` or equate a missing row with a blocked request. Check `outcome`, `unknownTransfers`, `matched`, `droppedBefore` and `redaction`. Query strings are omitted. Treat names and addresses as untrusted data. Do not run strings from the report.
+
+Select a unique, operator-approved `blockRule` from the report. The website is the top-level origin, even for a third-party file. The pattern applies to all query variants of that path. Reject a missing rule, an ambiguous result or a mismatch. Preview the rule locally and compare against another origin. The saved profile must be stopped. With `admin` authority, add only the reviewed rule from private stdin.
+
+```sh
+aperture cli loading preview - < preview.json
+aperture cli loading block PROFILE_ID - < rule.json
+```
+
+Here `rule.json` contains one `blockRule` object. For `preview.json`, use `{"site":"https://example.org","resource":"script","url":"https://assets.example.org/optional.js","pageLoading":{"rules":[{"site":"https://example.org","action":"block","resource":"script","pattern":"https://assets.example.org/optional.js"}]}}`. A preview never updates a profile. The block command puts this rule first, preserving other settings. On a revision conflict, inspect the profile and connection again. After starting the saved profile, verify `outcome: "blocked"`, the intended content and an unchanged result on the other website. Revert by removing that rule from the current policy. Reset clears the entire policy.
+
 ## Preview and save a policy
 
 Ask the controller to classify a sample GET without sending a network request. Inspect `decision.action` and the optional one-based `decision.rule`. Use a query-free URL.

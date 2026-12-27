@@ -40,7 +40,7 @@
 
 | Isolated Identities | Built for AI Agents | Evidence Over Guesswork |
 | --- | --- | --- |
-| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (30 tools)**, **loopback HTTP (100 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
+| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (30 tools)**, **loopback HTTP (101 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
 
 ---
 
@@ -60,6 +60,8 @@ Watch live sessions side by side. Say or type **“All windows, scroll down then
 
 Manage profiles, groups, tags, proxies, live sessions, input pacing, human takeover, element inspection, record collection, and write proposals from one desk.
 
+Right-click a profile or select **⋯** to start, edit, duplicate or move it to Trash. The menu names the profile it will affect. [See the shortcuts and recovery steps](docs/guide.md#right-click-menus-and-profile-deletion).
+
 <p align="center">
   <img src="docs/assets/practice-session.jpg" alt="Aperture Browser desk showing a running native Chromium profile, human control, input pacing, and live Identity diagnostics" width="100%" />
 </p>
@@ -67,6 +69,10 @@ Manage profiles, groups, tags, proxies, live sessions, input pacing, human takeo
 ### Page Loading and Overrides
 
 Open the arrow beside **Quick session** and choose **Save bandwidth**. To reuse a policy, choose **Page loading** in the profile editor. Keep image placeholders, skip audio and video, allow an important logo or block a matching request. Test any rule offline before saving.
+
+Open **Browser → Details → Page files** to see which requests used the most bandwidth. Copy a block rule for a single website, preview it and save it to a stopped profile. Agents can inspect the same list with `aperture cli files SESSION_ID --limit 20` and [apply a reviewed rule](docs/page-loading.md#block-one-file-with-the-cli).
+
+![Page files showing transfer sizes, decoded sizes, placeholders and blocked requests](docs/assets/page-files.jpg)
 
 On a participating test site, compare the original HTML or JavaScript with a local file or an exact text replacement. Enable the reviewed change for the current session and reload. [Try the local demo](docs/page-loading.md#make-a-test-site-eligible) or follow the [CLI recipes](.agents/skills/aperture-browser/references/page-loading.md).
 
@@ -332,7 +338,7 @@ All release artifacts ship with `SHA256SUMS.txt`. Manual dry-runs are available 
 | [API & Agent Contract](docs/API.md) | HTTP auth, CLI/MCP, leases, proposals, errors, and external CDP |
 | [Client Setup Guide](docs/agents-setup.md) | Five agent client configurations, `doctor`, and Agent Skills |
 | [Page Loading and Overrides](docs/page-loading.md) | Save bandwidth, test a resource rule or preview local HTML and JavaScript changes |
-| [Command Reference](docs/reference/commands.md) | All 100 commands, 18 browser actions, and 30 MCP tool mappings |
+| [Command Reference](docs/reference/commands.md) | All 101 commands, 18 browser actions, and 30 MCP tool mappings |
 | [Architecture](docs/ARCHITECTURE.md) & [ADRs](docs/adr/) | Subsystem responsibilities and accepted design decisions |
 | [Feature Coverage](docs/FEATURES.md) & [Support Matrix](docs/SUPPORT.md) | Source status, engine capabilities, and qualification limits |
 | [Privacy Boundaries](docs/privacy-boundaries.md) | What stays isolated vs what websites can still observe |

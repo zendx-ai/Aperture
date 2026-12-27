@@ -21,6 +21,7 @@ import type { Group, Profile, WorkspaceState } from "../shared/types";
 import { resolveProfileEngine } from "./profile-engine";
 import { BulkToolbar } from "./bulk";
 import { WorkspaceImportDrawer } from "./transfer";
+import { ProfileMenuTrigger } from "./context-menu";
 
 type SortKey = "name" | "lastUsedAt" | "createdAt" | "status";
 
@@ -312,7 +313,7 @@ export function ProfilePane({
           {state.groups.length > 0 && (
             <ul className="group-list">
               {state.groups.map((g) => (
-                <li key={g.id} className="group-item">
+                <li key={g.id} data-menu-scope={g.name} data-copy-id={g.id} className="group-item">
                   {editingGroup?.id === g.id ? (
                     <form
                       className="group-edit-form"
@@ -357,6 +358,7 @@ export function ProfilePane({
                         <button
                           type="button"
                           className="icon-button"
+                          data-menu-action="Rename group"
                           aria-label={`Rename ${g.name}`}
                           onClick={() => {
                             setEditingGroup(g);
@@ -530,6 +532,10 @@ export function ProfilePane({
                 <div
                   key={item.id}
                   className={`profile-row ${selectedProfileId === item.id ? "selected" : ""}`}
+                  data-menu-profile={item.id}
+                  data-menu-owner={
+                    runningSession && [runningSession.id, runningSession.generation].join("/")
+                  }
                 >
                   <input
                     type="checkbox"
@@ -616,6 +622,7 @@ export function ProfilePane({
                       <Play size={14} />
                     )}
                   </button>
+                  <ProfileMenuTrigger name={item.name} />
                 </div>
               );
             })}
@@ -644,6 +651,8 @@ export function ProfilePane({
                   <button
                     key={item.id}
                     className={`quick-session-row ${selectedSessionId === item.id ? "selected" : ""}`}
+                    data-menu-scope="Quick session"
+                    data-menu-action="View session"
                     onClick={() => onSelectSession(item.id, item.profileId)}
                   >
                     <span className="status-dot live" />

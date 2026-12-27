@@ -48,7 +48,9 @@ export function ActivityPage({
           <button type="button" className="active" aria-pressed={true} aria-disabled="true">
             All activity
           </button>
-          <button onClick={onAttention}>Needs attention</button>
+          <button data-view-action="Needs attention" onClick={onAttention}>
+            Needs attention
+          </button>
         </div>
         <span className="muted">{state.operationCount} recorded operations</span>
       </div>
@@ -103,6 +105,7 @@ export function ActivityPage({
                   const owner = operation.profileId ? profiles.get(operation.profileId) : undefined;
                   return (
                     <ActivityItem
+                      id={operation.id}
                       key={operation.id}
                       summary={operation.summary}
                       actor={operation.actor}
@@ -150,14 +153,18 @@ const ActivityItem = memo(function ActivityItem({
   status,
   operationStatus,
   ...operation
-}: Pick<Operation, "actor" | "type" | "summary" | "createdAt" | "completedAt" | "detail"> & {
+}: Pick<Operation, "id" | "actor" | "type" | "summary" | "createdAt" | "completedAt" | "detail"> & {
   profile: string;
   status: "trashed" | "deleted" | null;
   operationStatus: Operation["status"];
 }) {
   return (
-    <details className="timeline-item">
-      <summary>
+    <details
+      data-menu-scope={operation.summary}
+      data-copy-id={operation.id}
+      className="timeline-item"
+    >
+      <summary data-menu-action="Toggle activity details">
         <span className={`timeline-marker ${color(operationStatus)}`} />
         <span className="timeline-copy">
           <strong>{operation.summary}</strong>

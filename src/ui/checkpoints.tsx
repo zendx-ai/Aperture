@@ -108,7 +108,12 @@ export function CheckpointsPage({
           {state.checkpoints
             .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
             .map((checkpoint) => (
-              <article className="checkpoint-row" key={checkpoint.id}>
+              <article
+                className="checkpoint-row"
+                key={checkpoint.id}
+                data-menu-scope={checkpoint.profileName}
+                data-copy-id={checkpoint.id}
+              >
                 <div className="checkpoint-title">
                   <div>
                     <h3>
@@ -126,10 +131,12 @@ export function CheckpointsPage({
                       className="button secondary small"
                       disabled={pendingTarget({ checkpointId: checkpoint.id })}
                       onClick={() => {
-                        setRestoreId(restoreId === checkpoint.id ? null : checkpoint.id);
+                        if (restoreId === checkpoint.id) return;
+                        setRestoreId(checkpoint.id);
                         setRestoreName(defaultRestoreName(checkpoint.profileName));
                         setDeleteId(null);
                       }}
+                      data-menu-action="Restore as new profile"
                     >
                       <RotateCw size={13} />
                       Restore as new profile
@@ -137,9 +144,11 @@ export function CheckpointsPage({
                     <button
                       className="button quiet small"
                       aria-label={`Delete checkpoint ${checkpoint.id}`}
+                      data-menu-action="Delete checkpoint"
+                      data-menu-danger=""
                       disabled={pendingTarget({ checkpointId: checkpoint.id })}
                       onClick={() => {
-                        setDeleteId(deleteId === checkpoint.id ? null : checkpoint.id);
+                        setDeleteId(checkpoint.id);
                         setRestoreId(null);
                       }}
                     >

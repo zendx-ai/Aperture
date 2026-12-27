@@ -17,11 +17,16 @@ const kinds: [ResourceType, string][] = [
   ["stylesheet", "Stylesheets"],
   ["font", "Fonts"],
   ["fetch", "Fetch and XHR"],
+  ["other", "Other files"],
 ];
 
 export function cleanLoading(input: PageLoading): PageLoading | null {
   const hide = input.hide?.map((s) => s.trim()).filter(Boolean);
-  const rules = input.rules?.map((rule) => ({ ...rule, pattern: rule.pattern.trim() }));
+  const rules = input.rules?.map((rule) => ({
+    ...rule,
+    site: rule.site?.trim().replace(/^(https?:\/\/[^/?#]+)\/$/i, "$1") || undefined,
+    pattern: rule.pattern.trim(),
+  }));
   const origin = input.overrideOrigin?.trim().replace(/^(https?:\/\/[^/?#]+)\/$/i, "$1");
   const policy: PageLoading = {
     ...(input.images && input.images !== "load" ? { images: input.images } : {}),
@@ -39,13 +44,91 @@ export function describeLoading(value?: PageLoading | null) {
   const parts = [];
   if (value.images === "placeholder" && value.blockMedia) parts.push("Save bandwidth");
   if (count) parts.push(count + (count === 1 ? " rule" : " rules"));
-  if (value.overrideOrigin) parts.push("Test site");
+  if (value.overrideOrigin) parts.push("Test\u00a0site");
   return parts.join(" · ") || "Custom";
+}
+
+function PasteFileRule({
+  onAdd,
+  disabled,
+}: {
+  onAdd: (r: ResourceRule) => void;
+  disabled: boolean;
+}) {
+  const [text, change] = useState("");
+  const [error, report] = useState("");
+  const details = useRef<HTMLDetailsElement>(null);
+  function insert() {
+    try {
+      const raw = JSON.parse(text) as ResourceRule;
+      const resource = kinds.find(([key]) => key === raw.resource)?.[0];
+      const site = typeof raw.site === "string" ? URL.parse(raw.site) : null;
+      const file = typeof raw.pattern === "string" ? URL.parse(raw.pattern) : null;
+      if (
+        !site ||
+        !file ||
+        !resource ||
+        raw.action !== "block" ||
+        raw.site !== site.origin ||
+        !["https:", "http:"].includes(site.protocol) ||
+        !["https:", "http:"].includes(file.protocol) ||
+        file.origin + file.pathname !== raw.pattern ||
+        raw.pattern.includes("*") ||
+        raw.pattern.length > 320 ||
+        Object.keys(raw).length !== 4
+      )
+        throw new Error();
+      onAdd({ action: "block", resource, pattern: raw.pattern, site: raw.site });
+      change("");
+      report("");
+      if (details.current) details.current.open = false;
+    } catch {
+      report("Paste one exact block rule copied from Page files.");
+    }
+  }
+  return (
+    <details className="paste-file-rule" ref={details}>
+      <summary>Paste file rule</summary>
+      <p>
+        Copy a rule in Browser → Details → Page files. Review the website and address before saving.
+        The new rule goes first.
+      </p>
+      <textarea
+        aria-label="Copied file rule"
+        placeholder="Paste the copied rule here"
+        value={text}
+        onChange={(e) => {
+          change(e.target.value);
+          report("");
+        }}
+        autoComplete="off"
+        rows={2}
+        spellCheck={false}
+      />
+      <button
+        className="button secondary small"
+        type="button"
+        disabled={disabled || !text.trim()}
+        onClick={insert}
+      >
+        Insert rule
+      </button>
+      {error && (
+        <p role="alert" className="inline-error">
+          {error}
+        </p>
+      )}
+    </details>
+  );
 }
 
 function TrafficPreview({ config }: { config: PageLoading }) {
   const [resource, setResource] = useState<ResourceType>("image");
   const [sample, setSample] = useState("");
+  const [testSite, setTestSite] = useState<string>();
+  const firstSite = config.rules?.find((rule) => rule.site?.trim())?.site;
+  useLayoutEffect(() => setTestSite(undefined), [firstSite]);
+  const site = firstSite ? (testSite ?? firstSite).trim() : undefined;
   const [result, setResult] = useState<LoadingDecision>();
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
@@ -55,7 +138,7 @@ function TrafficPreview({ config }: { config: PageLoading }) {
     setError("");
     setChecking(false);
     return () => current.current?.abort();
-  }, [config, resource, sample]);
+  }, [config, resource, sample, site]);
   async function preview() {
     current.current?.abort();
     const request = new AbortController();
@@ -67,6 +150,19 @@ function TrafficPreview({ config }: { config: PageLoading }) {
       setError("Enter an HTTP or HTTPS address without credentials.");
       return;
     }
+    if (site !== undefined) {
+      const parsed = URL.parse(site);
+      if (
+        !parsed ||
+        !["http:", "https:"].includes(parsed.protocol) ||
+        (site !== parsed.origin && site !== parsed.origin + "/")
+      ) {
+        setError(
+          "Enter an exact HTTP or HTTPS website origin, for example https://news.example.org.",
+        );
+        return;
+      }
+    }
     setChecking(true);
     try {
       const answer = await query(
@@ -76,6 +172,7 @@ function TrafficPreview({ config }: { config: PageLoading }) {
           input: {
             pageLoading: cleanLoading(config) ?? undefined,
             resource,
+            site,
             url: url.origin + url.pathname,
           },
         },
@@ -93,6 +190,19 @@ function TrafficPreview({ config }: { config: PageLoading }) {
   return (
     <div className="loading-try">
       <h4>Test a request</h4>
+      {firstSite && (
+        <label className="field">
+          Website loading the file
+          <input
+            aria-label="Test website"
+            value={testSite ?? firstSite}
+            onChange={(e) => setTestSite(e.target.value)}
+            placeholder="https://news.example.org"
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </label>
+      )}
       <div className="loading-sample">
         <select
           aria-label="Test resource type"
@@ -188,11 +298,16 @@ export function PageLoadingFields({
     setKeys(order);
     update({ rules: next });
   }
-  function addRule() {
-    target.current = '[aria-label="Rule ' + (rules.length + 1) + ' pattern"]';
+  function addRule(copied?: ResourceRule) {
+    target.current = '[aria-label="Rule ' + (copied ? 1 : rules.length + 1) + ' pattern"]';
     setNotice("");
-    setKeys([...keys, serial.current++]);
-    update({ rules: [...rules, { action: "block", resource: "image", pattern: "" }] });
+    const key = serial.current++;
+    setKeys(copied ? [key, ...keys] : [...keys, key]);
+    update({
+      rules: copied
+        ? [copied, ...rules]
+        : [...rules, { action: "block", resource: "any", pattern: "" }],
+    });
   }
   function removeRule(i: number) {
     target.current =
@@ -261,7 +376,7 @@ export function PageLoadingFields({
             type="button"
             className="button secondary small"
             disabled={rules.length >= 24}
-            onClick={addRule}
+            onClick={() => addRule()}
           >
             <Plus size={14} />
             Add rule
@@ -271,9 +386,10 @@ export function PageLoadingFields({
           {notice}
         </span>
         <p className="field-help">
-          The first match wins, before the defaults above. Use * for any path text. Only GET
-          requests match. Leave out queries and private data.
+          First match wins. Use * for any path text. Only GET requests match. Leave the website
+          field blank for all sites. Leave out queries and private data.
         </p>
+        <PasteFileRule onAdd={addRule} disabled={rules.length >= 24} />
         {rules.map((rule, i) => {
           const label = "Rule " + (i + 1);
           return (
@@ -291,8 +407,11 @@ export function PageLoadingFields({
                 <select
                   aria-label={label + " resource"}
                   value={rule.resource === "xhr" ? "fetch" : rule.resource}
-                  onChange={(e) => setRule(i, { resource: e.target.value as ResourceType })}
+                  onChange={(e) =>
+                    setRule(i, { resource: e.target.value as ResourceRule["resource"] })
+                  }
                 >
+                  <option value="any">Any file type</option>
                   {kinds.map(([key, text]) => (
                     <option key={key} value={key}>
                       {text}
@@ -328,15 +447,30 @@ export function PageLoadingFields({
                   </button>
                 </div>
               </div>
-              <input
-                aria-label={label + " pattern"}
-                spellCheck={false}
-                autoComplete="off"
-                placeholder="https://assets.example.org/promos/*"
-                value={rule.pattern}
-                maxLength={320}
-                onChange={(e) => setRule(i, { pattern: e.target.value })}
-              />
+              <label className="field">
+                File URL or pattern
+                <input
+                  aria-label={label + " pattern"}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="https://assets.example.org/promos/*"
+                  value={rule.pattern}
+                  maxLength={320}
+                  onChange={(e) => setRule(i, { pattern: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                Only on this website (optional)
+                <input
+                  aria-label={label + " website"}
+                  value={rule.site ?? ""}
+                  maxLength={260}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="All websites, or https://news.example.org"
+                  onChange={(e) => setRule(i, { site: e.target.value })}
+                />
+              </label>
             </fieldset>
           );
         })}

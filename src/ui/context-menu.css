@@ -1,0 +1,124 @@
+.app-shell,
+.aperture-menu-layer {
+  --default-contextmenu: hide;
+}
+.aperture-menu-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--clear);
+  overscroll-behavior: contain;
+}
+.aperture-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(250px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  box-sizing: border-box;
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  color: var(--ink);
+  box-shadow: 0 10px 34px var(--shadow-panel);
+  overscroll-behavior: contain;
+  overflow: auto;
+  z-index: 1000;
+  font-size: 13px;
+}
+.aperture-menu .menu-caption {
+  padding: 7px 10px 9px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.aperture-menu .menu-actions {
+  display: grid;
+  gap: 1px;
+  padding-block: 4px;
+}
+.aperture-menu .menu-actions:last-child {
+  padding-bottom: 0;
+}
+.aperture-menu .menu-actions + .menu-actions {
+  border-top: 1px solid var(--line);
+}
+.aperture-menu button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  text-align: start;
+  background: var(--clear);
+  color: var(--ink);
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 500;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+}
+.aperture-menu button svg {
+  flex: none;
+  color: var(--muted);
+}
+.aperture-menu button:is(:hover, :focus-visible):enabled {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.aperture-menu button.destructive-text,
+.aperture-menu button.destructive-text svg {
+  color: var(--danger);
+}
+.aperture-menu button.destructive-text:is(:hover, :focus-visible):enabled {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.aperture-menu button:is(:hover, :focus-visible):enabled svg {
+  color: currentColor;
+}
+.aperture-menu .menu-note {
+  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.profile-pane .profile-row .icon-button {
+  flex: none;
+  width: 28px;
+  height: 32px;
+  min-width: 28px;
+  padding: 0;
+}
+.profile-pane .profile-row .profile-launch {
+  margin-right: 0;
+}
+.profile-pane .profile-row .profile-more {
+  margin-right: 3px;
+}
+.profile-row .profile-more[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--surface-inset);
+}
+.profile-pane .profile-row .profile-select {
+  padding-inline: 6px;
+  gap: 6px;
+}
+.profile-pane .profile-row .profile-copy {
+  flex: 1;
+}

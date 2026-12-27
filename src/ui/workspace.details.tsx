@@ -12,6 +12,7 @@ import { ProfileTransferSection } from "./transfer";
 import type { Selection } from "./workspace.types";
 import { describeLoading } from "./page-loading";
 import { PageOverrideButton } from "./page-overrides";
+import { PageFilesButton } from "./page-files";
 
 export function DetailsPanel({
   selection,
@@ -39,6 +40,17 @@ export function DetailsPanel({
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   return (
     <>
+      {live && session && selection.page && session.control !== "external" && (
+        <div className="inspector-section">
+          <PageFilesButton
+            key={session.id + "/" + session.generation}
+            sessionId={session.id}
+            pageId={selection.page.id}
+            revision={selection.page.revision}
+            disposable={!profile || !!profile.disposable}
+          />
+        </div>
+      )}
       {profile?.pageLoading && (
         <div className="inspector-section">
           <h3>Page loading</h3>
@@ -370,7 +382,7 @@ export function DetailsPanel({
           </div>
           {reserved && (
             <p className="field-help">
-              Stop the session to edit, duplicate or checkpoint this identity.
+              Stop the session to edit, duplicate, save a checkpoint or move this profile to Trash.
             </p>
           )}
         </div>

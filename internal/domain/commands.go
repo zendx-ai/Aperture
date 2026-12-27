@@ -105,6 +105,7 @@ var commandSpecs = map[string]CommandSpec{
 	"session.evaluate":     {Fields: []string{"sessionId", "pageId", "frame", "expression", "world", "timeoutMs", "requestId", "lease"}, Required: []string{"sessionId", "expression", "requestId"}, Authority: AuthorityRun},
 	"session.console":      {Fields: []string{"sessionId", "pageId", "cursor", "limit"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
 	"session.network":      {Fields: []string{"sessionId", "pageId", "cursor", "limit"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
+	"session.files":        {Fields: []string{"sessionId", "pageId", "find", "limit"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
 	"session.attach":       {Fields: []string{"sessionId", "requestId"}, Required: []string{"sessionId", "requestId"}, Authority: AuthorityAdmin},
 	"session.detach":       {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityAdmin},
 	"profile.open":         {Fields: []string{"profileId", "url", "requestId", "lease"}, Required: []string{"profileId", "url", "requestId"}, Authority: AuthorityRun},

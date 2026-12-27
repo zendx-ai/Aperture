@@ -44,6 +44,7 @@ import type { Profile } from "../shared/types";
 import { useWindowNumbers } from "./window-model";
 import { Workspace } from "./workspace";
 import { PageSwitcher } from "./page-switcher";
+import { AppContextMenu } from "./context-menu";
 import { ProfileEditor } from "./profile-editor";
 import { useSettingsDraft } from "./settings-draft";
 import { AttentionPage } from "./attention";
@@ -261,6 +262,8 @@ function NavButton({
   return (
     <button
       className={`nav-item ${view === id ? "is-active" : ""}`}
+      data-menu-scope={label}
+      data-menu-action={view === id ? undefined : "Go to " + label}
       aria-current={view === id ? "page" : undefined}
       title={label}
       onClick={() => onSelect(id)}
@@ -478,6 +481,20 @@ function App() {
   return (
     <ClientContext value={client}>
       <div className="app-shell">
+        <AppContextMenu
+          view={view}
+          title={viewTitle}
+          onEdit={openEditor}
+          onTrash={setDeleteProfile}
+          onSelect={selectProfile}
+          onStart={startProfile}
+          onSession={selectSession}
+          onCreate={() => openEditor("new")}
+          onQuick={() => void quickSession()}
+          quickDisabled={quickUnavailable}
+          atCapacity={atCapacity}
+          go={setView}
+        />
         <a className="skip-link" href="#main-content">
           Skip to workspace
         </a>

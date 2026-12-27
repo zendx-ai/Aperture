@@ -128,9 +128,15 @@ export type Command = (
   | TaskCommand
   | {
       type: "pageLoading.preview";
-      input: { pageLoading?: PageLoading; resource: ResourceType | "document"; url: string };
+      input: {
+        pageLoading?: PageLoading;
+        resource: ResourceType | "document";
+        url: string;
+        site?: string;
+      };
     }
   | { type: "session.overrides"; sessionId: string; input: OverrideRequest }
+  | { type: "session.files"; sessionId: string; pageId?: string; find?: string; limit?: number }
   | {
       type: "profile.enginePolicy";
       profileId: string;

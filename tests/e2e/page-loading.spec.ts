@@ -207,6 +207,11 @@ test("test overrides require an inert preview, reject edits after review, and st
     const card = page.locator('[data-session="' + sid + '"]');
     await card.getByRole("button", { name: /Open window .* in Browser/ }).click();
     await page.getByRole("tab", { name: "Details", exact: true }).click();
+    await page.getByRole("button", { name: "Page files", exact: true }).click();
+    const files = page.getByRole("dialog", { name: "Page files" });
+    await files.getByRole("button", { name: "Copy block rule for demo.js" }).click();
+    await expect(files.getByText("Save as profile", { exact: true })).toBeVisible();
+    await files.getByRole("button", { name: "Done" }).click();
     await page.getByRole("button", { name: "Page overrides", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Page overrides" });
     await expect(dialog).toBeVisible();

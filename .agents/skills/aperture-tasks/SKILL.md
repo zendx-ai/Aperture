@@ -11,6 +11,8 @@ Connect and verify the local credential using the Browser skill first. A voice r
 
 ## Check page loading
 
+During a separate test session, use `aperture cli files SESSION_ID --page PAGE_ID --limit 20` to inspect response sizes. If a file is optional, review the top-level website and exact path before testing a rule. Make profile changes only between runs, then verify record counts, field values and coverage. Unknown bytes and omitted requests are not evidence of savings.
+
 Before saving a recurring task, inspect the selected profile’s `pageLoading` settings. Test the approved page with normal loading and confirm your collection still has the intended fields after enabling image placeholders, blocking media or hiding optional elements. Use `aperture cli loading preview -` with an input object containing `resource`, `url` and `pageLoading` to check an ordered rule offline. A saved policy change can invalidate a queued Run. Never rely on a session-only test override for a recurring Task.
 
 A Run with custom rules carries an opaque `identity.pageLoadingDigest`. If the rules differ, `run.compare` returns an incompatible result. Do not claim removals or automatically accept a new baseline.

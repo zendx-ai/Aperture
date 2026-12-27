@@ -249,6 +249,8 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		data.Console, err = w.diagnosticCommand(ctx, c)
 	case "session.network":
 		data.Network, err = w.diagnosticCommand(ctx, c)
+	case "session.files":
+		data.Files, err = w.pageFiles(ctx, c)
 	case "session.act":
 		data, err = w.actCommand(ctx, c, p)
 	case "session.batch":

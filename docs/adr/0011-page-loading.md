@@ -16,6 +16,10 @@ For editing responses, require one configured test origin and a positive, non-ca
 
 A request must be admitted before its response can enter the catalog. A handoff revokes both pending requests and active edits. The final check and transport write share the catalog lock with revocation, and the reply is awaited after releasing that lock. The workspace checks ownership again after a state refresh. Comparison requires matching loading settings so that omitted resources do not cause a report of removed records.
 
+
+A website constraint uses the origin of the committed top-level document. A file pattern describes the requested asset separately. An embedded frame inherits the website for this decision. Without a known matching website, the scoped rule cannot apply.
+
+The Page files snapshot reuses the bounded session network history. It groups records by top-level document loader and checks the tab and loader again before returning. The report distinguishes measured transfer, decoded payload and declared length. Only representable HTTP GET assets offer a literal website-specific rule. The CLI merges the chosen rule into the profile under a revision guard.
 ## Consequences
 
 The feature targets web-page GET requests exposed to the browser controller. It does not provide a firewall, service-worker isolation, universal media suppression or exact estimates of unrequested content. See [the operating guide](../page-loading.md) for limits and recovery.

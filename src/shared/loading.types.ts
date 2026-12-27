@@ -1,8 +1,53 @@
-export type ResourceType = "image" | "media" | "script" | "stylesheet" | "font" | "fetch" | "xhr";
+export type ResourceType =
+  | "image"
+  | "media"
+  | "script"
+  | "stylesheet"
+  | "font"
+  | "fetch"
+  | "xhr"
+  | "other";
 export type ResourceRule = {
+  site?: string;
   action: "block" | "allow";
-  resource: ResourceType;
+  resource: ResourceType | "any";
   pattern: string;
+};
+export type PageFile = {
+  id: number;
+  url: string;
+  method: string;
+  resource: string;
+  status?: number;
+  rule?: number;
+  outcome:
+    | "loaded"
+    | "blocked"
+    | "placeholder"
+    | "cached"
+    | "service-worker"
+    | "pending"
+    | "unconfirmed"
+    | "failed"
+    | "redirect"
+    | "http-error";
+  transferBytes: number | null;
+  bodyBytes: number | null;
+  declaredBytes?: number;
+  blockRule?: ResourceRule;
+};
+export type PageFiles = {
+  pageId: string;
+  revision: number;
+  url: string;
+  site: string;
+  total: number;
+  matched: number;
+  knownTransferBytes: number;
+  unknownTransfers: number;
+  droppedBefore: number;
+  redaction?: "degraded";
+  items: PageFile[];
 };
 export type PageLoading = {
   images?: "load" | "placeholder" | "block";

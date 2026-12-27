@@ -32,6 +32,7 @@ type running struct {
 	diagnosticConsoleDrops atomic.Int64
 	transportConsoleDrops  *atomic.Int64
 	diagnosticNetworkDrops atomic.Int64
+	diagnosticChunkDrops   atomic.Uint64
 	diagnosticMu           sync.Mutex
 	diagnostics            *sessionDiagnostics
 	runtime                *Runtime

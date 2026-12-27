@@ -41,6 +41,7 @@ type QueryCommand = Extract<
       | "bulk.get"
       | "proxy.list"
       | "pageLoading.preview"
+      | "session.files"
       | "profile.identity";
   }
 >;

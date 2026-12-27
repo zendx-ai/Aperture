@@ -5,15 +5,6 @@ import { useClient, type View } from "./client";
 import { date, Empty } from "./library.common";
 import { ApiError } from "./request";
 
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-
-function purgeEligibleIso(trashedAt: string | null): string | null {
-  if (!trashedAt) return null;
-  const ms = Date.parse(trashedAt);
-  if (Number.isNaN(ms)) return null;
-  return new Date(ms + SEVEN_DAYS_MS).toISOString();
-}
-
 function blockerDestination(kind: string): { view: View; label: string } | null {
   switch (kind) {
     case "task":
@@ -93,21 +84,24 @@ export function TrashPage({
       ) : (
         <div className="card-list">
           {trashed.map((profile) => {
-            const eligible = purgeEligibleIso(profile.trashedAt);
             const busy = pendingTarget({ profileId: profile.id });
             const isConfirming = confirmPurge?.id === profile.id;
             const blockersForProfile =
               purgeBlockers?.profileId === profile.id ? purgeBlockers : null;
 
             return (
-              <article className="checkpoint-row" key={profile.id}>
+              <article
+                className="checkpoint-row"
+                key={profile.id}
+                data-menu-scope={profile.name}
+                data-copy-id={profile.id}
+              >
                 <div className="checkpoint-title">
                   <div>
                     <h3>{profile.name}</h3>
                     <p>
                       Trashed {profile.trashedAt ? date(profile.trashedAt) : "recently"} ·{" "}
-                      {eligible ? `Eligible for permanent deletion ${date(eligible)}` : ""} ·{" "}
-                      {profile.engine}
+                      {state.engines.find((e) => e.id === profile.engine)?.name ?? profile.engine}
                       {profile.purging ? " · Deleting permanently…" : ""}
                     </p>
                   </div>
@@ -116,6 +110,7 @@ export function TrashPage({
                       type="button"
                       className="button secondary small"
                       disabled={busy || profile.purging}
+                      data-menu-action="Restore"
                       onClick={async () => {
                         const res = await execute(
                           { type: "profile.restore", profileId: profile.id },
@@ -134,9 +129,11 @@ export function TrashPage({
                       type="button"
                       className="button danger small"
                       disabled={busy || profile.purging}
+                      data-menu-action="Delete permanently"
+                      data-menu-danger=""
                       onClick={() => {
                         setPurgeBlockers(null);
-                        setConfirmPurge(isConfirming ? null : profile);
+                        setConfirmPurge(profile);
                       }}
                     >
                       <Trash2 size={13} /> Delete permanently

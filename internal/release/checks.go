@@ -3,6 +3,7 @@ package release
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -27,6 +28,10 @@ func acceptanceChecks() []check {
 			"TestExpectedTargetWireContract", "TestRealExpectedTargetRejectsDelayedInput",
 			"TestPageLoadingPolicyAndQuickSessions", "TestPageLoadingRejectsInvalidSettingsAndPreviewsWithoutNetwork",
 			"TestRealPageLoadingBeforeRequests", "TestRealReviewedLocalOverrides", "TestCLIPageLoadingAndPrivateOverrides",
+			"TestRealSiteRulesAndPageFiles", "TestSiteSpecificFileRulesAndPreview", "TestPageFileEvidenceDistinguishesZeroFromUnknown",
+			"TestVersionProbeFailureOnlyExposesKnownReasons",
+			"TestPageFilesDrainsBeforeExternalControl", "TestPageFilesRedactionKeepsByteTotals",
+			"TestQueuedFileChunkLossAndOtherTabEviction", "TestFileActionsRequireConfirmation",
 			"TestQueuedRunRejectsLoadingPolicyChange", "TestOverrideCatalogBoundaryAndExpiry",
 			"TestLocalTestResponseEligibility", "TestCDPRespectsManagedPageLoading",
 			"TestRealOverrideRequestCannotCrossTakeover", "TestOverrideRevocationBeforeDispatch",
@@ -135,5 +140,9 @@ func requiredChecks(binary, logDir string) []check {
 		{id: "binary_advisories", cmd: []string{"go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.8.0", "-mode=binary", "-json", binary}, verify: CheckGoAdvisories},
 	}
 	checks = append(checks, acceptanceChecks()...)
+	if runtime.GOOS == "darwin" {
+		checks = append(checks, focusedCheck("native_canvas_restart", []string{"./internal/browser"},
+			"TestVerifiedCanvasReopenChecksPriorVersionWithoutStartingAProbe", "TestBrowserProbeErrorsRemainPrivateAndSpecific"))
+	}
 	return append(checks, playwrightChecks(binary, logDir)...)
 }

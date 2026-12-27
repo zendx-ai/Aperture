@@ -55,6 +55,8 @@ type coordinatedTarget struct {
 	loading        *documentReadiness
 	documentEpoch  uint64
 	offersScripts  bool
+	topSite        string
+	topLoader      proto.NetworkLoaderID
 	info           *proto.TargetTargetInfo
 	parent         proto.TargetSessionID
 	session        proto.TargetSessionID
@@ -149,7 +151,7 @@ func (s *running) installCoordinator(ctx context.Context) error {
 			s.queueDiagnostic(diagnostics, message)
 			switch message.Method {
 			case "Fetch.requestPaused":
-				s.loadingPaused(listening.GetContext(), message)
+				s.loadingPaused(listening.GetContext(), message, diagnostics)
 			case "Page.domContentEventFired":
 				s.mu.Lock()
 				if t := s.targetSessions[message.SessionID]; t != nil && t.loading != nil {
@@ -190,6 +192,10 @@ func (s *running) installCoordinator(ctx context.Context) error {
 				if t := s.targetSessions[message.SessionID]; t != nil && frame != nil && (frame.ParentID == "" || string(frame.ID) == string(t.info.TargetID)) {
 					t.documentEpoch++
 					t.loading = nil
+					if t.info.Type == "page" && frame.ParentID == "" {
+						t.topSite, _ = domain.CanonicalOrigin(frame.URL)
+						t.topLoader = frame.LoaderID
+					}
 					if s.loading != nil && s.loading.overrides != nil {
 						origin, err := domain.CanonicalOrigin(frame.SecurityOrigin)
 						t.offersScripts = frame.ParentID == "" && err == nil && origin == s.loading.overrides.origin

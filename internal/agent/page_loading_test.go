@@ -4,6 +4,7 @@ import (
 	"aperture/internal/domain"
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,10 @@ func TestCLIPageLoadingAndPrivateOverrides(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/whoami" {
 			json.NewEncoder(w).Encode(domain.CredentialInfo{CredentialID: "fixture-admin", Client: "loading-client"})
+			return
+		}
+		if r.URL.Path == "/api/state" {
+			io.WriteString(w, `{"profiles":[{"id":"owner","updatedAt":"2026-12-27T00:00:00Z","proxyId":"route","pageLoading":{"images":"placeholder","rules":[{"action":"allow","resource":"image","pattern":"*"}]}}],"proxies":[{"id":"route","revision":7}]}`)
 			return
 		}
 		var cmd domain.Command
@@ -66,6 +71,15 @@ func TestCLIPageLoadingAndPrivateOverrides(t *testing.T) {
 	if q.Type != "session.quick" || q.PageLoading == nil || q.PageLoading.Images != "placeholder" || !q.PageLoading.BlockMedia {
 		t.Fatal("quick preset missing")
 	}
+	page := run("", "files", "session", "--page", "tab", "--limit", "500", "--find", "banner")
+	if page.Type != "session.files" || page.PageID != "tab" || page.Find != "banner" || page.Limit == nil || *page.Limit != 500 || !page.OmitState {
+		t.Fatalf("file query: %+v", page)
+	}
+	block := run(`{"site":"https://example.test","pattern":"https://cdn.test/banner.js","action":"block","resource":"script"}`, "loading", "block", "owner", "-")
+	var savedRule domain.ProfileInput
+	if json.Unmarshal(block.Input, &savedRule) != nil || block.ExpectedProfile == nil || block.ExpectedProfile.ProxyRevision != 7 || block.ExpectedProfile.ID != "owner" || savedRule.PageLoading == nil || savedRule.PageLoading.Images != "placeholder" || len(savedRule.PageLoading.Rules) != 2 || savedRule.PageLoading.Rules[0].Action != "block" || savedRule.PageLoading.Rules[1].Action != "allow" {
+		t.Fatal("block lost the profile, first-match precedence, or review guard")
+	}
 	saved := run(`{"blockMedia":true}`, "loading", "set", "owner", "-")
 	if saved.Type != "profile.update" || saved.ProfileID != "owner" || !strings.Contains(string(saved.Input), `"blockMedia":true`) {
 		t.Fatal("loading settings missing")
@@ -99,5 +113,13 @@ func TestCLIPageLoadingAndPrivateOverrides(t *testing.T) {
 	}
 	if len(calls) > 0 {
 		t.Fatal("unexpected dispatch")
+	}
+	for _, args := range [][]string{{"files"}, {"files", "s", "--limit", "0"}, {"files", "s", "--limit", "501"}, {"files", "s", "--find", "abc", "--find", "x"}, {"files", "s", "--page", "p", "--cursor", "1"}, {"loading", "block", "missing", "{}"}} {
+		if err := RunCLI(t.Context(), dir, args, &bytes.Buffer{}); err == nil {
+			t.Fatal("dispatched an invalid file request")
+		}
+	}
+	if len(calls) > 0 {
+		t.Fatal("invalid file request reached the command API")
 	}
 }

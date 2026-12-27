@@ -611,6 +611,7 @@ type CommandData struct {
 	Evaluation      *EvaluationResult   `json:"evaluation,omitempty"`
 	Console         *DiagnosticPage     `json:"console,omitempty"`
 	Network         *DiagnosticPage     `json:"network,omitempty"`
+	Files           *PageFiles          `json:"files,omitempty"`
 	Downloads       []Download          `json:"downloads,omitempty"`
 	DialogHistory   []DialogEvent       `json:"dialogHistory,omitempty"`
 	Attention       *AttentionPage      `json:"attention,omitempty"`
@@ -807,6 +808,7 @@ type BrowserRuntime interface {
 	Evaluate(context.Context, string, EvaluateInput) (EvaluationResult, error)
 	Console(context.Context, string, DiagnosticQuery) (DiagnosticPage, error)
 	Network(context.Context, string, DiagnosticQuery) (DiagnosticPage, error)
+	PageFiles(context.Context, string, string) (*PageFiles, error)
 	Downloads(context.Context, string) ([]Download, error)
 	RespondDialog(context.Context, string, DialogResponse) error
 	CDPEndpoint(context.Context, string) (string, error)

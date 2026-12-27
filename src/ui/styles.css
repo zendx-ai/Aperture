@@ -1342,6 +1342,18 @@ time {
   overflow: auto;
   background: var(--surface-inset);
 }
+.preview-paused {
+  display: grid;
+  height: 100%;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.preview-paused strong {
+  color: var(--ink);
+}
 .preview-frame {
   position: relative;
   width: 100%;
@@ -2463,6 +2475,9 @@ td:last-child {
 .load-more > span {
   color: var(--muted);
   font-size: 11px;
+}
+.checkpoint-row > .inline-confirmation {
+  margin-top: 12px;
 }
 .inline-confirmation {
   display: flex;

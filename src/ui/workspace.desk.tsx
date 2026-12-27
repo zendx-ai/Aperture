@@ -15,6 +15,7 @@ import {
   Hand,
   Monitor,
   MousePointer2,
+  Pause,
   Play,
   Plus,
   RotateCw,
@@ -69,6 +70,7 @@ export function BrowserDesk({
     pendingFor((command) => controlPendingFor(command, sessionId));
   const [address, setAddress] = useState("");
   const [previewTick, setPreviewTick] = useState(0);
+  const [previewPaused, setPreviewPaused] = useState(false);
   const [previewReady, setPreviewReady] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const [manualText, setManualText] = useState("");
@@ -89,12 +91,12 @@ export function BrowserDesk({
   }, [page?.url, page?.id, profile?.startUrl, profile?.id]);
   const useScreencast = live && session?.engine === "fingerprint" && human;
   useEffect(() => {
-    if (!live || session?.control === "external" || useScreencast) return;
+    if (!live || previewPaused || session?.control === "external" || useScreencast) return;
     const interval = setInterval(() => {
       if (!document.hidden) setPreviewTick((value) => value + 1);
     }, 1400);
     return () => clearInterval(interval);
-  }, [live, session?.id, session?.control, useScreencast]);
+  }, [live, previewPaused, session?.id, session?.control, useScreencast]);
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const executeRef = useRef(execute);
@@ -103,7 +105,7 @@ export function BrowserDesk({
   onActionRef.current = onAction;
   useEffect(() => {
     const node = preview.current;
-    if (!node || !session || !human) return;
+    if (!node || !session || !human || previewPaused) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let x = 0;
     let y = 0;
@@ -145,7 +147,7 @@ export function BrowserDesk({
       node.removeEventListener("wheel", wheel);
       if (timer) clearTimeout(timer);
     };
-  }, [session?.id, human]);
+  }, [session?.id, human, previewPaused]);
   function clickPreview(event: MouseEvent<HTMLImageElement>, button: "left" | "right" = "left") {
     if (!human || busy) return;
     event.preventDefault();
@@ -162,18 +164,33 @@ export function BrowserDesk({
     void act({ type: "pointer", x, y, button });
   }
   useEffect(() => {
+    setPreviewPaused(false);
     setPreviewReady(false);
     setPreviewError(false);
     setReopening(false);
-  }, [session?.id]);
+  }, [session?.id, session?.generation]);
+  function togglePreview() {
+    setPreviewReady(false);
+    setPreviewError(false);
+    setPreviewPaused(!previewPaused);
+    if (previewPaused) setPreviewTick((tick) => tick + 1);
+  }
+  const previewAction = previewPaused ? "Resume preview" : "Pause preview";
   useEffect(() => {
     setPreviewTick((value) => value + 1);
   }, [previewRevision]);
   return (
-    <section className="browser-desk" aria-label="Browser viewer">
+    <section
+      className="browser-desk"
+      aria-label="Browser viewer"
+      data-menu-scope={live ? "Browser viewer" : undefined}
+      data-menu-owner={
+        session && [session.id, session.generation, page?.id, page?.revision].join("/")
+      }
+    >
       {(profile || session) && (
         <div className="desk-heading">
-          <div className="desk-identity">
+          <div className="desk-identity" data-menu-profile={profile?.id}>
             <span className="identity-icon">
               <Globe2 size={19} />
             </span>
@@ -195,6 +212,9 @@ export function BrowserDesk({
             {live && session && session.engine !== "fingerprint" && (
               <button
                 className="button small secondary"
+                data-menu-action={
+                  session.display === "headless" ? "Reopen in a window" : "Show window"
+                }
                 disabled={busy || (session.display === "headless" && runControlsSession)}
                 title={
                   session.display === "headless" && runControlsSession
@@ -516,10 +536,23 @@ export function BrowserDesk({
               />
               <div
                 ref={preview}
-                className={`preview-container ${human ? "has-control" : ""}`}
-                aria-busy={!useScreencast && !previewReady}
+                className={`preview-container ${human && !previewPaused ? "has-control" : ""}`}
+                aria-busy={!previewPaused && !useScreencast && !previewReady}
               >
-                {useScreencast && session ? (
+                {previewPaused ? (
+                  <div className="preview-paused">
+                    <Pause size={22} />
+                    <strong>Preview paused</strong>
+                    <span>The browser is still running.</span>
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      onClick={togglePreview}
+                    >
+                      <Play size={14} /> Resume preview
+                    </button>
+                  </div>
+                ) : useScreencast && session ? (
                   <ScreencastViewer session={session} onNotify={notify} />
                 ) : (
                   <div
@@ -563,7 +596,7 @@ export function BrowserDesk({
                   </div>
                 )}
               </div>
-              {human && (
+              {human && !previewPaused && (
                 <div className="manual-controls">
                   <form
                     className="manual-text"
@@ -635,7 +668,18 @@ export function BrowserDesk({
                 </span>
                 <div className="button-row">
                   <button
+                    type="button"
+                    className="icon-button"
+                    data-menu-action={previewAction}
+                    title={previewAction}
+                    aria-label={previewAction}
+                    onClick={togglePreview}
+                  >
+                    {previewPaused ? <Play size={14} /> : <Pause size={14} />}
+                  </button>
+                  <button
                     className="button small quiet"
+                    data-menu-action="Capture screenshot"
                     disabled={busy}
                     onClick={() =>
                       void execute(
@@ -651,6 +695,7 @@ export function BrowserDesk({
                   </button>
                   <button
                     className={`button small quiet ${session.recording ? "is-recording" : ""}`}
+                    data-menu-action={session.recording ? "Stop recording" : "Start recording"}
                     title={
                       engine?.capabilities.some((item) => /record/i.test(item))
                         ? "Record this browser session"

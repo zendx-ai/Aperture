@@ -322,6 +322,7 @@ function WindowCard({
       aria-label={"Window " + number + " · " + name}
       data-window={number}
       data-session={id}
+      data-menu-scope={"Window " + number + " · " + name}
       data-selected={selected}
     >
       <div className="window-card-title">
@@ -331,6 +332,7 @@ function WindowCard({
           aria-pressed={selected}
           title={"Select " + name}
           onClick={select}
+          data-menu-action="Select window"
         >
           <span className="window-index">{number}</span>
           <strong dir="auto">{name}</strong>
@@ -357,6 +359,7 @@ function WindowCard({
           title="Open in Browser"
           aria-label={"Open window " + number + " in Browser"}
           onClick={open}
+          data-menu-action="Open in Browser"
         >
           <ArrowUpRight size={17} />
         </button>
