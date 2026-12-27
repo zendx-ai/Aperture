@@ -9,6 +9,7 @@ import type {
   InputRule,
   RetentionSettings,
 } from "./types.js";
+import type { ResourceType, PageLoading, OverrideRequest } from "./loading.types";
 import type { TaskCommand } from "./task.types";
 import type { PickPoint } from "./wave4.types";
 import type {
@@ -65,6 +66,7 @@ export type BrowserAction =
   | { type: "dialog"; policy: DialogPolicy };
 
 export interface ProfileInput {
+  pageLoading?: PageLoading | null;
   name: string;
   notes?: string;
   tags?: string[];
@@ -125,6 +127,11 @@ export interface Lease {
 export type Command = (
   | TaskCommand
   | {
+      type: "pageLoading.preview";
+      input: { pageLoading?: PageLoading; resource: ResourceType | "document"; url: string };
+    }
+  | { type: "session.overrides"; sessionId: string; input: OverrideRequest }
+  | {
       type: "profile.enginePolicy";
       profileId: string;
       input: {
@@ -155,6 +162,7 @@ export type Command = (
     }
   | {
       type: "session.quick";
+      pageLoading?: PageLoading;
       consoleCapture?: boolean;
       dialogs?: DialogPolicy;
       allowedOrigins?: string[];

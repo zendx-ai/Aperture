@@ -243,6 +243,7 @@ type IdentityProvenance struct {
 }
 
 type ProfileExecutionIdentity struct {
+	PageLoading        *PageLoading       `json:"pageLoading,omitempty"`
 	Engine             EngineKind         `json:"engine"`
 	Locale             string             `json:"locale"`
 	Timezone           string             `json:"timezone"`
@@ -260,6 +261,7 @@ type ProfileExecutionIdentity struct {
 }
 
 type TemplateSettings struct {
+	PageLoading  *PageLoading       `json:"pageLoading,omitempty"`
 	Engine       *EngineKind        `json:"engine,omitempty"`
 	Viewport     *Viewport          `json:"viewport,omitempty"`
 	Locale       *string            `json:"locale,omitempty"`
@@ -508,8 +510,11 @@ func (UnimplementedWave3Runtime) ActBatch(context.Context, string, []BrowserActi
 func (UnimplementedWave3Runtime) DialogHistory(context.Context, string) ([]DialogEvent, error) {
 	return nil, ErrNotImplemented
 }
-func (UnimplementedWave3Runtime) ReserveLaunch(string) error                  { return nil }
-func (UnimplementedWave3Runtime) ControlChanged(string, string)               {}
+func (UnimplementedWave3Runtime) ReserveLaunch(string) error { return nil }
+func (UnimplementedWave3Runtime) PageOverrides(string, int, PageOverrideInput) (*PageOverrideResult, error) {
+	return nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) ControlChanged(string, string, int)          {}
 func (UnimplementedWave3Runtime) WindowTakenOver(string)                      {}
 func (UnimplementedWave3Runtime) DialogAttentionResolved(string)              {}
 func (UnimplementedWave3Runtime) RememberDiagnosticSecrets(string, ...string) {}

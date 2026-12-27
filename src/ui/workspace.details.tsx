@@ -10,6 +10,8 @@ import { qualificationName } from "./engine-capabilities";
 import { WhatSitesSeePanel } from "./identity";
 import { ProfileTransferSection } from "./transfer";
 import type { Selection } from "./workspace.types";
+import { describeLoading } from "./page-loading";
+import { PageOverrideButton } from "./page-overrides";
 
 export function DetailsPanel({
   selection,
@@ -37,6 +39,39 @@ export function DetailsPanel({
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   return (
     <>
+      {profile?.pageLoading && (
+        <div className="inspector-section">
+          <h3>Page loading</h3>
+          <dl className="detail-list">
+            <Row label="Policy">{describeLoading(profile.pageLoading)}</Row>
+            <Row label="Images">
+              {
+                { load: "Load", placeholder: "Placeholders", block: "Blocked" }[
+                  profile.pageLoading.images ?? "load"
+                ]
+              }
+            </Row>
+            <Row label="Video and audio">{profile.pageLoading.blockMedia ? "Blocked" : "Load"}</Row>
+            {!!profile.pageLoading.hide?.length && (
+              <Row label="Hidden selectors">{profile.pageLoading.hide.length}</Row>
+            )}
+          </dl>
+          {profile.pageLoading.overrideOrigin &&
+            (session && live ? (
+              <PageOverrideButton
+                key={session.id + "/" + session.generation}
+                sessionId={session.id}
+                human={selection.human}
+                activeCount={session.metrics.activeOverrides ?? 0}
+                origin={profile.pageLoading.overrideOrigin}
+              />
+            ) : (
+              <p className="field-help">
+                Start this profile to preview overrides on {profile.pageLoading.overrideOrigin}.
+              </p>
+            ))}
+        </div>
+      )}
       <div className="inspector-section">
         <h3>Identity</h3>
         {profile || session ? (
@@ -250,7 +285,27 @@ export function DetailsPanel({
             </Row>
             <Row label="Response traffic">{bytes(session.metrics.responseBytes)}</Row>
             <Row label="Requests">{session.metrics.requests.toLocaleString()}</Row>
-            <Row label="Failed requests">{session.metrics.failedRequests.toLocaleString()}</Row>
+            {!!session.metrics.blockedRequests && (
+              <Row label="Blocked by rules">{session.metrics.blockedRequests.toLocaleString()}</Row>
+            )}
+            {!!session.metrics.placeholderImages && (
+              <Row label="Image placeholders">
+                {session.metrics.placeholderImages.toLocaleString()}
+              </Row>
+            )}
+            {!!session.metrics.loadingErrors && (
+              <Row label="Loading rule errors">
+                <span className="inline-error">
+                  {session.metrics.loadingErrors.toLocaleString()}
+                </span>
+              </Row>
+            )}
+            <Row label="Failed requests">
+              {session.metrics.failedRequests.toLocaleString()}
+              {!!session.metrics.blockedRequests && (
+                <small>Includes requests blocked by the profile.</small>
+              )}
+            </Row>
             <Row label="Actions">{session.metrics.actions.toLocaleString()}</Row>
             <Row label="Started">{time(session.startedAt)}</Row>
           </dl>

@@ -249,7 +249,7 @@ type notifiedExternalBrowser struct {
 	takeovers int
 }
 
-func (b *notifiedExternalBrowser) ControlChanged(_ string, kind string) {
+func (b *notifiedExternalBrowser) ControlChanged(_ string, kind string, _ int) {
 	b.controls = append(b.controls, kind)
 }
 func (b *notifiedExternalBrowser) WindowTakenOver(string) { b.takeovers++ }

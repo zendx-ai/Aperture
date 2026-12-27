@@ -72,3 +72,32 @@ func TestVoiceAdditionalLanguageModel(t *testing.T) {
 		t.Fatal("missing additional model must fail explicitly")
 	}
 }
+
+func TestLargeSpeechWorkersRespectAvailableCapacity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	model := filepath.Join(privateTempDir(t), "larger.bin")
+	if err := os.WriteFile(model, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APERTURE_VOICE_LARGE_MODEL", model)
+	s := voiceServer(t, `cat >/dev/null; printf '%s' "${10:-default}${11:-}"`)
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(8))
+	for _, tc := range []struct {
+		capacity   int
+		lang, want string
+	}{
+		{8, "de", "-t8"},
+		{12, "auto", "-t8"},
+		{8, "de&translate=true", "-tr"},
+		{8, "zh", "default"},
+		{4, "ja", "default"},
+	} {
+		runtime.GOMAXPROCS(tc.capacity)
+		w := voiceRequest(s, "POST", "/api/voice/transcribe?language="+tc.lang, "audio/wav", voiceWAV())
+		if w.Code != 200 || !strings.Contains(w.Body.String(), tc.want) {
+			t.Fatalf("capacity %d, language %s: got %s", tc.capacity, tc.lang, w.Body.String())
+		}
+	}
+}

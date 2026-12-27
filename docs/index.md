@@ -10,6 +10,8 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 
 [Work across windows](windows.md) to open two practice browsers, direct one by number and collect from both.
 
+[Manage page loading](page-loading.md) to limit downloads and review changes on a test site.
+
 1. [Install and launch](../README.md#quick-start).
 2. [Complete the practice workflow](guide.md): collect five records, export them, review a note and restore a checkpoint.
    [Repeat a collection Task](tasks.md): configure a source, recover a Run and compare saved results.

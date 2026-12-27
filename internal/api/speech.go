@@ -191,6 +191,10 @@ func (s *Server) voiceRoute(w http.ResponseWriter, r *http.Request, p domain.Pri
 	args := []string{"-m", model, "-f", "-", "-l", language, "-nt", "-np", "-otxt"}
 	if translate {
 		args = append(args, "-tr")
+	} else if model == v.largeModel && model != v.model && runtime.GOMAXPROCS(0) >= 8 {
+		// Bound CPU use on the larger model. Keep decoding and the
+		// cancellation deadline identical to the smaller model.
+		args = append(args, "-t", "8")
 	}
 	cmd := exec.CommandContext(ctx, v.cli, args...)
 	cmd.Dir = dir

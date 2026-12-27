@@ -40,6 +40,7 @@ type QueryCommand = Extract<
       | "session.observe"
       | "bulk.get"
       | "proxy.list"
+      | "pageLoading.preview"
       | "profile.identity";
   }
 >;

@@ -217,6 +217,10 @@ Sessions return `identity: {coverage, gaps}` and `geometry: {requested, observed
 Native viewport dimensions mean content size in CSS pixels. `verified` requires observed content dimensions within 2 pixels of the requested size. The report keeps outer size, screen size and DPR separate. Native headless uses a configured virtual display based on the host main display, with a recorded default when host data is unavailable; headed dimensions exceeding the work area remain unverified. Check `verified` before using coordinates. Aperture corrects geometry at launch, when it creates a background window, and at Show. Tab selection and state polling only observe it. Maximized, fullscreen or manually resized windows report `verified: false` with reason `user_window_state`. Workspace polling refreshes later identity gaps and observed geometry. [The command reference](reference/commands.md#display-identity-and-geometry) gives the exact fields and qualification limits.
 
 
+## Page loading
+
+See [Page loading and overrides](page-loading.md) for the exact request fields, site opt-in, CLI commands, authority and examples. Both saved profiles and Quick sessions accept a loading policy. Override previews and enabled resource bodies stay in session memory and never enter ordinary workspace state. A new controller must obtain fresh resources and previews.
+
 ## Authorization matrix
 
 Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies human authority; an admin token cannot perform a human command. Host, Origin and authentication checks precede every protected API route. Command authority, lease ownership, document identity and browser-origin policy are separate checks. The listed commands have source implementations; optional runtime capabilities can still be unavailable. Source implementation does not qualify an engine or external client. Existing Run scope checks remain in force; consult the [support matrix](SUPPORT.md) for executed evidence.
@@ -227,7 +231,9 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `operation.list` | `read` | None | None | Declared scope |
 | `session.bind` | `run` | Current control | Page / Run scope | Declared scope |
 | `session.start` | `run` | None | None | Declared scope |
-| `session.quick` | `run` | None | None | Declared scope |
+| `session.quick` | `run` | None | None | Declared scope and optional disposable page loading |
+| `pageLoading.preview` | `read` | None | None | Local decision for a hypothetical GET request |
+| `session.overrides` | `admin` | Current control | Profile test origin and session scope | Approved test resources only. Enable requires an unexpired preview ID. |
 | `session.show` | `human` | None | None | Human UI |
 | `session.reopen` | `human` | None | None | Human UI |
 | `session.stop` | `run` | Current control | None | Declared scope |

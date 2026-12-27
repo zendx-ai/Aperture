@@ -1,0 +1,46 @@
+export type ResourceType = "image" | "media" | "script" | "stylesheet" | "font" | "fetch" | "xhr";
+export type ResourceRule = {
+  action: "block" | "allow";
+  resource: ResourceType;
+  pattern: string;
+};
+export type PageLoading = {
+  images?: "load" | "placeholder" | "block";
+  blockMedia?: boolean;
+  rules?: ResourceRule[];
+  hide?: string[];
+  overrideOrigin?: string;
+};
+export type LoadingDecision = { action: "allow" | "block" | "placeholder"; rule?: number };
+export type OverrideRequest =
+  | { operation: "list" | "discard" | "clear" }
+  | { operation: "source" | "disable"; sourceId: string }
+  | { operation: "preview"; mode: "map"; sourceId: string; content: string }
+  | { operation: "preview"; mode: "replace"; sourceId: string; find: string; content: string }
+  | { operation: "enable"; previewId: string };
+export type OverrideResource = {
+  id: string;
+  url: string;
+  resource: "script" | "document";
+  state: "ready" | "enabled" | "changed";
+  bytes: number;
+  enabled: boolean;
+  applied: number;
+};
+export type OverridePreview = {
+  id: string;
+  sourceId: string;
+  mode: "map" | "replace";
+  matches: number;
+  before: string;
+  after: string;
+  expiresAt: string;
+};
+export type PageOverrides = {
+  origin: string;
+  resources: OverrideResource[];
+  preview?: OverridePreview;
+  original?: string;
+  active?: string;
+  full?: boolean;
+};

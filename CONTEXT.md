@@ -21,6 +21,10 @@ _Avoid_: Profile when referring to a running process.
 **Quick session**: A session whose profile is disposable and is deleted when the session stops, unless the person saves it as a profile first.
 _Avoid_: Quick profile; saved profiles are always persistent.
 
+**Page loading policy**: A profile’s ordered request rules, media defaults, hidden selectors and optional test origin. Sessions take a snapshot at launch.
+
+**Page override**: A reviewed replacement for an eligible test response in one session. The local edit is discarded when control changes or the session ends.
+
 **Proxy**: A reusable upstream network configuration, with its credentials and revision, that profiles reference.
 
 **Route**: The exit address and country observed for one request through a proxy at a stated time. It does not describe later traffic through a rotating proxy.

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { parseWorkflow, describeStep, parseProposal } from "./window-workflow.ts";
 import { voiceLanguages } from "./voice-language.ts";
-import { shortcutExamples } from "./voice-shortcuts.ts";
+import { shortcutExamples, shortcutStepFloor } from "./voice-shortcuts.ts";
 
 const scope = { numbers: [1, 2, 4], selected: 2 };
 test("every named language offers editable examples with the stated targets and actions", () => {
@@ -23,10 +23,20 @@ test("every named language offers editable examples with the stated targets and 
     assert(!examples.scrollCollect.includes(";"), language);
     matching(examples.scrollCollect, "All windows, scroll down then collect articles");
     matching(examples.collectBoth, "All windows, collect articles then collect links");
+    assert.equal(shortcutStepFloor(examples.collectBoth), 2, language);
   }
   assert.equal(shortcutExamples("de-DE")?.articles, "Artikel sammeln");
   assert.equal(shortcutExamples("auto"), null);
   assert.equal(shortcutExamples("vi-VN"), null);
+});
+
+test("a known step followed by a connector still needs a second suggestion after a mishearing", () => {
+  assert.equal(shortcutStepFloor("In alle vensters, verzamel artikelen daarna verzamelings."), 2);
+  assert.equal(shortcutStepFloor("Collect articles then collect links and then …"), 3);
+  assert.equal(shortcutStepFloor("Alle Fenster, Artikel sammeln, dann Links sammeln."), 2);
+  assert.equal(shortcutStepFloor("Type à Paris puis demain into Search"), 1);
+  assert.equal(shortcutStepFloor("Type today then tomorrow into Search"), 1);
+  assert.equal(shortcutStepFloor("Show controls"), 1);
 });
 
 test("localized sequences keep the addressed windows and require a complete literal match", () => {
@@ -37,6 +47,10 @@ test("localized sequences keep the addressed windows and require a complete lite
   for (const line of [
     "Alle Fenster, Artikel sammeln, dann Fenster 4, Links sammeln.",
     "Alle Fenster, Artikel sammeln. Dann Fenster 4, Links sammeln.",
+    "Alle Fenster, Artikel sammeln und dann Fenster 4, Links sammeln.",
+    "Во всех окнах, собери статьи и затем окно 4, собери ссылки.",
+    "모든 창에서 기사 수집 그 다음 창 4에서 링크 수집",
+    "Dans toutes les fenêtres, collecte les articles et puis fenêtre 4, collecte les liens",
     "En todas las ventanas, recopila artículos, luego en la ventana 4, recopila enlaces",
     "すべてのウィンドウで記事を収集、次にウィンドウ4でリンクを収集。",
     "في جميع النوافذ، اجمع المقالات ثم في النافذة 4، اجمع الروابط",
@@ -47,6 +61,8 @@ test("localized sequences keep the addressed windows and require a complete lite
     "In allen Fenstern, Artikel sammeln, dann Fenster 3, Links sammeln",
     "En todas las ventanas, recopila artículos luego click Next",
     "Ventana 4, recopila artículos luego luego recopila enlaces",
+    "Во всех окнах, собери статьи и затем не собирай ссылки.",
+    "모든 창에서 기사 수집 그 다음 잘못된 명령",
     "Recopila artículos luego ",
     "リンクを収集、次に",
     Array(9).fill("Scorri in basso").join(" poi "),

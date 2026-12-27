@@ -650,7 +650,7 @@ func (w *Workspace) saveSession(s domain.Session, leaseHash *string) (err error)
 	return w.store.SaveSession(s.ID, s.ProfileID, s.Status, s, leaseHash)
 }
 func (w *Workspace) notifyControl(s domain.Session) {
-	w.runtime.ControlChanged(s.ID, s.Control)
+	w.runtime.ControlChanged(s.ID, s.Control, s.Generation)
 	w.syncScreencastControl(s)
 	w.publishSession(s)
 }
@@ -916,13 +916,13 @@ func strict(raw json.RawMessage, out any) error {
 	allowedNullPath := func(path string) bool {
 		switch out.(type) {
 		case *domain.ProfileInput:
-			return path == "proxyId" || path == "proxyLine" || path == "expectedProxyIp" || path == "groupId" || path == "geolocation" || path == "identitySources"
+			return path == "proxyId" || path == "proxyLine" || path == "expectedProxyIp" || path == "groupId" || path == "geolocation" || path == "identitySources" || path == "pageLoading"
 		case *domain.ProxyInput:
 			return path == "line" || path == "server" || path == "changeIpUrl" || path == "username" || path == "password"
 		case *domain.TemplateInput:
-			return path == "settings.groupId" || path == "settings.geolocation"
+			return path == "settings.groupId" || path == "settings.geolocation" || path == "settings.pageLoading"
 		case *domain.TemplateSettings:
-			return path == "groupId" || path == "geolocation"
+			return path == "groupId" || path == "geolocation" || path == "pageLoading"
 		case *domain.BulkInput:
 			return path == "params.groupId"
 		case *map[string]json.RawMessage:

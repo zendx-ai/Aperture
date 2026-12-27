@@ -141,6 +141,11 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 		return d, digestErr
 	}
 	r := domain.Run{ArchivedSource: archivedSource, ProfileDigest: profileDigest, DigestVersion: 2, ID: newID(), TaskID: task.ID, TaskRevision: task.Revision, Name: task.Name, Config: task.Config, ConfigDigest: hash(canonicalJSON(task.Config)), PrincipalID: p.ID, CredentialID: p.CredentialID, Status: "queued", Epoch: 1, CreatedAt: now(), SessionHistory: []string{}, Identity: domain.RunIdentity{ProfileID: profile.ID, ProxyID: proxyID, ProxyRevision: proxyRevision, Engine: profile.Engine, Location: "local", Locale: profile.Locale, Timezone: profile.Timezone, Viewport: profile.Viewport, Seed: profile.Seed}, Progress: domain.RunProgress{Stage: "queued"}, Clocks: domain.RunClocks{AuthorizationExpiresAt: time.Now().Add(time.Duration(task.Config.Limits.AuthorizationSeconds) * time.Second).UTC().Format(time.RFC3339Nano)}, Result: domain.RunResult{Completeness: "unknown", ArtifactIDs: []string{}, Issues: []string{}}, RepeatOfRunID: repeat}
+	// Legacy runs used normal loading. Keep their empty digest comparable
+	// without retaining a second copy of a profile's patterns or test origin.
+	if !profile.PageLoading.Normal() {
+		r.Identity.PageLoadingDigest = w.hmacHex(canonicalJSON(profile.PageLoading))
+	}
 	e = w.store.Transaction(func(tx *store.Tx) error {
 		if e := tx.Set("run", r.ID, r, nil); e != nil {
 			return e

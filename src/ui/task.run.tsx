@@ -586,6 +586,7 @@ export function TaskRun({
               <ProfileStatusBadge state={state} profileId={run.config.profileId} /> ·{" "}
               {run.identity.engine || "Engine pending"} {run.identity.engineVersion} ·{" "}
               {run.identity.locale} · {run.identity.timezone}
+              {run.identity.pageLoadingDigest && " · Custom page loading"}
             </p>
             <p className="task-hint">Run ID: {run.id}</p>
             <pre>{JSON.stringify(run.config, null, 2)}</pre>

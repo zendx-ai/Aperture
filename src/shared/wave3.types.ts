@@ -113,6 +113,7 @@ export interface IdentityProvenance {
 }
 
 export interface TemplateSettings {
+  pageLoading?: import("./loading.types").PageLoading | null;
   engine?: EngineKind;
   viewport?: Viewport;
   locale?: string;

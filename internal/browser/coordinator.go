@@ -54,6 +54,7 @@ func (c targetSession) send(req proto.Request) func(context.Context) error {
 type coordinatedTarget struct {
 	loading        *documentReadiness
 	documentEpoch  uint64
+	offersScripts  bool
 	info           *proto.TargetTargetInfo
 	parent         proto.TargetSessionID
 	session        proto.TargetSessionID
@@ -147,6 +148,8 @@ func (s *running) installCoordinator(ctx context.Context) error {
 			s.executionEvent(message)
 			s.queueDiagnostic(diagnostics, message)
 			switch message.Method {
+			case "Fetch.requestPaused":
+				s.loadingPaused(listening.GetContext(), message)
 			case "Page.domContentEventFired":
 				s.mu.Lock()
 				if t := s.targetSessions[message.SessionID]; t != nil && t.loading != nil {
@@ -187,6 +190,10 @@ func (s *running) installCoordinator(ctx context.Context) error {
 				if t := s.targetSessions[message.SessionID]; t != nil && frame != nil && (frame.ParentID == "" || string(frame.ID) == string(t.info.TargetID)) {
 					t.documentEpoch++
 					t.loading = nil
+					if s.loading != nil && s.loading.overrides != nil {
+						origin, err := domain.CanonicalOrigin(frame.SecurityOrigin)
+						t.offersScripts = frame.ParentID == "" && err == nil && origin == s.loading.overrides.origin
+					}
 					if s.input.ConsoleCapture && message.Method == "Page.frameNavigated" && frame.ParentID == "" && frame.LoaderID != "" {
 						t.loading = &documentReadiness{frame: frame.ID, loader: frame.LoaderID, ready: make(chan struct{})}
 					}
@@ -521,6 +528,9 @@ func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t 
 		}
 		if netErr != nil {
 			return netErr
+		}
+		if s.loading != nil {
+			return s.loading.install(c)
 		}
 	}
 	return nil

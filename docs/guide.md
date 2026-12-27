@@ -4,6 +4,8 @@ Use this guide to learn Aperture without an external account. The practice site 
 
 First complete [installation and launch](../README.md#quick-start). The examples use the default `http://127.0.0.1:4318`. Screenshots use temporary local ports. Use the address printed by your running workspace. [Capture provenance](assets/README.md) records the version and environment.
 
+Before collecting from a media-heavy site, open the arrow beside **Quick session** and choose **Save bandwidth**. To keep your rules, choose **Page loading → Save bandwidth** in the profile editor. The [illustrated guide](page-loading.md) covers image placeholders, exceptions, hiding elements and previewing changes to test pages.
+
 ## Find the workspace tools
 
 Select **Find a page** in the sidebar or press **⌘K** on Mac or **Ctrl+K** elsewhere. Type part of a page name, use the arrow keys to select it, then press **Enter**. Press **Esc** to close the list. The shortcut leaves typing and open dialogs alone.

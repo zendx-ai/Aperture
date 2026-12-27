@@ -52,6 +52,7 @@ export const WAVE3_KEYS = {
   GeolocationPolicy: ["mode", "latitude", "longitude", "accuracy"],
   IdentityProvenance: ["locale", "timezone", "proxyId", "revision"],
   TemplateSettings: [
+    "pageLoading",
     "engine",
     "viewport",
     "locale",
@@ -138,6 +139,7 @@ export const WAVE3_KEYS = {
   ],
   RetentionSettings: ["enabled", "operationsDays", "runsDays", "artifactsDays"],
   Profile: [
+    "pageLoading",
     "id",
     "name",
     "notes",

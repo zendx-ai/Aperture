@@ -260,7 +260,7 @@ func TestReviewBRealDialogStoreFailureKeepsBrowserAlive(t *testing.T) {
 	if !errors.As(err, &coded) || coded.CodeValue() != "control_busy" {
 		t.Fatalf("input resumed after unsaved dialog attention: %v", err)
 	}
-	r.ControlChanged(id, "agent")
+	r.ControlChanged(id, "agent", 2)
 	if err = r.Act(ctx, id, domain.BrowserAction{Type: "click", Selector: "button"}); !errors.As(err, &coded) || coded.CodeValue() != "control_busy" {
 		t.Fatalf("unchanged stored controller cleared dialog fault: %v", err)
 	}

@@ -967,3 +967,17 @@ func TestCDPTabDiscoveryFollowsClientFilter(t *testing.T) {
 		t.Fatalf("expected default discovery filter to hide tab events, got %s", reply)
 	}
 }
+
+func TestCDPRespectsManagedPageLoading(t *testing.T) {
+	for _, method := range []string{"Fetch.enable", "Network.setRequestInterception", "Network.setBlockedURLs"} {
+		b, _ := json.Marshal(map[string]any{"id": 1, "method": method})
+		controlled := newCDPPolicy(workspace.ExternalCDPAccess{ManagedLoading: true})
+		if _, reason := controlled.command(b); !strings.Contains(reason, "page loading") {
+			t.Fatalf("competing command accepted: %s", method)
+		}
+		ordinary := newCDPPolicy(workspace.ExternalCDPAccess{})
+		if _, reason := ordinary.command(b); reason != "" {
+			t.Fatalf("ordinary client rejected: %s", method)
+		}
+	}
+}

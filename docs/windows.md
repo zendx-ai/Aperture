@@ -24,6 +24,7 @@ See [voice workflows and Freefall integration](voice-workflows.md) for exact com
 
 - Click a tile’s name or preview to select it. The preview is an image. Use the address bar, navigation buttons or a command to operate the active page. Open **Browser** for direct interaction, dialogs, a control handoff or a write proposal.
 - **Quick session** uses the workspace default engine. **Start profile** lists stopped, saved profiles. A maintenance operation can occupy a slot without showing a tile. Change **Settings → Local capacity** if your computer can support more live sessions.
+- The arrow beside **Quick session** offers **Save bandwidth** for one window. To give each window its own exceptions, set [Page loading](page-loading.md) on each stopped profile before starting the group.
 - With at least three sessions, **Fit windows** shares the available height between rows. **Large previews** gives each tile more space. Small screens show two columns and controls for the selected window. Scroll to reach additional rows.
 - **Pause previews** leaves the browsers running. Hidden views stop requesting frames. **Economy** refreshes less often. A failed preview can be retried without repeating the last action. If the browser changes pages on its own, the tile refreshes its page details before displaying the new image.
 - Window numbers stay with live sessions in this interface while it is open. A vacant number can be reused. Confirm the profile and site before sending a new command. Agents use session IDs and grants.
@@ -62,6 +63,8 @@ A typed command uses the selection at submission. Speech uses the windows presen
 A group command checks the whole group before starting. If a later window becomes unavailable, earlier work can already have completed. Cancellation stops remaining actions. It cannot undo an action already sent. Inspect the per-window results or **Activity** before trying again.
 
 ## Local speech
+
+When the larger model is selected, Aperture requests eight recognition threads if the controller has at least eight logical processors available to Go. Smaller allocations and the base model keep the recognizer’s default. The local recognition deadline is 45 seconds. An interrupted or timed-out request does not switch to an external provider.
 
 Local speech is the default provider. Original-language transcription is the default. If enabled, local translation to English can alter names or meaning. Translated window commands require a review. Assistant requests use the original language. The optional source installer requires Git, CMake, Python 3.9 or newer and a C++ compiler on macOS or Linux. From the checkout, after [installing the project](../README.md#quick-start), stop the existing service and run the following commands.
 

@@ -19,7 +19,11 @@ const Usage = `Aperture CLI
   doctor [--project ABSOLUTE_FOLDER]
   create <name>
   start <profile-id> [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
-  quick [url] [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
+  quick [url] [--save-bandwidth] [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
+  loading preview - | loading set <profile-id> - | loading reset <profile-id>
+  overrides <session-id> list | source <source-id> | disable <source-id> | clear | discard
+  overrides <session-id> preview-file <source-id> <file or -> | preview-replace <source-id> -
+  overrides <session-id> enable <preview-id>
   open <profile-id> <url> [--request-id ID]
   acquire <session-id>
   recover <session-id>
@@ -113,6 +117,10 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 			return fmt.Errorf("open requires profile-id, URL, and optional --request-id ID")
 		}
 		command, err = openCommand(openInput{ProfileID: arg(1), URL: arg(2), RequestID: arg(4)})
+	case "loading":
+		command, err = cliLoading(args[1:], os.Stdin)
+	case "overrides":
+		command, err = cliOverrides(args[1:], os.Stdin)
 	case "quick":
 		var input startInput
 		input, err = cliStartInput(args[1:], false)
@@ -250,6 +258,11 @@ func cliStartInput(args []string, saved bool) (startInput, error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
+		case arg == "--save-bandwidth":
+			if saved || input.lowBandwidth {
+				return input, fmt.Errorf("use --save-bandwidth once on a quick session")
+			}
+			input.lowBandwidth = true
 		case arg == "--console-capture":
 			if input.ConsoleCapture {
 				return input, fmt.Errorf("provide --console-capture once")

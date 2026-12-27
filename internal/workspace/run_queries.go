@@ -355,6 +355,10 @@ func (w *Workspace) compareRun(c domain.Command) (domain.CommandData, error) {
 		out.Reason = "The source, parameters, key or field schema differ."
 		return d, nil
 	}
+	if r.Identity.PageLoadingDigest != base.Identity.PageLoadingDigest {
+		out.Reason = "The page loading settings differ. Choose a baseline collected with the same rules."
+		return d, nil
+	}
 	out.Compatible = true
 	current, e := w.store.AllRunRecords(r.ID)
 	if e != nil {

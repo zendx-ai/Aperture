@@ -471,6 +471,12 @@ func (s *running) prepare(ctx context.Context) error {
 	in, b := s.input, s.browser
 	s.dialogPolicy = in.Dialogs
 	var e error
+	if in.Purpose != domain.LaunchMaintenance && in.Profile.PageLoading != nil {
+		s.loading, e = newLoadingController(in.Profile.PageLoading)
+		if e != nil {
+			return e
+		}
+	}
 	if err := s.installCoordinator(ctx); err != nil {
 		return failure("ENGINE_LAUNCH_FAILED", "Browser identity coordination could not be installed.")
 	}

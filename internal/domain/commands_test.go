@@ -1,11 +1,25 @@
 package domain
 
 import (
+	"encoding/json"
 	"os"
 	"regexp"
 	"slices"
 	"testing"
 )
+
+func TestQuickLoadingRequiresExactSettings(t *testing.T) {
+	for _, policy := range []string{
+		`{"images":"block","images":"load"}`, `{"Images":"block"}`,
+		`{"rules":[{"action":"block","Action":"allow","resource":"script","pattern":"*"}]}`,
+		`{"blockMedia":null}`, `{"hide":[null]}`, `{"rules":[{"pattern":null}]}`,
+	} {
+		var command Command
+		if err := json.Unmarshal([]byte(`{"type":"session.quick","pageLoading":`+policy+`}`), &command); err == nil {
+			t.Errorf("accepted ambiguous loading policy %s", policy)
+		}
+	}
+}
 
 func commandsDoc(t *testing.T) string {
 	t.Helper()
@@ -60,7 +74,7 @@ func TestCommandContractFacts(t *testing.T) {
 	}
 	slices.Sort(leased)
 	slices.Sort(idempotent)
-	wantLeased := []string{"proposal.create", "session.act", "session.attention", "session.batch", "session.bind", "session.evaluate", "session.extract", "session.rows", "session.pacing", "session.release", "session.stop", "task.preview", "profile.open"}
+	wantLeased := []string{"proposal.create", "session.act", "session.attention", "session.batch", "session.bind", "session.evaluate", "session.extract", "session.overrides", "session.rows", "session.pacing", "session.release", "session.stop", "task.preview", "profile.open"}
 	slices.Sort(wantLeased)
 	if !slices.Equal(leased, wantLeased) {
 		t.Errorf("lease-bearing commands changed: %v", leased)
@@ -68,7 +82,7 @@ func TestCommandContractFacts(t *testing.T) {
 	if len(idempotent) != 30 {
 		t.Errorf("requestId-bearing commands changed: %v", idempotent)
 	}
-	if counts[AuthorityRead] != 18 || counts[AuthorityRun] != 27 || counts[AuthorityAdmin] != 38 || counts[AuthorityHuman] != 15 {
+	if counts[AuthorityRead] != 19 || counts[AuthorityRun] != 27 || counts[AuthorityAdmin] != 39 || counts[AuthorityHuman] != 15 {
 		t.Errorf("scope classification changed: %v", counts)
 	}
 	if CommandAuthority("not.a.command").Valid() || CommandAccepts("not.a.command", "lease") {

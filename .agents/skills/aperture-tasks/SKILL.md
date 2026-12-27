@@ -9,6 +9,12 @@ Use this skill for repeatable, bounded multi-page collection, baseline compariso
 
 Connect and verify the local credential using the Browser skill first. A voice request can queue a Run. Check existing Runs before starting another. For a reviewed `run.start`, include the Task’s `input.taskRevision` and the saved profile’s top-level `expectedProfile: {id, updatedAt, proxyId?, proxyRevision?}`. Include both current proxy fields when assigned. On a revision conflict, re-read the Task and profile. Microphone access and voice review are human-only. `read` can inspect saved outputs, `run` can execute an existing Task, and `admin` can author one. From a source checkout, replace `aperture cli` with `npm run -s cli --`. The Windows view and microphone controls belong to the human operator and have no CLI/MCP equivalent.
 
+## Check page loading
+
+Before saving a recurring task, inspect the selected profile’s `pageLoading` settings. Test the approved page with normal loading and confirm your collection still has the intended fields after enabling image placeholders, blocking media or hiding optional elements. Use `aperture cli loading preview -` with an input object containing `resource`, `url` and `pageLoading` to check an ordered rule offline. A saved policy change can invalidate a queued Run. Never rely on a session-only test override for a recurring Task.
+
+A Run with custom rules carries an opaque `identity.pageLoadingDigest`. If the rules differ, `run.compare` returns an incompatible result. Do not claim removals or automatically accept a new baseline.
+
 ## Workflow
 
 1. **Fetch current limits** (`read`):

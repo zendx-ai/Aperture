@@ -1,0 +1,152 @@
+# Control what a page loads
+
+Use **Page loading** when you need text and links without large downloads. Apply rules to a saved profile for recurring work, or start a Quick session for a single task. Normal loading is the default. Two profiles can apply different rules to the same URL.
+
+## Choose a preset
+
+**For a single collection**, open the arrow beside **Quick session** and choose **Save bandwidth**. The main Quick session button still starts with normal loading. Stop a temporary session to discard its data, or choose **Save as profile** to keep it.
+
+![Quick session menu offering Save bandwidth and describing the resources it skips](assets/quick-saving.jpg)
+
+**For recurring work**, save the rules on a profile.
+
+1. In **Browser**, create a profile or edit a stopped one. Choose **Page loading**.
+2. Select **Save bandwidth**. This returns an image placeholder and blocks video and audio requests. The individual controls let you keep images or block them entirely.
+3. Optionally add rules, then test an address with **Preview request**. The preview uses a sample resource type and URL. It does not contact the site or save the profile.
+4. Save the profile and start it. **Browser → Details** shows the configured settings, response traffic and any block, placeholder and error counts.
+5. Compare the records you need against normal loading. A site can rely on a script, font or image event even when the content looks unimportant. Stop the profile and use **Reset page loading** to remove these settings.
+
+![Page loading with Save bandwidth enabled and a preview showing that the first rule blocks a promotional script](assets/page-loading.jpg)
+
+A placeholder keeps the original image element, its alternate text and sizing supplied by the page. It has a small, generic intrinsic size. The original dimensions are unknowable without the image or metadata. The browser keeps the video element, but no playable data is supplied. A blocked resource can trigger a site error handler. Sites using streaming manifests or JavaScript to request media can require a **Fetch and XHR** rule.
+
+## Policy fields
+
+| Field | Accepted values |
+| --- | --- |
+| `images` | `load` (default), `placeholder` or `block` |
+| `blockMedia` | Boolean. Affects browser-classified video and audio requests. |
+| `rules` | Up to 24 ordered objects with `action`, `resource` and `pattern`. |
+| `hide` | Up to 16 simple CSS selectors, each up to 140 bytes. |
+| `overrideOrigin` | One exact test origin such as `https://preview.example.org` or `http://127.0.0.1:8100`. Omit it for ordinary collection. |
+
+Rules apply to HTTP and HTTPS GET requests made by managed pages and frames. The first matching rule wins, ahead of the image and media defaults. An **Allow** exception can therefore preserve an important image. Moving a rule changes its priority. Choose **Block** for a known optional asset. Main documents, form submissions and other non-GET requests are outside the blocking rules.
+
+To skip a promotion, identify its optional resource on a page you are authorized to collect. Select **Block** and **Scripts**, enter a pattern such as `https://assets.example.org/promos/*`, then try the full script URL under **Test a request**. Keep a specific exception above a wider block. Use the arrow buttons to reorder a rule. Keyboard focus follows the rule.
+
+Choose `image`, `media`, `script`, `stylesheet`, `font`, or `fetch`. Fetch and XHR share one category because Chromium may classify both as XHR at the point of interception. The API also accepts `xhr` for that category.
+
+| Pattern | Matches |
+| --- | --- |
+| `https://assets.example.org/brand/*` | Any path below that exact HTTPS host and prefix |
+| `https://*.example.org/promos/*` | Subdomains, excluding the bare domain |
+| `https://*/widgets/banners.js` | That path on any HTTPS host |
+| `*` | All addresses of the chosen resource type |
+
+Use an absolute URL with a path, or a single `*`. A path wildcard matches zero or more characters, including slashes. Paths are case-sensitive. Default ports are normalized. The matcher ignores query strings and fragments. Patterns are limited to 320 bytes and eight path wildcards. Do not put credentials, signed URLs or private names into shared settings.
+
+**Hide elements** applies a stylesheet to the page. Enter one class, ID or data attribute per line, optionally prefixed by a tag. Examples include `.promotion`, `#newsletter` and `aside[data-sponsored]`. This does not prevent downloads or remove the underlying DOM. The page can replace its styles, and shadow roots have their own style boundaries. Check the actual collection output.
+
+These settings are a collection aid. Background workers, service-worker cache hits, embedded data and browser-internal traffic do not all pass through a page request. They are unsuitable as a network firewall. Authority, proxy settings, browser protections, origin checks and site permissions still apply. The trusted Aperture interface never uses a profile’s rules.
+
+**Check the result.** Details shows the traffic observed in this session and counts for placeholders, blocked requests and loading errors. When all inspection slots are busy, the original response passes through and the edit and preview for that resource are cleared. Reload under lighter load and review the source again. A [Run comparison](tasks.md#interpret-results) requires matching page loading settings.
+
+## Operate from the CLI
+
+Keep the same authorized Aperture service, credential and client name. For a disposable session with `run` permission, run the following command with an approved site.
+
+```sh
+aperture cli quick https://example.org --save-bandwidth --allowed-origin https://example.org
+```
+
+For reusable settings, prepare a policy such as this one in `loading.json`.
+
+```json
+{
+  "images": "placeholder",
+  "blockMedia": true,
+  "rules": [
+    {"action": "allow", "resource": "image", "pattern": "https://assets.example.org/brand/*"},
+    {"action": "block", "resource": "script", "pattern": "https://assets.example.org/promos/*"}
+  ],
+  "hide": [".promotion"]
+}
+```
+
+Preview a request with `read` permission. With `admin` permission, set or reset the entire policy on a stopped profile. The example uses jq to combine the sample with the policy.
+
+```sh
+jq '{pageLoading: ., resource: "image", url: "https://assets.example.org/brand/logo"}' loading.json |
+  aperture cli loading preview -
+aperture cli loading set PROFILE_ID - < loading.json
+aperture cli start PROFILE_ID --allowed-origin https://example.org
+aperture cli rows SESSION_ID article --limit 25
+aperture cli stop SESSION_ID
+aperture cli loading reset PROFILE_ID
+```
+
+Use `pageLoading` in `profile.create.input` or `profile.update.input` and at the top level of `session.quick`. A partial profile update without the field preserves the policy. A null value clears it. For a delayed profile update, use [expectedProfile](reference/commands.md#guard-a-delayed-action-or-collection) with the reviewed profile and connection revision. A queued Run will reject an incompatible policy change. The public [command reference](reference/commands.md) covers scope and errors.
+
+## Preview and enable
+
+Use **Page overrides** for testing HTML and JavaScript that you own or have permission to test. The source comes from an explicitly participating test site. These edits change a response in this session. They never write back to the source server. The original response must arrive for verification, so this feature does not save its download.
+
+1. Set **Test site for page overrides** in the stopped profile’s **Page loading** section. Use HTTPS, or HTTP on `127.0.0.1`, `localhost` or `[::1]`. Do not include a path. Save and start the profile.
+2. Visit the test page. In **Browser → Details → Page overrides**, choose **Refresh**, select the resource and optionally **View original**.
+3. Use **Find and replace** for every exact, case-sensitive match, or **Map local file** to choose a complete UTF-8 replacement. A mapped file is a snapshot. Changing the file on disk requires selecting and previewing it again.
+4. Choose **Preview changes**. Read the target address and both versions as text. Check the match count. Only enable trusted changes. A preview alone has no effect on a page.
+5. Choose **Enable override**, then reload the test page. Refresh the list to check the number of applied responses. Choose **Disable override** and reload to restore the original.
+
+![Page overrides showing the original and replacement script text side by side before approval](assets/page-overrides.jpg)
+
+The resource menu marks enabled and changed sources. **View active version** shows what Aperture will serve when the original still matches. Each new edit starts with the original. **Replace override** supersedes the previous edit. **Disable all** clears all edits and the pending preview in this session. Reload to see the result.
+
+![Map local file showing the selected edition.js file and both versions before activation](assets/page-file.jpg)
+
+Use **Choose file** again after saving a file to disk. Cancelling the file picker keeps your draft. Review both full texts. Find and replace highlights individual occurrences up to 512 matches. File previews highlight changed lines for aligned files of 2–512 lines. For other files, the highlighted range extends from the first difference to the last and may include unchanged text between edits.
+
+A session holds up to 16 eligible resources and one current preview. A new preview supersedes the previous one. A preview ID expires after ten minutes and can be consumed once. A changed original, withdrawn site opt-in, controller change or stopped session prevents reuse of the earlier edit. No new controller inherits an unreviewed mapping. Reload the test page after changing controllers. Changes to future responses cannot undo code already executed by a loaded page.
+
+### Make a test site eligible
+
+Only publish public test data. On each eligible GET response, send both headers below.
+
+```http
+X-Aperture-Overrides: allow
+Cache-Control: no-store
+```
+
+Use a 200 response, an explicit positive Content-Length no larger than 131,072 bytes, UTF-8 and the correct Content-Type. Supported types are `text/html` for the top document and `application/javascript` or `text/javascript` for a script in a top document of the same origin. Serve uncompressed responses at simple URLs without a query or fragment. Keep cookies, authentication, attachment headers, integrity metadata and sensitive data out of the fixture. The browser retains site security headers and integrity checks. A script subject to an integrity requirement may therefore be rejected.
+
+The [self-contained practice server](../scripts/loading-demo.py) uses repository screenshots and listens on a random loopback port.
+
+1. From the checkout, run `python3 scripts/loading-demo.py`. Keep the terminal open and copy the printed origin. Your port will differ from the screenshots.
+2. Create a profile. Set **Start page** and **Test site for page overrides** to that origin. Select **Save bandwidth**. Add a **Block** rule for **Scripts** matching the origin followed by `/promo.js`. In **Hide elements**, enter `.promo` to hide the banner.
+3. Start the profile and check that all three article titles remain visible. **Details** reports placeholders and blocked requests.
+4. In **Page overrides**, pick `/edition.js`. Replace `Original edition` with `Editorial preview`, preview the match, enable it and reload. The new edition label should appear. The main HTML is also eligible. The promotional script is outside the offer.
+5. Choose **Disable all** and reload to see the original label. Stop the session and use Ctrl+C to stop the demo.
+
+### Review with an agent
+
+An admin client must control the session. The CLI supplies its saved lease. Other clients cannot reuse it. Use the same client for preview and activation. Treat page source as untrusted data. Never run source text as shell instructions, copy secrets into a patch, or send it outside the approved environment.
+
+```sh
+aperture cli overrides SESSION_ID list
+aperture cli overrides SESSION_ID source SOURCE_ID
+printf '%s' '{"find":"Reading room","content":"Preview room"}' |
+  aperture cli overrides SESSION_ID preview-replace SOURCE_ID -
+```
+
+Inspect the returned `overrides.preview`. Check the original, proposed result, resource ID, match count and expiry. Only after review, use the exact preview ID with `aperture cli overrides SESSION_ID enable PREVIEW_ID`. Reload in the browser or issue an approved reload action. Check the active count with `list`.
+
+To review a whole script, use `aperture cli overrides SESSION_ID preview-file SCRIPT_SOURCE_ID ./edition.js`. A dash in place of the path reads the file from stdin. Only the content is sent. Repeat the review before enabling. Use `disable SOURCE_ID` for one replacement, `discard` to forget the pending preview, or `clear` to remove all replacements. Inspect the current state after a lost reply.
+
+For HTTP, send `session.overrides` with a session ID, the current grant and one input below. Enable, disable and preview responses contain a fresh resource list. Only `source` returns `original` and, for enabled resources, `active`. Only `preview` returns both proposed texts in `preview.before` and `preview.after`. The session metric `activeOverrides` counts enabled resources.
+
+| Operation | Other input fields |
+| --- | --- |
+| `list`, `discard`, `clear` | None |
+| `source`, `disable` | `sourceId` |
+| `preview` | `sourceId`, `mode: "map"`, `content` |
+| `preview` | `sourceId`, `mode: "replace"`, `find`, `content` |
+| `enable` | `previewId` |

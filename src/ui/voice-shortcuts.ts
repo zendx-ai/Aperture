@@ -18,10 +18,19 @@ const commands = [
   "show controls",
 ] as const;
 const phrases: Record<string, Vocabulary> = {
-  en: ["then", "All windows", "Window #", ...commands],
-  zh: ["然后", "所有窗口", "窗口#", "向下滚动", "向上滚动", "采集文章", "采集链接", "查看控件"],
+  en: ["then|and then", "All windows", "Window #", ...commands],
+  zh: [
+    "然后|然後|接着|接著",
+    "所有窗口",
+    "窗口#",
+    "向下滚动",
+    "向上滚动",
+    "采集文章",
+    "采集链接",
+    "查看控件",
+  ],
   es: [
-    "luego",
+    "luego|y luego",
     "en todas las ventanas|todas las ventanas",
     "ventana #|en la ventana #",
     "desplázate hacia abajo|desplazate hacia abajo|baja",
@@ -31,7 +40,7 @@ const phrases: Record<string, Vocabulary> = {
     "muestra los controles",
   ],
   fr: [
-    "puis",
+    "puis|et puis",
     "dans toutes les fenêtres|toutes les fenêtres",
     "fenêtre #|dans la fenêtre #",
     "fais défiler vers le bas|fait défiler vers le bas|défiler vers le bas",
@@ -41,7 +50,7 @@ const phrases: Record<string, Vocabulary> = {
     "affiche les commandes",
   ],
   de: [
-    "dann",
+    "dann|und dann",
     "in allen Fenstern|alle Fenster",
     "Fenster #|in Fenster #",
     "nach unten scrollen|scrolle nach unten",
@@ -51,7 +60,7 @@ const phrases: Record<string, Vocabulary> = {
     "Steuerelemente anzeigen",
   ],
   pt: [
-    "depois",
+    "depois|e depois",
     "em todas as janelas|todas as janelas",
     "janela #|na janela #",
     "role para baixo|rolar para baixo",
@@ -71,7 +80,7 @@ const phrases: Record<string, Vocabulary> = {
     "اعرض عناصر التحكم",
   ],
   hi: [
-    "फिर",
+    "फिर|और फिर",
     "सभी विंडो में|सभी विंडोज़ में",
     "विंडो # में|विंडो #",
     "नीचे स्क्रॉल करें",
@@ -91,7 +100,7 @@ const phrases: Record<string, Vocabulary> = {
     "コントロールを表示",
   ],
   ko: [
-    "그다음",
+    "그다음|그 다음",
     "모든 창에서|모든 창",
     "창 #에서|창 #",
     "아래로 스크롤하세요|아래로 스크롤 하세요|아래로 스크롤",
@@ -101,7 +110,7 @@ const phrases: Record<string, Vocabulary> = {
     "컨트롤 표시",
   ],
   ru: [
-    "затем",
+    "затем|и затем",
     "во всех окнах|все окна",
     "окно #|в окне #",
     "прокрути вниз|прокрутите вниз",
@@ -111,7 +120,7 @@ const phrases: Record<string, Vocabulary> = {
     "покажи элементы управления",
   ],
   it: [
-    "poi",
+    "poi|e poi",
     "in tutte le finestre|tutte le finestre",
     "finestra #|nella finestra #",
     "scorri verso il basso|scorri in basso",
@@ -121,7 +130,7 @@ const phrases: Record<string, Vocabulary> = {
     "mostra i controlli",
   ],
   nl: [
-    "daarna",
+    "daarna|en daarna",
     "in alle vensters|alle vensters",
     "venster #|in venster #",
     "scroll omlaag|scroll naar beneden",
@@ -131,7 +140,7 @@ const phrases: Record<string, Vocabulary> = {
     "toon bedieningselementen",
   ],
   pl: [
-    "następnie",
+    "następnie|a następnie",
     "we wszystkich oknach|wszystkie okna",
     "okno #|w oknie #",
     "przewiń w dół",
@@ -141,7 +150,7 @@ const phrases: Record<string, Vocabulary> = {
     "pokaż elementy sterujące",
   ],
   tr: [
-    "sonra",
+    "sonra|ve sonra",
     "tüm pencerelerde|tüm pencereler",
     "pencere #",
     "aşağı kaydır",
@@ -151,7 +160,7 @@ const phrases: Record<string, Vocabulary> = {
     "denetimleri göster",
   ],
   uk: [
-    "потім",
+    "потім|а потім",
     "у всіх вікнах|в усіх вікнах|усі вікна",
     "вікно #|у вікні #",
     "прокрути вниз|прокрутіть вниз",
@@ -192,14 +201,14 @@ const examples = new Map(
 );
 export const englishShortcuts = examples.get("en")!;
 
-const vocabulary = Object.entries(phrases)
-  .filter(([language]) => language !== "en" && language !== "zh")
-  .map(([language, row]) => {
-    const [then, ...entries] = row;
-    const space = language === "ja" ? "" : " ";
-    const [all, numbered, ...actions] = entries.map((value) => value.toLowerCase().split("|"));
-    return { separator: space + then + space, space, all, numbered, actions };
-  });
+const vocabulary = Object.entries(phrases).map(([language, row]) => {
+  const [then, ...entries] = row;
+  const space = language === "ja" || language === "zh" ? "" : " ";
+  const [all, numbered, ...actions] = entries.map((value) => value.toLowerCase().split("|"));
+  // Only the fixed, built-in connector choices form this expression.
+  const separator = new RegExp(space + "(?:" + then + ")" + space, "u");
+  return { language, separator, space, all, numbered, actions };
+});
 
 export function shortcutExamples(language: string) {
   return examples.get(language.split("-")[0]) ?? null;
@@ -227,26 +236,45 @@ function matchAction(
   return null;
 }
 
-export function localSteps(text: string): string[] | null {
-  // Bound the lookup to one literal action and at most one window phrase.
-  const clean = text
+function normalized(text: string) {
+  return text
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[,،、]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function matchClause(part: string, words: (typeof vocabulary)[number]) {
+  return matchAction(
+    part
+      .trim()
+      .replace(/[.!?。！？।]+$/u, "")
+      .trim(),
+    words,
+  );
+}
+
+// Count a recognized prefix only. A connector in a label or a dictated value
+// is not evidence of a missing action. Never guess what the next step meant.
+export function shortcutStepFloor(text: string): number {
+  const clean = normalized(text);
+  for (const words of vocabulary) {
+    const parts = clean.split(words.separator);
+    let count = 1;
+    while (count < parts.length && matchClause(parts[count - 1], words)) count++;
+    if (count > 1) return count;
+  }
+  return 1;
+}
+
+export function localSteps(text: string): string[] | null {
+  const clean = normalized(text);
   // A connector can also be part of a name or value. Expand a sequence only
   // when every clause is a closed phrase in the very same language.
   for (const words of vocabulary) {
-    const steps = clean.split(words.separator).map((part) =>
-      matchAction(
-        part
-          .trim()
-          .replace(/[.!?。！？।]+$/u, "")
-          .trim(),
-        words,
-      ),
-    );
+    if (words.language === "en" || words.language === "zh") continue;
+    const steps = clean.split(words.separator).map((part) => matchClause(part, words));
     if (steps.every((step) => step !== null)) return steps;
   }
   return null;

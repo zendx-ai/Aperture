@@ -394,6 +394,7 @@ type cdpPolicy struct {
 	mu                 sync.Mutex
 	contextID          string
 	authenticatedProxy bool
+	managedLoading     bool
 	discover           bool
 	discoverFilter     json.RawMessage
 	browserID          string
@@ -405,7 +406,7 @@ type cdpPolicy struct {
 }
 
 func newCDPPolicy(access workspace.ExternalCDPAccess) *cdpPolicy {
-	return &cdpPolicy{contextID: access.BrowserContextID, authenticatedProxy: access.AuthenticatedProxy, targets: map[string]cdpTarget{}, excluded: map[string]bool{}, sessions: map[string]cdpSession{}, pending: map[int]cdpPending{}}
+	return &cdpPolicy{contextID: access.BrowserContextID, authenticatedProxy: access.AuthenticatedProxy, managedLoading: access.ManagedLoading, targets: map[string]cdpTarget{}, excluded: map[string]bool{}, sessions: map[string]cdpSession{}, pending: map[int]cdpPending{}}
 }
 func (p *cdpPolicy) includes(t cdpTarget) bool {
 	if t.Type == "browser" {
@@ -526,7 +527,14 @@ func (p *cdpPolicy) command(data []byte) ([]byte, string) {
 				return nil, "this header changes Aperture-owned identity"
 			}
 		}
+	case "Network.setRequestInterception", "Network.setBlockedURLs":
+		if p.managedLoading {
+			return nil, "page loading is managed by this profile"
+		}
 	case "Fetch.enable":
+		if p.managedLoading {
+			return nil, "page loading is managed by this profile"
+		}
 		if p.authenticatedProxy {
 			return nil, "request interception on an authenticated proxy is unsupported"
 		}

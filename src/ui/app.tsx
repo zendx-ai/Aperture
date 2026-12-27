@@ -22,6 +22,7 @@ import {
   CircleHelp,
   Clock3,
   FolderOpen,
+  Gauge,
   PanelsTopLeft,
   LayoutGrid,
   ListChecks,
@@ -410,12 +411,18 @@ function App() {
     const result = await execute({ type: "session.start", profileId: profile.id });
     if (result?.data.session) selectSession(result.data.session.id, result.data.session.profileId);
   }
-  async function quickSession() {
+  const quickOptions = useRef<HTMLDivElement>(null);
+  async function quickSession(saveBandwidth = false) {
+    quickOptions.current?.hidePopover();
+    if (quickUnavailable) return;
     const inGrid = view === "windows";
     const engine = state?.settings.defaultEngine;
     const result = await execute({
       type: "session.quick",
       engine,
+      ...(saveBandwidth
+        ? { pageLoading: { images: "placeholder" as const, blockMedia: true } }
+        : {}),
       ...(inGrid && engine !== "fingerprint" ? { display: "headless" as const } : {}),
     });
     if (result?.data.session && !inGrid)
@@ -454,6 +461,7 @@ function App() {
   const activeProfiles = state?.profiles.filter((profile) => !profile.trashedAt) ?? [];
   const activeSessions = state?.sessions.filter(occupied) ?? [];
   const atCapacity = !!state && activeSessions.length >= state.settings.maxSessions;
+  const quickUnavailable = !state || quickStarting || atCapacity || !!connectionError;
   const slots = useWindowNumbers(activeSessions);
   const attentionCount = state?.attention?.count ?? 0;
   const selectedRetained =
@@ -587,26 +595,66 @@ function App() {
                   sessions
                 </span>
               )}
-              <button
-                className="button secondary"
-                title={
-                  atCapacity
-                    ? "Session limit reached. Stop a session or change Local capacity in Settings."
-                    : "Start a temporary browser. Save it before stopping to keep its data."
-                }
-                onClick={() => void quickSession()}
-                disabled={!state || quickStarting || atCapacity || !!connectionError}
-                aria-label={quickStarting ? "Starting browser…" : undefined}
-              >
-                <Zap size={15} />
-                <span>
-                  {quickStillWorking
-                    ? "Still working"
-                    : quickStarting
-                      ? "Starting…"
-                      : "Quick session"}
-                </span>
-              </button>
+              <div className="quick-start">
+                <button
+                  className="button secondary"
+                  title={
+                    atCapacity
+                      ? "Session limit reached. Stop a session or change Local capacity in Settings."
+                      : "Start a temporary browser. Save it before stopping to keep its data."
+                  }
+                  onClick={() => void quickSession()}
+                  disabled={quickUnavailable}
+                  aria-label={quickStarting ? "Starting browser…" : undefined}
+                >
+                  <Zap size={15} />
+                  <span>
+                    {quickStillWorking
+                      ? "Still working"
+                      : quickStarting
+                        ? "Starting…"
+                        : "Quick session"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="button secondary quick-more"
+                  popoverTarget="quick-session-options"
+                  title="Temporary session options"
+                  aria-label="Temporary session options"
+                  disabled={quickUnavailable}
+                  onClick={(event) => {
+                    const menu = quickOptions.current;
+                    if (!menu) return;
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    menu.style.top = rect.bottom + 6 + "px";
+                    menu.style.right =
+                      Math.max(10, Math.min(innerWidth - 300, innerWidth - rect.right)) + "px";
+                  }}
+                >
+                  <ChevronDown size={15} />
+                </button>
+                <div
+                  popover="auto"
+                  className="quick-options"
+                  id="quick-session-options"
+                  ref={quickOptions}
+                >
+                  <button
+                    type="button"
+                    className="button quiet"
+                    aria-label="Save bandwidth"
+                    disabled={quickUnavailable}
+                    onClick={() => void quickSession(true)}
+                  >
+                    <Gauge size={16} />
+                    <span>
+                      Save bandwidth
+                      <small>Start with image placeholders and skip video and audio.</small>
+                    </span>
+                  </button>
+                </div>
+              </div>
               <button
                 className={view === "browser" ? "button primary" : "button secondary"}
                 onClick={() => openEditor("new")}
@@ -747,7 +795,7 @@ function App() {
               profileEditor === "new" ? { newProfile: true } : { profileId: profileEditor.id },
             )}
             onClose={closeEditor}
-            onSave={async (input, onError) => {
+            onSave={async (input, onError, expectedProfile) => {
               const generation = editorGeneration.current;
               const result = await execute(
                 profileEditor === "new"
@@ -755,7 +803,7 @@ function App() {
                       type: "profile.create",
                       input,
                     }
-                  : { type: "profile.update", profileId: profileEditor.id, input },
+                  : { type: "profile.update", profileId: profileEditor.id, input, expectedProfile },
                 {
                   success: profileEditor === "new" ? "Profile created." : "Profile saved.",
                   onError,

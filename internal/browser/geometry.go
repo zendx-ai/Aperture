@@ -260,9 +260,12 @@ func (r *Runtime) Show(ctx context.Context, id string) (domain.RuntimeSessionInf
 }
 
 // WindowTakenOver stops viewport correction for the rest of this session.
-func (r *Runtime) ControlChanged(id, controller string) {
+func (r *Runtime) ControlChanged(id, controller string, generation int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if s := r.sessions[id]; s != nil && s.loading != nil && s.loading.overrides != nil {
+		s.loading.overrides.handoff(generation)
+	}
 	if r.controllers == nil {
 		r.controllers = map[string]string{}
 	}

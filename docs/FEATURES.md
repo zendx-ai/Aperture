@@ -10,7 +10,7 @@ Qualification is separate. A feature is qualified only for the dated candidate, 
 
 ## Current capabilities
 
-The guide covers all thirteen main pages. Use the [command reference](reference/commands.md) for the 98 registered commands and 30 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
+The guide covers all thirteen main pages. Use the [command reference](reference/commands.md) for the 100 registered commands and 30 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
 
 | Capability | What the user or agent can do | Owning instructions and limits |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ The guide covers all thirteen main pages. Use the [command reference](reference/
 | Engines and identity | Select native Chrome, explicit testing/legacy modes, optional native Canvas or experimental Linux worker; configure `hardwareMode` (`native` or `same-class`) and inspect capabilities | [Support](SUPPORT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md), [native engine](../engine/README.md), [worker notice](../docker/ENGINE-NOTICE.md); separate state or same-class alignment is not a universal persona |
 | Proxy connections | Save endpoints, check routes, require a specific exit IP on launch and reopen, or verify a country. Provider account management stays external. | [Provider compatibility and agent operations](proxy-pools.md) |
 | Identity settings | Configure locale, timezone, viewport, seed, `hardwareMode`, and reusable proxy (HTTP/HTTPS/SOCKS5); inspect geometry and hardware coherence diagnostics | [Practice guide](guide.md), [API](API.md); Linux worker accurately reports `--disable-spoofing=canvas` |
+| Page loading | Image placeholders, media blocking, ordered URL rules, hidden elements and reviewed test-site overrides | [Page loading](page-loading.md) |
 | Session lifecycle/display | Start/stop saved or Quick sessions, show a window, reopen in a display mode | [Commands](reference/commands.md), [recovery](diagrams/control-and-recovery.md); cleanup must finish before reuse |
 | Tabs and input | Navigate/back/forward/reload, create/switch/close pages, click/fill/type/press/scroll/pointer, wait/hover/select | [Browser actions](reference/commands.md), [practice guide](guide.md); locators, scope and current control apply |
 | Pacing | Choose website rules, Fast or Natural for a grant, plus opt-in `behaviorMode` (`standard` or `human` motor persona) on profiles and templates | [Natural input](NATURAL_INPUT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md); pacing does not verify readiness, hide server account graphs, or guarantee write success |

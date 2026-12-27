@@ -96,6 +96,7 @@ export interface Viewport {
   height: number;
 }
 export interface Profile {
+  pageLoading?: import("./loading.types").PageLoading;
   id: string;
   name: string;
   notes: string;
@@ -134,6 +135,10 @@ export interface PageInfo {
   title: string;
 }
 export interface SessionMetrics {
+  activeOverrides?: number;
+  blockedRequests?: number;
+  placeholderImages?: number;
+  loadingErrors?: number;
   memoryMb: number | null;
   memorySource: string;
   responseBytes: number;
@@ -410,6 +415,8 @@ export interface IdentitySuggestions {
 }
 
 export interface CommandData extends TaskCommandData {
+  decision?: import("./loading.types").LoadingDecision;
+  overrides?: import("./loading.types").PageOverrides;
   pick?: import("./wave4.types").PickResult;
   retention?: RetentionSettings;
   retentionPreview?: import("./wave4.types").RetentionPreview;

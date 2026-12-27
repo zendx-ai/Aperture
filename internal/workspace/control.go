@@ -470,7 +470,7 @@ func (w *Workspace) recoverGrant(ctx context.Context, c domain.Command, p domain
 		return data, err
 	}
 	if data.Session != nil {
-		w.publishSession(*data.Session)
+		w.notifyControl(*data.Session)
 	}
 	w.touch(c.SessionID)
 	return data, nil

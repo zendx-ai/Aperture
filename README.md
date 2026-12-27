@@ -40,7 +40,7 @@
 
 | Isolated Identities | Built for AI Agents | Evidence Over Guesswork |
 | --- | --- | --- |
-| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (30 tools)**, **loopback HTTP (98 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
+| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (30 tools)**, **loopback HTTP (100 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
 
 ---
 
@@ -63,6 +63,19 @@ Manage profiles, groups, tags, proxies, live sessions, input pacing, human takeo
 <p align="center">
   <img src="docs/assets/practice-session.jpg" alt="Aperture Browser desk showing a running native Chromium profile, human control, input pacing, and live Identity diagnostics" width="100%" />
 </p>
+
+### Page Loading and Overrides
+
+Open the arrow beside **Quick session** and choose **Save bandwidth**. To reuse a policy, choose **Page loading** in the profile editor. Keep image placeholders, skip audio and video, allow an important logo or block a matching request. Test any rule offline before saving.
+
+On a participating test site, compare the original HTML or JavaScript with a local file or an exact text replacement. Enable the reviewed change for the current session and reload. [Try the local demo](docs/page-loading.md#make-a-test-site-eligible) or follow the [CLI recipes](.agents/skills/aperture-browser/references/page-loading.md).
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/page-loading.jpg" alt="Profile editor with Save bandwidth and an offline preview of a script blocking rule" /></td>
+    <td width="50%"><img src="docs/assets/page-overrides.jpg" alt="Before and after views of a proposed script replacement on a local test site" /></td>
+  </tr>
+</table>
 
 ### Tasks, Collections, Reviewable Writes & Settings
 
@@ -102,6 +115,7 @@ Manage profiles, groups, tags, proxies, live sessions, input pacing, human takeo
 | Area | Included in Current Source |
 | --- | --- |
 | **Windows & Voice** | Live previews, 16 named speech languages, reviewed plans of up to eight steps and optional local natural-language planning. |
+| **Page Loading** | Image placeholders, media blocking, ordered exceptions, element hiding, offline previews and session-only edits on participating test sites. |
 | **Profiles & Fleet** | Persistent profiles with search, tags, groups, templates (`1–100` profile instantiation), CSV batch import, duplication, tracked bulk actions, Trash/restore/purge, cookie export/import (JSON & Netscape), encrypted portable ZIP archives, and disposable Quick sessions. |
 | **Proxies & Region Matching** | Save HTTP, HTTPS or SOCKS5 connections with encrypted credentials. [Require a fixed exit IP](docs/proxy-pools.md) per profile, check routes, import a list, or verify a country before launch. Native browsers use a local relay. The Linux worker uses its own relay. |
 | **Multi-Engine Runtimes** | Regular **Native Chromium**, explicit source-built **Native Canvas Privacy** (Intel macOS, transform-safe Canvas text variation), and experimental **Docker Linux Worker** (`aperture/fingerprint:150.0.7871.186`). Actual engine capabilities and qualification are surfaced in the UI. |
@@ -317,7 +331,8 @@ All release artifacts ship with `SHA256SUMS.txt`. Manual dry-runs are available 
 | [Tasks Guide](docs/tasks.md) | Versioned Tasks, durable Runs, pagination recovery, and baseline diffs |
 | [API & Agent Contract](docs/API.md) | HTTP auth, CLI/MCP, leases, proposals, errors, and external CDP |
 | [Client Setup Guide](docs/agents-setup.md) | Five agent client configurations, `doctor`, and Agent Skills |
-| [Command Reference](docs/reference/commands.md) | All 98 commands, 18 browser actions, and 30 MCP tool mappings |
+| [Page Loading and Overrides](docs/page-loading.md) | Save bandwidth, test a resource rule or preview local HTML and JavaScript changes |
+| [Command Reference](docs/reference/commands.md) | All 100 commands, 18 browser actions, and 30 MCP tool mappings |
 | [Architecture](docs/ARCHITECTURE.md) & [ADRs](docs/adr/) | Subsystem responsibilities and accepted design decisions |
 | [Feature Coverage](docs/FEATURES.md) & [Support Matrix](docs/SUPPORT.md) | Source status, engine capabilities, and qualification limits |
 | [Privacy Boundaries](docs/privacy-boundaries.md) | What stays isolated vs what websites can still observe |

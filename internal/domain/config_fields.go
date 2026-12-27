@@ -44,12 +44,19 @@ func objectFields(data []byte) (map[string]json.RawMessage, error) {
 // records. Partial updates key off exact field presence, whereas encoding/json
 // also accepts case aliases. RawMessage fields have their own typed decoder.
 func CheckConfigFields(data []byte, record any) error {
-	return checkConfigFields(data, reflect.TypeOf(record))
+	return checkConfigFields(data, reflect.TypeOf(record), true)
 }
 
-func checkConfigFields(data []byte, typ reflect.Type) error {
+func checkRequiredConfigFields(data []byte, record any) error {
+	return checkConfigFields(data, reflect.TypeOf(record), false)
+}
+
+func checkConfigFields(data []byte, typ reflect.Type, allowNull bool) error {
 	for typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
+	}
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) && !allowNull {
+		return errors.New("configuration values cannot be null")
 	}
 	if typ == reflect.TypeFor[json.RawMessage]() || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		return nil
@@ -67,7 +74,7 @@ func checkConfigFields(data []byte, typ reflect.Type) error {
 		}
 		if typ.Kind() == reflect.Map {
 			for _, value := range fields {
-				if err := checkConfigFields(value, typ.Elem()); err != nil {
+				if err := checkConfigFields(value, typ.Elem(), allowNull); err != nil {
 					return err
 				}
 			}
@@ -84,7 +91,7 @@ func checkConfigFields(data []byte, typ reflect.Type) error {
 				name = field.Name
 			}
 			if value, supplied := fields[name]; supplied {
-				if err := checkConfigFields(value, field.Type); err != nil {
+				if err := checkConfigFields(value, field.Type, allowNull); err != nil {
 					return err
 				}
 				delete(fields, name)
@@ -99,7 +106,7 @@ func checkConfigFields(data []byte, typ reflect.Type) error {
 			return err
 		}
 		for _, item := range items {
-			if err := checkConfigFields(item, typ.Elem()); err != nil {
+			if err := checkConfigFields(item, typ.Elem(), allowNull); err != nil {
 				return err
 			}
 		}

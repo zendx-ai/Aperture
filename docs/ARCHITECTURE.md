@@ -86,6 +86,10 @@ Capture writes real PNG/WebM files. Recording is optional, bounded and advertise
 
 The local API is intended for the workspace owner. Host and origin checks protect browser access. Managed browsers can load the service origin, so the human cookie is issued only to a window opened with the launch URL's per-process bootstrap secret; the trusted UI has no Node integration and target sites run separately. A same-user local process is trusted equally with the operator. Profile browser storage is not fully encrypted, and the development fingerprint worker still requires a production sandbox/distribution review. Wails 3 remains a beta dependency; [ADR 0001](adr/0001-wails-go-runtime.md) records the platform choice.
 
+## Per-session page loading
+
+[ADR 0011](adr/0011-page-loading.md) separates request filtering, cosmetic hiding and test-site response overrides. The Go matcher is shared by the dry run and browser runtime. The UI and CLI send typed commands. Only session memory holds original and replacement bodies. The trusted shell never installs browsing rules. The default profile adds no request interception.
+
 ## Agent connections and recovery
 
 The [client adapter](../internal/agent/client.go) accepts only loopback endpoints. Setup and [doctor](../internal/agent/doctor.go) inspect local connection configuration; diagnostic MCP does not execute browser tools. Scoped credentials identify authority, while `APERTURE_CLIENT` identifies the controller using it. [Private grants](../internal/agent/grants.go) bind durable lease files to credential identity, token fingerprint and client, use private file permissions and an owner lock, and reject concurrent ownership. Rotated or rejected credentials cannot recover an old grant merely by reusing a client name.

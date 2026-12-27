@@ -58,7 +58,7 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 		state, stateErr := w.state(ctx, p)
 		if stateErr == nil {
 			out.State = &state
-		} else if data.Rows != nil || domain.CommandAuthorityFor(c) == domain.AuthorityRead {
+		} else if data.Rows != nil || data.Overrides != nil || domain.CommandAuthorityFor(c) == domain.AuthorityRead {
 			return out, stateErr
 		}
 		// A full refresh may wait on other windows after the capture lock is
@@ -87,6 +87,11 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 		w.publishCommandCommitted(c, data)
 	}
 	out.Data = w.publicData(data)
+	if data.Overrides != nil {
+		if err := w.checkGeneration(c.SessionID, p, data.Overrides.Generation, c.Lease); err != nil {
+			return domain.CommandResult{}, err
+		}
+	}
 	return out, err
 }
 func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.Principal) (domain.CommandData, error) {
@@ -131,6 +136,19 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		data.Attention, err = w.listAttention(c, p)
 	case "outcome.reconcile":
 		data.Reconciliation, err = w.reconcileOutcome(c, p)
+	case "session.overrides":
+		var input domain.PageOverrideInput
+		if err = strict(c.Input, &input); err == nil {
+			data.Overrides, err = w.pageOverrides(c, p, input)
+		}
+	case "pageLoading.preview":
+		var in domain.LoadingPreview
+		if err = strict(c.Input, &in); err == nil {
+			data.Decision, err = in.Preview()
+			if err != nil {
+				err = fail("validation_error", err.Error(), 400)
+			}
+		}
 	case "profile.create":
 		var input domain.ProfileInput
 		if err = strict(c.Input, &input); err == nil {
@@ -156,7 +174,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		if c.URL != "" {
 			start = c.URL
 		}
-		input := domain.ProfileInput{Name: &name, StartURL: &start}
+		input := domain.ProfileInput{Name: &name, StartURL: &start, PageLoading: c.PageLoading}
 		if c.Engine != "" {
 			input.Engine = &c.Engine
 		}

@@ -30,7 +30,11 @@ func startCommand(input startInput) (domain.Command, error) {
 	if input.ExpectedProfile != nil {
 		return domain.Command{}, fmt.Errorf("expectedProfile requires a saved profileId")
 	}
-	return domain.Command{Type: "session.quick", ConsoleCapture: input.ConsoleCapture, URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
+	var loading *domain.PageLoading
+	if input.lowBandwidth {
+		loading = &domain.PageLoading{Images: "placeholder", BlockMedia: true}
+	}
+	return domain.Command{Type: "session.quick", PageLoading: loading, ConsoleCapture: input.ConsoleCapture, URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
 }
 
 func controlCommand(owner string) func(controlInput) (domain.Command, error) {

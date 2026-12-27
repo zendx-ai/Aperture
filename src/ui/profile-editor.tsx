@@ -27,6 +27,9 @@ import {
 } from "./proxy-inventory";
 import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
 import { resolveProfileEngine } from "./profile-engine";
+import type { ExpectedProfile } from "../shared/commands";
+import type { PageLoading } from "../shared/loading.types";
+import { cleanLoading, PageLoadingFields } from "./page-loading";
 import "./profile-editor.css";
 
 interface Props {
@@ -48,6 +51,7 @@ interface Props {
   onSave: (
     input: ProfileInput,
     onError: (message: string, error: unknown) => void,
+    expectedProfile?: ExpectedProfile,
   ) => Promise<void>;
 }
 
@@ -87,6 +91,8 @@ export function ProfileEditor({
   const [templateName, setTemplateName] = useState(profile ? `${profile.name} template` : "");
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [engine, setEngine] = useState<EngineKind>(profile?.engine ?? settings.defaultEngine);
+  const [initialLoading] = useState<PageLoading>(profile?.pageLoading ?? {});
+  const [loadingDraft, setLoadingDraft] = useState<PageLoading>();
   const [locale, setLocale] = useState(profile?.locale ?? "en-US");
   const [timezone, setTimezone] = useState(
     profile?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -404,14 +410,35 @@ export function ProfileEditor({
         input.proxyLine = proxyServer.trim();
       }
     }
-    await onSave(input, (message, error) => {
-      if (error instanceof ApiError && error.field === "input.expectedProxyIp") {
-        setIpError(message);
-        ipField.current?.focus();
-        return;
+    let expected: ExpectedProfile | undefined;
+    if (loadingDraft) {
+      input.pageLoading = cleanLoading(loadingDraft);
+      if (profile) {
+        const original = availableProxies.find((item) => item.id === profile.proxyId);
+        if (profile.proxyId && !original) {
+          setValidation("Load the saved connection before changing page loading.");
+          return;
+        }
+        expected = {
+          id: profile.id,
+          updatedAt: profile.updatedAt,
+          proxyId: profile.proxyId ?? undefined,
+          proxyRevision: original?.revision,
+        };
       }
-      setValidation(message);
-    });
+    }
+    await onSave(
+      input,
+      (message, error) => {
+        if (error instanceof ApiError && error.field === "input.expectedProxyIp") {
+          setIpError(message);
+          ipField.current?.focus();
+          return;
+        }
+        setValidation(message);
+      },
+      expected,
+    );
   }
 
   return (
@@ -441,6 +468,7 @@ export function ProfileEditor({
           {[
             ["profile-basics-heading", "Details"],
             ["profile-browser-heading", "Browser"],
+            ["profile-loading", "Page loading"],
             ["profile-display-options", "Identity"],
             ["profile-proxy-options", "Proxy & IP"],
             ["profile-notes-options", "Notes"],
@@ -620,6 +648,7 @@ export function ProfileEditor({
               </span>
             </label>
           </section>
+          <PageLoadingFields config={loadingDraft ?? initialLoading} change={setLoadingDraft} />
           <details className="form-details" id="profile-display-options">
             <summary>Identity &amp; display</summary>
             <div className="details-fields">

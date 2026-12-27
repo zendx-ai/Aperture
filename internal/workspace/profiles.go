@@ -58,6 +58,9 @@ func canonicalProxyIP(value string) (string, error) {
 }
 
 func validateProfile(p domain.Profile) error {
+	if _, err := p.PageLoading.Compile(); err != nil {
+		return fail("validation_error", err.Error(), 400)
+	}
 	if p.ExpectedProxyIP != "" {
 		if p.ProxyID == nil || *p.ProxyID == "" {
 			return fail("validation_error", "Assign a proxy or explicitly remove the expected proxy IP first.", 400)
@@ -349,6 +352,12 @@ func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]j
 	setIf(&p.Timezone, input.Timezone)
 	setIf(&p.Viewport, input.Viewport)
 	setIf(&p.Seed, input.Seed)
+	if _, present := raw["pageLoading"]; present || input.PageLoading != nil {
+		p.PageLoading = input.PageLoading
+		if p.PageLoading.Normal() {
+			p.PageLoading = nil
+		}
+	}
 	setIf(&p.Interaction, input.Interaction)
 	setIf(&p.HardwareMode, input.HardwareMode)
 	setIf(&p.BehaviorMode, input.BehaviorMode)
@@ -545,7 +554,7 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 		g := *p.Geolocation
 		geo = &g
 	}
-	input := domain.ProfileInput{Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, HardwareMode: &hardwareMode, BehaviorMode: &behaviorMode, ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, MatchProxyTimezone: &matchProxyTimezone, MatchProxyLocale: &matchProxyLocale, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
+	input := domain.ProfileInput{PageLoading: p.PageLoading, Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, HardwareMode: &hardwareMode, BehaviorMode: &behaviorMode, ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, MatchProxyTimezone: &matchProxyTimezone, MatchProxyLocale: &matchProxyLocale, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
 	if p.ExpectedProxyIP != "" {
 		input.ExpectedProxyIP = &p.ExpectedProxyIP
 	}

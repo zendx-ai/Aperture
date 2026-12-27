@@ -1,9 +1,14 @@
 # Documentation Image Provenance
 
-The workspace screenshots show the running 13-view interface. The Windows, plan review and voice settings images were captured on 2026-12-27. The other workspace views were captured on 2026-12-26. They use temporary profiles, built-in practice pages and local synthetic research pages. The three brand renders are unchanged. No user accounts or external websites appear in these captures.
+All 15 workspace screenshots were captured on 2026-12-27 with the page loading changes based on `57bf132`. Each shows the production frontend in an isolated workspace using synthetic local data. The three brand renders are unchanged. No user accounts, production credentials or external websites appear.
 
 | Image | Source | What it shows |
 | --- | --- | --- |
+| [quick-saving.jpg](quick-saving.jpg) | Real UI capture | The Quick session menu and its bandwidth-saving option. |
+| [page-file.jpg](page-file.jpg) | Real UI capture | Local file selection and a complete replacement preview. |
+| [voice-connection.jpg](voice-connection.jpg) | Real UI capture | Review of a fixed address on a stopped profile using an example gateway. |
+| [page-loading.jpg](page-loading.jpg) | Real UI capture | Save bandwidth, a script blocking rule, a request preview and an element selector. |
+| [page-overrides.jpg](page-overrides.jpg) | Real UI capture | A pending replacement in a JavaScript file on the local demo site. |
 | [workspace-windows.jpg](workspace-windows.jpg) | Real UI capture | Four live research sessions side by side, selected address and keyboard or voice command entry. |
 | [practice-inspector.jpg](practice-inspector.jpg) | Real UI capture | Collection preset, record limits, duplicate count and link to the saved result. |
 | [voice-plan.jpg](voice-plan.jpg) | Real UI capture | Review of an ordered collection plan across four live profiles. |
@@ -20,8 +25,10 @@ The workspace screenshots show the running 13-view interface. The Windows, plan 
 
 ## Capture Environment
 
-The source was based on `d3876581` with the Windows, speech and collection changes in this revision. The isolated service ran the production frontend and native Chrome 159.0.8154.113 headlessly on Intel macOS. The practice workflow used port 53315 and the overview used a separate local fixture on port 52459. Use your own workspace address when following the guide.
+The desktop viewport was 1440 × 940 CSS pixels, with animations disabled and JPEG quality 92. The service launched native Chrome 159.0.8154.113 headlessly on Intel macOS. Use the addresses printed by your own local service when following the guide.
 
-The practice captures use a 1440 × 900 CSS pixel viewport. The overview uses 1440 × 948. All use 2× device scale, reduced motion and JPEG quality 92–93. Dates, resource usage and the checkpoint digest belong to synthetic test workspaces.
+- The practice, task and settings captures used the built-in practice site on port 55949 at 2× scale. They show five saved articles, a synthetic note verified from its receipt and a checkpoint taken after the browser stopped.
+- The Windows, connection review and speech captures used four synthetic research pages on port 56105 at 2× scale. The test connection was reviewed without contacting a provider.
+- The Quick session, Page loading and Page overrides captures used the [local demo](../../scripts/loading-demo.py) on port 62722 at 1× scale. The source comparison used the demo's public script and an in-memory file selected in the editor.
 
-To refresh these images, follow [Documentation maintenance](../DOCUMENTATION.md#capture-an-illustration) and update this record.
+To refresh the images, follow [Documentation maintenance](../DOCUMENTATION.md#capture-an-illustration). Inspect the results before publishing and update this record.

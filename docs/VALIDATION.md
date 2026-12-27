@@ -1,5 +1,15 @@
 # Validation record
 
+## Page loading and test-site responses · 2026-12-27
+
+An HTTP fixture counted incoming requests from Chrome. An image without a file extension and an image inside a frame used local placeholders. The server received neither request. A logo exception reached it once. The rendered photo retained its alt text and its 210 × 95 CSS pixel box. The page also skipped media, an optional script and a matching GET while the POST to the same path succeeded. An independent profile loaded normally. Chrome exposed the fixture’s fetch request as XHR, so that rule category covers both names.
+
+A second test used the two explicit response offers on a test site. An unoffered script was absent from the list. Preview alone left the page unchanged. Exact text replacement in HTML and mapping a script both worked after approval. A changed original disabled its mapping. A single-use preview could not be replayed. The CLI exercise additionally checked that another client could not read a source and that editing a file on disk after preview did not change the approved response. A controller handoff cleared the source catalog and active edit. The browser UI tested rule order, inert preview text, changed drafts and disabling a mapping. Desktop layout checks included the default 1440 × 940 window and the 860 × 620 minimum.
+
+An initial instrumented loopback trial requested 1,908,269 bytes of fixture response bodies with ordinary loading or CSS hiding alone, 1,621 with the bandwidth preset, and 493,263 with a logo exception and optional script block. The fixture had three JPEGs, silent audio and a short test video. All three articles were readable. These are sizes at this fixture, excluding headers and local placeholder bytes. No general site savings are implied.
+
+A follow-up reproduced a delayed response crossing a controller change and an unrelated origin disabling a script. In Chrome, a response started before takeover no longer populated the new catalog, and the independent origin received the original script while the configured origin retained the edit. The workspace tests covered a grant change during state refresh, ambiguous Quick settings and incompatible Run comparisons. The desktop flow started a disposable session from the Quick menu, verified both image and video suppression at the server, moved a rule twice by keyboard, cancelled file selection, previewed multiple matches, inspected an active edit and disabled all changes.
+
 ## Multilingual command recovery · 2026-12-27
 
 On `7d50821`, a first pass through the 16 displayed collection examples used a synthetic audio device and macOS text-to-speech. Seven recordings reached the intended review directly. Seven were transcribed incorrectly and reached the correct review after the operator chose the displayed example. Two requests reached the recognition deadline under load. No command ran after a timeout or unrecognized input. The fixtures used no personal microphone or page data. The small sample describes this run and cannot estimate accuracy for human speakers.
@@ -7,6 +17,12 @@ On `7d50821`, a first pass through the 16 displayed collection examples used a s
 The follow-up keeps typed text when recognition fails before a final transcript. A browser test failed on the earlier version when a partial recording erased the draft. A second test found that German quick commands were missing from the examples. Both passed after correction. Each named language now has an example that combines two commands using a word in that language. The unit checks compare the resulting actions and window numbers and reject partial sequences.
 
 A separate browser exercise on the updated interface used two live fixture pages and a stopped profile. It verified ten displayed commands per language, including 32 cancelled launch or task reviews. It saved and verified a provider-managed and a static assignment in each language. All 16 attempts to drop the fixed requirement through a dynamic command were refused. The multi-window examples saved 192 checked records across 64 collections. This exercise used the displayed text and explicit test approvals. It did not perform speech recognition or contact a provider.
+
+A follow-up used one synthetic two-step recording per language. Eight reached the intended review directly. For the other eight, the test switched to the displayed example. Each approved plan collected articles and links in two windows, for 192 checked records in total. No action ran before review. The run preceded the addition of two common Korean and Russian ways to join commands.
+
+On an Intel Mac, 12 additional two-step recordings were each transcribed with four and eight CPU threads in alternating order. The larger model returned identical text in all 12 pairs. Eight threads were faster in 11 pairs. Median process time fell from 19.98 to 17.00 seconds. The slowest samples took 25.60 and 26.70 seconds respectively. An earlier six-clip test included a 47.50-second outlier at eight threads. These are recognizer process times, excluding capture and browser work. On this Mac the experimental Metal builds either timed out at initialization or returned invalid or incorrect text. They are excluded from setup.
+
+A separate local planning exercise used the eight two-step recordings that needed help. Seven produced the intended plan. The Dutch recording produced only the first action. The test declined it. A new regression test passes that transcript and incomplete suggestion through the interface and requires the draft to stay editable with no action sent. This check can catch a short proposal after a known shortcut. It cannot verify all intentions or detect every missing action.
 
 ## Reviewed voice workflows · 2026-12-27
 

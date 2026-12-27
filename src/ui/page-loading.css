@@ -1,0 +1,241 @@
+.loading-options {
+  /* Keep the rule announcement inside the scrolling form body. */
+  position: relative;
+}
+.loading-options .details-fields {
+  gap: 12px;
+}
+.loading-options > summary .badge {
+  max-width: 100%;
+  white-space: normal;
+  text-transform: none;
+  line-height: 1.45;
+}
+.quick-start {
+  display: inline-flex;
+  align-items: stretch;
+}
+.header-actions .quick-start .button:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.header-actions .quick-start .quick-more {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  padding-inline: 7px;
+  border-inline-start: 0;
+}
+.quick-options {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 28px var(--shadow-panel);
+  padding: 5px;
+  max-width: calc(100vw - 20px);
+}
+.quick-options .button.quiet {
+  text-align: start;
+  padding: 10px;
+  gap: 10px;
+  color: var(--ink);
+  white-space: normal;
+}
+.quick-options .button svg {
+  color: var(--accent);
+}
+.quick-options small {
+  display: block;
+  margin-top: 3px;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.loading-options h4,
+.loading-options p {
+  margin: 0;
+}
+.loading-options h4 {
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 650;
+}
+.loading-options
+  :is(
+    .details-fields,
+    .loading-rule,
+    .loading-try,
+    .loading-rule-controls,
+    .loading-sample,
+    .loading-pair,
+    select,
+    input:not([type="checkbox"]),
+    textarea
+  ) {
+  min-width: 0;
+  max-width: 100%;
+}
+.loading-options :is(select, input:not([type="checkbox"]), textarea) {
+  width: 100%;
+}
+.loading-options .field-help {
+  display: block;
+  line-height: 1.5;
+}
+.loading-options .field-help code {
+  white-space: nowrap;
+}
+.loading-preset {
+  display: flex;
+  align-items: center;
+  text-align: start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+.loading-preset > svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.loading-preset small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  margin-top: 3px;
+}
+.loading-preset[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--focus);
+}
+.loading-preset[aria-pressed="true"] > svg {
+  color: var(--accent);
+}
+.loading-switch {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  border-radius: 9px;
+  padding: 3px;
+  background: var(--muted);
+  margin-inline-start: auto;
+}
+.loading-switch:after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--on-primary);
+}
+.loading-preset[aria-pressed="true"] .loading-switch {
+  justify-content: flex-end;
+  background: var(--primary);
+}
+.loading-pair,
+.loading-sample,
+.loading-rule-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+.loading-pair .checkbox-field {
+  min-height: 36px;
+}
+.loading-rule-header,
+.loading-rule-actions {
+  display: flex;
+  align-items: center;
+}
+.loading-rule-header {
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.loading-rule {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.loading-rule legend {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.loading-rule-controls {
+  grid-template-columns: minmax(80px, 0.8fr) minmax(105px, 1.4fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.loading-rule-actions .button {
+  padding: 0;
+  min-width: 30px;
+  min-height: 32px;
+}
+.loading-try {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: var(--surface-soft);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+}
+.loading-sample {
+  grid-template-columns: minmax(110px, 1fr) minmax(0, 1.7fr);
+}
+.loading-result {
+  font-weight: 600;
+  color: var(--accent);
+  font-size: 12px;
+}
+@media (max-width: 520px) {
+  .loading-pair,
+  .loading-sample {
+    grid-template-columns: 1fr;
+  }
+  .loading-rule-controls {
+    grid-template-columns: minmax(80px, 0.8fr) minmax(0, 1.4fr);
+  }
+  .loading-rule-actions {
+    grid-column: 1/-1;
+    justify-content: flex-end;
+  }
+  .loading-rule-actions .button {
+    min-width: 40px;
+    min-height: 36px;
+  }
+  .loading-options .loading-try .button-row {
+    align-items: start;
+  }
+}
+
+.loading-setup summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+.loading-setup p {
+  margin: 8px 0;
+}
+.loading-setup code {
+  display: block;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  line-height: 1.6;
+}

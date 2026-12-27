@@ -40,11 +40,15 @@ Create approved connections in **Proxies** first. Keep account credentials, prov
 
 The profile must be stopped. Use one request per assignment, launch or task. Choose **Open profile** after saving an assignment to check the result. In the profile editor, **Proxy & IP** takes you straight to these settings. Ambiguous names, incomplete inventories, a changed connection or a changed profile require a fresh review. Review the current connection, the new endpoint and the expected address. Switching to a dynamic connection cannot remove an existing fixed-IP rule. To deliberately remove the rule, use the profile editor. Strict country checks remain independent. The launch check cannot guarantee the address later in the session. See [provider coverage and static IPs](proxy-pools.md).
 
+![Reviewing a saved connection, stopped profile and fixed exit requirement before saving the assignment](assets/voice-connection.jpg)
+
 ## Request a plan in your own words
 
 With a planner configured, choose **Assistant** beside the command box. It starts with the selected window. For work across windows, choose **All windows** from the assistant scope menu. Only existing window numbers are available. Name individual windows in the request when you need a subset.
 
 Try “Take the articles from both windows, then save the links only from window two.” Check the proposed order and every destination, especially where a later step targets fewer windows. A model can omit a window or infer the wrong intent. **Edit request** lets you rephrase before any action. **Cancel** discards the proposal. Turn off **Assistant** to use the direct grammar.
+
+When a request begins with a recognized shortcut followed by a connector and another clause, Aperture checks that the proposal contains enough steps. A shorter proposal stops before approval and leaves your request available to edit. This catches some missed instructions. It cannot establish that a free-form plan covers the full intent.
 
 The assistant gets your request, language, selected number and allowed window numbers. It does not automatically receive screenshots, URLs, cookies, page bodies or form values. Anything you put in your request is part of that text. To help the model identify a control, enable **Review control names to share for this request**. Inspect the proposed list of up to 24 labels from the selected top document before sending. A label can itself contain private or misleading text. A hosted Freefall provider requires a separate review of the outgoing request. A loopback server that you configure may relay data elsewhere.
 

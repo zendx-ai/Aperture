@@ -43,6 +43,7 @@ type ExternalCDPAccess struct {
 	Endpoint           string
 	BrowserContextID   string
 	AuthenticatedProxy bool
+	ManagedLoading     bool
 	Version            string
 	Context            context.Context
 	Closed             chan struct{}
@@ -270,11 +271,12 @@ func (w *Workspace) ExternalTicket(ctx context.Context, ticket string, consume b
 	}
 	access := ExternalCDPAccess{SessionID: s.ID, Generation: s.Generation, CredentialID: r.CredentialID, Endpoint: endpoint, Version: s.EngineVersion, Context: w.callContext}
 	access.BrowserContextID, access.AuthenticatedProxy, e = w.runtime.ExternalCDPPolicy(s.ID)
+	prof, err := w.profile(s.ProfileID)
+	if err != nil {
+		return ExternalCDPAccess{}, err
+	}
+	access.ManagedLoading = !prof.PageLoading.Normal()
 	if errors.Is(e, domain.ErrNotImplemented) {
-		prof, err := w.profile(s.ProfileID)
-		if err != nil {
-			return ExternalCDPAccess{}, err
-		}
 		_, proxy, err := w.resolveRuntimeProxy(prof)
 		if err != nil {
 			return ExternalCDPAccess{}, err
@@ -412,7 +414,7 @@ func (w *Workspace) rejectExternalCommand(c domain.Command) error {
 			}
 			id = p.SessionID
 		}
-	case "session.act", "session.batch", "session.bind", "session.extract", "session.rows", "session.evaluate", "session.observe", "session.screenshot", "task.preview", "session.record", "session.pacing", "session.acquire", "session.release", "session.attention", "session.dialog", "session.pick":
+	case "session.act", "session.batch", "session.bind", "session.extract", "session.overrides", "session.rows", "session.evaluate", "session.observe", "session.screenshot", "task.preview", "session.record", "session.pacing", "session.acquire", "session.release", "session.attention", "session.dialog", "session.pick":
 	default:
 		return nil
 	}

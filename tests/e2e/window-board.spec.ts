@@ -785,6 +785,14 @@ test("assistant shares only approved context and rejects invalid suggestions bef
     await expect(page.locator(".window-feedback")).toContainText("2 steps completed");
     expect(sent).toEqual(["fill:" + ids[1], "collect:" + ids[0]]);
     await expect(page.getByRole("checkbox", { name: /Review control names/ })).not.toBeChecked();
+    steps = ["All windows, collect articles"];
+    const incomplete = "In alle vensters, verzamel artikelen daarna verzamelings.";
+    await entry.fill(incomplete);
+    await entry.press("Enter");
+    await expect(page.locator(".window-feedback.error")).toContainText("missed a step");
+    await expect(review).toBeHidden();
+    await expect(entry).toHaveValue(incomplete);
+    expect(sent).toEqual(["fill:" + ids[1], "collect:" + ids[0]]);
     await windows(page);
     await page.getByRole("button", { name: "Voice settings" }).click();
     await expect(language).toHaveValue("es-MX");

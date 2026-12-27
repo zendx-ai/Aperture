@@ -101,6 +101,8 @@ The editor offers **Input pacing**: Use website and profile rules, Fast, or Pace
 
 ## Interpret results
 
+Check **Custom page loading** in the Run details when a site depends on scripts or media. Changing [page loading rules](page-loading.md) can change which records appear. Aperture refuses a baseline comparison when the two Runs used different policies. Repeat with the same settings or review and accept a new baseline. A queued Run that encounters a changed profile stops for review.
+
 `complete-within-scope` refers to the configured collection and its observable stopping condition. It does not mean every record on a website. Partial, unknown, missing, conflicting and truncated data remain explicit. CSV escapes spreadsheet formula prefixes; JSON is the best format for preserving exact values and full evidence.
 
 Comparison uses stable keys and compatible scope. A record absent from a partial or changed search is **not observed**, not removed. Accepting partial results records your review; it does not erase their limitations. A later edit to selectors or parameters can make a baseline incompatible.

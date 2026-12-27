@@ -20,6 +20,7 @@ import (
 )
 
 type running struct {
+	loading                *loadingController
 	trimMu                 sync.Mutex
 	trimScratch            []refAge // cleared before releasing trimMu
 	executionMu            sync.Mutex
@@ -277,6 +278,9 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 		s.lastMemory = time.Now()
 	}
 	s.mu.Unlock()
+	if s.loading != nil && s.loading.overrides != nil {
+		metrics.ActiveOverrides = s.loading.overrides.enabledCount()
+	}
 	// Map iteration order changes between reads. Window commands and the
 	// tab strip must agree on which surviving tab is next.
 	slices.SortFunc(list, func(a, b *pageState) int { return cmp.Compare(a.opened, b.opened) })

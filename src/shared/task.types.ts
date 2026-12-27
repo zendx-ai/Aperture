@@ -160,6 +160,7 @@ export interface RunResult {
   issues: string[];
 }
 export interface RunIdentity extends EngineIdentity {
+  pageLoadingDigest?: string;
   profileId: string;
   engine: string;
   engineVersion: string;

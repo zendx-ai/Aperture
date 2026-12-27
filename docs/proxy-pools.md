@@ -30,6 +30,8 @@ When the provider changes an address, stop and review the replacement. To remove
 
 ## Operate with an agent
 
+For the desktop equivalent, open **Windows** and use a [reviewed voice or text assignment](voice-workflows.md#assign-a-saved-connection). The review shows the saved connection and required address before the profile changes.
+
 Give routine agents `run` access and reserve `admin` for trusted provisioning. Use `proxy.update` with `input.expectedRevision` set to the saved proxy revision when changing a connection or credentials. An administrator can deliberately replace or remove an IP requirement on a stopped profile. The server refuses that change for `read` and `run` credentials. Strict country approval and disabling strict mode still require a person.
 
 Use an approved saved connection whenever possible. The [agent skill](../.agents/skills/aperture-browser/references/full-feature-recipes.md) includes working commands. The [command reference](reference/commands.md#profileinput) defines the exact fields.

@@ -166,6 +166,7 @@ type Viewport struct {
 	Height int `json:"height"`
 }
 type Profile struct {
+	PageLoading           *PageLoading        `json:"pageLoading,omitempty"`
 	ID                    string              `json:"id"`
 	Name                  string              `json:"name"`
 	Notes                 string              `json:"notes"`
@@ -212,6 +213,7 @@ func (p Profile) EffectiveBehaviorMode() BehaviorMode {
 }
 
 type ProfileInput struct {
+	PageLoading           *PageLoading        `json:"pageLoading,omitempty"`
 	Name                  *string             `json:"name,omitempty"`
 	Notes                 *string             `json:"notes,omitempty"`
 	Tags                  []string            `json:"tags,omitempty"`
@@ -244,12 +246,16 @@ type PageInfo struct {
 	Title    string `json:"title"`
 }
 type SessionMetrics struct {
-	MemoryMB       *float64 `json:"memoryMb"`
-	MemorySource   string   `json:"memorySource"`
-	ResponseBytes  int64    `json:"responseBytes"`
-	Requests       int64    `json:"requests"`
-	FailedRequests int64    `json:"failedRequests"`
-	Actions        int64    `json:"actions"`
+	ActiveOverrides   int      `json:"activeOverrides,omitempty"`
+	BlockedRequests   int64    `json:"blockedRequests,omitempty"`
+	PlaceholderImages int64    `json:"placeholderImages,omitempty"`
+	LoadingErrors     int64    `json:"loadingErrors,omitempty"`
+	MemoryMB          *float64 `json:"memoryMb"`
+	MemorySource      string   `json:"memorySource"`
+	ResponseBytes     int64    `json:"responseBytes"`
+	Requests          int64    `json:"requests"`
+	FailedRequests    int64    `json:"failedRequests"`
+	Actions           int64    `json:"actions"`
 }
 type Session struct {
 	RuntimeEnabled       bool                 `json:"runtimeEnabled"`
@@ -599,6 +605,8 @@ type WorkspaceState struct {
 	Version             string                        `json:"version"`
 }
 type CommandData struct {
+	Overrides       *PageOverrideResult `json:"overrides,omitempty"`
+	Decision        *LoadingDecision    `json:"decision,omitempty"`
 	Image           *ScreenshotImage    `json:"image,omitempty"`
 	Evaluation      *EvaluationResult   `json:"evaluation,omitempty"`
 	Console         *DiagnosticPage     `json:"console,omitempty"`
@@ -671,6 +679,7 @@ type ExpectedProfile struct {
 }
 
 type Command struct {
+	PageLoading      *PageLoading          `json:"pageLoading,omitempty"`
 	ExpectedProfile  *ExpectedProfile      `json:"expectedProfile,omitempty"`
 	ExpectedTarget   *ExpectedTarget       `json:"expectedTarget,omitempty"`
 	Members          []EvaluationMember    `json:"members,omitempty"`
@@ -824,7 +833,8 @@ type BrowserRuntime interface {
 	ActBatch(context.Context, string, []BrowserAction, ...InputPolicy) (int, error)
 	DialogHistory(context.Context, string) ([]DialogEvent, error)
 	ReserveLaunch(string) error
-	ControlChanged(string, string)
+	ControlChanged(string, string, int)
+	PageOverrides(string, int, PageOverrideInput) (*PageOverrideResult, error)
 	WindowTakenOver(string)
 	DialogAttentionResolved(string)
 	RememberDiagnosticSecrets(string, ...string)

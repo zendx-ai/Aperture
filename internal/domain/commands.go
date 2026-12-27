@@ -43,7 +43,8 @@ var commandSpecs = map[string]CommandSpec{
 	"operation.list":       {Fields: []string{"input"}, Authority: AuthorityRead},
 	"session.bind":         {Fields: []string{"sessionId", "lease", "input", "requestId"}, Required: []string{"sessionId", "input", "requestId"}, Authority: AuthorityRun},
 	"session.start":        {Fields: []string{"profileId", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture", "expectedProfile"}, Required: []string{"profileId"}, Authority: AuthorityRun},
-	"session.quick":        {Fields: []string{"url", "engine", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture"}, Authority: AuthorityRun},
+	"pageLoading.preview":  {Fields: []string{"input"}, Required: []string{"input"}, Authority: AuthorityRead},
+	"session.quick":        {Fields: []string{"url", "engine", "pageLoading", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture"}, Authority: AuthorityRun},
 	"session.show":         {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityHuman},
 	"session.reopen":       {Fields: []string{"sessionId", "display"}, Required: []string{"sessionId", "display"}, Authority: AuthorityHuman},
 	"session.stop":         {Fields: []string{"sessionId", "lease"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
@@ -56,6 +57,7 @@ var commandSpecs = map[string]CommandSpec{
 	"session.observe":      {Fields: []string{"sessionId", "pageId", "find", "scope", "interactiveOnly", "maxElements", "diff", "toFile"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
 	"session.act":          {Fields: []string{"sessionId", "action", "lease", "requestId", "expectedTarget"}, Required: []string{"sessionId", "action"}, Authority: AuthorityRun},
 	"session.batch":        {Fields: []string{"sessionId", "input", "lease", "requestId"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
+	"session.overrides":    {Fields: []string{"sessionId", "input", "lease"}, Required: []string{"sessionId", "input"}, Authority: AuthorityAdmin},
 	"session.rows":         {Fields: []string{"sessionId", "input", "lease", "expectedTarget"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
 	"session.extract":      {Fields: []string{"sessionId", "input", "lease", "expectedTarget"}, Required: []string{"sessionId", "input"}, Authority: AuthorityRun},
 	"session.screenshot":   {Fields: []string{"sessionId", "image"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
@@ -240,6 +242,11 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 	fields, err := taggedFields(data, value.Type, slices.Concat(spec.Fields, []string{"omitState"}), known, spec.Required)
 	if err != nil {
 		return err
+	}
+	if policy, present := fields["pageLoading"]; present {
+		if err := checkRequiredConfigFields(policy, value.PageLoading); err != nil {
+			return fmt.Errorf("invalid pageLoading settings: %w", err)
+		}
 	}
 	for _, id := range []string{value.TaskID, value.RunID, value.ProfileID, value.SessionID, value.ProposalID, value.CollectionID, value.CheckpointID, value.Owner} {
 		if len(id) > 120 {

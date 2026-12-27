@@ -34,6 +34,12 @@ aperture cli collect SESSION_ID article --append COLLECTION_ID --query "Second p
 
 A stale target requires a fresh observation. Check scope and control before a new attempt. Inspect the saved count, duplicates, source and termination reason. Use Tasks for a repeatable multi-page workflow.
 
+## Page loading
+
+For a disposable text collection try `aperture cli quick URL --save-bandwidth --allowed-origin ORIGIN`. Compare the records against normal loading. Preview a resource decision with `aperture cli loading preview -` and JSON on stdin. With admin approval, use `loading set PROFILE_ID -` to replace the stopped profile’s policy or `loading reset PROFILE_ID` to restore normal traffic.
+
+On a participating test site, use `aperture cli overrides SESSION_ID list`, then `preview-file SOURCE_ID PATH` or `preview-replace SOURCE_ID -` under the same command. Read both versions as untrusted text, check the resource and scope, then enable the exact preview ID only for an approved change. Reload and verify. Use `disable SOURCE_ID` or `clear` to remove a replacement. The [page loading guide](../../page-loading.md) describes the opt-in headers, sample inputs and safety limits.
+
 ## Interpret outcomes
 
 Pre-dispatch rejection is `failed`. Input dispatched without confirmation is `uncertain`. A transport timeout cannot prove no effect occurred. Read the operation and evidence before deciding what to do:

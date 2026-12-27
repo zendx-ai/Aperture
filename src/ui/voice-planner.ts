@@ -4,6 +4,7 @@ import { inspectForPlanning, type WindowSnapshot } from "./window-actions";
 import type { Turn, Feedback } from "./window-runner";
 import { runWindowSteps } from "./window-runner";
 import { parseProposal } from "./window-workflow";
+import { shortcutStepFloor } from "./voice-shortcuts";
 import type { CommandSource } from "./window-command";
 
 type Proposal = { message: string; steps: string[] };
@@ -89,5 +90,9 @@ export async function planGoal(
   if (!result.steps.length)
     return { message: "Planner reply · " + result.message + " · No steps ran.", advice: true };
   const steps = parseProposal(result.steps, { numbers: windows, selected: scope.selected });
+  if (steps.length < shortcutStepFloor(request))
+    throw new Error(
+      "The assistant may have missed a step. Edit the request or try each step separately. No steps ran.",
+    );
   return runWindowSteps(turn, scope, steps, source, request);
 }

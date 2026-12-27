@@ -19,6 +19,7 @@ type startInput struct {
 	ExpectedProfile *domain.ExpectedProfile `json:"expectedProfile,omitempty"`
 	ConsoleCapture  bool                    `json:"consoleCapture,omitempty"`
 	savedProfile    bool
+	lowBandwidth    bool
 	ProfileID       string              `json:"profileId,omitempty"`
 	URL             string              `json:"url,omitempty"`
 	Engine          domain.EngineKind   `json:"engine,omitempty"`

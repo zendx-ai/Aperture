@@ -95,6 +95,8 @@ Use `read` for observation and saved output reads, `run` for browser work and ex
 
 Agents can use `aperture_proxy` to list and check saved connections and to manage [fixed IP requirements](proxy-pools.md). Supply private proxy configuration through stdin or an authenticated loopback client.
 
+[Page loading](page-loading.md) explains the CLI preset, URL dry run, saved policy and review commands for test-site overrides.
+
 The [command reference](reference/commands.md#cli-operation-map) lists every CLI convenience, every wire command and all 30 MCP tools. HTTP and CLI `command` can send fields omitted by a convenience form. MCP intentionally exposes a named subset rather than arbitrary dispatch. Use that reference for exact field shapes; the presence of a tool does not establish live client or engine qualification.
 
 For repeated collection, read `task.defaults`, inspect or save a Task, preview it in a controlled session, and start a Run. Read its status, records and events through paged commands, resolve attention in the app, and export the saved packet. Follow the [Tasks guide](tasks.md) for recipe fields, completeness and comparison. Compact workspace state omits Task/Run lists and collection rows. Follow `nextCursor` with unchanged filters for full bounded reads; restart a list without a cursor to include new arrivals.

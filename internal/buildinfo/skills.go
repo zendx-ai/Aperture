@@ -7,6 +7,7 @@ func ShippedSkills() []string {
 		".agents/skills/aperture-browser/SKILL.md",
 		".agents/skills/aperture-browser/references/full-feature-recipes.md",
 		".agents/skills/aperture-browser/references/mcp-tools.md",
+		".agents/skills/aperture-browser/references/page-loading.md",
 		".agents/skills/aperture-tasks/SKILL.md",
 	}
 }

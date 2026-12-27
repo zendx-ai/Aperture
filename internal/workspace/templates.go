@@ -12,6 +12,12 @@ import (
 )
 
 func (w *Workspace) validateTemplateSettings(s *domain.TemplateSettings, raw map[string]json.RawMessage) error {
+	if _, err := s.PageLoading.Compile(); err != nil {
+		return fail("validation_error", err.Error(), 400)
+	}
+	if s.PageLoading.Normal() {
+		s.PageLoading = nil
+	}
 	if s.Engine != nil && !s.Engine.Valid() {
 		return fail("validation_error", "Template engine is invalid.", 400)
 	}
@@ -94,6 +100,7 @@ func templateFromProfile(p domain.Profile) domain.TemplateSettings {
 	start := p.StartURL
 	strictProxy := p.StrictProxy
 	out := domain.TemplateSettings{
+		PageLoading:  p.PageLoading,
 		Engine:       &eng,
 		Viewport:     &vp,
 		Locale:       &loc,
@@ -225,6 +232,9 @@ func (w *Workspace) updateTemplate(id string, raw json.RawMessage) (*domain.Temp
 		copyPtr(&t.Settings.Interaction, in.Settings.Interaction)
 		copyPtr(&t.Settings.HardwareMode, in.Settings.HardwareMode)
 		copyPtr(&t.Settings.BehaviorMode, in.Settings.BehaviorMode)
+		if _, present := settingsFields["pageLoading"]; present {
+			t.Settings.PageLoading = in.Settings.PageLoading
+		}
 		copyPtr(&t.Settings.StartURL, in.Settings.StartURL)
 		copyPtr(&t.Settings.StrictProxy, in.Settings.StrictProxy)
 		if in.Settings.Tags != nil {
@@ -354,6 +364,7 @@ func (w *Workspace) instantiateTemplate(c domain.Command, principal domain.Princ
 		setIf(&p.Interaction, tpl.Settings.Interaction)
 		setIf(&p.HardwareMode, tpl.Settings.HardwareMode)
 		setIf(&p.BehaviorMode, tpl.Settings.BehaviorMode)
+		p.PageLoading = tpl.Settings.PageLoading
 		if !p.Engine.IsNative() && tpl.Settings.HardwareMode == nil && p.HardwareMode == domain.HardwareSameClass {
 			p.HardwareMode = domain.HardwareNative
 		}
