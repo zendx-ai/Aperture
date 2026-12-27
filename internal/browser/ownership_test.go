@@ -20,6 +20,102 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestFailedSetupClosesOwnedBrowserDuringInspectionOutage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("native process ownership is Unix-only")
+	}
+	requireNativeChrome(t)
+	for _, stage := range []string{"prepare", "engine-policy"} {
+		t.Run(stage, func(t *testing.T) { checkFailedSetupExit(t, stage) })
+	}
+}
+
+func checkFailedSetupExit(t *testing.T, stage string) {
+	t.Helper()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	r := New(root)
+	id := uuid.NewString()
+	ps, err := exec.LookPath("ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "bin")
+	if err = os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The initial ownership check succeeds. Once the file exists, simulate
+	// macOS returning no process information for the next cleanup check.
+	const shim = `#!/bin/sh
+if [ "$1" = "-ww" ] && [ "$2" = "-p" ] && [ -f "$TEST_APERTURE_OWNER" ]; then
+  printf '%s' "$3" > "$TEST_APERTURE_CHECKED_PID"
+  exit 1
+fi
+if [ "$1" = "-ww" ] && [ "$2" = "-p" ] && [ -n "$TEST_APERTURE_POLICY" ]; then
+  if [ -f "$TEST_APERTURE_POLICY" ]; then
+    mv "$TEST_APERTURE_POLICY" "$TEST_APERTURE_POLICY.old" || exit 2
+  fi
+  mkdir "$TEST_APERTURE_POLICY" || exit 2
+fi
+exec "$TEST_APERTURE_PS" "$@"
+`
+	if err = os.WriteFile(filepath.Join(bin, "ps"), []byte(shim), 0700); err != nil {
+		t.Fatal(err)
+	}
+	checked := filepath.Join(root, "checked.pid")
+	t.Setenv("TEST_APERTURE_OWNER", filepath.Join(r.ownerDir, sha256Hex([]byte(id))+".json"))
+	t.Setenv("TEST_APERTURE_CHECKED_PID", checked)
+	t.Setenv("TEST_APERTURE_PS", ps)
+	original := os.Getenv("PATH")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+original)
+	defer func() {
+		t.Setenv("PATH", original)
+		if _, err := r.Stop(context.Background(), id); err != nil {
+			t.Errorf("retry cleanup: %v", err)
+		}
+		if err := r.Close(); err != nil {
+			t.Errorf("runtime cleanup: %v", err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	in := sessionLaunch(root, id, domain.Profile{Engine: "chromium", StartURL: "about:blank"})
+	expected := "placeholder"
+	t.Setenv("TEST_APERTURE_POLICY", "")
+	if stage == "engine-policy" {
+		// Make only the temporary profile's post-launch version write fail.
+		t.Setenv("TEST_APERTURE_POLICY", enginePolicyPath(in.DataDir))
+		expected = "version could not be recorded"
+	} else {
+		in.Profile.PageLoading = &domain.PageLoading{Images: "invalid"}
+	}
+	if _, err = r.Launch(ctx, in); err == nil || !strings.Contains(err.Error(), expected) {
+		t.Fatalf("expected %s setup rejection, got %v", stage, err)
+	}
+	data, err := os.ReadFile(checked)
+	if err != nil {
+		t.Fatalf("did not exercise interrupted ownership inspection: %v", err)
+	}
+	pid, err := strconv.Atoi(string(data))
+	if err != nil || pid <= 1 {
+		t.Fatal("missing test browser process")
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		live, err := processExists(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !live {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the connected browser remained live after startup failed")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func TestNativeLaunchRetainsOwnershipWithSlowProcessInspection(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("native process ownership is Unix-only")

@@ -170,6 +170,7 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 		if s.coordinatorCancel != nil {
 			s.coordinatorCancel()
 		}
+		s.closeUnpublishedBrowser()
 		return failedInfo, err
 	}
 	r.mu.Lock()
@@ -461,10 +462,25 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 		s.ownerSaved = runtime.GOOS != "windows" && l.PID() > 1
 		policy.LastVersion = v.Product
 		if err = privateJSON(enginePolicyPath(in.DataDir), policy); err != nil {
+			s.closeUnpublishedBrowser()
 			return nil, failure("ENGINE_POLICY_INVALID", "The launched browser version could not be recorded; the profile is retained.")
 		}
 	}
 	return s, nil
+}
+
+// Before session publication Stop has the ownership record but no connection.
+// Ask the verified browser to close here, even if the launch was canceled.
+// Stop must still independently confirm exit or preserve the record for retry.
+func (s *running) closeUnpublishedBrowser() {
+	if !s.ownerSaved {
+		return
+	}
+	s.terminateOnce.Do(func() {
+		closing, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = s.browser.Context(closing).Close()
+	})
 }
 
 func (s *running) prepare(ctx context.Context) error {
