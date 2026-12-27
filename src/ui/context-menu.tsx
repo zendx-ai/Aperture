@@ -34,7 +34,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import type { Profile } from "../shared/types";
+import type { Profile, WorkspaceState } from "../shared/types";
 import { useClient, type View } from "./client";
 import { occupied } from "./common";
 import { resolveProfileEngine } from "./profile-engine";
@@ -79,6 +79,20 @@ function inputField(el: HTMLElement): el is HTMLInputElement | HTMLTextAreaEleme
       ["text", "search", "password", "url", "tel", "number"].includes(el.type))
   );
 }
+
+// A desk may still display a stopped session. Bind the profile's controls
+// and the open menu to the exact session that View and Stop will use.
+export function profileMenuTarget(state: WorkspaceState, profileId?: string) {
+  const session = state.sessions.find((s) => s.profileId === profileId && occupied(s));
+  return {
+    session,
+    attributes: {
+      "data-menu-profile": profileId,
+      "data-menu-owner": session && [session.id, session.generation].join("/"),
+    },
+  };
+}
+
 function menuIdentity(el: HTMLElement) {
   const owner = el.closest<HTMLElement>("[data-menu-owner]")?.dataset.menuOwner;
   const item = el.closest<HTMLElement>("[data-menu-profile],[data-copy-id]")?.dataset;
@@ -370,7 +384,7 @@ export function AppContextMenu(props: Props) {
     groups.push(edit);
   } else if (profile && state) {
     title = profile.name;
-    const live = state.sessions.find((s) => s.profileId === profile.id && occupied(s));
+    const { session: live } = profileMenuTarget(state, profile.id);
     const busy = !!connectionError || pendingTarget({ profileId: profile.id, sessionId: live?.id });
     const unavailable = busy || !!live;
     const engine = resolveProfileEngine(state.engines, profile, state.profileEngines);

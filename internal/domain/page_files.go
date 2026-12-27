@@ -6,6 +6,7 @@ import "strings"
 // credentials, bodies or network request URLs are duplicated here.
 type FileEvidence struct {
 	ChunkLossAtStart uint64
+	DecisionEpoch    uint64
 	HTTP             bool
 	Loader           string
 	Decision         LoadingDecision

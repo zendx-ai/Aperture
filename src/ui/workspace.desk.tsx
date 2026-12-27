@@ -2,6 +2,7 @@ import { PendingLabel } from "./pending-label";
 import { controlLabel } from "./session-status";
 import { useClient, controlPendingFor } from "./client";
 import { occupied, pageLabel } from "./common";
+import { profileMenuTarget } from "./context-menu";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   ArrowDown,
@@ -190,7 +191,7 @@ export function BrowserDesk({
     >
       {(profile || session) && (
         <div className="desk-heading">
-          <div className="desk-identity" data-menu-profile={profile?.id}>
+          <div className="desk-identity" {...profileMenuTarget(state, profile?.id).attributes}>
             <span className="identity-icon">
               <Globe2 size={19} />
             </span>

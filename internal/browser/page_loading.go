@@ -17,6 +17,7 @@ const placeholderImage = `<svg xmlns="http://www.w3.org/2000/svg" width="160" he
 type loadingController struct {
 	overrides *pageOverrides
 	policy    *domain.LoadingPolicy
+	missed    missedFileDecisions
 	patterns  []*proto.FetchRequestPattern
 	style     string
 	slots     chan struct{}
@@ -169,6 +170,11 @@ func (s *running) recordFileDecision(queue chan<- queuedDiagnostic, event queued
 	select {
 	case queue <- event:
 	default:
+		if event.decision.Action == "unconfirmed" {
+			// Do not wait for the diagnostic worker on the browser event loop.
+			// A dropped acknowledgement already has an unconfirmed marker.
+			s.loading.missed.record(event.page, event.requestID)
+		}
 		s.diagnosticNetworkDrops.Add(1)
 	}
 }

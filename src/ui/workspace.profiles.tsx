@@ -21,7 +21,7 @@ import type { Group, Profile, WorkspaceState } from "../shared/types";
 import { resolveProfileEngine } from "./profile-engine";
 import { BulkToolbar } from "./bulk";
 import { WorkspaceImportDrawer } from "./transfer";
-import { ProfileMenuTrigger } from "./context-menu";
+import { ProfileMenuTrigger, profileMenuTarget } from "./context-menu";
 
 type SortKey = "name" | "lastUsedAt" | "createdAt" | "status";
 
@@ -515,9 +515,7 @@ export function ProfilePane({
 
           <div className="profile-list">
             {filteredProfiles.map((item) => {
-              const runningSession = state.sessions.find(
-                (current) => current.profileId === item.id && occupied(current),
-              );
+              const { session: runningSession, attributes } = profileMenuTarget(state, item.id);
               const settledSession = state.sessions
                 .filter((current) => current.profileId === item.id)
                 .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
@@ -532,10 +530,7 @@ export function ProfilePane({
                 <div
                   key={item.id}
                   className={`profile-row ${selectedProfileId === item.id ? "selected" : ""}`}
-                  data-menu-profile={item.id}
-                  data-menu-owner={
-                    runningSession && [runningSession.id, runningSession.generation].join("/")
-                  }
+                  {...attributes}
                 >
                   <input
                     type="checkbox"

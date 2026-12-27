@@ -4,10 +4,60 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"aperture/internal/domain"
 	"github.com/go-rod/rod/lib/proto"
 )
+
+// Retain only the identifiers of local responses whose initial marker did
+// not fit in the diagnostic queue. The corresponding request start may still
+// be queued, so trying to update the history directly can miss it.
+type missedFileDecisions struct {
+	mu       sync.Mutex
+	epoch    atomic.Uint64
+	requests map[fileRequest]struct{}
+}
+
+type fileRequest struct {
+	page string
+	id   string
+}
+
+func (m *missedFileDecisions) record(page, id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.requests == nil {
+		m.requests = make(map[fileRequest]struct{})
+	}
+	// A terminal network event can itself be lost. Bound orphaned entries
+	// and invalidate uncertain in-flight measurements across a reset.
+	if len(m.requests) >= diagnosticEntries {
+		clear(m.requests)
+		m.epoch.Add(1)
+	}
+	m.requests[fileRequest{page, id}] = struct{}{}
+}
+
+func (s *running) recoverFileDecision(entry *domain.DiagnosticEntry) {
+	if s.loading == nil {
+		return
+	}
+	m := &s.loading.missed
+	key := fileRequest{entry.PageID, entry.RequestID}
+	m.mu.Lock()
+	_, missed := m.requests[key]
+	delete(m.requests, key)
+	reset := entry.File.DecisionEpoch != m.epoch.Load()
+	m.mu.Unlock()
+	if entry.File.Decision.Action != "" {
+		return
+	}
+	if missed || (reset && entry.Method == "GET" && s.loading.policy.Filters(strings.ToLower(entry.Type))) {
+		entry.File.Decision.Action = "unconfirmed"
+	}
+}
 
 // Only the decimal byte count is retained. The response header map is never
 // copied into diagnostics, and this value is not a measurement of body bytes.

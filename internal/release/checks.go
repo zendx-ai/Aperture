@@ -32,6 +32,7 @@ func acceptanceChecks() []check {
 			"TestVersionProbeFailureOnlyExposesKnownReasons",
 			"TestPageFilesDrainsBeforeExternalControl", "TestPageFilesRedactionKeepsByteTotals",
 			"TestQueuedFileChunkLossAndOtherTabEviction", "TestFileActionsRequireConfirmation",
+			"TestPageFilesWhenDecisionAndDiagnosticsQueuesFill", "TestLostFileDecisionsStayBoundedAcrossMissingCompletions",
 			"TestQueuedRunRejectsLoadingPolicyChange", "TestOverrideCatalogBoundaryAndExpiry",
 			"TestLocalTestResponseEligibility", "TestCDPRespectsManagedPageLoading",
 			"TestRealOverrideRequestCannotCrossTakeover", "TestOverrideRevocationBeforeDispatch",

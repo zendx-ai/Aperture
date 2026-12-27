@@ -4,14 +4,133 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"aperture/internal/domain"
 	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/cdp"
 	"github.com/go-rod/rod/lib/proto"
 )
+
+func TestPageFilesWhenDecisionAndDiagnosticsQueuesFill(t *testing.T) {
+	feed := &eventFeedPeer{events: make(chan *cdp.Event, 1)}
+	defer close(feed.events)
+	b := rod.New().Context(t.Context()).NoDefaultDevice().Monitor("").ControlURL("").Client(feed)
+	if err := b.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	events := b.Event()
+	loading, err := newLoadingController(&domain.PageLoading{Images: "placeholder", Rules: []domain.ResourceRule{
+		{Resource: "image", Action: "allow", Pattern: "https://demo.example/logo"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range cap(loading.slots) {
+		loading.slots <- struct{}{}
+	}
+	peer := &coordinatorPeer{}
+	s := &running{loading: loading, sendCDP: peer.send,
+		pages:          map[string]*pageState{"p": {page: &rod.Page{TargetID: "tab"}}},
+		targetSessions: map[proto.TargetSessionID]*coordinatedTarget{"session": {info: &proto.TargetTargetInfo{Type: "page", TargetID: "tab"}}},
+	}
+	queue := make(chan queuedDiagnostic, 2)
+	emit := func(event proto.Event) {
+		t.Helper()
+		raw, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		feed.events <- &cdp.Event{SessionID: "session", Method: event.ProtoEvent(), Params: raw}
+		select {
+		case m := <-events:
+			s.queueDiagnostic(queue, m)
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing browser event")
+		}
+	}
+	// Both starts are still in the queue when the image is locally fulfilled.
+	for _, id := range []proto.NetworkRequestID{"logo", "photo"} {
+		emit(&proto.NetworkRequestWillBeSent{RequestID: id, FrameID: "tab", LoaderID: "L", Type: "Image",
+			Request: &proto.NetworkRequest{Method: "GET", URL: "https://demo.example/" + string(id)}})
+	}
+	s.handleLoadingPause(targetSession{s, "session", t.Context()}, &proto.FetchRequestPaused{
+		NetworkID: "photo", RequestID: "paused", ResourceType: "Image",
+		Request: &proto.NetworkRequest{Method: "GET", URL: "https://demo.example/photo"},
+	}, queue)
+	if len(peer.calls) != 1 || peer.calls[0] != "Fetch.fulfillRequest" || s.metrics.LoadingErrors != 1 {
+		t.Fatal("expected an unacknowledged local placeholder")
+	}
+	for len(queue) > 0 {
+		s.diagnosticEvent(<-queue)
+	}
+	for _, id := range []proto.NetworkRequestID{"photo", "logo"} {
+		emit(&proto.NetworkResponseReceived{RequestID: id, Type: "Image", Response: &proto.NetworkResponse{Status: 200}})
+		emit(&proto.NetworkDataReceived{RequestID: id, DataLength: 45})
+		for len(queue) > 0 {
+			s.diagnosticEvent(<-queue)
+		}
+		emit(&proto.NetworkLoadingFinished{RequestID: id, EncodedDataLength: 87})
+		s.diagnosticEvent(<-queue)
+	}
+	report := s.filesForDocument("p", &proto.PageFrame{LoaderID: "L", URL: "https://demo.example/"})
+	if len(report.Items) != 2 || report.DroppedBefore == 0 {
+		t.Fatalf("missing loss evidence: %+v", report)
+	}
+	for _, file := range report.Items {
+		if strings.HasSuffix(file.URL, "/photo") {
+			if file.Outcome != "unconfirmed" || file.Status != 0 || file.TransferBytes != nil || file.BodyBytes != nil || file.DeclaredBytes != nil {
+				t.Fatalf("synthetic image counted as network traffic: %+v", file)
+			}
+		} else if file.Outcome != "loaded" || file.TransferBytes == nil || *file.TransferBytes != 87 || file.BodyBytes == nil || *file.BodyBytes != 45 {
+			t.Fatalf("lost unrelated file evidence: %+v", file)
+		}
+	}
+}
+
+func TestLostFileDecisionsStayBoundedAcrossMissingCompletions(t *testing.T) {
+	loading, err := newLoadingController(&domain.PageLoading{Images: "placeholder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &running{loading: loading}
+	queue := make(chan queuedDiagnostic, 1)
+	start := func() domain.DiagnosticEntry {
+		s.queueDiagnostic(queue, &rod.Message{Method: "Network.requestWillBeSent"})
+		event := <-queue
+		return domain.DiagnosticEntry{PageID: "tab", Method: "GET", Type: "Image", FinishedAt: "done", Status: 200, Bytes: 87,
+			File: domain.FileEvidence{DecisionEpoch: event.decisionEpoch, HasTransfer: true}}
+	}
+	uncertain := start()
+	uncertain.RequestID = "0"
+	confirmed := start()
+	confirmed.File.Decision = domain.LoadingDecision{Action: "placeholder"}
+	// Simulate losing the responses as well as the initial markers. A queue
+	// reset must not turn the oldest local response into a genuine download.
+	for i := range diagnosticEntries + 1 {
+		loading.missed.record("tab", strconv.Itoa(i))
+	}
+	if len(loading.missed.requests) > diagnosticEntries {
+		t.Fatal("unbounded fallback storage")
+	}
+	s.recoverFileDecision(&uncertain)
+	if f := fileRow(uncertain); f.Outcome != "unconfirmed" || f.TransferBytes != nil {
+		t.Fatalf("evicted marker became measured bytes: %+v", f)
+	}
+	s.recoverFileDecision(&confirmed)
+	if f := fileRow(confirmed); f.Outcome != "placeholder" || f.TransferBytes == nil || *f.TransferBytes != 0 {
+		t.Fatalf("lost a confirmed action: %+v", f)
+	}
+	later := start()
+	later.RequestID = "other"
+	s.recoverFileDecision(&later)
+	if f := fileRow(later); f.Outcome != "loaded" || f.TransferBytes == nil || *f.TransferBytes != 87 {
+		t.Fatalf("later request lost its measured transfer: %+v", f)
+	}
+}
 
 func TestQueuedFileChunkLossAndOtherTabEviction(t *testing.T) {
 	s := &running{}

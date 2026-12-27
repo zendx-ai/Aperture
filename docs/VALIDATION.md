@@ -2,6 +2,8 @@
 
 ## Follow-up checks for menus and file reports · 2026-12-28
 
+A desktop regression test selected a session, stopped it and opened the same profile again through the API. The heading menu closed when that second session stopped. A third session stayed open until test cleanup. A diagnostic test filled both the loading slots and the event queue while two image requests were waiting. The unacknowledged placeholder showed **Unconfirmed** with unknown sizes. The allowed image kept its transfer and body measurements.
+
 The desktop workflow clicked outside a menu over the live preview and verified that the click stayed in the workspace. It also navigated while the menu was open and verified that the old actions disappeared. A script on the local fixture changed its own route while the file list was open. A stale rule could not overwrite the clipboard. The field menu pasted a numeric viewport width inside the profile editor.
 
 An isolated workspace test held inspection open while an external client reserved control. The read was rejected and the attachment waited for inspection to finish. Additional tests kept byte counts when redaction hid an address, checked missing chunks and evictions in another tab, and distinguished acknowledged file actions from failed or saturated requests. The restart test used an Intel Mac with both legacy and current test bundles. Apple Silicon still requires a run on that hardware.

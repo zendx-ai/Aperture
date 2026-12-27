@@ -1,6 +1,47 @@
 import { test, expect } from "@playwright/test";
 import { api } from "./api";
 
+test("a heading menu follows the occupied session even after an explicit selection stopped", async ({
+  page,
+}) => {
+  test.setTimeout(150000);
+  const c = api(page.request);
+  const name = "Reopened profile " + Date.now();
+  const profile = (await c.command({ type: "profile.create", input: { name, engine: "chromium" } }))
+    .profile!;
+  const start = async () =>
+    (await c.command({ type: "session.start", profileId: profile.id, display: "headless" }))
+      .session!.id;
+  const stop = async (sessionId: string) => c.command({ type: "session.stop", sessionId });
+  const view = page.getByRole("button", { name: "View " + name, exact: true });
+  const idle = page.getByRole("button", { name: "Start " + name, exact: true });
+  const menu = page.getByRole("menu");
+  const heading = page.locator(".desk-identity").filter({ hasText: name });
+  try {
+    const selected = await start();
+    await page.goto("/");
+    await view.click();
+    await expect(page.locator(".preview-image")).toBeVisible();
+    await stop(selected);
+    await expect(idle).toBeVisible();
+    const next = await start();
+    await expect(view).toBeVisible();
+    await heading.click({ button: "right" });
+    await expect(menu.getByRole("menuitem", { name: "Stop session" })).toBeEnabled();
+    await stop(next);
+    await expect(idle).toBeVisible();
+    await expect(menu).toBeHidden();
+    const replacement = await start();
+    await expect(view).toBeVisible();
+    await expect(menu).toBeHidden();
+    expect((await c.state()).sessions.find((s) => s.id === replacement)?.status).toBe("running");
+  } finally {
+    for (const s of (await c.state()).sessions)
+      if (s.profileId === profile.id && s.status === "running") await stop(s.id);
+    await c.command({ type: "profile.delete", profileId: profile.id });
+  }
+});
+
 test("profile context menus bind to the clicked row and keep deletion reversible", async ({
   page,
 }) => {

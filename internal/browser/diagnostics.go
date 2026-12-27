@@ -292,7 +292,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 			RequestID: string(e.RequestID), PageID: page, Frame: string(e.FrameID), DocKey: docKey,
 			Method: e.Request.Method, URL: domain.PublicURL(d.redactor.URL(address)), Type: string(e.Type),
 			StartedAt: protocolTime(float64(e.WallTime)),
-			File:      domain.FileEvidence{Loader: string(loader), HTTP: isHTTP, ChunkLossAtStart: event.lostChunks},
+			File:      domain.FileEvidence{Loader: string(loader), HTTP: isHTTP, ChunkLossAtStart: event.lostChunks, DecisionEpoch: event.decisionEpoch},
 		}, true)
 	case "Network.responseReceived":
 		var e proto.NetworkResponseReceived
@@ -303,6 +303,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 				entry.File.Cached = entry.File.Cached || e.Response.FromDiskCache || e.Response.FromPrefetchCache
 				entry.File.ServiceWorker = e.Response.FromServiceWorker
 				entry.File.Declared = declaredBodyLength(e.Response.Headers)
+				s.recoverFileDecision(entry)
 			})
 		}
 	case "Network.requestServedFromCache":
@@ -330,6 +331,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 		s.mu.Unlock()
 		d.updateRequest(page, string(e.RequestID), func(entry *domain.DiagnosticEntry) {
 			entry.Failed = true
+			s.recoverFileDecision(entry)
 			entry.ErrorText = d.redactor.Text(e.ErrorText)
 			entry.FinishedAt = now()
 		})
@@ -345,6 +347,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 			entry.Bytes = int64(e.EncodedDataLength)
 			entry.File.HasTransfer = e.EncodedDataLength >= 0
 			event.confirmBody(&entry.File)
+			s.recoverFileDecision(entry)
 			entry.FinishedAt = now()
 		})
 	}
@@ -660,13 +663,14 @@ func (r *Runtime) diagnosticsPage(ctx context.Context, id, kind string, query do
 }
 
 type queuedDiagnostic struct {
-	message      *rod.Message
-	page, docKey string
-	root         proto.PageFrameID
-	topLoader    proto.NetworkLoaderID
-	decision     domain.LoadingDecision
-	requestID    string
-	lostChunks   uint64
+	message       *rod.Message
+	page, docKey  string
+	root          proto.PageFrameID
+	topLoader     proto.NetworkLoaderID
+	decision      domain.LoadingDecision
+	requestID     string
+	lostChunks    uint64
+	decisionEpoch uint64
 }
 
 func (s *running) startDiagnostics(ctx context.Context) chan queuedDiagnostic {
@@ -699,6 +703,9 @@ func (s *running) queueDiagnostic(queue chan queuedDiagnostic, message *rod.Mess
 	// processed when a later chunk is dropped. History eviction is unrelated.
 	if message.Method == "Network.requestWillBeSent" || message.Method == "Network.loadingFinished" {
 		event.lostChunks = s.diagnosticChunkDrops.Load()
+	}
+	if s.loading != nil && message.Method == "Network.requestWillBeSent" {
+		event.decisionEpoch = s.loading.missed.epoch.Load()
 	}
 	select {
 	case queue <- event:
