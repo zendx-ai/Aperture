@@ -1343,7 +1343,7 @@
   color: var(--accent);
   margin-inline-end: auto;
 }
-.window-review .window-more[aria-disabled="true"] {
+.window-review .button.quiet.window-more[aria-disabled="true"] {
   color: var(--muted);
   background: var(--clear);
   cursor: default;

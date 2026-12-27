@@ -218,7 +218,7 @@ function intent(raw: string): WindowIntent {
   if (fill) return { kind: "fill", text: fill[1], label: fill[2].trim() };
   const chineseFill = /^在(.{1,140}?)(?:输入|輸入)\s*(.{1,1000})$/.exec(raw);
   if (chineseFill) return { kind: "fill", text: chineseFill[2], label: chineseFill[1].trim() };
-  throw new Error("Command not recognized. Try “Window two, scroll down” or see Examples.");
+  throw new Error("Command not recognized. Edit the text or choose a command from Examples.");
 }
 
 function trailingTarget(text: string) {

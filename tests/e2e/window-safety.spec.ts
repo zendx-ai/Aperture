@@ -286,6 +286,8 @@ for (const provider of ["local", "browser"]) {
         await page.getByRole("button", { name: "Voice settings" }).click();
         await page.getByRole("combobox", { name: "Speech recognition" }).selectOption(provider);
         await page.getByRole("button", { name: "Done", exact: true }).click();
+        const entry = page.getByRole("textbox", { name: "Window command", exact: true });
+        await entry.fill("Collect links");
         await mic.click();
         if (provider === "browser")
           await page.getByRole("button", { name: "Use browser speech" }).click();
@@ -312,6 +314,17 @@ for (const provider of ["local", "browser"]) {
           window.dispatchEvent(new Event("focus"));
         });
         await expect(page.locator(".window-caption")).not.toContainText("Listening");
+        await expect(entry).toHaveValue("Collect links");
+        await page.getByRole("heading", { level: 1 }).click();
+        await page.keyboard.down("Space");
+        await expect(page.locator(".window-caption")).toContainText("Connecting");
+        await page.keyboard.up("Space");
+        await expect(page.locator(".window-feedback")).toContainText(/cancelled/i);
+        await expect(entry).toHaveValue("Collect links");
+        await mic.click();
+        await expect(page.locator(".window-caption")).toContainText("Connecting");
+        await page.keyboard.press("Escape");
+        await expect(entry).toHaveValue("");
         await submit(page, "Scroll down");
         await expect(page.locator(".window-feedback")).toContainText("Scrolled down");
       });

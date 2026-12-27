@@ -377,7 +377,7 @@ test("push to talk stops on release, drops incomplete speech and cancels when th
     await entry.press("End");
     await entry.press("Space");
     await expect(entry).toHaveValue("keep this ");
-    await entry.clear();
+    await entry.fill("Collect articles");
     await page.getByRole("heading", { level: 1 }).click();
     await page.keyboard.down("Space");
     await expect(page.locator(".window-caption")).toContainText("Listening");
@@ -385,10 +385,13 @@ test("push to talk stops on release, drops incomplete speech and cancels when th
     await expect(entry).toHaveValue("scroll down");
     await page.keyboard.up("Space");
     await expect(page.locator(".window-feedback")).toContainText("No speech recognized");
+    await expect(entry).toHaveValue("Collect articles");
     await sendSpeech(page, "scroll down");
+    await expect(entry).toHaveValue("Collect articles");
     await mic.click();
     await page.evaluate(() => (window as unknown as { partial: () => void }).partial());
     await expect(page.locator(".window-feedback")).toContainText("No speech recognized");
+    await expect(entry).toHaveValue("Collect articles");
     await mic.click();
     await page.getByRole("button", { name: "New profile", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -396,6 +399,7 @@ test("push to talk stops on release, drops incomplete speech and cancels when th
     await sendSpeech(page, "scroll down");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(entry).toHaveValue("Collect articles");
     await expect(mic).toBeEnabled();
     expect(actions).toEqual([]);
   } finally {
@@ -435,6 +439,9 @@ test("Windows cancels reviewed input on disconnection and restores live previews
     await expect(reconnect).toBeVisible({ timeout: 20_000 });
     await expect(page.locator(".window-review")).toHaveCount(0);
     await expect(mic).toBeDisabled();
+    await page.getByRole("heading", { level: 1 }).click();
+    await page.keyboard.press("Space");
+    await expect(page.locator(".voice-preferences")).toHaveCount(0);
     await expect(cards[0]).toContainText("Reconnect to see");
     offline = false;
     await reconnect.click();
@@ -599,6 +606,25 @@ test("spoken plans save distinct results across windows and stop at the first ch
     await expect(page.locator(".window-feedback.error")).toContainText("Step 2 of 3");
     await expect(page.locator(".window-captures button")).toHaveCount(1);
     expect(sent.slice(4)).toEqual(["collect:" + ids[0], "wait:" + ids[0]]);
+    await page.getByRole("button", { name: "Voice settings" }).click();
+    await page.getByRole("combobox", { name: "Command language" }).selectOption("fr");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    const mic = page.getByRole("button", { name: "Start voice command" });
+    await mic.click();
+    await sendSpeech(page, "Collecte les articles puis une action inconnue");
+    await expect(page.locator(".window-feedback.error")).toContainText("Examples");
+    await expect(entry).toHaveValue("Collecte les articles puis une action inconnue");
+    await mic.click();
+    await sendSpeech(
+      page,
+      "Dans toutes les fenêtres, collecte les articles. Puis collecte les liens.",
+    );
+    await expect(review.getByRole("listitem")).toHaveCount(2);
+    await expect(review.getByRole("listitem").nth(1)).toContainText(
+      "Windows " + numbers.join(", ") + " · Collect links",
+    );
+    await review.getByRole("button", { name: "Cancel" }).click();
+    expect(sent).toHaveLength(6);
   } finally {
     await cleanup();
   }
@@ -941,6 +967,9 @@ test("narrow voice help and long assignment reviews stay readable and editable",
   await done.click();
   await examples.click();
   await fits();
+  await tray.getByRole("button", { name: "Artikel sammeln", exact: true }).click();
+  await expect(entry).toHaveValue("Artikel sammeln");
+  await examples.click();
   await tray.getByRole("button", { name: /statischen Proxy/ }).click();
   await expect(entry).toHaveValue(/statischen Proxy/);
 });

@@ -1,8 +1,66 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseWorkflow, describeStep, parseProposal } from "./window-workflow.ts";
+import { voiceLanguages } from "./voice-language.ts";
+import { shortcutExamples } from "./voice-shortcuts.ts";
 
 const scope = { numbers: [1, 2, 4], selected: 2 };
+test("every named language offers editable examples with the stated targets and actions", () => {
+  for (const [language] of voiceLanguages) {
+    if (language === "auto") continue;
+    const examples = shortcutExamples(language);
+    assert.ok(examples, language);
+    const matching = (example: string, reference: string) => {
+      assert.deepEqual(parseWorkflow(example, scope), parseWorkflow(reference, scope), example);
+    };
+    matching(examples.down, "Scroll down");
+    matching(examples.up, "Scroll up");
+    matching(examples.numbered(4), "Window 4, scroll down");
+    matching(examples.controls, "Show controls");
+    matching(examples.articles, "Collect articles");
+    matching(examples.links, "Collect links");
+    matching(examples.allArticles, "All windows, collect articles");
+    assert(!examples.scrollCollect.includes(";"), language);
+    matching(examples.scrollCollect, "All windows, scroll down then collect articles");
+    matching(examples.collectBoth, "All windows, collect articles then collect links");
+  }
+  assert.equal(shortcutExamples("de-DE")?.articles, "Artikel sammeln");
+  assert.equal(shortcutExamples("auto"), null);
+  assert.equal(shortcutExamples("vi-VN"), null);
+});
+
+test("localized sequences keep the addressed windows and require a complete literal match", () => {
+  const expected = parseWorkflow(
+    "All windows, collect articles then window 4, collect links",
+    scope,
+  );
+  for (const line of [
+    "Alle Fenster, Artikel sammeln, dann Fenster 4, Links sammeln.",
+    "Alle Fenster, Artikel sammeln. Dann Fenster 4, Links sammeln.",
+    "En todas las ventanas, recopila artículos, luego en la ventana 4, recopila enlaces",
+    "すべてのウィンドウで記事を収集、次にウィンドウ4でリンクを収集。",
+    "في جميع النوافذ، اجمع المقالات ثم في النافذة 4، اجمع الروابط",
+  ])
+    assert.deepEqual(parseWorkflow(line, scope), expected, line);
+  for (const line of [
+    "Alle Fenster, Artikel sammeln, dann nicht fortfahren",
+    "In allen Fenstern, Artikel sammeln, dann Fenster 3, Links sammeln",
+    "En todas las ventanas, recopila artículos luego click Next",
+    "Ventana 4, recopila artículos luego luego recopila enlaces",
+    "Recopila artículos luego ",
+    "リンクを収集、次に",
+    Array(9).fill("Scorri in basso").join(" poi "),
+    "Scroll down then " + Array(8).fill("Scorri in basso").join(" poi "),
+  ])
+    assert.throws(() => parseWorkflow(line, scope), line);
+  const literal = "type à Paris puis demain into Search";
+  assert.deepEqual(parseWorkflow(literal, scope)[0].action, {
+    kind: "fill",
+    label: "Search",
+    text: "à Paris puis demain",
+  });
+});
+
 test("chains inherit the most recent target, including groups, and show the actual steps", () => {
   const plan = parseWorkflow(
     "Plan: window 1, scroll down then collect articles, then windows 2 and 4, scroll up then collect links.",

@@ -16,6 +16,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { VoiceFields } from "./voice-settings";
 import { windowNames } from "./window-runner";
 import { managementExamples } from "./voice-templates";
+import { englishShortcuts, shortcutExamples } from "./voice-shortcuts";
 import { CollectFromWindows, PlanSetup, Examples, profileExample } from "./window-tools";
 import { voiceLanguages } from "./voice-language";
 import { useWindowCommand, type WindowControllerInput } from "./use-window-command";
@@ -39,7 +40,7 @@ export function WindowConsole(props: Props) {
   const {
     input,
     mic,
-    canRecord,
+    canUseMic,
     togglePanel,
     collectionTargets,
     setCollectionTargets,
@@ -97,6 +98,7 @@ export function WindowConsole(props: Props) {
     };
   }, [review]);
   const saved = tiles.length ? undefined : profileExample(props.state);
+  const quick = shortcutExamples(config.options.language) ?? englishShortcuts;
   const group = assistant && allWindows;
   const assistantReady = !!config.service?.planner?.available;
   const assistantTitle = assistant
@@ -148,7 +150,7 @@ export function WindowConsole(props: Props) {
                   ? "Finish recording"
                   : "Speak a command or plan · Hold Space"
           }
-          disabled={(!ready && canRecord) || busy || !!review || phase === "processing"}
+          disabled={!canUseMic}
           onClick={() => begin()}
         >
           {phase === "processing" || phase === "starting" ? (
@@ -188,6 +190,7 @@ export function WindowConsole(props: Props) {
           </label>
           <input
             id="window-command"
+            dir="auto"
             aria-label="Window command"
             aria-describedby="window-caption"
             autoComplete="off"
@@ -221,10 +224,10 @@ export function WindowConsole(props: Props) {
                       : assistant
                         ? "Describe what to do in your windows"
                         : narrow
-                          ? "Scroll down"
+                          ? quick.down
                           : tiles.length > 1
-                            ? "Try “All windows, scroll down then collect articles”"
-                            : "Try “Scroll down” or “Collect articles”"
+                            ? "Try “" + quick.scrollCollect + "”"
+                            : "Try “" + quick.down + "” or “" + quick.articles + "”"
             }
           />
         </div>

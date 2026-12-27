@@ -11,7 +11,7 @@ Use **Windows** for a request you want to watch. For repeated collection across 
 
 ![Reviewing two collection steps across four synthetic research windows](assets/voice-plan.jpg)
 
-The local command parser handles up to eight steps. Separate them with “then”, “然后”, “然後” or a semicolon followed by a space. A step without a new target keeps the previous one. Use explicit numbers when switching windows. A recording uses the windows present when you began speaking. Changing the selected window during capture cancels the recording.
+The local command parser handles up to eight steps. Use “then”, “然后”, “然後” or the word shown under **Examples → Across windows**. You can also type a semicolon followed by a space. A step without a new target keeps the previous one. Use explicit numbers when switching windows. A recording uses the windows present when you began speaking. Changing the selected window during capture cancels the recording.
 
 | Say or type | What to review |
 | --- | --- |
@@ -94,6 +94,10 @@ The optional hosted text adapters are `openai`, `anthropic`, `gemini`, `openrout
 
 Aperture follows [Freefall’s named language registry](https://github.com/walidboulanouar/freefall/blob/a77b9499a4286cd9ce2b0c9aadf0e7e2f35309ff/src/freefall/audio/languages.py). The picker includes English, Mandarin, Spanish, French, German, Portuguese, Arabic, Hindi, Japanese, Korean, Russian, Italian, Dutch, Polish, Turkish and Ukrainian. Use **Other languages and regions** for an additional language tag, such as `es-MX`. Actual transcription and interpretation depend on the recognizer and model. See [speech privacy and setup](windows.md#local-speech).
 
-**Examples** shows commands for the selected language. The named languages have shortcuts for scrolling, collecting articles or links, inspecting controls and managing saved resources. English and Mandarin include a larger direct command vocabulary. For natural-language goals, the assistant proposes a common English action format. Review names, numbers and labels in the displayed plan.
+**Examples** shows commands for the selected language. The named languages have shortcuts for scrolling, collecting articles or links, inspecting controls and managing saved resources. Select an example to put its text in the command box. Check the window numbers and press Enter when ready.
+
+You can combine the short browser commands in each named language. For example, say `Dans toutes les fenêtres, collecte les articles puis collecte les liens`. The review should show two steps for the same windows. All parts must match supported commands in the same language when you use a localized connecting word. If one part does not match, edit the text or choose an example. A saved profile, connection or task always needs its own request.
+
+English and Mandarin include a larger direct command vocabulary. For natural-language goals, the assistant proposes a common English action format. Review names, numbers and labels in the displayed plan.
 
 The integration works inside the trusted Windows view. It does not run Freefall’s desktop executor, continuous screen or microphone stream, system-wide shortcuts, pixel gestures, desktop overlays, live vendor sessions or account login flows. Other apps and browser windows outside Aperture are out of scope. The [agent skills](agents-setup.md) use the controller directly without microphone access.

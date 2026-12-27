@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Mic, AudioLines } from "lucide-react";
-import { shortcutExample } from "./voice-shortcuts";
+import { shortcutExamples } from "./voice-shortcuts";
 import { useStatusVoice } from "./voice-feedback";
 import { requestJson } from "./request";
 import { voiceLanguages, voiceLanguage, quickTranslation } from "./voice-language";
@@ -106,7 +106,7 @@ export function VoiceFields({
   const { options, update, local, browser, service, supported, saveError } = config;
   const mode = speechMode(config, assistant);
   const [tag, setTag] = useState("");
-  const example = shortcutExample(options.language);
+  const example = shortcutExamples(options.language)?.allArticles;
   const code = voiceLanguage(tag);
   const named = voiceLanguages.some(([id]) => id === options.language);
   return (
@@ -137,7 +137,11 @@ export function VoiceFields({
           </select>
         </label>
       </div>
-      {example && <p className="field-help">Try saying “{example}”.</p>}
+      {example && (
+        <p className="field-help">
+          Try saying “<bdi>{example}</bdi>”.
+        </p>
+      )}
       <details>
         <summary>Other languages and regions</summary>
         <div className="button-row">

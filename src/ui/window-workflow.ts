@@ -1,5 +1,5 @@
 import { parseCommand, type WindowPlan, type WindowScope } from "./window-command.ts";
-import { localShortcut } from "./voice-shortcuts.ts";
+import { localSteps } from "./voice-shortcuts.ts";
 
 export const maxSteps = 8;
 export const workflowSeparator =
@@ -31,13 +31,15 @@ function clauses(text: string) {
 
 export function parseWorkflow(raw: string, scope: WindowScope): WindowPlan[] {
   validLine(raw);
-  const lines = clauses(raw.trim().replace(/^(?:plan\b|计划|計畫)\s*[:：,，]?\s*/i, ""));
+  const lines = clauses(raw.trim().replace(/^(?:plan\b|计划|計畫)\s*[:：,，]?\s*/i, "")).flatMap(
+    (line) => localSteps(line) ?? [line],
+  );
   if (lines.length > maxSteps) throw new Error("Use at most " + maxSteps + " steps in one plan.");
   let previous: number[] | undefined;
   return lines.map((line) => {
     validLine(line);
     const selected = previous?.length === 1 ? previous[0] : scope.selected;
-    const step = parseCommand(localShortcut(line) ?? line, { ...scope, selected }, previous);
+    const step = parseCommand(line, { ...scope, selected }, previous);
     previous = step.numbers;
     return step;
   });

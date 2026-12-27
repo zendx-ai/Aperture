@@ -200,11 +200,21 @@ export function useWindowCommand({
     };
   });
   const disabled = !!phase || busy;
+  // When connected, the microphone also opens setup before the first
+  // profile exists. Neither the shortcut nor the button runs offline.
+  const canUseMic =
+    !connectionError && (ready || !mode.available) && !busy && !review && phase !== "processing";
   function resetDraft() {
     setText("");
     setReview(null);
   }
   function cancel() {
+    stopTurn("cancel");
+  }
+  function interrupt() {
+    stopTurn("interrupt");
+  }
+  function stopTurn(reason: "cancel" | "interrupt") {
     running.current?.abort();
     setIncludeLabels(false);
     // execute may already have reached the browser. Keep the lock visible
@@ -216,13 +226,17 @@ export function useWindowCommand({
     running.current = null;
     const c = capture.current;
     capture.current = null;
+    held.current = null;
     c?.cancel();
     setPhase(null);
     setPartial("");
     setBusy(false);
     setProgress(undefined);
     setPanel(null);
-    resetDraft();
+    // Only an interrupted capture has a pre-recording draft. A cancelled
+    // review or a dispatched command must never refill a runnable request.
+    const keepDraft = !!c && reason === "interrupt";
+    if (!keepDraft) resetDraft();
     setFeedback({
       stopped: true,
       message:
@@ -232,7 +246,7 @@ export function useWindowCommand({
           : "Command cancelled."),
       saved: receipts.current,
     });
-    input.current?.focus({ preventScroll: true });
+    if (!keepDraft) input.current?.focus({ preventScroll: true });
   }
   function editRequest() {
     if (!review?.canEdit || locked.current) return;
@@ -403,14 +417,7 @@ export function useWindowCommand({
       else if (phase === "listening") capture.current.stop();
       return;
     }
-    if (
-      (!ready && mode.available) ||
-      busy ||
-      locked.current ||
-      review ||
-      document.hidden ||
-      document.querySelector("dialog[open]")
-    )
+    if (!canUseMic || locked.current || document.hidden || document.querySelector("dialog[open]"))
       return;
     if (!document.hasFocus()) {
       setFeedback({ failed: true, message: "Focus Aperture to start a voice command." });
@@ -436,7 +443,8 @@ export function useWindowCommand({
     setFeedback(null);
     setPartial("");
     setPanel(null);
-    resetDraft();
+    // The partial transcript only covers the draft. Replace it once a
+    // recording has a final result, so a failed attempt loses no typing.
     setPhase("starting");
     try {
       const turn = listen(
@@ -453,13 +461,13 @@ export function useWindowCommand({
       void turn.result.then(
         (value) => {
           if (turn !== capture.current) return;
+          if (!document.hasFocus() || document.hidden || document.querySelector("dialog[open]")) {
+            interrupt();
+            return;
+          }
           capture.current = null;
           setPhase(null);
           setPartial("");
-          if (!document.hasFocus() || document.hidden || document.querySelector("dialog[open]")) {
-            cancel();
-            return;
-          }
           setText(value);
           void submit(value, scope, "voice");
         },
@@ -478,7 +486,7 @@ export function useWindowCommand({
   }
   useEffect(() => {
     function hide() {
-      if (document.hidden && (capture.current || running.current || review)) cancel();
+      if (document.hidden && (capture.current || running.current || review)) interrupt();
     }
     function key(e: KeyboardEvent) {
       if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
@@ -496,8 +504,7 @@ export function useWindowCommand({
         e.metaKey ||
         e.altKey ||
         e.shiftKey ||
-        phase === "processing" ||
-        !!review ||
+        !canUseMic ||
         !!panel ||
         (e.target instanceof Element &&
           e.target.closest("input,textarea,select,button,[contenteditable],a,summary"))
@@ -515,11 +522,11 @@ export function useWindowCommand({
       if (turn !== capture.current || phase === "processing") return;
       e.preventDefault();
       if (phase === "listening") turn.stop();
-      else cancel();
+      else interrupt();
     }
     function blur() {
       if (capture.current) {
-        cancel();
+        interrupt();
         setFeedback({
           stopped: true,
           message: "Voice command cancelled. Return to Aperture and start again.",
@@ -550,17 +557,17 @@ export function useWindowCommand({
   );
   useEffect(() => {
     if (!ready) {
-      if (capture.current || running.current || review) cancel();
+      if (capture.current || running.current || review) interrupt();
     }
   }, [ready, review]);
   useLayoutEffect(() => {
     if (!phase) return;
     if (selected?.id !== recordingTarget?.id || document.querySelector("dialog[open]")) {
-      cancel();
+      interrupt();
       return;
     }
     const modal = new MutationObserver(() => {
-      if (capture.current && document.querySelector("dialog[open]")) cancel();
+      if (capture.current && document.querySelector("dialog[open]")) interrupt();
     });
     modal.observe(document.body, {
       childList: true,
@@ -586,7 +593,7 @@ export function useWindowCommand({
   }
   return {
     mic,
-    canRecord: mode.available,
+    canUseMic,
     togglePanel,
     collectionTargets,
     setCollectionTargets,

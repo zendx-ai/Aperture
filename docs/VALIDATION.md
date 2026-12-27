@@ -1,5 +1,13 @@
 # Validation record
 
+## Multilingual command recovery · 2026-12-27
+
+On `7d50821`, a first pass through the 16 displayed collection examples used a synthetic audio device and macOS text-to-speech. Seven recordings reached the intended review directly. Seven were transcribed incorrectly and reached the correct review after the operator chose the displayed example. Two requests reached the recognition deadline under load. No command ran after a timeout or unrecognized input. The fixtures used no personal microphone or page data. The small sample describes this run and cannot estimate accuracy for human speakers.
+
+The follow-up keeps typed text when recognition fails before a final transcript. A browser test failed on the earlier version when a partial recording erased the draft. A second test found that German quick commands were missing from the examples. Both passed after correction. Each named language now has an example that combines two commands using a word in that language. The unit checks compare the resulting actions and window numbers and reject partial sequences.
+
+A separate browser exercise on the updated interface used two live fixture pages and a stopped profile. It verified ten displayed commands per language, including 32 cancelled launch or task reviews. It saved and verified a provider-managed and a static assignment in each language. All 16 attempts to drop the fixed requirement through a dynamic command were refused. The multi-window examples saved 192 checked records across 64 collections. This exercise used the displayed text and explicit test approvals. It did not perform speech recognition or contact a provider.
+
 ## Reviewed voice workflows · 2026-12-27
 
 Local integration work on top of `5f82bcd` used temporary profiles, a loopback site with synthetic content, real Chromium, local whisper.cpp and a local CPU-only Qwen3 4B Instruct Q4_K_M planner. [Voice workflows](voice-workflows.md) describes installation and limits.

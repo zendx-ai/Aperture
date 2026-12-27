@@ -36,7 +36,9 @@ Choose **Settings → Windows and voice**, or the sliders beside the command box
 
 Choose the microphone and wait for **Listening**. Speak a command or a sequence. Pause briefly or click the microphone again to finish. For a longer request, hold **Space** outside interactive controls. Local recording waits through pauses until you release the key. A recording that exceeds 20 seconds is cancelled. Browser speech may finish earlier. Press **Esc** to cancel. The first microphone request may require permission from the browser or operating system. Keep Aperture in the foreground. If the permission prompt moves focus elsewhere, return to Windows and start a fresh command after granting permission.
 
-Open **Examples** for commands in the selected language. You can always type them. **Speak status on this device** uses an available local voice to announce readiness, completion or a problem. It never reads page text, names, field values or planner output aloud. Only the final transcript is considered. Audio from the room can be misheard, so check the displayed destination, text and site before confirming. Never dictate credentials, verification codes or private data.
+Open **Examples** for commands in the selected language. Choose a command to edit it before running. **Across windows** includes commands with two steps and shows how to link them in that language. If a recording fails before a final transcript arrives, your typed draft stays in the command box. If the words are wrong, correct them before trying again.
+
+**Speak status on this device** uses an available local voice to announce readiness, completion or a problem. It never reads page text, names, field values or planner output aloud. Only the final transcript is considered. Audio from the room can be misheard, so check the displayed destination, text and site before confirming. Never dictate credentials, verification codes or private data.
 
 | Intent | Examples | What happens |
 | --- | --- | --- |

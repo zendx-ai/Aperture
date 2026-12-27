@@ -9,7 +9,7 @@ import {
   type CollectionPreset,
 } from "./collection-presets";
 import { managementExamples } from "./voice-templates";
-import { shortcutExample } from "./voice-shortcuts";
+import { englishShortcuts, shortcutExamples } from "./voice-shortcuts";
 import { occupied } from "./common";
 import { windowCollectionLimit } from "./window-actions";
 
@@ -110,12 +110,16 @@ export function Examples({
   const task = labelFor(state.tasks.find((t) => !t.archived));
   const proxy = labelFor(state.proxies.find((p) => !p.legacy));
   const saved = managementExamples(language, { profile, task, proxy });
+  const quick = shortcutExamples(language) ?? englishShortcuts;
   const second = tiles[1]?.number;
   const practice = tiles.find((t) => URL.parse(t.url)?.pathname === "/lab/tasks");
   const commands = [
-    ...(second ? ["Window " + second + ", scroll down", "Next window"] : ["Scroll down"]),
-    "Show controls",
-    "Collect articles",
+    second ? quick.numbered(second) : quick.down,
+    quick.up,
+    quick.controls,
+    quick.articles,
+    quick.links,
+    ...(second && quick.language === "en" ? ["Next window"] : []),
     ...(practice ? ["Window " + practice.number + ", type apples into Search products"] : []),
   ];
   function group(title: string, items: string[], help: string) {
@@ -146,13 +150,14 @@ export function Examples({
       : "Open a browser first. The practice pages work without an account.",
   );
   const plans = group(
-    "Multiple steps",
+    "Across windows",
     [
-      shortcutExample(language) ?? "All windows, collect articles",
-      "All windows, scroll down then collect articles",
-      "All windows, collect headings then collect links",
+      quick.allArticles,
+      quick.scrollCollect,
+      quick.collectBoth,
+      ...(quick.language === "en" ? ["All windows, collect headings then collect links"] : []),
     ],
-    "Link up to eight steps with “then”. Review the destinations before running.",
+    "Link up to eight steps with “" + quick.connector + "”. Review the windows before running.",
   );
   const settings = group(
     "Profiles and tasks",
