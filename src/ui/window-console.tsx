@@ -1,9 +1,10 @@
 import {
   ArrowUp,
   AudioLines,
+  ListChecks,
   Check,
   ChevronDown,
-  Command,
+  Layers,
   Lightbulb,
   Mic,
   SlidersHorizontal,
@@ -11,23 +12,22 @@ import {
   X,
   LoaderCircle,
 } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { VoiceFields } from "./voice-settings";
-import { useWindowCommand, windowNames, type WindowControllerInput } from "./use-window-command";
+import { windowNames } from "./window-runner";
+import { managementExamples } from "./voice-templates";
+import { CollectFromWindows, PlanSetup, Examples, profileExample } from "./window-tools";
+import { voiceLanguages } from "./voice-language";
+import { useWindowCommand, type WindowControllerInput } from "./use-window-command";
 
 type Props = WindowControllerInput & {
+  picked?: { id: string };
   narrow: boolean;
   onCollections: (id: string) => void;
+  onRun: (taskId: string, runId: string) => void;
+  onProfile: (id: string) => void;
 };
 
-const examples = [
-  "Window 2, scroll down",
-  "All windows, scroll up",
-  "Next window",
-  "Show controls",
-  "Next tab",
-  "Collect articles",
-  "窗口二，向下滚动",
-];
 const phaseLabel = {
   starting: "Connecting microphone…",
   listening: "Listening…",
@@ -38,6 +38,20 @@ export function WindowConsole(props: Props) {
   const { config, narrow, onCollections, selected, tiles } = props;
   const {
     input,
+    mic,
+    canRecord,
+    togglePanel,
+    collectionTargets,
+    setCollectionTargets,
+    closePanel,
+    chooseExample,
+    startCollection,
+    assistant,
+    toggleAssistant,
+    includeLabels,
+    setIncludeLabels,
+    allWindows,
+    shareWindows,
     reviewHeading,
     text,
     change,
@@ -57,10 +71,53 @@ export function WindowConsole(props: Props) {
     begin,
     cancel,
     confirm,
+    editRequest,
     send,
   } = useWindowCommand(props);
+  const reviewArea = useRef<HTMLDivElement>(null);
+  const [details, setDetails] = useState<"fits" | "more" | "end">("fits");
+  useLayoutEffect(() => {
+    const box = reviewArea.current;
+    if (!box || !review) {
+      setDetails("fits");
+      return;
+    }
+    const update = () => {
+      const overflow = box.scrollHeight - box.clientHeight;
+      setDetails(overflow <= 3 ? "fits" : overflow - box.scrollTop > 3 ? "more" : "end");
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(box);
+    for (const child of box.children) observer.observe(child);
+    box.addEventListener("scroll", update);
+    update();
+    return () => {
+      observer.disconnect();
+      box.removeEventListener("scroll", update);
+    };
+  }, [review]);
+  const saved = tiles.length ? undefined : profileExample(props.state);
+  const group = assistant && allWindows;
+  const assistantReady = !!config.service?.planner?.available;
+  const assistantTitle = assistant
+    ? "Use quick commands"
+    : !assistantReady
+      ? "Set up the assistant"
+      : !tiles.length
+        ? "Open a window first"
+        : "Ask the assistant to plan a request";
+  const target = group
+    ? windowNames(tiles)
+    : selected
+      ? "Window " + selected.number + " · " + selected.name
+      : "Voice or text";
   return (
-    <section className="windows-command" aria-label="Voice and text control">
+    <section
+      className={
+        "windows-command" + (review ? " reviewing" : "") + (tiles.length ? " has-windows" : "")
+      }
+      aria-label="Voice and text control"
+    >
       <form
         className="windows-compose"
         onSubmit={(e) => {
@@ -69,6 +126,7 @@ export function WindowConsole(props: Props) {
         }}
       >
         <button
+          ref={mic}
           className={"window-mic" + (phase ? " active" : "")}
           type="button"
           aria-label={
@@ -88,9 +146,9 @@ export function WindowConsole(props: Props) {
                 ? "Transcribing audio"
                 : phase
                   ? "Finish recording"
-                  : "Speak one command · Hold Space"
+                  : "Speak a command or plan · Hold Space"
           }
-          disabled={!ready || busy || !!review || phase === "processing"}
+          disabled={(!ready && canRecord) || busy || !!review || phase === "processing"}
           onClick={() => begin()}
         >
           {phase === "processing" || phase === "starting" ? (
@@ -112,16 +170,20 @@ export function WindowConsole(props: Props) {
               <>
                 <AudioLines size={14} />
                 {phaseLabel[phase]}{" "}
-                {recordingTarget ? "· Window " + recordingTarget.number + " locked" : ""}
+                {group
+                  ? "· " + windowNames(tiles)
+                  : recordingTarget
+                    ? "· Window " + recordingTarget.number + " locked"
+                    : ""}
               </>
             ) : review ? (
               "Review · " + windowNames(review.tiles)
             ) : progress ? (
               progress.title + " · " + windowNames(progress.tiles)
-            ) : selected ? (
-              "Window " + selected.number + " · " + selected.name
+            ) : panel === "collect" ? (
+              "Collect · " + windowNames(collectionTargets)
             ) : (
-              "Voice or text"
+              (assistant ? "Assistant · " : "") + target
             )}
           </label>
           <input
@@ -133,24 +195,36 @@ export function WindowConsole(props: Props) {
             maxLength={1400}
             ref={input}
             value={phase ? partial : text}
-            readOnly={disabled || !!review}
+            readOnly={disabled || !!review || panel === "collect"}
             onChange={(e) => change(e.target.value)}
             placeholder={
-              phase
-                ? phase === "starting"
-                  ? "Wait for the microphone…"
-                  : phase === "listening"
-                    ? "Speak now…"
-                    : "Processing audio…"
-                : review
-                  ? "Check the destination below"
-                  : !tiles.length
-                    ? "Open a browser to get started"
-                    : narrow
-                      ? "Scroll down"
-                      : tiles.length > 1
-                        ? "Try “Window " + tiles[1].number + ", scroll down”"
-                        : "Try “Scroll down” or “Collect articles”"
+              panel === "collect"
+                ? "Choose what to save below"
+                : phase
+                  ? phase === "starting"
+                    ? "Wait for the microphone…"
+                    : phase === "listening"
+                      ? "Speak now…"
+                      : "Processing audio…"
+                  : review
+                    ? "Check the destination below"
+                    : !tiles.length
+                      ? ready
+                        ? saved
+                          ? "Try “" +
+                            managementExamples(config.options.language, {
+                              profile: saved.name,
+                            })[0] +
+                            "”"
+                          : "Enter a saved profile command"
+                        : "Open a browser to get started"
+                      : assistant
+                        ? "Describe what to do in your windows"
+                        : narrow
+                          ? "Scroll down"
+                          : tiles.length > 1
+                            ? "Try “All windows, scroll down then collect articles”"
+                            : "Try “Scroll down” or “Collect articles”"
             }
           />
         </div>
@@ -169,19 +243,47 @@ export function WindowConsole(props: Props) {
             className="window-send"
             type="submit"
             aria-label="Run window command"
-            disabled={!ready || !text.trim()}
+            disabled={!ready || !text.trim() || panel === "collect"}
           >
             <ArrowUp size={18} />
           </button>
         )}
         <div className="window-tools">
+          {!!tiles.length && (
+            <button
+              type="button"
+              disabled={disabled || !!review}
+              className="button quiet small"
+              aria-label="Collect from windows"
+              title="Collect page content"
+              aria-expanded={panel === "collect"}
+              onClick={() => togglePanel("collect")}
+            >
+              <Layers size={16} />
+              <span>Collect</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="button quiet small"
+            aria-label="Planning assistant"
+            aria-pressed={assistant}
+            aria-expanded={assistantReady ? undefined : panel === "assistant"}
+            disabled={disabled || !!review || (assistantReady && !tiles.length)}
+            title={assistantTitle}
+            onClick={toggleAssistant}
+          >
+            <ListChecks size={16} />
+            <span>Assistant</span>
+          </button>
           <button
             disabled={disabled || !!review}
             type="button"
             className="button quiet small"
             aria-expanded={panel === "examples"}
             aria-label="Command examples"
-            onClick={() => setPanel(panel === "examples" ? null : "examples")}
+            title="Command examples"
+            onClick={() => togglePanel("examples")}
           >
             <Lightbulb size={16} />
             <span>Examples</span>
@@ -194,29 +296,59 @@ export function WindowConsole(props: Props) {
             aria-label="Voice settings"
             aria-expanded={panel === "voice"}
             title="Voice settings"
-            onClick={() => setPanel(panel === "voice" ? null : "voice")}
+            onClick={() => togglePanel("voice")}
           >
             <SlidersHorizontal size={16} />
-            <span>
-              {config.options.language === "en" ? "English" : "中文"} ·{" "}
-              {config.options.provider === "browser"
-                ? "Browser"
-                : config.local
-                  ? "Local"
-                  : "Set up"}
+            <span className="window-settings-label">Voice</span>
+            <span className="window-language-label">
+              Voice ·{" "}
+              {voiceLanguages.find(([id]) => id === config.options.language)?.[1].split(" · ")[0] ??
+                config.options.language}
             </span>
           </button>
         </div>
       </form>
+      {assistant && !panel && !review && !disabled && (
+        <div className="window-assistant">
+          {tiles.length > 1 && (
+            <select
+              className="window-scope"
+              aria-label="Assistant windows"
+              value={allWindows ? "all" : "selected"}
+              onChange={(event) => shareWindows(event.target.value === "all")}
+            >
+              <option value="selected">Window {selected?.number} only</option>
+              <option value="all">All {tiles.length} windows</option>
+            </select>
+          )}
+          <span>
+            <strong>{config.service?.planner?.model}</strong> receives your request, language and
+            window numbers.{" "}
+            {config.service?.planner?.hosted
+              ? "Review before sending outside this device."
+              : "This server may forward requests to a provider."}{" "}
+            Review before running.
+          </span>
+          <label className="checkbox-field">
+            <input
+              type="checkbox"
+              checked={includeLabels}
+              disabled={!selected?.eligible}
+              onChange={(e) => setIncludeLabels(e.target.checked)}
+            />
+            Review control names from window {selected?.number} before sharing
+          </label>
+        </div>
+      )}
       {panel === "voice" && (
         <div className="window-tray voice-preferences">
           <div className="window-between">
             <h3>Voice control</h3>
-            <button className="button quiet small" onClick={() => setPanel(null)}>
+            <button className="button quiet small" onClick={closePanel}>
               Done
             </button>
           </div>
-          <VoiceFields config={config} />
+          <VoiceFields config={config} compact assistant={assistant} />
           {config.options.provider === "local" && !config.local && config.browser && (
             <button
               type="button"
@@ -246,79 +378,109 @@ export function WindowConsole(props: Props) {
             <button className="button primary small" onClick={() => begin(true)}>
               Use browser speech
             </button>
-            <button className="button secondary small" onClick={() => setPanel(null)}>
+            <button className="button secondary small" onClick={closePanel}>
               Cancel
             </button>
           </div>
         </div>
       )}
       {panel === "examples" && (
-        <div className="window-tray">
-          <div className="window-between">
-            <h3>
-              <Command size={15} /> Try a command
-            </h3>
-            <button type="button" className="button quiet small" onClick={() => setPanel(null)}>
-              Done
-            </button>
-          </div>
-          <p>
-            Click the microphone or hold <kbd>Space</kbd> outside a control. Wait for “Listening”
-            before speaking.
-          </p>
-          <div className="window-examples">
-            {examples.map((example) => (
-              <button
-                type="button"
-                key={example}
-                className="button secondary small"
-                onClick={() => {
-                  change(example);
-                  setPanel(null);
-                  input.current?.focus();
-                }}
-              >
-                {example}
-              </button>
-            ))}
-          </div>
-          <p>
-            Give a window number or use the selected window. Scroll or collect across windows. Try
-            “Click Search” or “Type apples into Search” to review a labeled action. Avoid sensitive
-            text.
-          </p>
-        </div>
+        <Examples
+          state={props.state}
+          tiles={tiles}
+          language={config.options.language}
+          choose={chooseExample}
+          close={closePanel}
+        />
+      )}
+      {panel === "assistant" && (
+        <PlanSetup
+          close={closePanel}
+          choose={chooseExample}
+          reason={config.service?.planner?.reason}
+          canTry={!!tiles.length}
+        />
+      )}
+      {panel === "collect" && (
+        <CollectFromWindows
+          close={closePanel}
+          tiles={tiles}
+          selected={selected}
+          prepare={startCollection}
+          highlight={setCollectionTargets}
+          picked={props.picked}
+        />
       )}
       {review && (
         <div className="window-tray window-review" role="group" aria-label="Review command">
-          <div>
+          <div
+            ref={reviewArea}
+            className={"window-review-content" + (review.steps ? " has-steps" : "")}
+            role="region"
+            aria-label="Review details"
+            tabIndex={0}
+          >
             <h3 ref={reviewHeading} tabIndex={-1}>
               {review.title}
             </h3>
-            <p>
-              {review.tiles
-                .map(
-                  (tile) =>
-                    "Window " +
-                    tile.number +
-                    " · " +
-                    tile.name +
-                    " · " +
-                    (review.control?.origin ?? URL.parse(tile.url)?.origin ?? "New tab"),
-                )
-                .join(" / ")}
-            </p>
+            {review.goal && (
+              <p>
+                Request · <bdi>{review.goal}</bdi>
+              </p>
+            )}
+            {review.steps && (
+              <ol className="window-steps">
+                {review.steps.map((step, index) => (
+                  <li key={index}>
+                    <bdi>{step}</bdi>
+                  </li>
+                ))}
+              </ol>
+            )}
+            <div className="window-targets">
+              {review.details.map((detail, index) => (
+                <p key={index}>
+                  <bdi>{detail}</bdi>
+                </p>
+              ))}
+              {review.identifiers?.length ? (
+                <details>
+                  <summary>Show saved IDs</summary>
+                  {review.identifiers.map((item) => (
+                    <p key={item}>
+                      <bdi>{item}</bdi>
+                    </p>
+                  ))}
+                </details>
+              ) : null}
+            </div>
           </div>
           <div className="button-row">
+            {details !== "fits" && (
+              <button
+                type="button"
+                className="button quiet small window-more"
+                aria-disabled={details === "end"}
+                onClick={() => {
+                  if (details === "end") return;
+                  const box = reviewArea.current;
+                  if (box)
+                    box.scrollBy({ top: Math.max(40, box.clientHeight - 24), behavior: "instant" });
+                }}
+              >
+                More details <ChevronDown size={14} />
+              </button>
+            )}
             <button className="button secondary small" onClick={cancel}>
               Cancel
             </button>
+            {review.canEdit && (
+              <button type="button" className="button secondary small" onClick={editRequest}>
+                Edit request
+              </button>
+            )}
             <button type="button" className="button primary small" onClick={confirm}>
-              {review.collection
-                ? "Collect records"
-                : review.control?.kind === "fill"
-                  ? "Type in window " + review.tiles[0].number
-                  : "Confirm action"}
+              {review.button}
             </button>
           </div>
         </div>
@@ -339,8 +501,38 @@ export function WindowConsole(props: Props) {
             className={"window-feedback" + (feedback.failed ? " error" : "")}
             role={feedback.failed ? "alert" : "status"}
           >
-            {feedback.failed ? <X size={15} /> : <Check size={15} />}
+            {feedback.failed ? (
+              <X size={15} />
+            ) : feedback.stopped ? (
+              <Square size={14} />
+            ) : feedback.advice ? (
+              <Lightbulb size={15} />
+            ) : (
+              <Check size={15} />
+            )}
             <span>{feedback.message}</span>
+            {feedback.run && (
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() => {
+                  if (feedback.run) props.onRun(feedback.run.taskId, feedback.run.runId);
+                }}
+              >
+                View run
+              </button>
+            )}
+            {feedback.profileId && (
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() => {
+                  if (feedback.profileId) props.onProfile(feedback.profileId);
+                }}
+              >
+                Open profile
+              </button>
+            )}
             <button className="button quiet small" aria-label="Dismiss result" onClick={dismiss}>
               <X size={14} />
             </button>

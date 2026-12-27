@@ -35,6 +35,8 @@ type Props = {
   preferredId: string | null;
   onOpenSession: (id: string, profileId: string) => void;
   onCollections: (id: string) => void;
+  onRun: (taskId: string, runId: string) => void;
+  onProfile: (id: string) => void;
   rememberWindow: (id: string, profileId: string) => void;
 };
 
@@ -416,8 +418,10 @@ function WindowEmpty({
       </div>
       <h2>Put browsers side by side</h2>
       <p>
-        Start a profile or open the local practice pages. Each live session gets a window number, so
-        you can speak or type a command without switching tabs.
+        {spaces >= 2
+          ? "Open two practice pages, then choose Collect to save articles from both."
+          : "Open a practice page, then choose Collect to save its articles."}{" "}
+        You can also say or type a window number and command.
       </p>
       <button className="button primary" disabled={disabled} onClick={start}>
         <LayoutGrid size={16} />
@@ -434,6 +438,8 @@ export default function WindowBoard({
   rememberWindow,
   onOpenSession,
   onCollections,
+  onRun,
+  onProfile,
 }: Props) {
   const { execute, connectionError, pendingFor, notify, refresh: refreshState } = useClient();
   // A site can navigate without a workspace command or state event. Coalesce
@@ -449,6 +455,9 @@ export default function WindowBoard({
   const config = useVoiceOptions();
   const tiles = windowTiles(state, slots);
   const [selection, setSelection] = useState(preferredId);
+  // A second click on the same tile is still an explicit choice, for
+  // example after selecting All in the open collection form.
+  const [picked, setPicked] = useState<{ id: string }>();
   const [paused, setPaused] = useState(false);
   const [compact, setCompact] = useState(true);
   const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 785px)").matches);
@@ -491,6 +500,7 @@ export default function WindowBoard({
     if (selected?.id) setSelection(selected.id);
   }, [selected?.id]);
   function focus(tile: Tile) {
+    setPicked({ id: tile.id });
     setSelection(tile.id);
     rememberWindow(tile.id, tile.session.profileId);
     const element = document.querySelector<HTMLElement>('[data-window="' + tile.number + '"]');
@@ -555,6 +565,9 @@ export default function WindowBoard({
     <div className={"windows-page" + (fit ? " fit" : "")}>
       <div className="windows-shell">
         <WindowConsole
+          picked={picked}
+          state={state}
+          opened={setSelection}
           narrow={narrow}
           config={config}
           tiles={tiles}
@@ -563,6 +576,8 @@ export default function WindowBoard({
           onRefresh={refresh}
           onTargets={setTargets}
           onCollections={onCollections}
+          onRun={onRun}
+          onProfile={onProfile}
         />
         <div className="windows-controls">
           <h2>
@@ -658,6 +673,11 @@ export default function WindowBoard({
             )}
           </div>
         </div>
+        {!spaces && narrow && (
+          <p className="window-notice">
+            At capacity. Stop a session or raise the limit in Settings.
+          </p>
+        )}
         {launching && (
           <div className="window-notice" role="status">
             Starting a browser…

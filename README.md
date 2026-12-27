@@ -50,7 +50,7 @@ All screenshots below were captured from the running workspace against synthetic
 
 ### Windows and Voice Control
 
-Watch live sessions side by side. Say or type **“Window two, scroll down”** to direct one browser, or **“All windows, collect articles”** to review a capture across sessions. Each result links to its own collection. [Try the practice pair](docs/windows.md) with no external accounts.
+Watch live sessions side by side. Say or type **“All windows, scroll down then collect articles”** and review the destinations before running. [Voice workflows](docs/voice-workflows.md) also cover saved profiles, connection assignments, named tasks and the optional Freefall provider integration.
 
 <p align="center">
   <img src="docs/assets/workspace-windows.jpg" alt="Four independent Aperture sessions in a two-by-two layout with a numbered command bar" width="100%" />
@@ -101,7 +101,7 @@ Manage profiles, groups, tags, proxies, live sessions, input pacing, human takeo
 
 | Area | Included in Current Source |
 | --- | --- |
-| **Windows & Voice** | Stable session numbers, bounded live previews, keyboard and voice commands in English and Mandarin, review before changes and explicit local or browser recognition. |
+| **Windows & Voice** | Live previews, 16 named speech languages, reviewed plans of up to eight steps and optional local natural-language planning. |
 | **Profiles & Fleet** | Persistent profiles with search, tags, groups, templates (`1–100` profile instantiation), CSV batch import, duplication, tracked bulk actions, Trash/restore/purge, cookie export/import (JSON & Netscape), encrypted portable ZIP archives, and disposable Quick sessions. |
 | **Proxies & Region Matching** | Save HTTP, HTTPS or SOCKS5 connections with encrypted credentials. [Require a fixed exit IP](docs/proxy-pools.md) per profile, check routes, import a list, or verify a country before launch. Native browsers use a local relay. The Linux worker uses its own relay. |
 | **Multi-Engine Runtimes** | Regular **Native Chromium**, explicit source-built **Native Canvas Privacy** (Intel macOS, transform-safe Canvas text variation), and experimental **Docker Linux Worker** (`aperture/fingerprint:150.0.7871.186`). Actual engine capabilities and qualification are surfaced in the UI. |
@@ -188,7 +188,9 @@ npm run setup:voice
 npm run start:voice
 ```
 
-This opt-in setup builds whisper.cpp locally and verifies a 148 MB multilingual model. Open **Windows** and choose **Open practice pair**. The microphone stays off until you start it. You can type commands without a speech provider. See [speech privacy, setup and supported commands](docs/windows.md).
+For open-ended goals, [set up a local planner](docs/voice-workflows.md#install-the-optional-local-planner) with `npm run setup:assistant` and `npm run start:assistant`. The combined setup downloads about 3.2 GB of verified models. The optional [Freefall integration](docs/voice-workflows.md#use-a-freefall-provider) uses a separately installed text provider.
+
+The speech setup builds whisper.cpp locally and verifies a 148 MB multilingual model. Open **Windows** and choose **Open practice pair**. The microphone stays off until you start it. You can type commands without a speech provider. See [speech privacy, setup and supported commands](docs/windows.md).
 
 ### Desktop App & Development Mode
 

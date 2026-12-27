@@ -19,6 +19,8 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 
 The interactive page opens directly in a browser from this checkout. In a source viewer that displays HTML text, download/open the file or use the local preview instructions in [Documentation maintenance](DOCUMENTATION.md#preview-and-check).
 
+[Voice workflows](voice-workflows.md) covers ordered plans, multilingual shortcuts, reviewed profile actions, local planning and the optional Freefall provider bridge.
+
 ## Connect an agent
 
 [Measure agent workloads](agent-benchmarks.md) with a local form and a 30,000-row fixture.

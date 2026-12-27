@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,16 +25,54 @@ import (
 const voiceMaxAudio = 20 * 16000 * 2
 const voiceMaxOutput = 16 << 10
 
+// The pinned whisper.cpp g_lang table. The installed model still determines
+// actual recognition quality and support (for example, English-only models).
+var localVoiceLanguages = strings.Fields("auto en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue")
+var voiceTag = regexp.MustCompile(`^([a-z]{2,3})(?:[-_][a-z]{4})?(?:[-_](?:[a-z]{2}|[0-9]{3}))?$`)
+
+// Keep validated regional tags in the UI. The local recognizer only accepts
+// the base language, and its argument must never be arbitrary user text.
+func speechOptions(raw string) (string, bool, bool) {
+	if raw == "" {
+		return "en", false, true
+	}
+	q, err := url.ParseQuery(raw)
+	if err != nil || len(q["language"]) != 1 {
+		return "", false, false
+	}
+	translate := false
+	for key, values := range q {
+		if key == "language" {
+			continue
+		}
+		if key != "translate" || len(values) != 1 || values[0] != "true" {
+			return "", false, false
+		}
+		translate = true
+	}
+	lang := strings.ToLower(q.Get("language"))
+	if lang == "detect" || lang == "auto" {
+		return "auto", translate, true
+	}
+	tag := voiceTag.FindStringSubmatch(lang)
+	if tag == nil || !slices.Contains(localVoiceLanguages, tag[1]) {
+		return "", false, false
+	}
+	return tag[1], translate, true
+}
+
 // Configuration comes only from the trusted launch environment, never a command
 // or target page. Transcription returns text; it cannot dispatch workspace work.
 type speechService struct {
-	cli, model string
-	mu         sync.Mutex
-	timeout    time.Duration
+	planner                *voicePlanner
+	cli, model, largeModel string
+	largeUnavailable       bool
+	mu                     sync.Mutex
+	timeout                time.Duration
 }
 
 func newSpeechService() *speechService {
-	s := &speechService{timeout: 45 * time.Second}
+	s := &speechService{planner: newVoicePlanner(), timeout: 45 * time.Second}
 	model := os.Getenv("APERTURE_VOICE_MODEL")
 	cli := os.Getenv("APERTURE_WHISPER_CLI")
 	if cli == "" {
@@ -57,6 +97,14 @@ func newSpeechService() *speechService {
 		return s
 	}
 	s.cli, s.model = cli, model
+	if large := os.Getenv("APERTURE_VOICE_LARGE_MODEL"); large != "" {
+		info, err := os.Stat(large)
+		if !filepath.IsAbs(large) || err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			s.largeUnavailable = true
+		} else {
+			s.largeModel = large
+		}
+	}
 	return s
 }
 
@@ -66,26 +114,26 @@ func (s *Server) voiceRoute(w http.ResponseWriter, r *http.Request, p domain.Pri
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	v := s.speech
+	if r.URL.Path == "/api/voice/plan" {
+		v.planner.handle(w, r)
+		return
+	}
 	if r.URL.Path == "/api/voice" && r.Method == http.MethodGet {
 		if v.cli == "" {
-			writeJSON(w, 200, map[string]any{"available": false, "reason": "Local speech recognition is not configured. Set APERTURE_VOICE_MODEL and install whisper-cli, then restart Aperture."})
+			writeJSON(w, 200, map[string]any{"available": false, "planner": v.planner.status, "reason": "Local speech recognition is not configured. Set APERTURE_VOICE_MODEL and install whisper-cli, then restart Aperture."})
 			return
 		}
-		writeJSON(w, 200, map[string]bool{"available": true})
+		writeJSON(w, 200, map[string]any{"available": true, "planner": v.planner.status, "languages": localVoiceLanguages, "largeModel": v.largeModel != "", "largeUnavailable": v.largeUnavailable})
 		return
 	}
 	if r.URL.Path != "/api/voice/transcribe" || r.Method != http.MethodPost {
 		writeError(w, 405, "METHOD_NOT_ALLOWED", "Use the supported speech request method.", "")
 		return
 	}
-	language := "en"
-	if r.URL.RawQuery != "" {
-		query, err := url.ParseQuery(r.URL.RawQuery)
-		language = query.Get("language")
-		if err != nil || len(query) != 1 || len(query["language"]) != 1 || (language != "en" && language != "zh") {
-			writeError(w, 400, "VOICE_LANGUAGE", "Choose English or Mandarin once using language=en or language=zh.", "")
-			return
-		}
+	language, translate, valid := speechOptions(r.URL.RawQuery)
+	if !valid {
+		writeError(w, 400, "VOICE_LANGUAGE", "Choose one supported language code or auto. Regional variants use the base language.", "")
+		return
 	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "audio/wav" {
@@ -128,7 +176,23 @@ func (s *Server) voiceRoute(w http.ResponseWriter, r *http.Request, p domain.Pri
 	defer os.RemoveAll(dir)
 	// Keep the audio on a pipe. Bound the recognizer to its own private
 	// working directory and leave service credentials out of its environment.
-	cmd := exec.CommandContext(ctx, v.cli, "-m", v.model, "-f", "-", "-l", language, "-nt", "-np", "-otxt")
+	model := v.model
+	// Turbo is for transcription. Keep English and Mandarin on the smaller
+	// recognizer and request translation only from the configured base model.
+	if language != "en" && language != "zh" && !translate {
+		if v.largeUnavailable {
+			writeError(w, 503, "VOICE_UNAVAILABLE", "Check the additional language model and restart Aperture.", "")
+			return
+		}
+		if v.largeModel != "" {
+			model = v.largeModel
+		}
+	}
+	args := []string{"-m", model, "-f", "-", "-l", language, "-nt", "-np", "-otxt"}
+	if translate {
+		args = append(args, "-tr")
+	}
+	cmd := exec.CommandContext(ctx, v.cli, args...)
 	cmd.Dir = dir
 	cmd.Stdin = bytes.NewReader(audio)
 	cmd.Env = []string{"TMPDIR=" + dir, "TEMP=" + dir, "TMP=" + dir}

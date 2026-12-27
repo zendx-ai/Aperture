@@ -23,7 +23,7 @@ flowchart LR
 
 ## Windows and speech
 
-The Windows view maps each live browsing session to a stable number within the interface. It fetches visible previews through the existing authenticated image endpoint and limits outstanding requests to two. The command parser accepts operator input only. It never treats captured page content as instructions. Keyboard and voice use the same plan and review path.
+The Windows view maps each live browsing session to a stable number within the interface. It fetches visible previews through the existing authenticated image endpoint and limits outstanding requests to two. Keyboard and speech share a bounded command parser. A separately enabled planner can propose steps for review. Captured page content is untrusted. Only reviewed labels can be included as optional context. See [ADR 0010](adr/0010-reviewed-voice-workflows.md) for the review protocol.
 
 The local speech endpoint checks human authority, bounds mono WAV input and runs one configured recognizer at a time with an isolated working directory and a limited environment. The handler only returns text. The trusted UI resolves its destination and the workspace validates the control grant, generation, active page and document again before guarded input. See [ADR 0008](adr/0008-window-control.md) for the cancellation boundary and [the API](API.md#http) for supported formats.
 

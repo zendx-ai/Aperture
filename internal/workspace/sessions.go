@@ -99,6 +99,7 @@ func commandOrigins(c domain.Command) []string {
 }
 
 type sessionStartOptions struct {
+	ExpectedProfile     *domain.ExpectedProfile
 	ConsoleCapture      bool
 	Dialogs             domain.DialogPolicy
 	OpenStartURL        bool
@@ -149,6 +150,10 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		if profile.TrashedAt != nil {
 			w.lifecycleMu.Unlock()
 			return data, fail("profile_trashed", "Restore this trashed profile before starting a session.", 409)
+		}
+		if err = w.checkProfileReview(profile, startOptions.ExpectedProfile); err != nil {
+			w.lifecycleMu.Unlock()
+			return data, err
 		}
 		if profile.ProxyID != nil && *profile.ProxyID != "" {
 			w.mu.Lock()

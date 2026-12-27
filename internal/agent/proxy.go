@@ -10,13 +10,14 @@ import (
 // Proxy credentials belong in the private provisioning channel. MCP deals
 // with saved IDs and an operator-supplied address only.
 type proxyToolInput struct {
-	Operation       string                 `json:"operation"`
-	ProxyID         string                 `json:"proxyId,omitempty"`
-	ProfileID       string                 `json:"profileId,omitempty"`
-	ExpectedProxyIP string                 `json:"expectedProxyIp,omitempty"`
-	ProxyGuard      *domain.ProxyEditGuard `json:"proxyGuard,omitempty"`
-	Cursor          string                 `json:"cursor,omitempty"`
-	Limit           *int                   `json:"limit,omitempty"`
+	ExpectedProfile *domain.ExpectedProfile `json:"expectedProfile,omitempty"`
+	Operation       string                  `json:"operation"`
+	ProxyID         string                  `json:"proxyId,omitempty"`
+	ProfileID       string                  `json:"profileId,omitempty"`
+	ExpectedProxyIP string                  `json:"expectedProxyIp,omitempty"`
+	ProxyGuard      *domain.ProxyEditGuard  `json:"proxyGuard,omitempty"`
+	Cursor          string                  `json:"cursor,omitempty"`
+	Limit           *int                    `json:"limit,omitempty"`
 }
 
 func proxyCommand(in proxyToolInput) (domain.Command, error) {
@@ -24,8 +25,8 @@ func proxyCommand(in proxyToolInput) (domain.Command, error) {
 	if in.Operation != "list" && (in.Cursor != "" || in.Limit != nil) {
 		return empty, fmt.Errorf("only list accepts cursor or limit")
 	}
-	if in.ProxyGuard != nil && in.Operation != "bind" && in.Operation != "unpin" {
-		return empty, fmt.Errorf("proxyGuard applies to bind and unpin only")
+	if (in.ExpectedProfile != nil || in.ProxyGuard != nil) && in.Operation != "bind" && in.Operation != "unpin" {
+		return empty, fmt.Errorf("expectedProfile and proxyGuard apply to bind and unpin only")
 	}
 	switch in.Operation {
 	case "list":
@@ -57,5 +58,5 @@ func proxyCommand(in proxyToolInput) (domain.Command, error) {
 	if in.ProxyGuard != nil {
 		patch["proxyGuard"] = in.ProxyGuard
 	}
-	return domain.Command{Type: "profile.update", ProfileID: in.ProfileID, Input: jsonInput(patch)}, nil
+	return domain.Command{Type: "profile.update", ExpectedProfile: in.ExpectedProfile, ProfileID: in.ProfileID, Input: jsonInput(patch)}, nil
 }

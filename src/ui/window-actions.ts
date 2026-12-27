@@ -3,7 +3,7 @@ import { collectionSelectors } from "./collection-presets";
 import type { CommandDraft } from "./client";
 import { query } from "./client";
 import {
-  parseCommand,
+  type WindowPlan,
   resolveControl,
   type CommandSource,
   type WindowIntent,
@@ -44,7 +44,10 @@ export function collectionCommand(
   };
 }
 function simpleAction(
-  action: Exclude<WindowIntent, { kind: "click" | "fill" | "collect" | "scroll" }>,
+  action: Exclude<
+    WindowIntent,
+    { kind: "click" | "fill" | "hover" | "select" | "collect" | "scroll" | "wait" | "check" }
+  >,
   tile: Tile,
 ): [string, BrowserAction] {
   switch (action.kind) {
@@ -75,7 +78,7 @@ function simpleAction(
 type ReviewedControl = {
   source: CommandSource;
   requestedLabel: string;
-  kind: "click" | "fill";
+  kind: "click" | "fill" | "hover" | "select";
   ref: string;
   name: string;
   tag: string;
@@ -84,6 +87,8 @@ type ReviewedControl = {
   origin: string;
 };
 async function inspect(tile: Tile, live: () => WindowSnapshot, signal: AbortSignal) {
+  signal.throwIfAborted();
+  assertTarget(tile, live().tiles);
   const result = await query(
     {
       type: "session.observe",
@@ -107,6 +112,34 @@ async function inspect(tile: Tile, live: () => WindowSnapshot, signal: AbortSign
     throw new Error("The page changed. Inspect it and try again.");
 
   return observation;
+}
+
+// Optional context is deliberately restricted to the selected top document.
+// Review every label before any are sent. Values and screenshots stay out.
+export async function inspectForPlanning(
+  tile: Tile,
+  live: () => WindowSnapshot,
+  signal: AbortSignal,
+) {
+  const observation = await inspect(tile, live, signal);
+  const origin = URL.parse(observation.url)?.origin;
+  if (!origin || origin === "null") return [];
+  const labels = observation.elements
+    .filter(
+      (el) =>
+        !el.sensitive &&
+        el.name !== el.tag &&
+        el.frame &&
+        !el.frame.path.length &&
+        el.frame.origin === origin &&
+        !["password", "email", "tel", "hidden", "file"].includes(el.type ?? "") &&
+        !/password|passcode|verification|one.time|secret|token|cvv|otp|密码|验证码|@|:\/\//i.test(
+          el.name,
+        ),
+    )
+    .map((el) => el.name.trim())
+    .filter((name) => name && name.length <= 100);
+  return [...new Set(labels)].slice(0, 24);
 }
 
 function reviewControl(
@@ -172,17 +205,14 @@ export async function recheckControl(
 }
 
 export async function preparePlan(
-  text: string,
+  { numbers, action }: WindowPlan,
   source: WindowSnapshot,
   live: () => WindowSnapshot,
   signal: AbortSignal,
   reportTarget: (targets: Tile[]) => void,
+  guard: (tile: Tile) => void,
   input: CommandSource,
 ): Promise<Plan> {
-  const { numbers, action } = parseCommand(text, {
-    selected: source.selected,
-    numbers: source.tiles.map((tile) => tile.number),
-  });
   const tiles = numbers.map((number) => source.tiles.find((tile) => tile.number === number)!);
   const first = tiles[0];
   reportTarget(tiles);
@@ -191,7 +221,7 @@ export async function preparePlan(
       throw new Error("This window has closed.");
     return { tiles, title: "Selected window " + first.number, operations: [], review: false };
   }
-  for (const tile of tiles) assertTarget(tile, live().tiles);
+  for (const tile of tiles) guard(tile);
   if (action.kind === "scroll") {
     const { x, y } = action;
     return {
@@ -215,42 +245,79 @@ export async function preparePlan(
       collection: true,
     };
   }
-  if (action.kind === "inspect" || action.kind === "click" || action.kind === "fill") {
-    const observation = await inspect(first, live, signal);
-    if (action.kind === "inspect") {
-      const labels = observation.elements.map((item) => item.name.trim()).filter(Boolean);
-      return {
-        tiles,
-        title: labels.length
-          ? new Set(labels).size > 16
-            ? "First 16 named controls"
-            : observation.truncated
-              ? "Named controls · partial view"
-              : "Named controls"
-          : "No named controls in this view",
-        labels: [...new Set(labels)].slice(0, 16),
-        operations: [],
-        review: false,
-      };
+  if (action.kind === "wait" || action.kind === "check") {
+    if (!action.text.trim()) throw new Error("Enter the exact text to look for.");
+    return {
+      tiles,
+      title: "Found “" + action.text + "”",
+      review: false,
+      operations: tiles.map((tile) => ({
+        tile,
+        command: windowAction(tile, {
+          type: "wait",
+          condition: { text: action.text, state: "visible" },
+          timeoutMs: action.kind === "check" ? 750 : 10000,
+        }),
+      })),
+    };
+  }
+  if (action.kind === "inspect") {
+    const labels: string[] = [];
+    let limited = false;
+    for (const tile of tiles) {
+      guard(tile);
+      const observation = await inspect(tile, live, signal);
+      const names = [
+        ...new Set(
+          observation.elements
+            .filter((el) => !el.sensitive)
+            .map((item) => item.name.trim())
+            .filter(Boolean),
+        ),
+      ];
+      limited ||= !!observation.truncated || names.length > 16;
+      const prefix = tiles.length > 1 ? "Window " + tile.number + " · " : "";
+      for (const name of names.slice(0, 16)) labels.push(prefix + name);
+      if (!names.length && tiles.length > 1) labels.push(prefix + "No named controls");
     }
+    return {
+      tiles,
+      title: !labels.length
+        ? "No named controls in this view"
+        : limited
+          ? "Named controls · partial view"
+          : "Named controls",
+      labels,
+      operations: [],
+      review: false,
+    };
+  }
+  if ("label" in action) {
+    guard(first);
+    const observation = await inspect(first, live, signal);
     const control = reviewControl(observation, action.label, action.kind, input);
     const target = { ref: control.ref, revision: observation.revision };
     const command = windowAction(
       first,
-      action.kind === "click"
-        ? { type: "click", ...target }
-        : { type: "fill", text: action.text, ...target },
+      action.kind === "fill"
+        ? { type: "fill", text: action.text, ...target }
+        : action.kind === "select"
+          ? { type: "select", labels: [action.option], ...target }
+          : { type: action.kind, ...target },
     );
+    const name = "“" + control.name + "”";
+    const [title, completion] =
+      action.kind === "fill"
+        ? ["Type “" + action.text + "” into " + name, "Typed into " + name]
+        : action.kind === "select"
+          ? ["Choose “" + action.option + "” in " + name, "Selected an option in " + name]
+          : action.kind === "hover"
+            ? ["Hover over " + name, "Hovered over " + name]
+            : ["Click " + name, "Clicked " + name];
     return {
       tiles,
-      title:
-        action.kind === "click"
-          ? "Click “" + control.name + "”"
-          : "Type “" + action.text + "” into “" + control.name + "”",
-      completion:
-        action.kind === "fill"
-          ? "Typed into “" + control.name + "”"
-          : "Clicked “" + control.name + "”",
+      title,
+      completion,
       control,
       operations: [{ tile: first, command }],
       review: true,

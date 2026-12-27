@@ -28,6 +28,7 @@ export function CollectionsPage({
   state: WorkspaceState;
   onBrowse: () => void;
 }) {
+  const { refresh } = useClient();
   const [search, setSearch] = useState("");
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(initialId);
   const collections = state.collections
@@ -37,18 +38,15 @@ export function CollectionsPage({
     (latest, item) => (!latest || item.updatedAt > latest.updatedAt ? item : latest),
     undefined,
   );
+  // A group capture receipt can arrive before the coalesced state read.
+  // Never substitute another collection for an explicit operator choice.
   useEffect(() => {
-    if (
-      (!selectedCollectionId ||
-        !state.collections.some((item) => item.id === selectedCollectionId)) &&
-      implicitCollection
-    )
-      setSelectedCollectionId(implicitCollection.id);
-  }, [implicitCollection, selectedCollectionId, state.collections]);
+    if (!selectedCollectionId && implicitCollection) setSelectedCollectionId(implicitCollection.id);
+  }, [implicitCollection, selectedCollectionId]);
   const selectedCollection = selectedCollectionId
     ? state.collections.find((item) => item.id === selectedCollectionId)
     : implicitCollection;
-  if (!state.collections.length) {
+  if (!state.collections.length && !selectedCollectionId) {
     return (
       <Empty icon={Layers3} title="No collections yet" onBrowse={onBrowse}>
         Start a session and open Collect in the browser inspector to save records from a page.
@@ -103,7 +101,14 @@ export function CollectionsPage({
         </div>
       </section>
       <section className="collection-detail" aria-label="Collection records">
-        {!selectedCollection ? (
+        {!selectedCollection && selectedCollectionId ? (
+          <div className="center-state" role="status">
+            <p>This collection hasn’t appeared in the list yet. It may have been removed.</p>
+            <button type="button" className="button secondary" onClick={() => void refresh()}>
+              Refresh collections
+            </button>
+          </div>
+        ) : !selectedCollection ? (
           <Empty icon={Layers3} title="Choose a collection" onBrowse={onBrowse}>
             Choose a saved collection to see its records and sources.
           </Empty>

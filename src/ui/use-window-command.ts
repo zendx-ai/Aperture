@@ -1,45 +1,45 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useClient } from "./client";
+import { useClient, query } from "./client";
+import { ApiError } from "./request";
 import { errorMessage } from "./common";
-import { assertTarget, expectedTarget, type Tile } from "./window-model";
+import type { Tile } from "./window-model";
+import type { WorkspaceState } from "../shared/types";
 import type { CommandSource } from "./window-command";
+import type { WindowSnapshot } from "./window-actions";
 import {
-  preparePlan,
-  recheckControl,
-  windowCollectionLimit,
-  type Plan,
-  type WindowSnapshot,
-} from "./window-actions";
+  stepSummary,
+  type StepLog,
+  runManagement,
+  runWindowSteps,
+  type Feedback,
+  type Review,
+  type Progress,
+  type Turn,
+} from "./window-runner";
+import { managementIntent, reviewManagement } from "./window-management";
+import { useVoiceFeedback } from "./voice-feedback";
+import { planGoal } from "./voice-planner";
+import { parseWorkflow } from "./window-workflow";
+
 import { listen, type Capture, type SpeechPhase } from "./voice-capture";
-import type { VoiceConfiguration } from "./voice-settings";
+import { speechMode, type VoiceConfiguration } from "./voice-settings";
 
 export type WindowControllerInput = {
   tiles: Tile[];
   selected: Tile | undefined;
   config: VoiceConfiguration;
   select: (tile: Tile) => void;
+  opened: (id: string) => void;
+  state: WorkspaceState;
   onRefresh: (id: string) => void;
   onTargets: (ids: string[]) => void;
 };
-type Panel = "voice" | "examples" | "consent" | null;
-type SavedResult = {
-  number: number;
-  id: string;
-  added: number;
-  duplicates: number;
-  completeness: string;
-  limit: boolean;
-  omitted: boolean;
-};
-type Feedback = { message: string; failed?: boolean; labels?: string[]; saved?: SavedResult[] };
-
-export function windowNames(tiles: Tile[]) {
-  return (
-    (tiles.length === 1 ? "Window " : "Windows ") + tiles.map((tile) => tile.number).join(", ")
-  );
-}
+type Panel = "voice" | "examples" | "consent" | "assistant" | "collect" | null;
+type CommandScope = WindowSnapshot & { state: WorkspaceState };
 
 export function useWindowCommand({
+  state,
+  opened,
   tiles,
   selected,
   config,
@@ -49,43 +49,156 @@ export function useWindowCommand({
 }: WindowControllerInput) {
   const { execute, pendingTarget, connectionError } = useClient();
   const [text, setText] = useState("");
+  const [assistant, setAssistant] = useState(false);
+  const mode = speechMode(config, assistant);
+  const [includeLabels, setIncludeLabels] = useState(false);
+  const [sharedWindows, setSharedWindows] = useState<string>();
+  const windowIds = tiles.map((tile) => tile.id).join("/");
+  const allWindows = !!sharedWindows && sharedWindows === windowIds && tiles.length > 1;
+  function shareWindows(all: boolean) {
+    setSharedWindows(all ? windowIds : undefined);
+  }
+  function toggleAssistant() {
+    if (!config.service?.planner?.available) {
+      togglePanel("assistant");
+      return;
+    }
+    setPanel(null);
+    setIncludeLabels(false);
+    shareWindows(false);
+    setAssistant(!assistant);
+    setFeedback(null);
+  }
   const [panel, setPanel] = useState<Panel>(null);
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const [review, setReview] = useState<Plan | null>(null);
+  const [collectionTargets, setCollectionTargets] = useState<Tile[]>([]);
+  const mic = useRef<HTMLButtonElement>(null);
+  const lastSource = useRef<CommandSource>("typed");
+  const trigger = useRef<HTMLElement | null>(null);
+  function togglePanel(next: NonNullable<Panel>) {
+    if (panel === next) {
+      closePanel();
+      return;
+    }
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (next === "collect") {
+      setCollectionTargets(selected ? [selected] : []);
+      setAssistant(false);
+      shareWindows(false);
+      setIncludeLabels(false);
+    }
+    setPanel(next);
+  }
+  function closePanel() {
+    setPanel(null);
+    if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
+    else input.current?.focus({ preventScroll: true });
+  }
+  function chooseExample(value: string) {
+    setPanel(null);
+    setAssistant(false);
+    shareWindows(false);
+    setIncludeLabels(false);
+    change(value);
+
+    input.current?.focus({ preventScroll: true });
+  }
+  const ready =
+    !connectionError &&
+    (!!tiles.length || state.profiles.some((p) => !p.disposable && !p.trashedAt && !p.purging));
+  const [response, setFeedback] = useState<Feedback | "draft" | null>(null);
+  const feedback: Feedback | null =
+    response !== "draft"
+      ? response
+      : ready || !text.trim()
+        ? null
+        : {
+            advice: true,
+            message: connectionError
+              ? "Reconnect to the local service to run a command."
+              : "Open a practice window or create a profile first. Your command is ready to edit.",
+          };
+  const [review, setReview] = useState<Review | null>(null);
+  const approval = useRef<(() => void) | null>(null);
+  const history = useRef<StepLog>({ completed: 0, total: 0, sent: [] });
+  const receipts = useRef<Turn["saved"]>([]);
   const [phase, setPhase] = useState<SpeechPhase | null>(null);
   const [partial, setPartial] = useState("");
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
+  useVoiceFeedback(
+    config.options.announce ? config.voice : undefined,
+    phase
+      ? undefined
+      : review
+        ? "review"
+        : !feedback
+          ? undefined
+          : feedback.stopped
+            ? "cancelled"
+            : feedback.failed || feedback.advice
+              ? "attention"
+              : "complete",
+  );
   const input = useRef<HTMLInputElement>(null);
   const capture = useRef<Capture | null>(null);
   const held = useRef<Capture | null>(null);
   const approved = useRef(false);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [recordingTarget, setRecordingTarget] = useState<Tile>();
-  const [progress, setProgress] = useState<{ title: string; tiles: Tile[] }>();
+  const [progress, setProgress] = useState<Progress>();
   const previousReview = useRef(false);
   useLayoutEffect(() => {
-    if (review) reviewHeading.current?.focus({ preventScroll: true });
-    else if (previousReview.current) input.current?.focus({ preventScroll: true });
-    previousReview.current = !!review;
-  }, [review]);
+    if (review) {
+      previousReview.current = true;
+      reviewHeading.current?.focus({ preventScroll: true });
+      const region = reviewHeading.current?.closest(".window-review-content");
+      if (region) region.scrollTop = 0;
+    } else if (!busy && previousReview.current) {
+      previousReview.current = false;
+      (lastSource.current === "voice" ? mic.current : input.current)?.focus({
+        preventScroll: true,
+      });
+    }
+  }, [review, busy]);
   useEffect(() => {
-    const targets =
-      review?.tiles ?? progress?.tiles ?? (phase && recordingTarget ? [recordingTarget] : []);
-    onTargets(targets.map((tile) => tile.id));
-  }, [review, progress, phase, recordingTarget, onTargets]);
+    if (tiles.length === 0 && assistant) {
+      setAssistant(false);
+      setIncludeLabels(false);
+      setSharedWindows(undefined);
+    }
+  }, [tiles.length, assistant]);
+  const highlighted = assistant && allWindows ? sharedWindows : undefined;
+  useEffect(() => {
+    const planned =
+      review?.tiles ?? progress?.tiles ?? (panel === "collect" ? collectionTargets : undefined);
+    onTargets(
+      planned
+        ? planned.map((t) => t.id)
+        : highlighted
+          ? highlighted.split("/")
+          : phase && recordingTarget
+            ? [recordingTarget.id]
+            : [],
+    );
+  }, [review, progress, phase, recordingTarget, onTargets, highlighted, collectionTargets, panel]);
   const running = useRef<AbortController | null>(null);
   const locked = useRef(false);
   const current = useRef({
+    state,
     tiles,
     selected: selected?.number ?? null,
     pendingTarget,
     connectionError,
   });
   useLayoutEffect(() => {
-    current.current = { tiles, selected: selected?.number ?? null, pendingTarget, connectionError };
+    current.current = {
+      state,
+      tiles,
+      selected: selected?.number ?? null,
+      pendingTarget,
+      connectionError,
+    };
   });
-  const ready = !!tiles.length && !connectionError;
   const disabled = !!phase || busy;
   function resetDraft() {
     setText("");
@@ -93,6 +206,7 @@ export function useWindowCommand({
   }
   function cancel() {
     running.current?.abort();
+    setIncludeLabels(false);
     // execute may already have reached the browser. Keep the lock visible
     // until it settles and skip every remaining destination.
     if (locked.current) {
@@ -109,153 +223,188 @@ export function useWindowCommand({
     setProgress(undefined);
     setPanel(null);
     resetDraft();
-    setFeedback({ message: "Command cancelled." });
+    setFeedback({
+      stopped: true,
+      message:
+        stepSummary(history.current) +
+        (receipts.current.length
+          ? "Command cancelled. Earlier records are saved."
+          : "Command cancelled."),
+      saved: receipts.current,
+    });
     input.current?.focus({ preventScroll: true });
   }
-  function guard(tile: Tile) {
-    const latest = current.current;
-    if (latest.connectionError || document.hidden || document.querySelector("dialog[open]"))
-      throw new Error("Return to a connected Windows view and try again.");
-    assertTarget(tile, latest.tiles);
-    if (latest.pendingTarget({ sessionId: tile.id }))
-      throw new Error("Window " + tile.number + " is busy. Wait for its current action.");
+  function editRequest() {
+    if (!review?.canEdit || locked.current) return;
+    const draft = text;
+    lastSource.current = "typed";
+    cancel();
+    setText(draft);
+    setFeedback(null);
   }
-  async function dispatch(plan: Plan, request: AbortController) {
-    let completed = 0;
-    const saved: SavedResult[] = [];
-    setProgress({
-      title: plan.collection ? "Collecting" : plan.scrolling ? "Scrolling" : "Running command",
-      tiles: plan.tiles,
+  function confirm() {
+    const approve = approval.current;
+    if (!approve || locked.current || !running.current) return;
+    approval.current = null;
+    approve();
+  }
+  function ask(prompt: Review, signal: AbortSignal) {
+    signal.throwIfAborted();
+    setProgress(undefined);
+    setReview(prompt);
+    return new Promise<void>((resolve, reject) => {
+      const abort = () => {
+        approval.current = null;
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      approval.current = () => {
+        signal.removeEventListener("abort", abort);
+        setReview(null);
+        resolve();
+      };
     });
-    try {
-      for (const op of plan.operations) guard(op.tile);
-      const reviewedSnapshotId = plan.control
-        ? await recheckControl(plan.tiles[0], plan.control, () => current.current, request.signal)
-        : undefined;
-      for (const { tile, command } of plan.operations) {
-        if (request.signal.aborted) return;
-        guard(tile);
-        let reason = "Command failed. Check the window before retrying.";
-        locked.current = true;
-        const requestCommand =
-          reviewedSnapshotId && command.type === "session.act"
-            ? { ...command, expectedTarget: { ...expectedTarget(tile), reviewedSnapshotId } }
-            : command;
-        const result = await execute(requestCommand, {
-          onError: (message) => {
-            reason = message;
-          },
-        });
-        locked.current = false;
-        if (request.signal.aborted) return;
-        if (!result) throw new Error("Window " + tile.number + " · " + reason);
-        const collection = result.data.collection;
-        if (collection)
-          saved.push({
-            id: collection.id,
-            number: tile.number,
-            added: result.data.added ?? 0,
-            duplicates: result.data.duplicates ?? 0,
-            completeness: collection.textClipped ? "Text clipped" : collection.completeness,
-            omitted: !!collection.omittedByReadLimit,
-            limit:
-              (result.data.added ?? 0) + (result.data.duplicates ?? 0) >= windowCollectionLimit,
-          });
-        onRefresh(tile.id);
-        completed++;
-      }
-      if (request.signal.aborted) return;
-      if (plan.tiles.length === 1) select(plan.tiles[0]);
-      const count = saved.reduce((sum, item) => sum + item.added, 0);
-      setFeedback({
-        message: plan.collection
-          ? count
-            ? count + (count === 1 ? " record saved" : " records saved")
-            : saved.some((item) => item.omitted)
-              ? "No records saved. Some matches exceeded the text or node limit. Use a narrower selector in Browser."
-              : "No matching records. Check the active page or choose another preset."
-          : plan.operations.length
-            ? (plan.completion ?? plan.title) + " · " + windowNames(plan.tiles)
-            : plan.labels
-              ? windowNames(plan.tiles) + " · " + plan.title
-              : plan.title,
-        labels: plan.labels,
-        saved,
-        failed: !!plan.collection && !count,
-      });
-      resetDraft();
-    } catch (error) {
-      if (!request.signal.aborted)
-        setFeedback({
-          failed: true,
-          saved,
-          message:
-            (completed ? "Completed " + completed + " of " + plan.operations.length + ". " : "") +
-            errorMessage(error, "Could not finish the command."),
-        });
-    } finally {
-      locked.current = false;
-      if (running.current === request) {
-        if (request.signal.aborted) {
-          setStopping(false);
-          resetDraft();
-          setFeedback({
-            message: "Stopped pending actions. Check any action already sent.",
-            saved,
-          });
-        }
-        setProgress(undefined);
-        running.current = null;
-        setBusy(false);
-      }
-    }
   }
-  async function submit(raw: string, scope: WindowSnapshot, source: CommandSource) {
+  async function submit(raw: string, scope: CommandScope, source: CommandSource, direct = false) {
     if (running.current || locked.current || capture.current) return;
     if (/^(stop listening|stop|cancel|取消|停止)[.。!！]?$/i.test(raw.trim())) {
       cancel();
       return;
     }
+    lastSource.current = source;
     const request = new AbortController();
+    const { signal } = request;
     running.current = request;
+    receipts.current = [];
+    history.current = { completed: 0, total: 0, sent: [] };
     setBusy(true);
     setFeedback(null);
     setPanel(null);
     setReview(null);
-    try {
-      const plan = await preparePlan(
-        raw,
-        scope,
-        () => current.current,
-        request.signal,
-        (targets) => setProgress({ title: "Preparing command", tiles: targets }),
-        source,
-      );
-      if (request.signal.aborted) return;
-      if (plan.review) {
-        plan.tiles.forEach(guard);
-        setProgress(undefined);
-        setReview(plan);
+    const turn: Turn = {
+      signal,
+      saved: receipts.current,
+      log: history.current,
+      live: () => current.current,
+      select,
+      opened,
+      refresh: onRefresh,
+      progress: setProgress,
+      review: (prompt) => ask(prompt, signal),
+      available: (target) => {
+        signal.throwIfAborted();
+        const latest = current.current;
+        if (
+          latest.connectionError ||
+          document.hidden ||
+          document.querySelector("dialog[open]") ||
+          latest.state.workspaceId !== scope.state.workspaceId
+        )
+          throw new Error("Return to a connected Windows view and try again.");
+        if (latest.pendingTarget(target))
+          throw new Error("The target is busy. Wait for its current action.");
+      },
+      send: async (command) => {
+        signal.throwIfAborted();
+        let reason = "Command failed. Check Activity before retrying.";
+        locked.current = true;
+        // A retry after a partially completed plan must not resubmit the prefix.
         setText("");
-        setBusy(false);
-        running.current = null;
-      } else await dispatch(plan, request);
+        try {
+          const result = await execute(command, {
+            onError: (message, error) => {
+              if (error instanceof ApiError && error.definiteResponse) turn.log.rejection = message;
+              reason = message;
+            },
+          });
+          if (!result) throw new Error(reason);
+          return result;
+        } finally {
+          locked.current = false;
+        }
+      },
+    };
+    try {
+      const named = managementIntent(raw);
+      setIncludeLabels(false);
+      const result = named
+        ? await runManagement(
+            turn,
+            await reviewManagement(named, scope.state, source, signal, query),
+          )
+        : assistant && !direct
+          ? await planGoal(
+              turn,
+              {
+                ...scope,
+                tiles: allWindows
+                  ? scope.tiles
+                  : scope.tiles.filter((tile) => tile.number === scope.selected),
+              },
+              source,
+              raw,
+              config.options.language,
+              includeLabels,
+              config.service?.planner?.hosted ? config.service.planner.model : undefined,
+            )
+          : await runWindowSteps(
+              turn,
+              scope,
+              parseWorkflow(raw, {
+                selected: scope.selected,
+                numbers: scope.tiles.map((t) => t.number),
+              }),
+              source,
+              undefined,
+              source === "voice" && mode.translate,
+            );
+      signal.throwIfAborted();
+      setFeedback(result);
+      resetDraft();
     } catch (error) {
-      if (request.signal.aborted) return;
-      setProgress(undefined);
-      setFeedback({ failed: true, message: errorMessage(error, "Could not prepare the command.") });
-      running.current = null;
-      setBusy(false);
+      if (!signal.aborted)
+        setFeedback({
+          failed: true,
+          message: stepSummary(turn.log) + errorMessage(error, "Could not finish the command."),
+          saved: turn.saved,
+        });
+    } finally {
+      if (running.current === request) {
+        if (signal.aborted) {
+          resetDraft();
+          setFeedback(
+            turn.log.receipt ??
+              (turn.log.rejection
+                ? {
+                    failed: true,
+                    message: stepSummary(turn.log) + turn.log.rejection,
+                    saved: turn.saved,
+                  }
+                : {
+                    stopped: true,
+                    message:
+                      stepSummary(turn.log) +
+                      "Stopped pending actions. Check any action already sent.",
+                    saved: turn.saved,
+                  }),
+          );
+        }
+        setStopping(false);
+        setProgress(undefined);
+        setBusy(false);
+        setReview(null);
+        running.current = null;
+      }
     }
   }
-  function begin(consent = false) {
+  function begin(consent = false, pushToTalk = false) {
     if (capture.current) {
       if (phase === "starting") cancel();
       else if (phase === "listening") capture.current.stop();
       return;
     }
     if (
-      !ready ||
+      (!ready && mode.available) ||
       busy ||
       locked.current ||
       review ||
@@ -267,18 +416,22 @@ export function useWindowCommand({
       setFeedback({ failed: true, message: "Focus Aperture to start a voice command." });
       return;
     }
-    if (!config.available) {
+    if (!mode.available) {
+      trigger.current = mic.current;
       setPanel("voice");
       return;
     }
     if (config.options.provider === "browser" && !approved.current) {
       if (!consent) {
+        trigger.current = mic.current;
         setPanel("consent");
         return;
       }
       approved.current = true;
     }
     const scope = current.current;
+    receipts.current = [];
+    history.current = { completed: 0, total: 0, sent: [] };
     setRecordingTarget(scope.tiles.find((tile) => tile.number === scope.selected));
     setFeedback(null);
     setPartial("");
@@ -286,10 +439,16 @@ export function useWindowCommand({
     resetDraft();
     setPhase("starting");
     try {
-      const turn = listen(config.options.provider, config.options.language, {
-        phase: setPhase,
-        preview: setPartial,
-      });
+      const turn = listen(
+        config.options.provider,
+        config.options.language,
+        {
+          phase: setPhase,
+          preview: setPartial,
+        },
+        mode.translate,
+        pushToTalk,
+      );
       capture.current = turn;
       void turn.result.then(
         (value) => {
@@ -325,10 +484,8 @@ export function useWindowCommand({
       if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (e.key === "Escape" && (capture.current || review || panel || running.current)) {
         e.preventDefault();
-        if (panel) {
-          setPanel(null);
-          input.current?.focus();
-        } else cancel();
+        if (panel) closePanel();
+        else cancel();
         return;
       }
       if (
@@ -348,7 +505,7 @@ export function useWindowCommand({
         return;
       e.preventDefault();
       if (capture.current) return;
-      begin();
+      begin(false, true);
       held.current = capture.current;
     }
     function release(e: KeyboardEvent) {
@@ -363,7 +520,10 @@ export function useWindowCommand({
     function blur() {
       if (capture.current) {
         cancel();
-        setFeedback({ message: "Voice command cancelled. Return to Aperture and start again." });
+        setFeedback({
+          stopped: true,
+          message: "Voice command cancelled. Return to Aperture and start again.",
+        });
       }
       held.current = null;
     }
@@ -389,10 +549,10 @@ export function useWindowCommand({
     [],
   );
   useEffect(() => {
-    if (connectionError || !tiles.length) {
+    if (!ready) {
       if (capture.current || running.current || review) cancel();
     }
-  }, [connectionError, tiles.length, review]);
+  }, [ready, review]);
   useLayoutEffect(() => {
     if (!phase) return;
     if (selected?.id !== recordingTarget?.id || document.querySelector("dialog[open]")) {
@@ -412,23 +572,34 @@ export function useWindowCommand({
   }, [phase, selected?.id, recordingTarget?.id]);
   function change(value: string) {
     setText(value);
-    setFeedback(null);
     setReview(null);
+    setFeedback("draft");
   }
-
-  function confirm() {
-    if (!review || running.current || locked.current) return;
-    const request = new AbortController();
-    running.current = request;
-    setReview(null);
-    setBusy(true);
-    void dispatch(review, request);
+  function startCollection(text: string, tiles: Tile[]) {
+    if (disabled || !ready || review) return;
+    chooseExample(text);
+    void submit(text, { ...current.current, tiles }, "typed", true);
   }
   function send() {
+    if (panel === "collect") return;
     if (!disabled && ready && text.trim() && !review) void submit(text, current.current, "typed");
   }
   return {
+    mic,
+    canRecord: mode.available,
+    togglePanel,
+    collectionTargets,
+    setCollectionTargets,
+    closePanel,
+    chooseExample,
+    startCollection,
     input,
+    assistant,
+    allWindows,
+    shareWindows,
+    toggleAssistant,
+    includeLabels,
+    setIncludeLabels,
     reviewHeading,
     text,
     change,
@@ -448,6 +619,7 @@ export function useWindowCommand({
     begin,
     cancel,
     confirm,
+    editRequest,
     send,
   };
 }

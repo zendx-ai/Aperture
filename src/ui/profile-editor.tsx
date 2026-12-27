@@ -426,7 +426,7 @@ export function ProfileEditor({
         <header className="dialog-heading">
           <div>
             <h2 id="profile-editor-title">{profile ? "Edit profile" : "New profile"}</h2>
-            <p>A named identity for your browser work.</p>
+            <p>Choose how this browser starts and connects.</p>
           </div>
           <button
             type="button"
@@ -437,9 +437,36 @@ export function ProfileEditor({
             <X size={20} aria-hidden="true" />
           </button>
         </header>
+        <nav aria-label="Profile sections" className="profile-section-links">
+          {[
+            ["profile-basics-heading", "Details"],
+            ["profile-browser-heading", "Browser"],
+            ["profile-display-options", "Identity"],
+            ["profile-proxy-options", "Proxy & IP"],
+            ["profile-notes-options", "Notes"],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-controls={id}
+              onClick={() => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                if (el instanceof HTMLDetailsElement) el.open = true;
+                const target = el.querySelector("summary") ?? el;
+                target.focus({ preventScroll: true });
+                target.scrollIntoView({ block: "start", behavior: "instant" });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         <div className="dialog-body">
           <section className="profile-editor-section" aria-labelledby="profile-basics-heading">
-            <h3 id="profile-basics-heading">Profile details</h3>
+            <h3 id="profile-basics-heading" tabIndex={-1}>
+              Profile details
+            </h3>
             <label className="field">
               Profile name
               <input
@@ -498,7 +525,9 @@ export function ProfileEditor({
             </div>
           </section>
           <section className="profile-editor-section" aria-labelledby="profile-browser-heading">
-            <h3 id="profile-browser-heading">Browser</h3>
+            <h3 id="profile-browser-heading" tabIndex={-1}>
+              Browser
+            </h3>
             <label className="field">
               Browser engine
               <select
@@ -591,7 +620,7 @@ export function ProfileEditor({
               </span>
             </label>
           </section>
-          <details className="form-details">
+          <details className="form-details" id="profile-display-options">
             <summary>Identity &amp; display</summary>
             <div className="details-fields">
               <div className="form-grid">
@@ -747,7 +776,11 @@ export function ProfileEditor({
               </label>
             </div>
           </details>
-          <details className="form-details" open={proxyEnabled || strictProxy || requireExitIp}>
+          <details
+            className="form-details"
+            id="profile-proxy-options"
+            open={proxyEnabled || strictProxy || requireExitIp}
+          >
             <summary>
               Proxy connection
               {proxyEnabled && (
@@ -1155,7 +1188,7 @@ export function ProfileEditor({
               )}
             </div>
           </details>
-          <details className="form-details">
+          <details className="form-details" id="profile-notes-options">
             <summary>Notes &amp; operation policy</summary>
             <div className="details-fields">
               <label className="field">

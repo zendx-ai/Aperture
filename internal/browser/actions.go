@@ -215,6 +215,9 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 			return err
 		}
 		defer guard.node.element.Release()
+		if err := dispatch.verifyReview(ctx, guard, a); err != nil {
+			return err
+		}
 		return wrapAction(selectOptions(ctx, guard, a), s.input.Proxy)
 	case "navigate":
 		return r.navigate(ctx, s, p, a.URL)
@@ -252,14 +255,8 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 			}
 			defer guard.node.element.Release()
 		}
-		if target, ok := domain.ExpectedTargetFromContext(ctx); ok && target.ReviewedSnapshotID != "" {
-			dispatch.review, e = guard.review(target.ReviewedSnapshotID, a)
-			if e != nil {
-				return e
-			}
-			if e = dispatch.review.check(ctx, false); e != nil {
-				return e
-			}
+		if err := dispatch.verifyReview(ctx, guard, a); err != nil {
+			return err
 		}
 		var refused error
 		if check := domain.ClickCheckFromContext(ctx); a.Type == "click" && check != nil {

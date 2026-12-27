@@ -13,7 +13,7 @@ On a narrow screen, open the page selector beside **Aperture** to switch views. 
 | View | Use it to |
 | --- | --- |
 | Browser | Manage identities, groups, bulk operations, browse tabs, inspect pages, collect visible records, and prepare writes. |
-| [Windows](windows.md) | Watch several live sessions together and direct the selected browser by voice or text. |
+| [Windows](windows.md) | Watch sessions together, [plan voice workflows](voice-workflows.md) and review profile or collection commands. |
 | Proxies | Save, organize, inspect, and update reusable upstream proxies and profile links. |
 | Templates | Save allowlisted browser blueprints from profiles and instantiate up to 100 clean profiles. |
 | Tasks | Save collection configurations, manage baselines, delete archived Tasks, and inspect durable Runs. Follow the [Tasks guide](tasks.md). |
@@ -28,7 +28,7 @@ On a narrow screen, open the page selector beside **Aperture** to switch views. 
 
 ## Work across windows
 
-Choose **Windows → Open practice pair** with two free slots. Type `Window 2, scroll down` and check that only the second tile moves. Choose the microphone to speak, or hold **Space** outside a control. Choose **Settings → Windows and voice** to select a language, speech provider and preview refresh rate. For setup, command examples and privacy, follow the [Windows guide](windows.md).
+Choose **Windows → Open practice pair** with two free slots. Type `Window 2, scroll down` and check that only the second tile moves. To save content without typing, choose **Collect**, select the windows and review the content type. Choose the microphone to speak, or hold **Space** outside a control. Choose **Settings → Windows and voice** to select a language, speech provider and preview refresh rate. For setup, command examples and privacy, follow the [Windows guide](windows.md).
 
 ![Aperture Windows with four independent profiles, a highlighted destination and live previews](assets/workspace-windows.jpg)
 

@@ -11,3 +11,20 @@ func SetAuthoritySchedulingForTest(w *Workspace, admission func(domain.Command),
 func SetExportSchedulingForTest(w *Workspace, stage func()) {
 	w.authorityScheduling = &authorityScheduling{exportStage: stage}
 }
+
+// If an edit can run at the review boundary, schedule it first. Otherwise
+// let it queue behind the reviewed snapshot without racing a timeout.
+func SetReviewedRunScheduleForTest(w *Workspace, edit func(), done <-chan struct{}) {
+	w.authorityScheduling = &authorityScheduling{runReviewed: func() {
+		canEdit := w.lifecycleMu.TryLock()
+		if canEdit {
+			w.lifecycleMu.Unlock()
+		}
+		started := make(chan struct{})
+		go func() { close(started); edit() }()
+		<-started
+		if canEdit {
+			<-done
+		}
+	}}
+}

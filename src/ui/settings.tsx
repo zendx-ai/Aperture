@@ -37,10 +37,12 @@ const settingsDestinations = [
 
 export function SettingsPage({
   state,
+  onOpenWindows,
   changes,
 }: {
   state: WorkspaceState;
   changes: ReturnType<typeof useSettingsDraft>;
+  onOpenWindows: () => void;
 }) {
   const { execute, notify, pendingTarget } = useClient();
   const busy = pendingTarget({ settings: true });
@@ -361,7 +363,7 @@ export function SettingsPage({
           </PendingLabel>
         </button>
       </div>
-      <VoiceSettings />
+      <VoiceSettings onOpenWindows={onOpenWindows} />
       <div
         id="settings-rules"
         className="section-jump-target"

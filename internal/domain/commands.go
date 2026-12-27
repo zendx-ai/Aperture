@@ -42,7 +42,7 @@ var commandSpecs = map[string]CommandSpec{
 	"collection.records":   {Fields: []string{"collectionId", "input"}, Required: []string{"collectionId"}, Authority: AuthorityRead},
 	"operation.list":       {Fields: []string{"input"}, Authority: AuthorityRead},
 	"session.bind":         {Fields: []string{"sessionId", "lease", "input", "requestId"}, Required: []string{"sessionId", "input", "requestId"}, Authority: AuthorityRun},
-	"session.start":        {Fields: []string{"profileId", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture"}, Required: []string{"profileId"}, Authority: AuthorityRun},
+	"session.start":        {Fields: []string{"profileId", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture", "expectedProfile"}, Required: []string{"profileId"}, Authority: AuthorityRun},
 	"session.quick":        {Fields: []string{"url", "engine", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture"}, Authority: AuthorityRun},
 	"session.show":         {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityHuman},
 	"session.reopen":       {Fields: []string{"sessionId", "display"}, Required: []string{"sessionId", "display"}, Authority: AuthorityHuman},
@@ -63,7 +63,7 @@ var commandSpecs = map[string]CommandSpec{
 	"profile.enginePolicy": {Fields: []string{"profileId", "input", "requestId"}, Required: []string{"profileId", "input", "requestId"}, Authority: AuthorityHuman},
 	"profile.keep":         {Fields: []string{"profileId", "name", "requestId"}, Required: []string{"profileId", "name", "requestId"}, Authority: AuthorityAdmin},
 	"profile.create":       {Fields: []string{"input"}, Required: []string{"input"}, Authority: AuthorityAdmin},
-	"profile.update":       {Fields: []string{"profileId", "input"}, Required: []string{"profileId", "input"}, Authority: AuthorityAdmin},
+	"profile.update":       {Fields: []string{"profileId", "input", "expectedProfile"}, Required: []string{"profileId", "input"}, Authority: AuthorityAdmin},
 	"profile.duplicate":    {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
 	"profile.delete":       {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
 	"proposal.create":      {Fields: []string{"sessionId", "title", "action", "verification", "lease", "requestId"}, Required: []string{"sessionId", "title", "action", "verification"}, Authority: AuthorityRun},
@@ -84,7 +84,7 @@ var commandSpecs = map[string]CommandSpec{
 	"task.save":            {Fields: []string{"input", "requestId"}, Required: []string{"input", "requestId"}, Authority: AuthorityAdmin},
 	"task.archive":         {Fields: []string{"taskId", "input", "requestId"}, Required: []string{"taskId", "input", "requestId"}, Authority: AuthorityAdmin},
 	"task.preview":         {Fields: []string{"taskId", "sessionId", "lease", "input"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
-	"run.start":            {Fields: []string{"taskId", "input", "requestId"}, Required: []string{"taskId", "requestId"}, Authority: AuthorityRun},
+	"run.start":            {Fields: []string{"taskId", "input", "requestId", "expectedProfile"}, Required: []string{"taskId", "requestId"}, Authority: AuthorityRun},
 	"run.repeat":           {Fields: []string{"runId", "requestId"}, Required: []string{"runId", "requestId"}, Authority: AuthorityRun},
 	"run.get":              {Fields: []string{"runId"}, Required: []string{"runId"}, Authority: AuthorityRead},
 	"run.list":             {Fields: []string{"input"}, Authority: AuthorityRead},
@@ -273,10 +273,16 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 	if value.Type == "session.reopen" && value.Display == DisplayHeadless {
 		return fmt.Errorf("display must be window or background when reopening")
 	}
+	if profile := value.ExpectedProfile; profile != nil {
+		if profile.ID == "" || len(profile.ID) > 120 || profile.UpdatedAt == "" || len(profile.UpdatedAt) > 64 ||
+			len(profile.ProxyID) > 120 || profile.ProxyRevision < 0 || (profile.ProxyID == "") != (profile.ProxyRevision == 0) {
+			return fmt.Errorf("expectedProfile needs an ID, update time and, for a saved connection, its ID and positive revision")
+		}
+	}
 	if target := value.ExpectedTarget; target != nil && target.ReviewedSnapshotID != "" {
 		a := value.Action
-		if value.Type != "session.act" || a == nil || a.Ref == "" || (a.Type != "click" && a.Type != "fill") {
-			return fmt.Errorf("reviewedSnapshotId requires a session.act click or fill with a ref")
+		if value.Type != "session.act" || a == nil || a.Ref == "" || !a.SupportsControlReview() {
+			return fmt.Errorf("reviewedSnapshotId needs a ref and a click, fill, hover or single selection by label")
 		}
 	}
 	if err := validateWave2Command(Command(value), fields); err != nil {
@@ -328,6 +334,16 @@ func ValidateCommand(command Command) error {
 	var checked Command
 	return json.Unmarshal(encoded, &checked)
 }
+func (a BrowserAction) SupportsControlReview() bool {
+	switch a.Type {
+	case "click", "fill", "hover":
+		return true
+	case "select":
+		return a.Labels != nil && len(*a.Labels) == 1 && (*a.Labels)[0] != "" && a.Values == nil
+	}
+	return false
+}
+
 func (a *BrowserAction) UnmarshalJSON(data []byte) error {
 	type wire BrowserAction
 	var value wire

@@ -58,14 +58,17 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 			return d, fail("task_archived", "Restore this task before starting it.", 409)
 		}
 		var in struct {
-			TaskRevision int `json:"taskRevision,omitempty"`
+			TaskRevision *int `json:"taskRevision,omitempty"`
 		}
 		if len(c.Input) > 0 {
 			if e := strict(c.Input, &in); e != nil {
 				return d, e
 			}
 		}
-		if in.TaskRevision != 0 && in.TaskRevision != task.Revision {
+		if in.TaskRevision != nil && *in.TaskRevision < 1 {
+			return d, fail("validation_error", "Use a positive taskRevision or omit it.", 400)
+		}
+		if in.TaskRevision != nil && *in.TaskRevision != task.Revision {
 			return d, fail("task_revision_conflict", "Task revision changed; inspect the latest configuration.", 409)
 		}
 	}
@@ -79,9 +82,27 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 	if queued >= domain.DefaultTaskSettings().MaxQueued {
 		return d, fail("queue_full", "The pending run queue is full.", 409)
 	}
+	// taskCommand already holds runMu. Keep lifecycleMu through the
+	// transaction so a concurrent profile launch or connection edit cannot
+	// slip between review, execution snapshot and durable queue admission.
+	if c.ExpectedProfile != nil {
+		w.lifecycleMu.Lock()
+		defer w.lifecycleMu.Unlock()
+	}
 	profile, e := w.profile(task.Config.ProfileID)
 	if e != nil {
 		return d, e
+	}
+	if e = w.checkProfileReview(profile, c.ExpectedProfile); e != nil {
+		return d, e
+	}
+	if c.ExpectedProfile != nil {
+		if e = w.inactive(profile.ID); e != nil {
+			return d, e
+		}
+	}
+	if c.ExpectedProfile != nil && w.authorityScheduling != nil && w.authorityScheduling.runReviewed != nil {
+		w.authorityScheduling.runReviewed()
 	}
 	if profile.Purging {
 		return d, fail("profile_purging", "Profile is being permanently deleted.", 409)

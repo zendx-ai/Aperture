@@ -7,7 +7,7 @@ description: Author, preview, execute, monitor, resume, compare, delete, and exp
 
 Use this skill for repeatable, bounded multi-page collection, baseline comparison, and exact-value form bindings (`portal-collect` recipe v1). For general browser/profile/proxy commands, see [`../aperture-browser/SKILL.md`](../aperture-browser/SKILL.md).
 
-Connect and verify the local credential using the Browser skill first. `read` can inspect saved outputs, `run` can execute an existing Task, and `admin` can author one. From a source checkout, replace `aperture cli` with `npm run -s cli --`. The Windows view and microphone controls belong to the human operator and have no CLI/MCP equivalent.
+Connect and verify the local credential using the Browser skill first. A voice request can queue a Run. Check existing Runs before starting another. For a reviewed `run.start`, include the Task’s `input.taskRevision` and the saved profile’s top-level `expectedProfile: {id, updatedAt, proxyId?, proxyRevision?}`. Include both current proxy fields when assigned. On a revision conflict, re-read the Task and profile. Microphone access and voice review are human-only. `read` can inspect saved outputs, `run` can execute an existing Task, and `admin` can author one. From a source checkout, replace `aperture cli` with `npm run -s cli --`. The Windows view and microphone controls belong to the human operator and have no CLI/MCP equivalent.
 
 ## Workflow
 
@@ -59,10 +59,12 @@ Connect and verify the local credential using the Browser skill first. `read` ca
    Check `preview.schemaMatched`, field values, missing fields, truncation and pagination evidence. Stop your preview session even if preparation or preview fails. Never stop another operator’s browser. A Run needs the profile slot free. Leaving the preview session running or just releasing its control keeps that slot occupied.
 4. **Start or repeat a Run** (`run`):
    ```sh
-   aperture cli run TASK_ID
-   # Repeat historical snapshot even if the Task was edited/archived:
-   aperture cli repeat RUN_ID
+   aperture cli command - <<'JSON'
+   {"type":"run.start","taskId":"TASK_ID","requestId":"reviewed-run-001","input":{"taskRevision":3},"expectedProfile":{"id":"PROFILE_ID","updatedAt":"PROFILE_UPDATED_AT","proxyId":"PROXY_ID","proxyRevision":2}}
+   JSON
    ```
+   Replace all placeholders and both sample revisions with the current reviewed values from `task`, `state` and, if needed, `proxy.list`. For a direct profile, omit both proxy fields. A reviewed start requires a stopped profile. The MCP equivalent is `aperture_run` with `operation:"start"`, `taskId`, `taskRevision`, `expectedProfile` and `requestId`. The short `aperture cli run TASK_ID` form queues the current version without these guards. Use `aperture cli repeat RUN_ID` only to repeat an immutable historical recipe.
+
    If the profile has an `expectedProxyIp`, use the [fixed exit workflow](../aperture-browser/references/full-feature-recipes.md#fixed-exit-workflow) before queuing a Run. Every new browsing launch checks the address. A changed requirement invalidates the queued profile configuration. Stop on an IP mismatch and verify the assignment.
 
    Runs always launch in `window` mode (or virtual Xvfb for `fingerprint`) and pin `EffectiveTimezone`/`EffectiveLocale` on the first successful launch (`identityPinned: true`). Subsequent restarts that detect matched proxy region drift stop in `waiting-human` with `attention.code: "proxy_region_changed"`.

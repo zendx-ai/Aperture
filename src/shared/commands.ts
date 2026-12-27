@@ -33,6 +33,13 @@ import type {
 
 type Target = Locator & { revision?: number };
 
+export interface ExpectedProfile {
+  id: string;
+  updatedAt: string;
+  proxyId?: string;
+  proxyRevision?: number;
+}
+
 export interface ExpectedTarget {
   generation: number;
   pageId: string;
@@ -129,10 +136,16 @@ export type Command = (
     }
   | { type: "profile.keep"; profileId: string; name: string; requestId: string }
   | { type: "profile.create"; input: ProfileInput }
-  | { type: "profile.update"; profileId: string; input: Partial<ProfileInput> }
+  | {
+      type: "profile.update";
+      profileId: string;
+      input: Partial<ProfileInput>;
+      expectedProfile?: ExpectedProfile;
+    }
   | { type: "profile.duplicate" | "profile.delete"; profileId: string }
   | {
       type: "session.start";
+      expectedProfile?: ExpectedProfile;
       consoleCapture?: boolean;
       dialogs?: DialogPolicy;
       profileId: string;

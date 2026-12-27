@@ -13,9 +13,13 @@ import "./tasks.css";
 export function Tasks({
   state,
   onOpenSession,
+  requestedRun,
+  clearRunRequest,
   active = true,
 }: {
   active?: boolean;
+  requestedRun?: { taskId: string; runId: string } | null;
+  clearRunRequest?: () => void;
   state: WorkspaceState;
   onOpenSession: (sessionId: string, profileId: string) => void;
 }) {
@@ -144,7 +148,15 @@ export function Tasks({
     };
   }, [active, refresh, selectedId, streamHealthy]);
 
-  async function select(task: TaskSummary) {
+  const editing = detail.kind === "editor";
+  useEffect(() => {
+    if (!active || !requestedRun || editing) return;
+    clearRunRequest?.();
+    setTaskCursor(undefined);
+    setQuery("");
+    void select({ id: requestedRun.taskId }, requestedRun.runId);
+  }, [active, requestedRun, editing, clearRunRequest]);
+  async function select(task: Pick<TaskSummary, "id">, focusRun?: string) {
     const selection = Symbol(task.id);
     dispatch({ type: "load", taskId: task.id, selection });
     setRuns(null);
@@ -152,8 +164,10 @@ export function Tasks({
     setRunLoadError("");
     try {
       const result = await taskQuery({ type: "task.get", taskId: task.id });
-      if (result.data.task) dispatch({ type: "loaded", task: result.data.task, selection });
-      else dispatch({ type: "loadFailed", message: "", selection });
+      if (result.data.task) {
+        dispatch({ type: "loaded", task: result.data.task, selection });
+        if (focusRun) dispatch({ type: "run", runId: focusRun, selection });
+      } else dispatch({ type: "loadFailed", message: "", selection });
     } catch (reason) {
       dispatch({
         type: "loadFailed",
@@ -316,6 +330,14 @@ export function Tasks({
         </div>
       </aside>
       <div className="task-detail">
+        {requestedRun && editing && (
+          <p className="inline-notice" role="status">
+            Save or close this draft to open the requested run.{" "}
+            <button className="button quiet small" onClick={clearRunRequest}>
+              Stay here
+            </button>
+          </p>
+        )}
         <button
           className="button quiet task-back"
           onClick={() => {

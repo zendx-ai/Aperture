@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestRuntimeCloseValidatesDurableOwnership(t *testing.T) {
@@ -156,5 +158,38 @@ func TestRuntimeCloseRetainsStateWhenProcessInspectionFails(t *testing.T) {
 	}
 	if _, err := os.Stat(r.intentPath("close-proof")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The process list can be captured just before Chrome exits, then delivered
+// after a slow system inspection. A single stale list is not a final check.
+func TestRuntimeConfirmsExitAfterSlowFirstInspection(t *testing.T) {
+	for _, scope := range []string{"workspace", "profile"} {
+		t.Run(scope, func(t *testing.T) {
+			root := t.TempDir()
+			profile := filepath.Join(root, "profile")
+			r := New(root)
+			defer r.runtimeCancel()
+			calls := 0
+			r.processInspector = func(ctx context.Context) ([]processCommand, error) {
+				calls++
+				if calls == 1 {
+					time.Sleep(2500 * time.Millisecond)
+					return []processCommand{{pid: 42, command: "browser --user-data-dir=" + profile}}, nil
+				}
+				return nil, nil
+			}
+			synctest.Test(t, func(t *testing.T) {
+				var err error
+				if scope == "profile" {
+					err = r.ConfirmProfileProcessesAbsent(t.Context(), profile)
+				} else {
+					err = r.confirmProfileProcessesAbsent(nil)
+				}
+				if err != nil || calls != 2 {
+					t.Fatalf("failed to recheck after slow inspection (%d calls): %v", calls, err)
+				}
+			})
+		})
 	}
 }

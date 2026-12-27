@@ -40,7 +40,7 @@ const jsSafeText = jsVisible + jsComposedTree + `
    const slot=slotOf(e);
    return slot&&sensitive(slot);
  };
- const safeText=(root,includeShadow=true)=>{
+ const safeText=(root,includeShadow=true,forLabel=false)=>{
    let text='',visited=0,limited=false;
    const stack=[root];
    while(stack.length){
@@ -63,6 +63,9 @@ const jsSafeText = jsVisible + jsComposedTree + `
      if(kind!==1&&kind!==9&&kind!==11)continue;
      if(kind===1){
        if(n===root?sensitive(n):protectedHere(n)||protectedSlot(n))continue;
+       // A control name must never fall back to a typed or editable value,
+       // including editable descendants of label and aria-labelledby nodes.
+       if(forLabel&&(n.isContentEditable||tagOf(n)==='TEXTAREA'||tagOf(n)==='SELECT'))continue;
        if(['SCRIPT','STYLE','NOSCRIPT'].includes(tagOf(n))||!visible(n))continue;
      }
      const first=firstNode(n);
@@ -76,15 +79,16 @@ const jsSafeText = jsVisible + jsComposedTree + `
 `
 
 const jsPublish = jsSafeText + `
+ const labelText=e=>safeText(e,true,true).text;
  const metadata=(e,includeValue=true)=>{
    const tag=tagOf(e).toLowerCase().slice(0,64),type=tag==='input'?e.type:'';
    const attr=name=>Element.prototype.getAttribute.call(e,name);
-   const labels=e.labels?Array.from(e.labels,x=>safeText(x).text).join(' '):'';
+   const labels=e.labels?Array.from(e.labels,labelText).join(' '):'';
    const labelled=(attr('aria-labelledby')||'').split(/\s+/).map(id=>{
      const n=Document.prototype.getElementById.call(document,id);
-     return n?safeText(n).text:'';
+     return n?labelText(n):'';
    }).join(' ');
-   const name=attr('aria-label')||labelled.trim()||labels||safeText(e).text||attr('placeholder')||attr('title')||attr('name')||tag;
+   const name=attr('aria-label')||labelled.trim()||labels||labelText(e)||attr('placeholder')||attr('title')||attr('name')||tag;
    const role=attr('role')||(tag==='button'?'button':tag==='a'?'link':tag==='select'?'combobox':type==='checkbox'?'checkbox':type==='radio'?'radio':['input','textarea','select'].includes(tag)||e.isContentEditable?'textbox':tag);
    const result={role:String(role).slice(0,64),name:String(name).trim().replace(/\s+/g,' ').slice(0,180),tag};
    if(type)result.type=type;

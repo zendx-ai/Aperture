@@ -507,7 +507,7 @@ func (w *Workspace) executeBulkItem(ctx context.Context, idx int, profileID stri
 		}
 		// Include explicit nulls when clearing an assignment.
 		rawPatch, _ := json.Marshal(map[string]*string{field: value})
-		_, itemErr = w.updateProfile(profileID, input, rawPatch, principal, saveReceipt)
+		_, itemErr = w.updateProfile(profileID, input, rawPatch, principal, nil, saveReceipt)
 		if itemErr == nil {
 			return out
 		}

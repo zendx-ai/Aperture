@@ -44,7 +44,7 @@ Copy [the Aperture Browser skill](../.agents/skills/aperture-browser/SKILL.md) (
 
 The skills teach observation, actions, workspace operations, request IDs, uncertainty and human handoff. Use the [command reference](reference/commands.md) that matches your installed release. The GitHub links inside a copied skill follow the main branch. The Browser and Tasks skills must remain sibling directories for their cross-links to work.
 
-The Windows view and microphone controls are human operator features in the trusted application, outside CLI/MCP. Agents cannot start listening. Workspace settings, diagnostics export and connection/credential setup also require the human UI; bearer tokens cannot perform these actions.
+The Windows view and microphone controls are human operator features in the trusted application, outside CLI/MCP. Agents cannot start listening or call the voice planner. For a multi-window goal, use separate session grants, inspect each page and send explicit guarded operations. For delayed profile changes and launches, use the [review guards](reference/commands.md#guard-a-delayed-action-or-collection). Workspace settings, diagnostics export and connection/credential setup also require the human UI; bearer tokens cannot perform these actions.
 
 ## Observe before input
 

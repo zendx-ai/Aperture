@@ -155,6 +155,9 @@ func (s *Server) StopAccepting() error {
 }
 
 func (s *Server) Close() error {
+	if s.speech != nil && s.speech.planner != nil {
+		s.speech.planner.cancel()
+	}
 	acceptErr := s.StopAccepting()
 	s.closeSSEConnections()
 	s.closeCDPConnections()
@@ -262,7 +265,7 @@ func (s *Server) principal(r *http.Request) (domain.Principal, *http.Request, fu
 func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
 	path := r.URL.Path
 	switch {
-	case path == "/api/voice" || path == "/api/voice/transcribe":
+	case path == "/api/voice" || path == "/api/voice/transcribe" || path == "/api/voice/plan":
 		s.voiceRoute(w, r, principal)
 	case strings.HasPrefix(path, "/api/connection/tokens"):
 		s.tokenRoutes(w, r, principal)
@@ -284,6 +287,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 	case path == "/api/state" && r.Method == http.MethodGet:
 		state, err := s.workspace.StateFor(r.Context(), principal)
 		if err != nil {
+			// A client can leave while a read-only transaction is in flight.
+			// database/sql may report a closed row or transaction after rollback.
+			if r.Context().Err() != nil {
+				writeError(w, http.StatusRequestTimeout, "STATE_INTERRUPTED", "The workspace read was interrupted. Reconnect to refresh.", "")
+				return
+			}
 			writeWorkspaceError(w, err)
 			return
 		}

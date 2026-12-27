@@ -119,13 +119,13 @@
 }
 .window-tray {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   max-height: min(48vh, 420px);
   overflow: auto;
 }
 .window-tray h3,
 #settings-voice,
-.window-tray summary,
 .windows-controls h2 {
   display: flex;
   align-items: center;
@@ -990,4 +990,374 @@
     grid-column: 6;
     grid-row: 2;
   }
+}
+
+.window-steps {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  margin: 8px 0;
+  padding-left: 21px;
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.window-steps li::marker {
+  color: var(--accent);
+  font-weight: 600;
+}
+.window-review bdi {
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+}
+.window-review .button-row {
+  flex-wrap: wrap;
+}
+.window-tools .button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.window-assistant {
+  border-top: 1px solid var(--line);
+  padding: 10px 16px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px 22px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.window-assistant > span {
+  flex: 1 1 340px;
+}
+.window-assistant .checkbox-field {
+  margin: 0;
+  font-size: 12px;
+}
+.planner-info {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.planner-info h4 {
+  font-size: 14px;
+  margin: 0;
+}
+
+.window-examples,
+.window-examples > .button {
+  min-width: 0;
+  max-width: 100%;
+}
+.window-examples > .button {
+  white-space: normal;
+  height: auto;
+  line-height: 1.42;
+  padding-block: 6px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.window-review h3 {
+  width: fit-content;
+  max-width: 100%;
+}
+.window-review ol {
+  padding-inline-start: 24px;
+}
+.window-review-content {
+  display: grid;
+  gap: 8px 18px;
+}
+.window-review-content h3,
+.window-review-content > p {
+  grid-column: 1 / -1;
+}
+.window-review-content .window-steps {
+  margin: 0;
+}
+.window-review .window-targets {
+  min-width: 0;
+}
+.window-review .window-targets p:first-child {
+  margin-top: 0;
+}
+.window-targets details {
+  font-size: 12px;
+  margin-top: 6px;
+  color: var(--muted);
+}
+.window-targets details summary {
+  display: list-item;
+  font-size: 12px;
+  width: fit-content;
+}
+.window-scope {
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.window-captures {
+  max-height: min(29vh, 220px);
+  overflow: auto;
+}
+@media (min-width: 1150px) {
+  .window-review-content.has-steps {
+    grid-template-columns: minmax(260px, 0.9fr) minmax(305px, 1fr);
+  }
+  .window-review-content.has-steps .window-targets {
+    padding-left: 18px;
+    border-left: 1px solid var(--line-strong);
+  }
+  .window-review:has(.has-steps) > .button-row {
+    flex: 0 1 190px;
+    justify-content: end;
+  }
+  .window-review:has(.has-steps) > .button-row .primary {
+    width: 100%;
+  }
+}
+@media (max-width: 785px) {
+  .windows-command .window-entry .window-caption {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .window-scope {
+    width: 100%;
+  }
+  .window-review .button-row .button,
+  .window-examples > .button {
+    min-height: 34px;
+  }
+}
+@media (max-width: 500px) {
+  .windows-compose {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px 10px;
+  }
+  .window-tools {
+    grid-column: 1 / -1;
+    padding-left: 0;
+    border: 0;
+    width: 100%;
+    gap: 5px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .window-tools .button {
+    width: 100%;
+    justify-content: center;
+    padding: 4px;
+    min-height: 32px;
+    gap: 4px;
+  }
+  .window-tools button span {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .window-tools .window-language-label {
+    display: none;
+  }
+  .window-tools .window-settings-label {
+    display: block;
+  }
+  .window-entry {
+    grid-column: 2;
+  }
+  .windows-compose .window-send {
+    grid-column: 3;
+  }
+}
+@media (min-width: 501px) {
+  .window-tools .window-settings-label {
+    display: none;
+  }
+}
+
+.window-tray:not(.window-review) {
+  max-height: min(62dvh, 580px);
+  padding-bottom: 20px;
+  overscroll-behavior: contain;
+  scroll-padding-block: 48px 18px;
+}
+
+.window-tray > .window-between:first-child {
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  background: var(--surface);
+  margin: -14px -2px 0;
+  padding: 12px 2px 6px;
+}
+.window-tray summary {
+  display: list-item;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+.window-tray summary svg {
+  vertical-align: middle;
+}
+.window-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.window-setup code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  padding: 8px 10px;
+  background: var(--surface-soft);
+  border-radius: 6px;
+}
+.window-example-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 24px;
+}
+.window-example-section {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+}
+.window-example-section h4 {
+  margin: 0;
+  font-size: 14px;
+}
+.window-example-section p {
+  font-size: 12px;
+}
+.window-examples {
+  margin-top: 3px;
+}
+.window-collect {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.window-collect .field {
+  max-width: none;
+}
+.window-collect select {
+  text-overflow: ellipsis;
+}
+.windows-command.reviewing .window-tools {
+  display: none;
+}
+.windows-command.reviewing .window-entry {
+  grid-column: 2/-1;
+}
+.windows-page .window-entry input:read-only {
+  text-overflow: ellipsis;
+}
+.windows-command .window-review {
+  max-height: none;
+  align-items: stretch;
+  overflow: visible;
+}
+.windows-command .window-review-content {
+  max-height: min(38dvh, 365px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  margin: -4px;
+  align-content: start;
+  scrollbar-gutter: stable;
+}
+.windows-command .window-review > .button-row {
+  align-self: center;
+  align-items: center;
+  align-content: center;
+}
+.window-results .window-feedback {
+  flex-wrap: wrap;
+}
+.window-results .window-feedback span {
+  min-width: 140px;
+}
+@media (max-width: 785px) {
+  .window-tray:not(.window-review) {
+    max-height: min(55dvh, 525px);
+  }
+  .window-example-groups,
+  .window-collect {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .windows-command .window-review {
+    display: grid;
+  }
+  .windows-command .window-review > .button-row {
+    justify-content: flex-end;
+    padding-top: 9px;
+    border-top: 1px solid var(--line-strong);
+  }
+  .windows-command .window-review-content {
+    max-height: min(34dvh, 300px);
+  }
+}
+@media (max-width: 500px) {
+  .window-tray .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .windows-command.has-windows .window-tools {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .windows-command.has-windows .window-tools .button svg {
+    display: none;
+  }
+  .window-tray > .window-between:first-child {
+    top: -12px;
+    margin-top: -12px;
+  }
+}
+@media (max-height: 520px) {
+  .windows-command.reviewing {
+    position: static;
+  }
+  .windows-command .window-review-content {
+    max-height: 26dvh;
+  }
+}
+
+.window-review-content:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.window-review .window-more {
+  color: var(--accent);
+  margin-inline-end: auto;
+}
+.window-review .window-more[aria-disabled="true"] {
+  color: var(--muted);
+  background: var(--clear);
+  cursor: default;
+}
+@media (max-width: 500px) {
+  .window-review .button-row:has(.window-more) {
+    gap: 4px;
+  }
+  .window-review .window-more {
+    width: 100%;
+    min-height: 25px;
+    padding: 0;
+  }
+}
+.settings-description > .button.voice-open {
+  margin-top: 12px;
 }

@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1] / "build"
 VOICE = ROOT / "voice-local"
 ENGINE = "c331e9ca30b539cb5104150cabd654b6d6cd011c"
 MODEL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin"
+LARGE_NAME = "ggml-large-v3-turbo-q5_0.bin"
+LARGE_MODEL = MODEL.rsplit("/", 1)[0] + "/" + LARGE_NAME
+LARGE_SIZE = 574041195
+LARGE_DIGEST = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
 MODEL_SIZE = 147951465
 MODEL_SHA256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
 
@@ -38,6 +42,32 @@ def verify(directory):
         raise ValueError("Unexpected local speech files. Move build/voice-local aside before setup.")
 
 
+def download(model, source, size, checksum):
+    with urlopen(source, timeout=120) as response, model.open("xb") as destination:
+        if not response.geturl().startswith("https://"):
+            raise ValueError("Model download requires HTTPS.")
+        while chunk := response.read(1024 * 1024):
+            if destination.tell() + len(chunk) > size:
+                raise ValueError("Unexpected speech model size.")
+            destination.write(chunk)
+    if model.stat().st_size != size or digest(model) != checksum:
+        raise ValueError("Speech model checksum mismatch.")
+
+
+def additional_model(check_only):
+    target = VOICE / LARGE_NAME
+    if target.exists() or check_only:
+        if (target.is_symlink() or not target.is_file() or target.stat().st_size != LARGE_SIZE
+                or digest(target) != LARGE_DIGEST):
+            raise ValueError("The optional speech model is missing or changed. Check build/voice-local.")
+        return
+    print("Downloading the additional language model (574 MB)…", flush=True)
+    with tempfile.TemporaryDirectory(prefix="speech-model-", dir=VOICE) as tmp:
+        model = Path(tmp) / LARGE_NAME
+        download(model, LARGE_MODEL, LARGE_SIZE, LARGE_DIGEST)
+        os.link(model, target)
+
+
 def install():
     if VOICE.exists():
         verify(VOICE)
@@ -52,15 +82,7 @@ def install():
         out.mkdir(mode=0o700)
         model = out / "ggml-base.bin"
         print("Downloading the multilingual base model (148 MB)…", flush=True)
-        with urlopen(MODEL, timeout=90) as response, model.open("xb") as destination:
-            if not response.geturl().startswith("https://"):
-                raise ValueError("Model download requires HTTPS.")
-            while chunk := response.read(1024 * 1024):
-                if destination.tell() + len(chunk) > MODEL_SIZE:
-                    raise ValueError("Unexpected speech model size.")
-                destination.write(chunk)
-        if digest(model) != MODEL_SHA256:
-            raise ValueError("Speech model checksum mismatch.")
+        download(model, MODEL, MODEL_SIZE, MODEL_SHA256)
 
         def run(*args):
             subprocess.run(args, cwd=work, check=True)
@@ -87,6 +109,7 @@ def install():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify an existing setup without downloading")
+    parser.add_argument("--add-turbo", action="store_true", help="include the additional language model")
     args = parser.parse_args()
     if sys.platform not in ("darwin", "linux"):
         sys.exit("This optional source installer supports macOS and Linux. See docs/windows.md.")
@@ -98,6 +121,8 @@ if __name__ == "__main__":
             verify(VOICE)
         else:
             install()
+        if args.add_turbo:
+            additional_model(args.check)
     except (OSError, subprocess.CalledProcessError, RuntimeError, ValueError) as error:
         sys.exit(f"Could not prepare local speech. {error}")
     if not args.check:

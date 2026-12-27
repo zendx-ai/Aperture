@@ -25,7 +25,10 @@ func startCommand(input startInput) (domain.Command, error) {
 		input.Display = legacy
 	}
 	if input.ProfileID != "" || input.savedProfile {
-		return domain.Command{Type: "session.start", ConsoleCapture: input.ConsoleCapture, ProfileID: input.ProfileID, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
+		return domain.Command{Type: "session.start", ExpectedProfile: input.ExpectedProfile, ConsoleCapture: input.ConsoleCapture, ProfileID: input.ProfileID, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
+	}
+	if input.ExpectedProfile != nil {
+		return domain.Command{}, fmt.Errorf("expectedProfile requires a saved profileId")
 	}
 	return domain.Command{Type: "session.quick", ConsoleCapture: input.ConsoleCapture, URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
 }
@@ -92,12 +95,19 @@ func taskCommand(input taskToolInput) (domain.Command, error) {
 }
 
 func runCommand(input runToolInput) (domain.Command, error) {
+	if input.Operation != "start" && (input.ExpectedProfile != nil || input.TaskRevision != nil) {
+		return domain.Command{}, fmt.Errorf("expectedProfile and taskRevision apply only to start")
+	}
+	if input.TaskRevision != nil && *input.TaskRevision <= 0 {
+		return domain.Command{}, fmt.Errorf("taskRevision must be positive when provided")
+	}
 	command := domain.Command{Type: "run." + input.Operation, RequestID: input.RequestID}
 	switch input.Operation {
 	case "start":
 		command.TaskID = input.TaskID
-		if input.TaskRevision > 0 {
-			command.Input = jsonInput(map[string]int{"taskRevision": input.TaskRevision})
+		command.ExpectedProfile = input.ExpectedProfile
+		if input.TaskRevision != nil {
+			command.Input = jsonInput(map[string]int{"taskRevision": *input.TaskRevision})
 		}
 	case "repeat", "pause", "cancel":
 		command.RunID = input.RunID

@@ -1,12 +1,13 @@
 # Documentation Image Provenance
 
-The workspace screenshots show the running 13-view interface on 2026-12-26. They use temporary profiles, built-in practice pages and local synthetic research pages. The three brand renders are unchanged. No user accounts or external websites appear in these captures.
+The workspace screenshots show the running 13-view interface. The Windows, plan review and voice settings images were captured on 2026-12-27. The other workspace views were captured on 2026-12-26. They use temporary profiles, built-in practice pages and local synthetic research pages. The three brand renders are unchanged. No user accounts or external websites appear in these captures.
 
 | Image | Source | What it shows |
 | --- | --- | --- |
 | [workspace-windows.jpg](workspace-windows.jpg) | Real UI capture | Four live research sessions side by side, selected address and keyboard or voice command entry. |
 | [practice-inspector.jpg](practice-inspector.jpg) | Real UI capture | Collection preset, record limits, duplicate count and link to the saved result. |
-| [workspace-voice.jpg](workspace-voice.jpg) | Real UI capture | Speech source, language, initial setup and window refresh controls. |
+| [voice-plan.jpg](voice-plan.jpg) | Real UI capture | Review of an ordered collection plan across four live profiles. |
+| [workspace-voice.jpg](workspace-voice.jpg) | Real UI capture | Speech source, command language, status announcements, local planning and preview frequency. |
 | [practice-session.jpg](practice-session.jpg) | Real UI capture | Browser desk with two saved profiles, live native Chromium session on `/lab`, human control, input pacing, and browser identity details. |
 | [practice-collection.jpg](practice-collection.jpg) | Real UI capture | Collections view with five synthetic records (including Unicode/Chinese), `Partial` coverage notice, source URLs, and **Open in profile**. |
 | [practice-confirmed.jpg](practice-confirmed.jpg) | Real UI capture | Activity view showing a declared write proposal marked **Confirmed** after observing its receipt page, alongside operation history. |

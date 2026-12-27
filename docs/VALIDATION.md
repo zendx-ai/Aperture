@@ -1,5 +1,15 @@
 # Validation record
 
+## Reviewed voice workflows · 2026-12-27
+
+Local integration work on top of `5f82bcd` used temporary profiles, a loopback site with synthetic content, real Chromium, local whisper.cpp and a local CPU-only Qwen3 4B Instruct Q4_K_M planner. [Voice workflows](voice-workflows.md) describes installation and limits.
+
+- Browser microphone fixtures sent English and Mandarin two-step requests through the recorder and recognizer. Both windows scrolled and saved three records each. French collected articles. English and Spanish planning requests saved articles and links from both windows, with three records per capture and correct source windows. One successful English pass used the actual Freefall text adapter.
+- Synthetic recordings also assigned provider-managed and static settings on stopped profiles, started a browser and queued a five-record task. The first nine cases included one misheard task and one timeout. Retests reached the expected results, including the Mandarin task. One additional attempt failed during Chrome startup under load. These were separate attempts. A subsequent clean pass of ten recordings, with the larger speech model enabled for the additional languages, completed all ten flows in one run and closed each temporary controller.
+- Two written planning requests in each of 16 languages checked actions, order and destinations. The final instruction set matched 32 of 32 in this sample. The earlier prompts gave incorrect scopes or declined feasible requests. The operator must still verify every proposed action. The spoken test was different. In one short synthesized group-scroll sample per language, the direct parser accepted the intended action for 7 of 16 base-model transcripts and 13 of 16 Large v3 Turbo transcripts. This is a small diagnostic sample, not an accuracy estimate for people.
+- The controller rejects agent calls to the speech and planning endpoints. Automated checks exercise page approval before observation, canceled work, rejected stale configurations, known partial results, labels derived from editable contents and a download that leaves the active page unchanged. A real terminal hangup test stopped both local processes, closed their ports and removed the temporary model key.
+- No personal microphone input, hosted-model account, commercial proxy account or desktop-wide control was tested.
+
 ## Fixed proxy exit checks · 2026-12-27
 
 The working change based on `b8c4d664b9a1` was exercised on Intel macOS using local HTTP fixtures. See [the provider comparison](proxy-pools.md) for documentation scope and [ADR 0009](adr/0009-fixed-proxy-exit.md) for the upgrade decision. No paid account, user profile or external portal was used.

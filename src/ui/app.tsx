@@ -73,6 +73,7 @@ type PageContext = ComponentProps<typeof Workspace> & {
   onBrowse: () => void;
   onAttention: () => void;
   onOpenView: (view: View) => void;
+  onOpenRun: (taskId: string, runId: string) => void;
   attentionFocusId: string | null;
   onAttentionFocusHandled: () => void;
 };
@@ -117,6 +118,8 @@ const navigation: Record<
         preferredId={app.selectedSessionId}
         onOpenSession={app.onSelectSession}
         onCollections={app.openCollection}
+        onProfile={app.onSelectProfile}
+        onRun={app.onOpenRun}
         rememberWindow={app.rememberWindow}
       />
     ),
@@ -216,7 +219,13 @@ const navigation: Record<
     label: "Settings",
     icon: Settings2,
     description: "Manage defaults, browser engines and workspace preferences.",
-    render: (app) => <SettingsPage state={app.state} changes={app.settingsDraft} />,
+    render: (app) => (
+      <SettingsPage
+        state={app.state}
+        changes={app.settingsDraft}
+        onOpenWindows={() => app.onOpenView("windows")}
+      />
+    ),
   },
 };
 const sections = [
@@ -274,11 +283,14 @@ function NavButton({
 function App() {
   const settingsDraft = useSettingsDraft();
   const [view, setView] = useState<View>("browser");
+  const [requestedRun, setRequestedRun] = useState<{ taskId: string; runId: string } | null>(null);
+  const clearRunRequest = useCallback(() => setRequestedRun(null), []);
   const [openedTasks, setOpenedTasks] = useState(false);
   const [collectionId, setCollectionId] = useState<string | null>(null);
   useEffect(() => {
     if (view !== "collections") setCollectionId(null);
     if (view === "tasks") setOpenedTasks(true);
+    else setRequestedRun(null);
   }, [view]);
   const [attentionFocusId, setAttentionFocusId] = useState<string | null>(null);
   const onAttentionFocusHandled = useCallback(() => setAttentionFocusId(null), []);
@@ -668,6 +680,8 @@ function App() {
                     >
                       <Tasks
                         state={state}
+                        requestedRun={requestedRun}
+                        clearRunRequest={clearRunRequest}
                         onOpenSession={selectSession}
                         active={view === "tasks"}
                       />
@@ -709,6 +723,10 @@ function App() {
                     onBrowse: () => setView("browser"),
                     onAttention: () => setView("attention"),
                     onOpenView: setView,
+                    onOpenRun: (taskId, runId) => {
+                      setRequestedRun({ taskId, runId });
+                      setView("tasks");
+                    },
                     attentionFocusId,
                     onAttentionFocusHandled,
                   })}

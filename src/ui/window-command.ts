@@ -45,7 +45,11 @@ export type WindowIntent =
   | { kind: "scroll"; x: number; y: number }
   | { kind: "navigate"; url: string }
   | { kind: "collect"; source: CollectionPreset }
+  | { kind: "wait"; text: string }
+  | { kind: "check"; text: string }
   | { kind: "click"; label: string }
+  | { kind: "hover"; label: string }
+  | { kind: "select"; label: string; option: string }
   | { kind: "fill"; label: string; text: string };
 
 export type WindowPlan = { numbers: number[]; action: WindowIntent };
@@ -169,6 +173,8 @@ function intent(raw: string): WindowIntent {
     const x = dir === "right" || dir === "右" ? 500 : dir === "left" || dir === "左" ? -500 : 0;
     return { kind: "scroll", x, y: x ? 0 : dir === "up" || dir === "上" ? -500 : 500 };
   }
+  const wait = /^(wait for |check for |等待|检查|檢查)(.{1,140})$/i.exec(raw);
+  if (wait) return { kind: /^(wait|等待)/i.test(wait[1]) ? "wait" : "check", text: wait[2].trim() };
   const open = /^(?:(?:go to|open|visit|navigate to)\s+|(?:打开|打開)\s*)(.+)$/i.exec(raw);
   if (open) return { kind: "navigate", url: destination(open[1]) };
   const collect =
@@ -196,6 +202,16 @@ function intent(raw: string): WindowIntent {
         return { kind: "collect", source: "content" };
     }
   }
+  const hover = /^(?:hover (?:over )?|(?:悬停在|懸停在)\s*)(.{1,140})$/i.exec(raw);
+  if (hover) return { kind: "hover", label: hover[1].trim() };
+  const choose = /^(?:choose|select) (.{1,140}?) (?:in|from) (.{1,140})$/i.exec(raw);
+  if (choose) {
+    if (/\s(?:in|from)\s/i.test(choose[2]))
+      throw new Error("Use one option and one exact field name.");
+    return { kind: "select", option: choose[1], label: choose[2].trim() };
+  }
+  const cnChoose = /^在(.{1,140}?)(?:选择|選擇)\s*(.{1,140})$/.exec(raw);
+  if (cnChoose) return { kind: "select", label: cnChoose[1].trim(), option: cnChoose[2] };
   const click = /^(?:click\s+|(?:点击|點擊)\s*)(.{1,140})$/i.exec(raw);
   if (click) return { kind: "click", label: click[1].trim() };
   const fill = /^type\s+(.{1,1000})\s+into\s+(.{1,140})$/i.exec(raw);
@@ -205,14 +221,28 @@ function intent(raw: string): WindowIntent {
   throw new Error("Command not recognized. Try “Window two, scroll down” or see Examples.");
 }
 
-// This parser only accepts operator input. Site titles, page text and AI output
-// never supply executable instructions.
-export function parseCommand(raw: string, scope: WindowScope): WindowPlan {
+function trailingTarget(text: string) {
+  return suffix.exec(text.replace(/[.!?。！？]+$/, "").trim());
+}
+
+// Only a complete destination can disambiguate a spoken website from a
+// saved name such as “Dot Com Research”. Target availability is checked later.
+export function opensSpokenAddress(step: string) {
+  if (!/^open\s+[\w-]+\s+dot\s+/i.test(step)) return false;
+  try {
+    return intent(trailingTarget(step)?.[1] ?? step).kind === "navigate";
+  } catch {
+    return false;
+  }
+}
+
+// Parsing creates data only. Workflow proposals require separate human review.
+export function parseCommand(raw: string, scope: WindowScope, inherited?: number[]): WindowPlan {
   let text = raw.trim();
   const bare = text.replace(/[.!?。！？]+$/, "").trim();
   if (!bare || text.length > 1400) throw new Error("Enter one short command.");
   if (!scope.numbers.length) throw new Error("Start a window first.");
-  let numbers = scope.selected === null ? [] : [scope.selected];
+  let numbers = inherited ?? (scope.selected === null ? [] : [scope.selected]);
   const step = /^(?:switch to )?(next|previous) window$|^(下一|上一)[个個]?(?:窗口|視窗)$/i.exec(
     bare,
   );
@@ -227,7 +257,7 @@ export function parseCommand(raw: string, scope: WindowScope): WindowPlan {
     };
   }
   const leading = prefix.exec(text);
-  const trailing = suffix.exec(bare);
+  const trailing = trailingTarget(text);
   if (leading && trailing) throw new Error("Use only one window selection per command.");
   if (leading) {
     numbers = targets(leading[1], scope);
@@ -243,10 +273,12 @@ export function parseCommand(raw: string, scope: WindowScope): WindowPlan {
   )
     throw new Error("Choose a current window number.");
   const action = intent(text);
-  const group = numbers.length > 1 || allWindows.test(leading?.[1] ?? trailing?.[2] ?? "");
-  if (group && action.kind !== "scroll" && action.kind !== "collect")
+  // An explicit “all” resolves to the scope's array itself. Preserve that
+  // distinction through inherited steps even if only one window is open.
+  const group = numbers.length > 1 || numbers === scope.numbers;
+  if (group && !["scroll", "collect", "inspect", "wait", "check"].includes(action.kind))
     throw new Error(
-      "Choose one window for this action. Only scrolling and collecting support several windows.",
+      "Choose one window for this action. Use a group for scrolling, checks, inspection or collection.",
     );
   return { numbers, action };
 }
@@ -255,7 +287,7 @@ type NamedControl = Pick<ElementReference, "ref" | "role" | "name" | "tag" | "ty
 export function resolveControl<E extends NamedControl>(
   elements: E[],
   label: string,
-  action: "click" | "fill",
+  action: "click" | "fill" | "hover" | "select",
   source: CommandSource = "typed",
 ) {
   const clean = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
@@ -273,6 +305,8 @@ export function resolveControl<E extends NamedControl>(
         : "No unique control found. Try “Show controls”.",
     );
   const control = matches[0];
+  if (action === "select" && control.tag !== "select")
+    throw new Error("Choose a standard single-choice menu. Use Browser for other controls.");
   if (control.sensitive)
     throw new Error("Use Browser for sensitive controls. Check the field and review again.");
   if (

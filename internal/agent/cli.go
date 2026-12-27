@@ -180,6 +180,9 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		}
 		command.Input = jsonInput(input)
 	case "run":
+		if len(args) != 2 || strings.TrimSpace(arg(1)) == "" || strings.HasPrefix(arg(1), "-") {
+			return fmt.Errorf("run expects just TASK_ID. For review guards use command - with a run.start payload")
+		}
 		command, err = runCommand(runToolInput{Operation: "start", TaskID: arg(1)})
 	case "runs":
 		command, err = runOutputCommand(runOutputInput{View: "list", TaskID: arg(1)})
@@ -190,6 +193,9 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	case "compare":
 		command, err = runOutputCommand(runOutputInput{View: "compare", RunID: arg(1), BaselineRunID: arg(2)})
 	case "repeat", "pause", "cancel":
+		if len(args) != 2 || strings.TrimSpace(arg(1)) == "" || strings.HasPrefix(arg(1), "-") {
+			return fmt.Errorf("%s expects only RUN_ID", args[0])
+		}
 		command, err = runCommand(runToolInput{Operation: args[0], RunID: arg(1)})
 	case "resume":
 		var epoch int

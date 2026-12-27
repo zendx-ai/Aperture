@@ -237,6 +237,7 @@ func defaults() domain.WorkspaceSettings {
 // Optional scheduling barriers are installed only by the regression harness.
 // They must not issue browser work or Workspace mutations inside a transition.
 type authorityScheduling struct {
+	runReviewed func()
 	admission   func(domain.Command)
 	commit      func()
 	validated   func()

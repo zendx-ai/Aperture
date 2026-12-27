@@ -2,7 +2,7 @@ import type { Locator } from "./wave2.types";
 import type { TaskLocator } from "./wave4.types";
 import type { EngineIdentity } from "./types";
 import type { InputMode } from "./types";
-import type { Lease } from "./commands";
+import type { ExpectedProfile, Lease } from "./commands";
 
 export interface RunLimits {
   activeSeconds: number;
@@ -315,7 +315,13 @@ export type TaskCommand =
       lease?: Lease;
       input?: { config: TaskConfig };
     }
-  | { type: "run.start"; taskId: string; input?: { taskRevision?: number }; requestId: string }
+  | {
+      type: "run.start";
+      taskId: string;
+      expectedProfile?: ExpectedProfile;
+      input?: { taskRevision?: number };
+      requestId: string;
+    }
   | { type: "run.repeat" | "run.pause" | "run.cancel"; runId: string; requestId: string }
   | { type: "run.get"; runId: string }
   | {

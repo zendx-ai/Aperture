@@ -6,7 +6,7 @@ Use the [complete command reference](reference/commands.md) for exact fields, de
 
 ## HTTP
 
-The trusted Windows view can use [local speech](windows.md#local-speech). `POST /api/voice/transcribe` accepts `language=en` (default) or `zh`, `Content-Type: audio/wav`, a 44-byte RIFF/WAVE PCM header and up to 20 seconds of mono 16 kHz signed 16-bit little-endian audio. It returns `{"text":"..."}`. The controller accepts this request only with a human UI session. A busy recognizer returns 409. Unsupported input, missing configuration and recognizer errors are surfaced separately. Transcription never performs a browser action.
+The trusted Windows view can use [local speech](windows.md#local-speech). `POST /api/voice/transcribe` accepts one `language` query parameter (English by default), such as `zh`, `es-MX` or `auto`. Optional `translate=true` requests local translation to English. Send `Content-Type: audio/wav`, a 44-byte RIFF/WAVE PCM header and up to 20 seconds of mono 16 kHz signed 16-bit little-endian audio. It returns `{"text":"..."}`. The controller accepts this request only with a human UI session. A busy recognizer returns 409. A configured `APERTURE_VOICE_LARGE_MODEL` handles original-language recognition for additional languages and automatic detection. The primary model handles English, Mandarin and local translation. Unsupported input, missing configuration and recognizer errors are surfaced separately. Transcription never performs a browser action.
 
 Use an [expected target](reference/commands.md#guard-a-delayed-action-or-collection) on `session.act`, `session.rows` or `session.extract` to reject changed sessions, active tabs and document revisions.
 
@@ -15,7 +15,8 @@ Use an [expected target](reference/commands.md#guard-a-delayed-action-or-collect
 | `GET /api/health` | Service version and readiness; no authentication required |
 | `GET /api/bootstrap` | Establish the local human UI cookie after Host/Origin checks; the app calls this during startup |
 | `GET /api/whoami` | This token’s `{credentialId, name, scope, client, clientNote}`; `client` is caller-supplied |
-| `GET /api/voice` | Human UI only. Returns local recognition availability and an optional setup message. No executable or model paths. |
+| `GET /api/voice` | Human UI only. Returns recognition configuration, available local language codes and planner status. A configured planner exposes its model name and hosted flag. The optional `largeModel` and `largeUnavailable` flags describe the second local recognizer model. No executable path or credential is returned. |
+| `POST /api/voice/plan` | Human UI only. Accepts JSON with `request`, `language`, `selected` and `windows`. Optional `controls` contains up to 24 separately reviewed labels. A hosted adapter also requires `confirmedProvider` matching its model name. Returns `message` and zero to eight proposed `steps`. No commands are dispatched by this endpoint. See [voice workflows](voice-workflows.md). |
 | `POST /api/voice/transcribe?language=en` | Human UI only. Accepts one canonical PCM WAV recording and returns text. See [Windows and voice](windows.md). |
 | `GET /api/state` | Profiles, engines, sessions, collection summaries, proposals, bounded operation history, artifacts, checkpoints and settings |
 | `GET /api/events` | Server-Sent Events stream for committed workspace changes (`Last-Event-ID`, bounded queue, 15s heartbeat, up to 8 streams/credential; `read` scope) |
@@ -52,7 +53,7 @@ Retention settings, preview, and pruning (`retention.update`, `retention.preview
 ## Session flow
 
 1. Send `{"type":"profile.create","input":{"name":"Research","engine":"chromium","startUrl":"https://example.com"}}`.
-2. Send `{"type":"session.start","profileId":"…"}`. Agent principals default to headless. Choose `display: "window"` or `"background"` explicitly when supported by the engine. Agent starts return a private lease containing session ID, token, generation and owner.
+2. Send `{"type":"session.start","profileId":"…"}`. For a delayed launch, include [the reviewed profile guard](reference/commands.md#guard-a-delayed-action-or-collection). Agent principals default to headless. Choose `display: "window"` or `"background"` explicitly when supported by the engine. Agent starts return a private lease containing session ID, token, generation and owner.
 3. Read with `{"type":"session.observe","sessionId":"…"}`. The observation contains the selected page, document revision, text and bounded actionable references.
 4. Act with `{"type":"session.act","sessionId":"…","lease":{…},"requestId":"stable-unique-id","action":{"type":"click","ref":"…","revision":1}}`.
 5. Collect with `{"type":"session.extract","sessionId":"…","lease":{…},"input":{"selector":"article","name":"Reading list","limit":50}}`.
@@ -371,6 +372,7 @@ Frames arrive as JSON text messages `{type: "frame", pageId, docKey, frameId, or
 | `POST /api/archives` | `admin` | None | None | Streaming multipart encrypted archive import (2 GiB limit, 8–1024 byte passphrase; resets `strictProxy`, excludes host launch paths, checks [engine compatibility](guide.md#portable-engine-compatibility) and verifies cookies before publishing) |
 | `GET /api/sessions/:id/preview.jpg?overview=1` | `human` | None | None | Read-only tile, no picker metadata |
 | `GET /api/voice` | `human` | None | None | Checks local configuration without starting the microphone |
+| `POST /api/voice/plan` | `human` | None | None | One proposal at a time. No direct execution, credential selection or provider fallback |
 | `POST /api/voice/transcribe` | `human` | None | None | One request at a time. No automatic dispatch or provider fallback |
 | `GET /api/connection` | `human` | None | None | UI cookie |
 | `GET /api/connection/tokens` | `human` | None | None | UI cookie |

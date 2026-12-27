@@ -2,7 +2,8 @@ import workletURL from "./voice-meter.ts?worker&url";
 import { requestJson } from "./request";
 import { voiceWav } from "./voice-audio";
 
-export type SpeechLanguage = "en" | "zh";
+import { localSpeechPath, speechLocale } from "./voice-language";
+export type SpeechLanguage = string;
 export type SpeechProvider = "local" | "browser";
 export type SpeechPhase = "starting" | "listening" | "processing";
 type CaptureUpdates = { phase: (value: SpeechPhase) => void; preview: (value: string) => void };
@@ -81,7 +82,7 @@ function browserCapture(language: SpeechLanguage, events: CaptureUpdates): Captu
   const Recognizer = recognitionClass();
   if (!Recognizer) throw speechError("unsupported");
   const mic = new Recognizer();
-  mic.lang = language === "zh" ? "zh-CN" : "en-US";
+  mic.lang = speechLocale(language, navigator.language);
   mic.continuous = false;
   mic.interimResults = true;
   const { promise, resolve, reject } = deferredTranscript();
@@ -148,7 +149,13 @@ function browserCapture(language: SpeechLanguage, events: CaptureUpdates): Captu
   return { stop, cancel: () => end(new Error("Cancelled")), result: promise };
 }
 
-function localCapture(language: SpeechLanguage, events: CaptureUpdates): Capture {
+function localCapture(
+  language: SpeechLanguage,
+  events: CaptureUpdates,
+  translate: boolean,
+  pushToTalk: boolean,
+): Capture {
+  const path = localSpeechPath(language, translate);
   if (!localCaptureSupported())
     throw new Error(
       "This interface can’t capture a microphone. Type a command or change Voice settings.",
@@ -204,7 +211,7 @@ function localCapture(language: SpeechLanguage, events: CaptureUpdates): Capture
     }
     events.phase("processing");
     void requestJson<{ text: string }>(
-      "/api/voice/transcribe?language=" + language,
+      path,
       {
         method: "POST",
         body: wav,
@@ -220,8 +227,12 @@ function localCapture(language: SpeechLanguage, events: CaptureUpdates): Capture
   async function start() {
     try {
       audio = new AudioContext();
-      const ready = audio.resume();
-      const open = navigator.mediaDevices
+      // Do not start collecting audio before the worklet has loaded.
+      // Under disk pressure the first words can otherwise arrive too soon.
+      await Promise.all([audio.resume(), audio.audioWorklet.addModule(workletURL)]);
+      if (closed) return;
+      if (!inForeground()) return cancel(new Error(focusError));
+      await navigator.mediaDevices
         .getUserMedia({ audio: { channelCount: 1 }, video: false })
         .then((s) => {
           if (closed) {
@@ -233,7 +244,6 @@ function localCapture(language: SpeechLanguage, events: CaptureUpdates): Capture
           for (const track of stream.getTracks())
             track.onended = () => cancel(speechError("audio-capture"));
         });
-      await Promise.all([ready, open, audio.audioWorklet.addModule(workletURL)]);
       if (closed || !stream) return;
       if (!inForeground()) return cancel(new Error(focusError));
       node = new AudioWorkletNode(audio, "aperture-microphone");
@@ -242,7 +252,7 @@ function localCapture(language: SpeechLanguage, events: CaptureUpdates): Capture
         if (closed) return;
         if (!inForeground()) return cancel(new Error(focusError));
         if (total + data.length > rate * 20) {
-          stop();
+          cancel(new Error("The recording reached 20 seconds. Try a shorter request."));
           return;
         }
         total += data.length;
@@ -253,7 +263,11 @@ function localCapture(language: SpeechLanguage, events: CaptureUpdates): Capture
           heard = true;
           lastSound = total;
         }
-        if ((heard && total - lastSound > rate * 1.1) || (!heard && total > rate * 7)) stop();
+        if (
+          !pushToTalk &&
+          ((heard && total - lastSound > rate * 1.1) || (!heard && total > rate * 7))
+        )
+          stop();
       };
       audio.createMediaStreamSource(stream).connect(node).connect(audio.destination);
       events.phase("listening");
@@ -269,6 +283,10 @@ export function listen(
   provider: SpeechProvider,
   language: SpeechLanguage,
   events: CaptureUpdates,
+  translate = false,
+  pushToTalk = false,
 ): Capture {
-  return provider === "local" ? localCapture(language, events) : browserCapture(language, events);
+  return provider === "local"
+    ? localCapture(language, events, translate, pushToTalk)
+    : browserCapture(language, events);
 }

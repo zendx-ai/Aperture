@@ -510,36 +510,9 @@ func (r *Runtime) ConfirmProfileProcessesAbsent(ctx context.Context, dataDir str
 	if err != nil {
 		return failure("CLEANUP_UNCONFIRMED", "The private profile path could not be resolved; preserve it.")
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		procs, err := r.listProcesses(checkCtx)
-		cancel()
-		if err != nil {
-			return failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
-		}
-		found := false
-		for _, proc := range procs {
-			if hasProfileArgument(proc.command, absDir) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil
-		}
-		if !time.Now().Before(deadline) {
-			return failure("CLEANUP_UNCONFIRMED", "A browser using this profile remains; preserve the profile and retry.")
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
+	return r.waitForProfileExit(ctx, func(command string) bool {
+		return hasProfileArgument(command, absDir)
+	}, "A browser using this profile remains; preserve the profile and retry.")
 }
 
 func (r *Runtime) confirmProfileProcessesAbsent(profiles map[string]bool) error {
@@ -547,32 +520,57 @@ func (r *Runtime) confirmProfileProcessesAbsent(profiles map[string]bool) error 
 	if err != nil {
 		return failure("CLEANUP_UNCONFIRMED", "The private workspace path could not be checked; preserve it.")
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	prefix := " --user-data-dir=" + root + string(filepath.Separator)
+	return r.waitForProfileExit(context.Background(), func(command string) bool {
+		if strings.Contains(" "+command, prefix) {
+			return true
+		}
+		for dir := range profiles {
+			if hasProfileArgument(command, dir) {
+				return true
+			}
+		}
+		return false
+	}, "A browser using an owned profile remains; preserve the workspace and retry cleanup.")
+}
+
+// An inspection can take longer than the exit grace period. Start that
+// period at the first positive result, not before requesting a snapshot.
+// A successful empty list is still required before releasing the profile.
+func (r *Runtime) waitForProfileExit(ctx context.Context, matches func(string) bool, remaining string) error {
+	var deadline time.Time
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		procs, err := r.listProcesses(ctx)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		procs, err := r.listProcesses(checkCtx)
 		cancel()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err != nil {
 			return failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
 		}
-		ownedFound := false
+		found := false
 		for _, proc := range procs {
-			command := proc.command
-			owned := strings.Contains(" "+command, " --user-data-dir="+root+string(filepath.Separator))
-			for dir := range profiles {
-				owned = owned || hasProfileArgument(command, dir)
-			}
-			if owned {
-				ownedFound = true
+			if matches(proc.command) {
+				found = true
 				break
 			}
 		}
-		if !ownedFound {
+		if !found {
 			return nil
 		}
-		if !time.Now().Before(deadline) {
-			return failure("CLEANUP_UNCONFIRMED", "A browser using an owned profile remains; preserve the workspace and retry cleanup.")
+		if deadline.IsZero() {
+			deadline = time.Now().Add(2 * time.Second)
+		} else if !time.Now().Before(deadline) {
+			return failure("CLEANUP_UNCONFIRMED", remaining)
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }

@@ -660,7 +660,18 @@ type CommandResult struct {
 	Data  CommandData     `json:"data"`
 	State *WorkspaceState `json:"state,omitempty"`
 }
+
+// ExpectedProfile binds a delayed command to the saved profile and its
+// connection at review time. The connection can change independently.
+type ExpectedProfile struct {
+	ID            string `json:"id"`
+	UpdatedAt     string `json:"updatedAt"`
+	ProxyID       string `json:"proxyId,omitempty"`
+	ProxyRevision int    `json:"proxyRevision,omitempty"`
+}
+
 type Command struct {
+	ExpectedProfile  *ExpectedProfile      `json:"expectedProfile,omitempty"`
 	ExpectedTarget   *ExpectedTarget       `json:"expectedTarget,omitempty"`
 	Members          []EvaluationMember    `json:"members,omitempty"`
 	ConsoleCapture   bool                  `json:"consoleCapture,omitempty"`

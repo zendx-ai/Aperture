@@ -139,7 +139,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "profile.update":
 		var input domain.ProfileInput
 		if err = strict(c.Input, &input); err == nil {
-			data.Profile, err = w.updateProfile(c.ProfileID, input, c.Input, p, nil)
+			data.Profile, err = w.updateProfile(c.ProfileID, input, c.Input, p, c.ExpectedProfile, nil)
 		}
 	case "profile.keep":
 		data.Profile, err = w.keepProfile(c, p)
@@ -150,7 +150,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "profile.delete":
 		data.Profile, err = w.trashProfile(ctx, c.ProfileID)
 	case "session.start":
-		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
+		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{ExpectedProfile: c.ExpectedProfile, ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
 	case "session.quick":
 		name, start := "Quick session", "about:blank"
 		if c.URL != "" {

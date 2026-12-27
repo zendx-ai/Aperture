@@ -10,6 +10,22 @@ type PageSwitcherProps = {
   onSelect: (id: View) => void;
 };
 
+const searchHints: Record<View, string> = {
+  browser: "profile profiles tabs session quick import cookies",
+  windows:
+    "voice microphone speak dictate assistant multiple windows grid side by side batch collect",
+  tasks: "task run recipe repeat pagination comparison",
+  proxies: "proxy ip address static connection route endpoint pool",
+  attention: "review approval handoff attention login",
+  templates: "template preset reusable profile",
+  checkpoints: "backup restore snapshot checkpoint",
+  trash: "trash recover deleted",
+  collections: "records collected export csv data capture",
+  artifacts: "download files screenshot recording",
+  operations: "activity logs history actions error",
+  settings: "preferences defaults language permissions storage engines retention",
+  connections: "agents api cli mcp token access client setup connect credentials",
+};
 const openDialog = 'dialog[open], [role="dialog"][aria-modal="true"]:not([hidden])';
 const editingControl =
   'input, textarea, select, [role="textbox"], [role="searchbox"], [role="combobox"]';
@@ -23,7 +39,12 @@ export function PageSwitcher({ pages, view, onSelect }: PageSwitcherProps) {
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const terms = query.toLowerCase().trim().split(/\s+/);
   const results = pages.filter(({ label, id }) =>
-    terms.every((term) => label.toLowerCase().includes(term) || id.includes(term)),
+    terms.every(
+      (term) =>
+        label.toLowerCase().includes(term) ||
+        id.includes(term) ||
+        (term.length >= 2 && searchHints[id].split(" ").some((word) => word.startsWith(term))),
+    ),
   );
   const preferred = highlighted ?? (query.trim() ? null : view);
   const active = results.find((page) => page.id === preferred) ?? results[0];
@@ -127,7 +148,7 @@ export function PageSwitcher({ pages, view, onSelect }: PageSwitcherProps) {
               aria-controls={`${id}-results`}
               aria-activedescendant={activeId}
               autoComplete="off"
-              placeholder="Find a page…"
+              placeholder="Search pages or actions, like voice or export…"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);

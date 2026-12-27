@@ -16,6 +16,10 @@ func TestExpectedTargetWireContract(t *testing.T) {
 		{"session.act", `,"action":{"type":"click","ref":"control"}`, `null`, false},
 		{"session.act", `,"action":{"type":"click","selector":"button"}`, `"receipt"`, false},
 		{"session.act", `,"action":{"type":"back"}`, `"receipt"`, false},
+		{"session.act", `,"action":{"type":"hover","ref":"control"}`, `"receipt"`, true},
+		{"session.act", `,"action":{"type":"select","ref":"control","labels":["First"]}`, `"receipt"`, true},
+		{"session.act", `,"action":{"type":"select","ref":"control","labels":["A","B"]}`, `"receipt"`, false},
+		{"session.act", `,"action":{"type":"select","ref":"control","values":["A"]}`, `"receipt"`, false},
 		{"session.extract", `,"input":{}`, `"receipt"`, false},
 	} {
 		var c Command

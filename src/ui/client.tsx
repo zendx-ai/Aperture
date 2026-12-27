@@ -210,6 +210,14 @@ export type WorkspaceStreamEvent = {
   data: Record<string, unknown>;
 };
 
+function compactWindowAction(command: CommandDraft) {
+  return (
+    !!command.omitState &&
+    (command.type === "session.extract" ||
+      (command.type === "session.act" &&
+        (command.action.type === "scroll" || command.action.type === "wait")))
+  );
+}
 export function useWorkspaceClient(notify: Notify) {
   useEffect(initializeBootstrap, []);
   const [state, setState] = useState<WorkspaceState | null>(null);
@@ -266,6 +274,24 @@ export function useWorkspaceClient(notify: Notify) {
     return refreshInFlight.current;
   }, []);
 
+  // A group sends one guarded command per session. Coalesce their state
+  // events and responses, retaining a bounded refresh cadence on slow pages.
+  const coalesced = useRef<number | undefined>(undefined);
+  const refreshSoon = useCallback(() => {
+    if (coalesced.current !== undefined) return;
+    coalesced.current = window.setTimeout(() => {
+      coalesced.current = undefined;
+      revision.current++;
+      void refresh();
+    }, 150);
+  }, [refresh]);
+  useEffect(
+    () => () => {
+      clearTimeout(coalesced.current);
+      coalesced.current = undefined;
+    },
+    [],
+  );
   const subscribeEvent = useCallback((listener: (event: WorkspaceStreamEvent) => void) => {
     eventListeners.current.add(listener);
     return () => {
@@ -291,6 +317,10 @@ export function useWorkspaceClient(notify: Notify) {
       eventListeners.current.forEach((listener) => listener(event));
     };
     const bumpRefresh = () => {
+      if (coalesced.current !== undefined || commands.current.some(compactWindowAction)) {
+        refreshSoon();
+        return;
+      }
       revision.current += 1;
       void refresh();
     };
@@ -412,7 +442,7 @@ export function useWorkspaceClient(notify: Notify) {
       current = null;
       setStreamHealthy(false);
     };
-  }, [refresh, streamReady]);
+  }, [refresh, streamReady, commands, refreshSoon]);
 
   usePoll(refresh, 2500, [refresh, streamHealthy], {
     cadence: "interval",
@@ -427,6 +457,12 @@ export function useWorkspaceClient(notify: Notify) {
       commands.add(command);
       try {
         const result = await sendCommand<CommandResult>(draft);
+        if (compactWindowAction(draft)) {
+          refreshSoon();
+          appliedState = true;
+          if (success) notify(success);
+          return result;
+        }
         // A poll or mutation applied meanwhile may hold a newer snapshot.
         // Selection callbacks need a fresh read that includes this mutation.
         revision.current += 1;
@@ -455,7 +491,7 @@ export function useWorkspaceClient(notify: Notify) {
         if (!appliedState && commands.current.length === 0) void refresh();
       }
     },
-    [commands, notify, refresh, sendCommand],
+    [commands, notify, refresh, sendCommand, refreshSoon],
   );
 
   const pendingFor = (match: (command: CommandDraft) => boolean) => inFlight.some(match);

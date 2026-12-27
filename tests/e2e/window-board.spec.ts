@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { api } from "./api";
+import { newTaskConfig } from "../../src/ui/task.editor";
 import type { CommandResult } from "../../src/shared/types";
 
 async function windows(page: Page) {
@@ -97,6 +98,7 @@ test("window board routes typed commands to the displayed target and reviews mul
     await review.getByRole("button", { name: /Confirm|Collect/ }).click();
     await expect.poll(() => received.length).toBe(2);
     const results = await Promise.all(received);
+    expect(results.every((item) => !item.state)).toBeTruthy();
     expect(
       results.every((r) => r.data.collection && r.data.collection.recordCount > 0),
     ).toBeTruthy();
@@ -540,5 +542,721 @@ test("four live windows fit on desktop with a bounded preview queue and touch na
     }
   } finally {
     await sessions.cleanup();
+  }
+});
+
+test("spoken plans save distinct results across windows and stop at the first check that fails", async ({
+  page,
+}) => {
+  test.setTimeout(130_000);
+  await fakeSpeech(page);
+  const entry = await windows(page);
+  const { numbers, ids, cleanup } = await launchPair(page);
+  try {
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (!request.url().endsWith("/api/command")) return;
+      const command = request.postDataJSON();
+      if (command.type === "session.act" || command.type === "session.extract")
+        sent.push((command.action?.type ?? "collect") + ":" + command.sessionId);
+    });
+    await entry.fill("Window " + numbers[0] + ", scroll down then delete profile");
+    await entry.press("Enter");
+    await expect(page.locator(".window-feedback.error")).toBeVisible();
+    expect(sent).toEqual([]);
+    await page.getByRole("button", { name: "Voice settings" }).click();
+    await page.getByRole("combobox", { name: "Speech recognition" }).selectOption("browser");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Start voice command" }).click();
+    await page.getByRole("button", { name: "Use browser speech" }).click();
+    await expect(page.locator(".window-caption")).toContainText("Listening");
+    await sendSpeech(
+      page,
+      "Windows " + numbers.join(" and ") + ", scroll down then collect articles.",
+    );
+    const review = page.getByRole("group", { name: "Review command" });
+    await expect(review).toContainText("Collect articles");
+    await expect(review.getByRole("listitem")).toHaveCount(2);
+    expect(sent).toEqual([]);
+    await review.getByRole("button", { name: "Run plan" }).click();
+    await expect(page.locator(".window-feedback")).toContainText("2 steps completed");
+    await expect(page.locator(".window-captures button")).toHaveCount(2);
+    expect(sent).toEqual([
+      "scroll:" + ids[0],
+      "scroll:" + ids[1],
+      "collect:" + ids[0],
+      "collect:" + ids[1],
+    ]);
+    await entry.fill(
+      "Window " +
+        numbers[0] +
+        ", collect headings then check for Missing123xx then window " +
+        numbers[1] +
+        ", scroll up",
+    );
+    await entry.press("Enter");
+    await review.getByRole("button", { name: "Run plan" }).click();
+    await expect(page.locator(".window-feedback.error")).toContainText("Step 2 of 3");
+    await expect(page.locator(".window-captures button")).toHaveCount(1);
+    expect(sent.slice(4)).toEqual(["collect:" + ids[0], "wait:" + ids[0]]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("voice assignment works before launch and keeps static binding through cancellation and conflicting edits", async ({
+  page,
+}) => {
+  await fakeSpeech(page);
+  const entry = await windows(page);
+  const { command, state } = api(page.request);
+  const suffix = Date.now();
+  const name = "Research " + suffix;
+  const saved = (await command({ type: "profile.create", input: { name } })).profile!;
+  const first = (
+    await command({
+      type: "proxy.create",
+      requestId: "voice-" + suffix,
+      input: { name: "Office " + suffix, server: "http://voice-" + suffix + ".invalid:81" },
+    })
+  ).proxy!;
+  const get = async () => (await state()).profiles.find((p) => p.id === saved.id)!;
+  try {
+    await windows(page);
+    await expect(entry).toBeVisible();
+    await page.getByRole("button", { name: "Voice settings" }).click();
+    await page.getByRole("combobox", { name: "Speech recognition" }).selectOption("browser");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Start voice command" }).click();
+    await page.getByRole("button", { name: "Use browser speech" }).click();
+    await expect(page.locator(".window-caption")).toContainText("Listening");
+    await sendSpeech(page, "Assign dynamic proxy " + first.name + " to profile " + name + ".");
+    const review = page.getByRole("group", { name: "Review command" });
+    const save = review.getByRole("button", { name: "Save assignment" });
+    await expect(review).toContainText(first.host);
+    expect((await get()).proxyId).toBeNull();
+    await save.click();
+    await expect(page.locator(".window-feedback")).toContainText("Saved connection");
+    expect((await get()).proxyId).toBe(first.id);
+    const fixed =
+      "Assign static proxy " + first.name + " to profile " + name + " with IP 203.0.113.7";
+    await entry.fill(fixed);
+    await entry.press("Enter");
+    await expect(review).toContainText("203.0.113.7");
+    await review.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect((await get()).expectedProxyIp).toBeUndefined();
+    await entry.fill(fixed);
+    await entry.press("Enter");
+    await expect(save).toBeVisible();
+    await command({ type: "proxy.update", proxyId: first.id, input: { port: 82 } });
+    await save.click();
+    await expect(page.locator(".window-feedback.error")).toContainText(/changed/);
+    expect((await get()).expectedProxyIp).toBeUndefined();
+    await expect
+      .poll(async () => {
+        await entry.fill(fixed);
+        await entry.press("Enter");
+        await expect(review).toBeVisible();
+        if ((await review.innerText()).includes(":82")) return true;
+        await page.keyboard.press("Escape");
+        return false;
+      })
+      .toBe(true);
+    await save.click();
+    await expect(page.locator(".window-feedback")).toContainText("Saved connection");
+    expect((await get()).expectedProxyIp).toBe("203.0.113.7");
+    await entry.fill("Assign dynamic proxy " + first.name + " to profile " + name);
+    await entry.press("Enter");
+    await expect(page.locator(".window-feedback.error")).toContainText("required IP");
+  } finally {
+    await command({
+      type: "profile.update",
+      profileId: saved.id,
+      input: { proxyId: null, expectedProxyIp: null },
+    });
+    await command({ type: "proxy.delete", proxyId: first.id });
+    await command({ type: "profile.delete", profileId: saved.id });
+  }
+});
+
+test("assistant shares only approved context and rejects invalid suggestions before any step", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await fakeSpeech(page);
+  await page.route("**/api/voice", (route) =>
+    route.fulfill({
+      json: { available: false, planner: { available: true, model: "Fixture only" } },
+    }),
+  );
+  const entry = await windows(page);
+  const { cards, numbers, ids, cleanup } = await launchPair(page);
+  try {
+    await cards[1].locator(".window-identity").click();
+    const review = page.getByRole("group", { name: "Review command" });
+    const requests: Record<string, unknown>[] = [];
+    const sent: string[] = [];
+    let steps = ["Window " + numbers[0] + ", scroll down", "All windows, click Submit"];
+    await page.route("**/api/voice/plan", async (route) => {
+      requests.push(route.request().postDataJSON());
+      await route.fulfill({ json: { message: "Steps are a suggestion", steps } });
+    });
+    page.on("request", (r) => {
+      if (!r.url().endsWith("/api/command")) return;
+      const c = r.postDataJSON();
+      if (c.type === "session.act" || c.type === "session.extract")
+        sent.push((c.action?.type ?? "collect") + ":" + c.sessionId);
+    });
+    await page.getByRole("button", { name: "Voice settings" }).click();
+    await page.getByRole("combobox", { name: "Speech recognition" }).selectOption("browser");
+    const language = page.getByRole("combobox", { name: "Command language" });
+    await expect(language.locator("option")).toHaveCount(17);
+    await language.selectOption("es");
+    await page.getByText("Other languages and regions", { exact: true }).click();
+    await page.getByRole("textbox", { name: "Language code" }).fill("es_MX");
+    await page.getByRole("button", { name: "Use code" }).click();
+    await expect(language).toHaveValue("es-MX");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Planning assistant" }).click();
+    await expect(page.locator(".window-assistant")).toContainText("Fixture only");
+    const mic = page.getByRole("button", { name: "Start voice command" });
+    await mic.click();
+    await page.getByRole("button", { name: "Use browser speech" }).click();
+    await expect(page.locator(".window-caption")).toContainText("Listening");
+    await sendSpeech(page, "Recopila las noticias.");
+    await expect(page.locator(".window-feedback.error")).toBeVisible();
+    expect(requests).toEqual([
+      {
+        language: "es-MX",
+        request: "Recopila las noticias.",
+        selected: Number(numbers[1]),
+        windows: [Number(numbers[1])],
+      },
+    ]);
+    expect(sent).toEqual([]);
+    steps = [
+      "Window " + numbers[1] + ", type evergreen into Search products",
+      "Window " + numbers[0] + ", collect articles",
+    ];
+    await page.getByRole("combobox", { name: "Assistant windows" }).selectOption("all");
+    await expect(page.locator(".window-caption")).toContainText(
+      "Assistant · Windows " + numbers.join(", "),
+    );
+    for (const card of cards) await expect(card).toHaveAttribute("data-selected", "true");
+    await page.getByRole("checkbox", { name: /Review control names/ }).check();
+    await entry.fill("Busca evergreen y guarda los artículos.");
+    await entry.press("Enter");
+    await expect(review).toContainText("Search products");
+    expect(requests).toHaveLength(1);
+    await review.getByRole("button", { name: "Send labels" }).click();
+    await expect(review).toContainText("Review suggested plan");
+    expect(requests[1].windows).toEqual(numbers.map(Number));
+    expect(requests[1].controls).toContain("Search products");
+    await review.getByRole("button", { name: "Run plan" }).click();
+    await expect(review).toContainText("Type “evergreen” into “Search products”");
+    expect(sent).toEqual([]);
+    await review.getByRole("button", { name: /Type in window/ }).click();
+    await expect(page.locator(".window-feedback")).toContainText("2 steps completed");
+    expect(sent).toEqual(["fill:" + ids[1], "collect:" + ids[0]]);
+    await expect(page.getByRole("checkbox", { name: /Review control names/ })).not.toBeChecked();
+    await windows(page);
+    await page.getByRole("button", { name: "Voice settings" }).click();
+    await expect(language).toHaveValue("es-MX");
+    await expect(page.getByRole("button", { name: "Planning assistant" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a reviewed sequence binds each navigation to its returned page before collecting", async ({
+  page,
+}) => {
+  test.setTimeout(160_000);
+  const entry = await windows(page);
+  const { ids, numbers, cleanup } = await launchPair(page);
+  try {
+    const destination = new URL("/lab/tasks", page.url()).href;
+    const feedback = page.locator(".window-feedback");
+    const review = page.getByRole("group", { name: "Review command" });
+    const receipts: Promise<CommandResult>[] = [];
+    page.on("response", (reply) => {
+      if (
+        reply.url().endsWith("/api/command") &&
+        reply.request().postDataJSON().type === "session.extract"
+      )
+        receipts.push(reply.json());
+    });
+    await entry.fill("Window " + numbers[0] + ", open " + destination + " then collect articles");
+    await entry.press("Enter");
+    await review.getByRole("button", { name: "Run plan" }).click();
+    await expect(review).toContainText(destination);
+    await review.getByRole("button", { name: "Confirm action" }).click();
+    await expect(review).toContainText("New page", { timeout: 30000 });
+    expect(receipts).toHaveLength(0);
+    await review.getByRole("button", { name: "Collect records" }).click();
+    await expect(feedback).toContainText("2 steps completed");
+    expect(receipts).toHaveLength(1);
+    const result = await receipts[0];
+    expect(result.data.collection?.profileId).toEqual(
+      result.state?.sessions.find((s) => s.id === ids[0])?.profileId,
+    );
+    expect(result.data.collection?.recordCount).toBeGreaterThan(0);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("speech launches a saved profile and runs a named recipe with reviewed limits", async ({
+  page,
+}) => {
+  test.setTimeout(210_000);
+  await fakeSpeech(page);
+  const { command, state } = api(page.request);
+  await windows(page);
+  const suffix = Date.now();
+  const origin = new URL(page.url()).origin;
+  const profile = (
+    await command({
+      type: "profile.create",
+      input: { name: "Studio " + suffix, engine: "chromium", startUrl: origin + "/lab" },
+    })
+  ).profile!;
+  const config = newTaskConfig(
+    profile.id,
+    (await command({ type: "task.defaults" })).taskDefaults!,
+  );
+  config.source = { url: origin + "/lab/tasks", ready: { selector: "#records", state: "visible" } };
+  config.allowedOrigins = [origin];
+  config.collection = {
+    rows: "#records article",
+    identity: ["id"],
+    next: { kind: "next-link", selector: "a[rel=next]" },
+    fields: [
+      {
+        name: "id",
+        type: "string",
+        source: { read: "attribute", attribute: "data-id" },
+        required: true,
+        normalize: "none",
+      },
+    ],
+  };
+  const task = (
+    await command({
+      type: "task.save",
+      requestId: crypto.randomUUID(),
+      input: { name: "Headlines " + suffix, config },
+    })
+  ).task!;
+  await windows(page);
+  const review = page.getByRole("group", { name: "Review command" });
+  const button = page.getByRole("button", { name: "Start voice command" });
+  await page.getByRole("button", { name: "Voice settings" }).click();
+  await page.getByRole("combobox", { name: "Speech recognition" }).selectOption("browser");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await button.click();
+  await page.getByRole("button", { name: "Use browser speech" }).click();
+  await expect(page.locator(".window-caption")).toContainText("Listening");
+  await sendSpeech(page, "Start profile " + profile.name + ".");
+  await expect(review).toContainText(origin + "/lab");
+  const launched = page.waitForResponse(
+    (r) => r.url().endsWith("/api/command") && r.request().postDataJSON().type === "session.start",
+    { timeout: 60000 },
+  );
+  await review.getByRole("button", { name: "Start browser" }).click();
+  const s = ((await (await launched).json()) as CommandResult).data.session!;
+  try {
+    expect(s.profileId).toBe(profile.id);
+    await expect(page.locator('[data-session="' + s.id + '"]')).toBeVisible();
+  } finally {
+    await command({ type: "session.stop", sessionId: s.id });
+  }
+  await expect(page.locator('[data-session="' + s.id + '"]')).toHaveCount(0, { timeout: 30000 });
+  await button.click();
+  await expect(page.locator(".window-caption")).toContainText("Listening");
+  await sendSpeech(page, "Run task " + task.name + ".");
+  await expect(review).toContainText(task.name);
+  await expect(review).toContainText("records from");
+  await expect(review).toContainText(origin);
+  const started = page.waitForResponse(
+    (r) => r.url().endsWith("/api/command") && r.request().postDataJSON().type === "run.start",
+  );
+  await review.getByRole("button", { name: "Queue run" }).click();
+  const response = await started;
+  expect(response.request().postDataJSON()).toMatchObject({
+    taskId: task.id,
+    input: { taskRevision: task.revision },
+    expectedProfile: { id: profile.id },
+  });
+  await expect(page.locator(".window-feedback")).toContainText("Run queued");
+  await page.getByRole("button", { name: "View run", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tasks");
+  await expect(page.locator(".task-detail")).toContainText(task.name);
+  await expect(page.locator(".task-run")).toBeVisible();
+  const run = ((await response.json()) as CommandResult).data.run!;
+  await expect
+    .poll(
+      async () => (await command({ type: "run.get", runId: run.id, omitState: true })).run?.status,
+      { timeout: 110000, intervals: [500, 1000, 2000] },
+    )
+    .toBe("completed");
+  expect((await command({ type: "run.records", runId: run.id })).records?.items).toHaveLength(5);
+  expect((await state()).runs.filter((r) => r.taskId === task.id)).toHaveLength(1);
+  await command({
+    type: "task.archive",
+    taskId: task.id,
+    requestId: crypto.randomUUID(),
+    input: { expectedRevision: task.revision, archived: true },
+  });
+});
+
+test("narrow voice help and long assignment reviews stay readable and editable", async ({
+  page,
+}) => {
+  const entry = await windows(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  const examples = page.getByRole("button", { name: "Command examples" });
+  const tray = page.locator(".windows-command .window-tray");
+  const fits = async () => {
+    await expect(tray).toBeVisible();
+    await expect
+      .poll(() => tray.evaluate((el) => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(1);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
+      .toBeLessThanOrEqual(1);
+  };
+  await examples.click();
+  await fits();
+  const done = tray.getByRole("button", { name: "Done" });
+  await expect(done).toBeInViewport();
+  await tray.getByRole("button", { name: /Assign static proxy/ }).click();
+  await expect(entry).toHaveValue(/Assign static proxy/);
+  await page.getByRole("button", { name: "Voice settings" }).click();
+  await page.getByRole("combobox", { name: "Command language" }).selectOption("de");
+  await fits();
+  await done.click();
+  await examples.click();
+  await fits();
+  await tray.getByRole("button", { name: /statischen Proxy/ }).click();
+  await expect(entry).toHaveValue(/statischen Proxy/);
+});
+
+test("a first-time operator can find voice by goal, try a plan, and collect without typing", async ({
+  page,
+}) => {
+  test.setTimeout(170000);
+  await page.route("**/api/voice", (route) =>
+    route.fulfill({ json: { available: false, planner: { available: false } } }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Find a page", exact: true }).click();
+  const search = page.getByRole("combobox", { name: "Search pages" });
+  await search.fill("voice");
+  await expect(
+    page.getByRole("dialog", { name: "Find a page" }).getByRole("option", { selected: true }),
+  ).toContainText("Windows");
+  await search.press("Enter");
+  const assistant = page.getByRole("button", { name: "Planning assistant" });
+  await assistant.click();
+  const setup = page.getByRole("region", { name: "Set up the assistant" });
+  await expect(setup).toBeVisible();
+  await expect(setup).toContainText("npm run setup:assistant");
+  await setup.getByRole("button", { name: "Done" }).click();
+  await expect(assistant).toBeFocused();
+  const { cards, ids, cleanup } = await launchPair(page);
+  try {
+    const review = page.getByRole("group", { name: "Review command" });
+    await page.getByRole("button", { name: "Collect from windows" }).click();
+    await page.getByRole("combobox", { name: "Collect from", exact: true }).selectOption("all");
+    await expect(page.locator(".window-caption")).toContainText("Collect · Windows");
+    for (const card of cards) await expect(card).toHaveAttribute("data-selected", "true");
+    await cards[1].locator(".window-identity").click();
+    await expect(page.getByRole("combobox", { name: "Collect from", exact: true })).toHaveValue(
+      ids[1],
+    );
+    await expect(cards[0]).toHaveAttribute("data-selected", "false");
+    await page.getByRole("combobox", { name: "Collect from", exact: true }).selectOption("all");
+    await cards[1].locator(".window-identity").click();
+    await expect(page.getByRole("combobox", { name: "Collect from", exact: true })).toHaveValue(
+      ids[1],
+    );
+    await page.getByRole("combobox", { name: "Collect from", exact: true }).selectOption("all");
+    await page.getByRole("combobox", { name: "Content to collect" }).selectOption("articles");
+    await page.getByRole("button", { name: "Review collection" }).click();
+    await expect(review).toContainText("Collect articles");
+    await expect(cards[0]).toHaveAttribute("data-selected", "true");
+    await expect(cards[1]).toHaveAttribute("data-selected", "true");
+    await review.getByRole("button", { name: "Collect records" }).click();
+    await expect(page.locator(".window-captures button")).toHaveCount(2, { timeout: 30000 });
+    await page.locator(".window-captures button").first().click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Collections");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("partial plan cancellation reports the action that finished and keeps long review buttons in view", async ({
+  page,
+}) => {
+  test.setTimeout(140000);
+  const entry = await windows(page);
+  const { numbers, ids, cleanup } = await launchPair(page);
+  try {
+    await page.setViewportSize({ width: 390, height: 730 });
+    const actions: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/command") && request.postDataJSON().type === "session.act")
+        actions.push(request.postDataJSON().sessionId);
+    });
+    const line =
+      "Window " +
+      numbers[0] +
+      ", scroll down then window " +
+      numbers[1] +
+      ", type oak into Search products then " +
+      Array(6).fill("all windows, collect articles").join(" then ");
+    await entry.fill(line);
+    await entry.press("Enter");
+    const review = page.getByRole("group", { name: "Review command" });
+    await expect(review.getByRole("button", { name: "Run plan" })).toBeInViewport();
+    await expect(review.getByRole("button", { name: "Cancel" })).toBeInViewport();
+    const more = review.getByRole("button", { name: "More details" });
+    await expect(more).toBeEnabled();
+    const approve = review.getByRole("button", { name: "Run plan" });
+    const before = await approve.boundingBox();
+    await more.focus();
+    for (let page = 0; page < 8 && (await more.isEnabled()); page++) {
+      await more.press("Enter");
+    }
+    await expect(more).toBeDisabled();
+    await expect(more).toBeFocused();
+    await more.press("Enter");
+    await expect(approve).toBeInViewport();
+    expect(await approve.boundingBox()).toEqual(before);
+    await review.getByRole("region", { name: "Review details" }).press("Home");
+    await expect(more).toBeEnabled();
+    await review.getByRole("button", { name: "Edit request" }).click();
+    await expect(entry).toHaveValue(line);
+    expect(actions).toEqual([]);
+    await entry.press("Enter");
+    await review.getByRole("button", { name: "Run plan" }).click();
+    await expect(review).toContainText("Search products");
+    await review.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator(".window-feedback")).toContainText(/1 of 8/);
+    await expect(page.locator(".window-feedback")).toContainText("Window " + numbers[0]);
+    await expect(page.locator(".window-feedback")).toContainText(/scroll/i);
+    expect(actions).toEqual([ids[0]]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("an example in an empty workspace gives a next action and preserves the draft", async ({
+  page,
+}) => {
+  const { command, state } = api(page.request);
+  const initial = await state();
+  const original = initial.settings.maxSessions;
+  const slots = initial.sessions.filter(
+    (s) => s.status === "running" || s.status === "starting" || s.cleanupPending,
+  ).length;
+  const known = new Set(initial.sessions.map((s) => s.id));
+  await page.route("**/api/state", async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...data,
+        sessions: data.sessions.filter((s: { id: string }) => !known.has(s.id)),
+        settings: { ...data.settings, maxSessions: 1 },
+        profiles: [],
+        tasks: [],
+        taskCount: 0,
+      },
+    });
+  });
+  const entry = await windows(page);
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.getByRole("button", { name: "Command examples", exact: true }).click();
+  await page.getByRole("button", { name: "Collect articles", exact: true }).click();
+  await expect(entry).toHaveValue("Collect articles");
+  await expect(page.locator(".window-feedback")).toContainText(/open a practice|create a profile/i);
+  await expect(page.getByRole("button", { name: "Run window command" })).toBeDisabled();
+  await entry.fill("Collect links");
+  await expect(page.locator(".window-feedback")).toContainText(/open a practice/i);
+  let created: string | undefined;
+  try {
+    if (original !== slots + 1)
+      await command({ type: "settings.update", input: { maxSessions: slots + 1 } });
+    const pending = page.waitForResponse(
+      (reply) =>
+        reply.url().endsWith("/api/command") &&
+        reply.request().postDataJSON()?.type === "session.quick",
+    );
+    await page.getByRole("button", { name: "Open practice window" }).click();
+    const result = await pending;
+    expect(result.ok()).toBeTruthy();
+    created = ((await result.json()) as CommandResult).data.session!.id;
+    await expect(page.getByRole("button", { name: "Run window command" })).toBeEnabled();
+    await expect(entry).toHaveValue("Collect links");
+    await expect(page.locator(".window-feedback")).toHaveCount(0);
+    await expect(
+      page.getByText("At capacity. Stop a session or raise the limit in Settings."),
+    ).toBeVisible();
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+    if (created) await command({ type: "session.stop", sessionId: created });
+    if (original !== slots + 1)
+      await command({ type: "settings.update", input: { maxSessions: original } });
+  }
+});
+
+test("a new group receipt never switches to a different collection during state refresh", async ({
+  page,
+}) => {
+  test.setTimeout(155000);
+  const entry = await windows(page);
+  const { ids, command, state, cleanup, numbers } = await launchPair(page);
+  try {
+    const prior = await command({
+      type: "session.extract",
+      sessionId: ids[0],
+      input: { name: "Previous capture", selector: "article", limit: 5 },
+    });
+    const snapshot = await state();
+    const replies: Promise<CommandResult>[] = [];
+    let stale = true;
+    await page.route("**/api/state", (route) =>
+      stale ? route.fulfill({ json: snapshot }) : route.continue(),
+    );
+    const readIds: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().endsWith("/api/command") && req.postDataJSON().type === "collection.records")
+        readIds.push(req.postDataJSON().collectionId);
+    });
+    page.on("response", (resp) => {
+      if (
+        resp.url().endsWith("/api/command") &&
+        resp.request().postDataJSON().type === "session.extract"
+      )
+        replies.push(resp.json());
+    });
+    await entry.fill("Windows " + numbers.join(" and ") + ", collect headings");
+    await entry.press("Enter");
+    await page.getByRole("button", { name: "Collect records", exact: true }).click();
+    const receipts = page.locator(".window-captures button");
+    await expect(receipts).toHaveCount(2, { timeout: 25000 });
+    const first = (await replies[0]).data.collection!;
+    expect(first.id).not.toBe(prior.collection!.id);
+    await receipts.first().click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Collections");
+    await expect(page.getByRole("button", { name: "Refresh collections" })).toBeVisible();
+    expect(readIds).toEqual([]);
+    stale = false;
+    await page.getByRole("button", { name: "Refresh collections" }).click();
+    await expect.poll(() => readIds.length).toBeGreaterThan(0);
+    expect(new Set(readIds)).toEqual(new Set([first.id]));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("cancellation preserves a definite failure that arrives after dispatch", async ({ page }) => {
+  const entry = await windows(page);
+  const { command } = api(page.request);
+  const name = "Saved " + Date.now();
+  const p = (await command({ type: "profile.create", input: { name } })).profile!;
+  try {
+    await windows(page);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/command", async (route) => {
+      if (route.request().postDataJSON().type !== "session.start") return route.continue();
+      await gate;
+      await route.fulfill({
+        status: 409,
+        json: {
+          error: { code: "profile_changed", message: "That connection changed during review." },
+        },
+      });
+    });
+    await entry.fill("Start profile " + name);
+    await entry.press("Enter");
+    const request = page.waitForRequest(
+      (r) => r.url().endsWith("/api/command") && r.postDataJSON().type === "session.start",
+    );
+    await page.getByRole("button", { name: "Start browser", exact: true }).click();
+    await request;
+    try {
+      await page.getByRole("button", { name: "Cancel command" }).click();
+    } finally {
+      release();
+    }
+    await expect(page.locator(".window-feedback")).toContainText(
+      "That connection changed during review.",
+    );
+    await expect(page.locator(".window-feedback")).not.toContainText("Check any action");
+  } finally {
+    await command({ type: "profile.delete", profileId: p.id });
+  }
+});
+
+test("Assistant checks the original language model before opening a microphone", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await page.addInitScript(() => {
+    const host = window as unknown as { microphoneRequests: number };
+    host.microphoneRequests = 0;
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: async () => {
+        host.microphoneRequests++;
+        throw new Error("Unexpected microphone request");
+      },
+    });
+  });
+  await page.route("**/api/voice", (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        largeUnavailable: true,
+        languages: ["en", "es"],
+        planner: { available: true, model: "local-test" },
+      },
+    }),
+  );
+  await windows(page);
+  const { cleanup } = await launchPair(page);
+  try {
+    await page.getByRole("button", { name: "Voice settings" }).click();
+    await page.getByRole("combobox", { name: "Command language" }).selectOption("es");
+    await page.getByRole("checkbox", { name: /Translate local speech/ }).check();
+    await expect(page.locator(".voice-preferences")).not.toContainText(
+      "additional language model is unavailable",
+    );
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Planning assistant" }).click();
+    await page.getByRole("button", { name: "Start voice command" }).click();
+    await expect(page.locator(".voice-preferences")).toContainText(
+      "additional language model is unavailable",
+    );
+    await expect(page.locator(".voice-preferences")).not.toContainText(
+      "Local speech is configured",
+    );
+    await expect(page.getByRole("checkbox", { name: /Translate local speech/ })).toBeDisabled();
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { microphoneRequests: number }).microphoneRequests,
+      ),
+    ).toBe(0);
+  } finally {
+    await cleanup();
   }
 });

@@ -1,6 +1,6 @@
 # ADR 0008 – Direct commands to live sessions
 
-Status accepted on 2026-12-26
+Status accepted on 2026-12-26. [ADR 0010](0010-reviewed-voice-workflows.md) extends group operations, speech and control review.
 
 ## Context
 

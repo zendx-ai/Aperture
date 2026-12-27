@@ -95,3 +95,87 @@ func TestCLIQueriesOmitEmptyOptionalFields(t *testing.T) {
 		}
 	}
 }
+
+func TestRunShortcutRejectsUnusedReviewArguments(t *testing.T) {
+	made := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		made++
+		_ = json.NewEncoder(w).Encode(domain.CommandResult{})
+	}))
+	defer server.Close()
+	t.Setenv("APERTURE_URL", server.URL)
+	t.Setenv("APERTURE_TOKEN", "synthetic")
+	var out bytes.Buffer
+	if err := RunCLI(t.Context(), t.TempDir(), []string{"run", "task", "--expected-profile", "{}"}, &out); err == nil || made != 0 {
+		t.Fatal("unknown review arguments were ignored")
+	}
+}
+
+func TestMCPStartCarriesTaskAndProfileReview(t *testing.T) {
+	var input runToolInput
+	if err := json.Unmarshal([]byte(`{"operation":"start","taskId":"saved","taskRevision":3,"expectedProfile":{"id":"p","updatedAt":"u","proxyId":"px","proxyRevision":4}}`), &input); err != nil {
+		t.Fatal(err)
+	}
+	c, err := runCommand(input)
+	if err != nil || c.ExpectedProfile == nil || c.ExpectedProfile.ProxyRevision != 4 || !strings.Contains(string(c.Input), `"taskRevision":3`) {
+		t.Fatal("review omitted from Run request")
+	}
+	input.Operation = "repeat"
+	if _, err = runCommand(input); err == nil {
+		t.Fatal("a repeat must reject an unexpected guard")
+	}
+}
+
+func TestSavedProfileGuardStaysWithMCPStartAndAssignment(t *testing.T) {
+	const review = `"expectedProfile":{"id":"p","updatedAt":"u","proxyId":"old","proxyRevision":4}`
+	var start startInput
+	if err := json.Unmarshal([]byte(`{"profileId":"p",`+review+`}`), &start); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := startCommand(start)
+	if err != nil || cmd.ExpectedProfile == nil || cmd.ExpectedProfile.ProxyRevision != 4 {
+		t.Fatal("saved profile guard was omitted")
+	}
+	start.ProfileID = ""
+	if _, err = startCommand(start); err == nil {
+		t.Fatal("quick session took a saved profile guard")
+	}
+	var proxy proxyToolInput
+	if err := json.Unmarshal([]byte(`{"operation":"bind","profileId":"p","proxyId":"new","expectedProxyIp":"203.0.113.7",`+review+`}`), &proxy); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err = proxyCommand(proxy)
+	if err != nil || cmd.ExpectedProfile == nil || cmd.ExpectedProfile.ProxyID != "old" || !strings.Contains(string(cmd.Input), `"proxyId":"new"`) {
+		t.Fatal("saved connection guard was omitted or replaced")
+	}
+	proxy.Operation = "list"
+	proxy.ProfileID = ""
+	proxy.ProxyID = ""
+	proxy.ExpectedProxyIP = ""
+	if _, err = proxyCommand(proxy); err == nil {
+		t.Fatal("proxy list silently ignored review")
+	}
+}
+
+func TestRunReviewNeverConvertsAnExplicitZeroToAnOmission(t *testing.T) {
+	var in runToolInput
+	if err := json.Unmarshal([]byte(`{"operation":"start","taskId":"task","taskRevision":0}`), &in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCommand(in); err == nil {
+		t.Fatal("zero task revision admitted a run")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("malformed shortcut reached server")
+		w.WriteHeader(400)
+	}))
+	defer server.Close()
+	t.Setenv("APERTURE_URL", server.URL)
+	t.Setenv("APERTURE_TOKEN", "synthetic")
+	for _, op := range []string{"repeat", "cancel", "pause"} {
+		var out bytes.Buffer
+		if err := RunCLI(t.Context(), t.TempDir(), []string{op, "R", "--task-revision", "3"}, &out); err == nil {
+			t.Error("unexpected argument ignored")
+		}
+	}
+}

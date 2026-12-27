@@ -106,7 +106,13 @@ Compact `state` omits Task/Run lists and collection rows. Use paged `collection.
 
 1. Read `aperture cli task-defaults`, then inspect `tasks` and `task TASK_ID`. Use a configured saved Task or authorized admin `task-save`; a run-scoped token cannot edit definitions.
 2. Prepare the actual source page on the configured profile. Call `task.preview` with the session you control. Inspect the fields and scope. Stop your preview session before starting the Run.
-3. Run `aperture cli run TASK_ID`. Poll `run-status RUN_ID`; queuing is not completion. Read `records RUN_ID [CURSOR]` and `events RUN_ID [CURSOR]` through all pages.
+3. Re-read the stopped profile, current connection and Task revision after preview. Use the actual revisions, timestamps and IDs. Omit both proxy fields on a direct connection.
+   ```sh
+   aperture cli command - <<'JSON'
+   {"type":"run.start","requestId":"queue-reviewed-001","taskId":"TASK_ID","input":{"taskRevision":3},"expectedProfile":{"id":"PROFILE_ID","updatedAt":"PROFILE_UPDATED_AT","proxyId":"PROXY_ID","proxyRevision":2}}
+   JSON
+   ```
+   Review a revision conflict before issuing a new request. For a lost response, retry the identical request ID and payload. Poll `run-status RUN_ID` until the Run settles. Read `records RUN_ID [CURSOR]` and `events RUN_ID [CURSOR]` through all pages.
 4. Inspect limits, completeness and failures. A person resolves human attention in the app. Ordinary eligible resume uses `resume RUN_ID EPOCH [NOTE]`; a bearer token cannot resolve attention requiring a person.
 5. Use `repeat RUN_ID` to repeat the pinned historical configuration, `compare RUN_ID [BASELINE_RUN_ID]` to inspect qualified differences, and `run-export RUN_ID json|csv|markdown` for a packet artifact. A person accepts a baseline. Partial capture cannot prove removal from the website.
 

@@ -58,3 +58,8 @@ The trusted controller makes one request through the assigned upstream to the co
 An upstream can route different destinations differently or change IP during a session. A later manual check measures another request. It does not stop an existing browser. For a service that must only accept one source address, enforce its allowlist at the destination or network boundary as well.
 
 See [proxy errors](TROUBLESHOOTING.md) and [the relay design](adr/0006-native-proxy-credential-relay.md).
+
+
+### Review a delayed assignment
+
+For a saved profile, `aperture_proxy` accepts `expectedProfile` with `bind` and `unpin`. The `aperture_start` and `aperture_run` start operations accept the same object. Use the reviewed `id`, `updatedAt` and both current `proxyId` and `proxyRevision` if assigned. Keep the proposed replacement ID and revision in `proxyGuard`. A changed connection must be checked again. Use [Windows](voice-workflows.md#assign-a-saved-connection) for human-reviewed voice or typed assignment.

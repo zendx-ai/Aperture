@@ -347,3 +347,34 @@ test("page search works from the keyboard without taking over an open editor", a
   await expect(dialog).not.toBeVisible();
   await expect(page.getByRole("dialog", { name: "New profile" })).toBeVisible();
 });
+
+test("profile and voice shortcuts keep edits while moving to the actual controls", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Windows and voice", exact: true }).click();
+  await page.getByRole("button", { name: "Open Windows", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Windows");
+  await page.setViewportSize({ width: 360, height: 700 });
+  await page.getByRole("button", { name: "New profile", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "New profile" });
+  const name = editor.getByRole("textbox", { name: "Profile name", exact: true });
+  await name.fill("Review before use");
+  const jump = editor.getByRole("navigation", { name: "Profile sections" });
+  await jump.getByRole("button", { name: "Proxy & IP", exact: true }).click();
+  const use = editor.getByRole("checkbox", { name: "Use a proxy for this profile", exact: true });
+  await expect(use).toBeInViewport();
+  await expect(use).not.toBeChecked();
+  await expect(
+    editor.getByRole("button", { name: "Create profile", exact: true }),
+  ).toBeInViewport();
+  await jump.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(name).toHaveValue("Review before use");
+  await expect(name).toBeInViewport();
+  await expect
+    .poll(() => jump.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeLessThanOrEqual(1);
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+});

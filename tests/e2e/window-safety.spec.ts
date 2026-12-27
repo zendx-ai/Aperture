@@ -290,6 +290,9 @@ for (const provider of ["local", "browser"]) {
         if (provider === "browser")
           await page.getByRole("button", { name: "Use browser speech" }).click();
         await expect(page.locator(".window-caption")).toContainText("Connecting");
+        await page.waitForFunction(
+          () => typeof (window as unknown as { lateStart?: unknown }).lateStart === "function",
+        );
         await page.evaluate(() => {
           Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
           window.dispatchEvent(new Event("blur"));
@@ -315,3 +318,142 @@ for (const provider of ["local", "browser"]) {
     },
   );
 }
+
+test("voice workflows review hover and a unique select option and stop on a changed control", async ({
+  page,
+}) => {
+  test.setTimeout(130_000);
+  const site = await fixture((_, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<button onpointerenter="document.querySelector('p').textContent='Visible'">Details</button>
+    <p>Before</p>
+    <select aria-label="Region" onchange="document.title='Selected '+this.value"><option value="A">North</option><option value="B">South</option></select>
+    <select aria-label="Area" onfocus="this.setAttribute('aria-label','Confirm')" onchange="document.title='Unexpected'"><option>Old</option><option>New</option></select>`);
+  });
+  try {
+    await open(page, site.url, async (sessionId) => {
+      const review = page.getByRole("group", { name: "Review command" });
+      const result = page.locator(".window-feedback");
+      await submit(page, "Hover over Details then wait for Visible then choose South in Region");
+      await expect(review).toContainText("South");
+      await review.getByRole("button", { name: "Run plan" }).click();
+      await expect(review).toContainText("Hover");
+      await review.locator(".primary").click();
+      await expect(review).toContainText("Choose “South” in “Region”", { timeout: 18000 });
+      await review.locator(".primary").click();
+      await expect(result).toContainText("3 steps completed");
+      const observe = async () =>
+        (
+          await api(page.request).command({
+            type: "session.observe",
+            sessionId,
+            interactiveOnly: true,
+          })
+        ).observation!;
+      expect((await observe()).title).toBe("Selected B");
+      await submit(page, "Choose New in Area");
+      await expect(review).toContainText("Choose “New”");
+      await review.locator(".primary").click();
+      await expect(result).toContainText(/changed|review again/);
+      expect((await observe()).title).toBe("Selected B");
+    });
+  } finally {
+    site.close();
+  }
+});
+
+test("a download never authorizes collecting the previous page", async ({ page }) => {
+  test.setTimeout(100000);
+  const site = await fixture((req, res) => {
+    if (req.url === "/report") {
+      res.setHeader("Content-Disposition", 'attachment; filename="sample.txt"');
+      res.setHeader("Content-Type", "application/octet-stream");
+      res.end("synthetic");
+    } else {
+      res.setHeader("Content-Type", "text/html");
+      res.end("<article>Prior article</article>");
+    }
+  });
+  try {
+    await open(page, site.url, async () => {
+      let reads = 0;
+      page.on("request", (r) => {
+        if (r.url().endsWith("/api/command") && r.postDataJSON().type === "session.extract")
+          reads++;
+      });
+      const review = page.getByRole("group", { name: "Review command" });
+      await submit(page, "Open " + site.url + "/report then collect articles");
+      await review.getByRole("button", { name: "Run plan" }).click();
+      await review.getByRole("button", { name: "Confirm action" }).click();
+      await expect(page.locator(".window-feedback.error")).toContainText(
+        /new page|navigat|download|destination/i,
+        { timeout: 30000 },
+      );
+      await expect(page.locator(".window-feedback.error")).not.toContainText(
+        /Opened page|Completed 1 of 2/,
+      );
+      await submit(page, "Open " + site.url + "/report");
+      await review.getByRole("button", { name: "Confirm action" }).click();
+      await expect(page.locator(".window-feedback.error")).toContainText(
+        /download|destination|new page/i,
+        { timeout: 25000 },
+      );
+      expect(reads).toBe(0);
+    });
+  } finally {
+    site.close();
+  }
+});
+
+test("a new page is reviewed before reading its controls and editable content never becomes a planner label", async ({
+  page,
+}) => {
+  test.setTimeout(110000);
+  const site = await fixture((req, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end(
+      req.url === "/form"
+        ? '<textarea>private-draft</textarea><div role="textbox" contenteditable>other-draft</div><button>Search</button><textarea aria-label="Notes">not-a-label</textarea>'
+        : "<article>Original</article>",
+    );
+  });
+  await page.route("**/api/voice", (route) =>
+    route.fulfill({
+      json: { available: false, planner: { available: true, model: "local-test" } },
+    }),
+  );
+  try {
+    await open(page, site.url, async () => {
+      let reads = 0;
+      page.on("request", (r) => {
+        if (r.url().endsWith("/api/command") && r.postDataJSON().type === "session.observe")
+          reads++;
+      });
+      const review = page.getByRole("group", { name: "Review command" });
+      await submit(page, "Open " + site.url + "/form then show controls");
+      await review.getByRole("button", { name: "Run plan" }).click();
+      await review.getByRole("button", { name: "Confirm action" }).click();
+      await expect(review).toContainText("New page", { timeout: 30000 });
+      expect(reads).toBe(0);
+      await review.locator(".primary").click();
+      await expect(page.locator(".window-labels")).toContainText("Search");
+      expect(reads).toBe(1);
+      await page.getByRole("button", { name: "Planning assistant" }).click();
+      await page.getByRole("checkbox", { name: /Review control names/ }).check();
+      const bodies: unknown[] = [];
+      await page.route("**/api/voice/plan", async (route) => {
+        bodies.push(route.request().postDataJSON());
+        await route.fulfill({ json: { message: "Please clarify.", steps: [] } });
+      });
+      await submit(page, "Which buttons can I use?");
+      await expect(review).toContainText("Search");
+      await expect(review).not.toContainText(/private-draft|other-draft|not-a-label/);
+      expect(bodies).toHaveLength(0);
+      await review.getByRole("button", { name: "Send labels" }).click();
+      await expect(page.locator(".window-feedback")).toContainText("No steps ran");
+      expect(JSON.stringify(bodies)).not.toMatch(/private-draft|other-draft|not-a-label/);
+    });
+  } finally {
+    site.close();
+  }
+});

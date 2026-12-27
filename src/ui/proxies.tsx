@@ -222,7 +222,10 @@ export function ProxiesPage({
         <div className="compact-empty">
           <Globe2 size={26} />
           <p>No saved proxies</p>
-          <span>Add or paste HTTP, HTTPS, or SOCKS5 proxies to reuse across profiles.</span>
+          <span>
+            Add an HTTP, HTTPS or SOCKS5 proxy. In a profile, choose Proxy &amp; IP to assign it or
+            require a fixed exit IP.
+          </span>
         </div>
       ) : (
         <div className="proxy-list" data-testid="proxy-list">

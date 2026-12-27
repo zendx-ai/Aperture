@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"aperture/internal/domain"
 	"aperture/internal/store"
@@ -373,7 +374,41 @@ func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]j
 	}
 	return nil
 }
-func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []byte, principal domain.Principal, saveReceipt func(*store.Tx) error) (*domain.Profile, error) {
+
+// The caller holds lifecycleMu. Never perform network preflight or start a
+// Run using a saved connection that changed while its review was open.
+func (w *Workspace) checkProfileReview(p domain.Profile, expected *domain.ExpectedProfile) error {
+	if expected == nil {
+		return nil
+	}
+	current := domain.ExpectedProfile{ID: p.ID, UpdatedAt: p.UpdatedAt}
+	if p.ProxyID != nil {
+		proxy, err := get[domain.Proxy](w.store, "proxy", *p.ProxyID, "Proxy not found.")
+		if err != nil {
+			return err
+		}
+		current.ProxyID = proxy.ID
+		current.ProxyRevision = proxy.Revision
+	}
+	if *expected != current {
+		return fail("profile_changed", "The profile or connection changed. Review it again before continuing.", 409)
+	}
+	return nil
+}
+
+// Two edits can land within the same millisecond. Keep the public timestamp
+// format and ensure the second edit cannot reuse the first edit's review.
+func profileEditTime(previous string) string {
+	at := now()
+	if at <= previous {
+		if t, err := time.Parse(time.RFC3339Nano, previous); err == nil {
+			return t.Add(time.Millisecond).UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+	}
+	return at
+}
+
+func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []byte, principal domain.Principal, expected *domain.ExpectedProfile, saveReceipt func(*store.Tx) error) (*domain.Profile, error) {
 	w.lifecycleMu.Lock()
 	defer w.lifecycleMu.Unlock()
 	if err := w.inactive(id); err != nil {
@@ -391,6 +426,9 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 	}
 	if p.StrictProxy && input.StrictProxy != nil && !*input.StrictProxy && principal.Kind != "human" {
 		return nil, fail("human_required", "Only a person can disable strict proxy enforcement.", 403)
+	}
+	if err = w.checkProfileReview(p, expected); err != nil {
+		return nil, err
 	}
 	if err = w.checkProxyEdit(p, input); err != nil {
 		return nil, err
@@ -450,7 +488,7 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 		}
 	}
 	p.Tags = dedup(p.Tags)
-	p.UpdatedAt = now()
+	p.UpdatedAt = profileEditTime(p.UpdatedAt)
 	p.Timezone, err = domain.CanonicalTimezone(p.Timezone)
 	if err != nil {
 		return nil, fail("invalid_locale", err.Error(), 400)

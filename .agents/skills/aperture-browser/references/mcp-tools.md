@@ -6,9 +6,9 @@ Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `np
 | --- | --- | --- |
 | `aperture_workspace` | `read` | Compact workspace state (omits Task/Run lists and collection rows). |
 | `aperture_open` | `run` | `profile.open` (`profileId`, `url`, `requestId?`). |
-| `aperture_proxy` | `read` for list, `run` for check, `admin` for bind and unpin | Use `operation=list` with optional `cursor` and `limit` (1–500), `check` with `proxyId`, `bind` with `profileId`, `proxyId` and `expectedProxyIp`, or `unpin` with `profileId`. Bind and unpin require an inactive profile. Both accept `proxyGuard` to verify the profile assignment, selected proxy revision and optionally the reviewed check. Unpin leaves the connection assigned. See the [fixed exit workflow](full-feature-recipes.md#fixed-exit-workflow). |
+| `aperture_proxy` | `read` for list, `run` for check, `admin` for bind and unpin | Use `operation=list` with optional `cursor` and `limit` (1–500), `check` with `proxyId`, `bind` with `profileId`, `proxyId` and `expectedProxyIp`, or `unpin` with `profileId`. Bind and unpin require an inactive profile. Both accept `proxyGuard` to verify the profile assignment, selected proxy revision and optionally the reviewed check. Unpin leaves the connection assigned. See the [fixed exit workflow](full-feature-recipes.md#fixed-exit-workflow). Bind and unpin can also guard the current profile with expectedProfile. |
 | `aperture_create_profile` | `admin` | `profile.create` (full `ProfileInput`, incl. `hardwareMode`, `behaviorMode`, `matchProxyTimezone`, `matchProxyLocale`, `strictProxy`, `expectedProxyIp`, `proxyId`/`proxyLine`). |
-| `aperture_start` | `run` | `session.start` (with `profileId`) or `session.quick` (without); defaults `display: "headless"` (pass `"window"` for `fingerprint`). Accepts `dialogs`, `allowedOrigins`, `consoleCapture`, `inputMode`. |
+| `aperture_start` | `run` | `session.start` (with `profileId`) or `session.quick` (without); defaults `display: "headless"` (pass `"window"` for `fingerprint`). Accepts `dialogs`, `allowedOrigins`, `consoleCapture`, `inputMode`. For saved starts only, include the reviewed expectedProfile object when the state could have changed. |
 | `aperture_control` | `run` (`admin` for `attach`/`detach`) | `acquire` (accepts `inputMode`), `recover` (`requestId?`), `attach` (`requestId?`), `detach`, `release`, `stop`, `attention` (`reason?`). |
 | `aperture_set_input_mode` | `run` | `session.pacing` (`rules` \| `instant` \| `natural`). |
 | `aperture_observe` | `read` (`run` for `toFile: true`) | `session.observe` (defaults `interactiveOnly: true`; supports `pageId`, `find`, `scope`, `maxElements`, `diff`, `toFile`). |
@@ -31,7 +31,7 @@ Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `np
 | `aperture_checkpoint` | `admin` | `checkpoint.create` (`profileId`) or `checkpoint.restore` (`checkpointId`, `name?`). |
 | `aperture_tasks` | `read` (`run` for `preview`, `admin` for `archive`) | `defaults`, `list`, `get`, `preview`, `archive`. |
 | `aperture_save_task` | `admin` | `task.save` (full typed `TaskConfig`, `id?`, `expectedRevision?`, `description?`, `requestId?`). |
-| `aperture_run` | `run` | `start`, `repeat`, `pause`, `cancel`, `resume` for ordinary pauses, `export`. A human must resolve an attention ID in the app. |
+| `aperture_run` | `run` | `start`, `repeat`, `pause`, `cancel`, `resume` for ordinary pauses, `export`. A human must resolve an attention ID in the app. For a reviewed start, pass taskRevision and expectedProfile for a stopped profile. These fields apply only to start. |
 | `aperture_run_output` | `read` | `list`, `get`, `records`, `events`, `compare` (use CLI `command` for `run.list` `status` filtering). |
 | `aperture_bind` | `run` | `session.bind` (exact `text`, `record`, or `file` binding with readback verification). |
 
