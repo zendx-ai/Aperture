@@ -360,6 +360,8 @@ Restore `rules` or release control when the task ends. See [pacing coordination]
 
 ## BrowserAction
 
+For an element click inside a frame, Aperture checks every enclosing frame and its containers before pressing. A running animation with a possible layout change or an unrecognized property returns `target_not_found`, even between animation steps. Paused effects and recognized paint-only changes such as text color can pass. Wait for a stable layout and observe again. If the operation is uncertain, inspect its receipt before deciding what to do next.
+
 Actions use a tagged `type` and only the fields below. Input actions target the active page; explicitly switch before acting on another page. Click, fill, type, upload, hover and select require exactly one `ref` or `selector`: reference at most 500 UTF-8 bytes, CSS selector at most 4,000 bytes. Optional `frames` and `shadow` require a selector. An expired reference returns `stale_observation`; observe again. Optional integer `revision` must be nonnegative and match the active document.
 
 | Action | Fields in addition to `type` | Behavior and constraints |

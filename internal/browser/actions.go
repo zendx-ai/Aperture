@@ -33,7 +33,9 @@ func (p *pageState) target(ctx context.Context, a domain.BrowserAction) (*target
 		_ = node.element.Release()
 		return nil, failure("stale_observation", "The page changed while resolving the target. Observe again.")
 	}
-	return newTargetGuard(p, node, revision), nil
+	guard := newTargetGuard(p, node, revision)
+	guard.requireStableFrame = a.Type == "click"
+	return guard, nil
 }
 
 func (r *Runtime) Act(ctx context.Context, id string, a domain.BrowserAction, policies ...domain.InputPolicy) error {

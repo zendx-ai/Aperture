@@ -106,6 +106,8 @@ Windows, speech capture, settings, access grants and approval dialogs belong to 
 
 ## 4. Handle Failures & Uncertainty
 
+If an element click reports an animating frame, wait for the layout to settle and observe the target again. Check the operation status before acting. Do not substitute a coordinate click or repeat an uncertain submission.
+
 | Status / Code | Meaning | Next Step |
 | --- | --- | --- |
 | `failed` (pre-dispatch) | Nothing was sent to the page (`stale_observation`, `target_not_found`, `validation_error`, `wait_timeout`, `frame_out_of_scope`). | Fix the selector/input/observation and retry with a **new** `requestId`. |

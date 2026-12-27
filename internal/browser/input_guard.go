@@ -12,10 +12,11 @@ import (
 )
 
 type targetGuard struct {
-	beforePress func(context.Context) error
-	page        *pageState
-	node        locatedNode
-	revision    int
+	beforePress        func(context.Context) error
+	requireStableFrame bool
+	page               *pageState
+	node               locatedNode
+	revision           int
 }
 
 // Pointer entry can change the form. The check can also take long enough
@@ -163,70 +164,125 @@ func (g *targetGuard) verifyDocumentState(ctx context.Context, requireFocus bool
 	return nil
 }
 
-// Convert an OOP target's local CDP point to the top page's input viewport.
+// Two position samples can agree within a single refresh or animation step.
+// At each frame boundary, check running effects in the existing hit test.
+// Allow keyframe metadata and known paint-only changes. Unknown properties
+// can affect geometry, so refuse the click until the animation settles.
+const frameOwnerCheck = `function(requireStable,localPoint){` + jsComposedTree + `
+ if(!this.isConnected)return 'detached';
+ if(requireStable){
+   const paintOnly=new Set(['offset','computedOffset','easing','composite',
+     'opacity','color','backgroundColor','boxShadow','textShadow','outlineColor',
+     'borderTopColor','borderRightColor','borderBottomColor','borderLeftColor']);
+   for(let node=this;node&&nodeKind(node)===1;node=composedParent(node)){
+     for(const animation of Element.prototype.getAnimations.call(node)){
+       if(animation.playState!=='running')continue;
+       const frames=animation.effect?.getKeyframes?.();
+       if(!frames||frames.some(frame=>Object.keys(frame).some(key=>!paintOnly.has(key))))return 'unstable';
+     }
+   }
+ }
+ // Same-process frames already share the viewport used by CDP hit testing.
+ if(!localPoint)return 'clear';
+ let [x,y]=localPoint;
+ const r=this.getBoundingClientRect(),s=getComputedStyle(this);
+ x+=r.left+parseFloat(s.borderLeftWidth||'0')+parseFloat(s.paddingLeft||'0');
+ y+=r.top+parseFloat(s.borderTopWidth||'0')+parseFloat(s.paddingTop||'0');
+ let e=document.elementFromPoint(x,y);
+ while(e&&shadowOf(e)){
+   const next=shadowOf(e).elementFromPoint(x,y);
+   if(!next||next===e)break;
+   e=next;
+ }
+ return e===this?'clear':'covered';
+}`
+
+// Clicks check every embedding element. Only a change of CDP target
+// introduces a new coordinate system, even in a mixed-process frame tree.
 func locatorPagePoint(ctx context.Context, guard *targetGuard, x, y float64) (point, error) {
 	if guard == nil {
 		return point{x, y}, nil
 	}
 	p, doc := guard.page, guard.node.document
-	if doc.target == p.page.TargetID {
+	if doc.target == p.page.TargetID && (doc.parent == "" || !guard.requireStableFrame) {
 		return point{x, y}, nil
 	}
 	if err := guard.verifyDispatch(ctx); err != nil {
 		return point{}, err
 	}
-	for depth := 0; doc.target != p.page.TargetID; depth++ {
+	for depth := 0; doc.parent != ""; depth++ {
 		if depth >= domain.ObservationMaxFrameDepth {
 			return point{}, failure("stale_observation", "The target frame chain exceeds its limit. Observe again.")
 		}
 		p.mu.Lock()
-		root, exists := p.documents[proto.PageFrameID(doc.target)]
-		parent, parentExists := p.documents[root.parent]
+		parent, exists := p.documents[doc.parent]
 		p.mu.Unlock()
-		if !exists || !parentExists {
+		if !exists {
 			return point{}, failure("stale_observation", "The target frame's parent is unavailable. Observe again.")
+		}
+		sameTarget := doc.target == parent.target
+		if sameTarget && !guard.requireStableFrame {
+			doc = parent
+			continue
 		}
 		if _, err := p.currentDocument(ctx, parent); err != nil {
 			return point{}, err
 		}
-		owner, err := (proto.DOMGetFrameOwner{FrameID: root.frame}).Call(targetSession{p.owner, parent.session, ctx})
-		if err != nil {
+		owner, err := (proto.DOMGetFrameOwner{FrameID: doc.frame}).Call(targetSession{p.owner, parent.session, ctx})
+		if err != nil || owner.BackendNodeID == 0 {
 			return point{}, failure("stale_observation", "The target frame was replaced. Observe again.")
 		}
-		box, err := (proto.DOMGetBoxModel{BackendNodeID: owner.BackendNodeID}).Call(targetSession{p.owner, parent.session, ctx})
-		if err != nil || box.Model == nil || len(box.Model.Content) != 8 {
-			return point{}, failure("target_not_found", "The target frame has no visible layout.")
+		var localPoint []float64
+		if !sameTarget {
+			offset, err := p.frameOffset(ctx, doc, parent, owner.BackendNodeID)
+			if err != nil {
+				return point{}, err
+			}
+			localPoint = []float64{x, y}
+			x += offset.x
+			y += offset.y
 		}
-		if _, err = p.currentDocument(ctx, root); err != nil {
-			return point{}, err
-		}
-		var viewport struct{ Width, Height float64 }
-		if err = frameJSON(ctx, p, root, `function(){return {width:innerWidth,height:innerHeight}}`, nil, &viewport); err != nil {
-			return point{}, err
-		}
-		q := box.Model.Content
-		if viewport.Width <= 0 || viewport.Height <= 0 || math.Abs(q[2]-q[0]-viewport.Width) > 1 || math.Abs(q[7]-q[1]-viewport.Height) > 1 || math.Abs(q[3]-q[1]) > 1 || math.Abs(q[6]-q[0]) > 1 || math.Abs(q[4]-q[2]) > 1 || math.Abs(q[5]-q[7]) > 1 {
-			return point{}, failure("target_not_found", "The frame is scaled or transformed. Use an untransformed target.")
-		}
-		localX, localY := x, y
-		x += q[0]
-		y += q[1]
 		element, err := p.documentObject(ctx, parent, owner.BackendNodeID)
 		if err != nil {
 			return point{}, err
 		}
-		var hit bool
-		err = nodeJSON(ctx, element, `function(x,y){const r=this.getBoundingClientRect(),s=getComputedStyle(this);x+=r.left+parseFloat(s.borderLeftWidth||'0')+parseFloat(s.paddingLeft||'0');y+=r.top+parseFloat(s.borderTopWidth||'0')+parseFloat(s.paddingTop||'0');let e=document.elementFromPoint(x,y);while(e?.shadowRoot){const next=e.shadowRoot.elementFromPoint(x,y);if(!next||next===e)break;e=next}return e===this}`, []any{localX, localY}, &hit)
+		var hit string
+		err = nodeJSON(ctx, element, frameOwnerCheck, []any{guard.requireStableFrame, localPoint}, &hit)
 		_ = element.Release()
 		if err != nil {
 			return point{}, err
 		}
-		if !hit {
+		if hit == "unstable" {
+			return point{}, failure("target_not_found", "The target frame or its container is animating. Wait for it to settle and inspect the page again.")
+		}
+		if hit != "clear" {
 			return point{}, failure("target_not_found", "The target frame is covered or moved. Inspect it again.")
 		}
 		doc = parent
 	}
+	if doc.target != p.page.TargetID {
+		return point{}, failure("stale_observation", "The target frame chain no longer reaches the page. Observe again.")
+	}
 	return point{x, y}, nil
+}
+
+func (p *pageState) frameOffset(ctx context.Context, child, parent frameDocument, owner proto.DOMBackendNodeID) (point, error) {
+	box, err := (proto.DOMGetBoxModel{BackendNodeID: owner}).Call(targetSession{p.owner, parent.session, ctx})
+	if err != nil || box.Model == nil || len(box.Model.Content) != 8 {
+		return point{}, failure("target_not_found", "The target frame has no visible layout.")
+	}
+	if _, err = p.currentDocument(ctx, child); err != nil {
+		return point{}, err
+	}
+	var viewport struct{ Width, Height float64 }
+	if err = frameJSON(ctx, p, child, `function(){return {width:innerWidth,height:innerHeight}}`, nil, &viewport); err != nil {
+		return point{}, err
+	}
+	q := box.Model.Content
+	if viewport.Width <= 0 || viewport.Height <= 0 || math.Abs(q[2]-q[0]-viewport.Width) > 1 || math.Abs(q[7]-q[1]-viewport.Height) > 1 || math.Abs(q[3]-q[1]) > 1 || math.Abs(q[6]-q[0]) > 1 || math.Abs(q[4]-q[2]) > 1 || math.Abs(q[5]-q[7]) > 1 {
+		return point{}, failure("target_not_found", "The frame is scaled or transformed. Use an untransformed target.")
+	}
+	return point{q[0], q[1]}, nil
 }
 
 // Recheck the exact press coordinate after mouse movement. Hover can move a

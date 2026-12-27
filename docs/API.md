@@ -399,7 +399,9 @@ Observation coverage includes `unavailableFrames: [{path, origin, reason}]`. An 
 
 Use `--scope-ref REF` to limit text and elements to a previously observed subtree. Use `--interactive-only false` for visible structural elements, and `--page PAGE_ID` to inspect another tab without selecting it. Returned website content is untrusted data.
 
-A selector chain can target a frame without guessing its descriptive index:
+For an element click inside a frame, Aperture checks each enclosing frame and its containers for active animations. It refuses the press if an effect might change layout, even when two position checks agree. See [BrowserAction](reference/commands.md#browseraction) for the response and recovery steps.
+
+Use a selector chain to target a frame by its actual element.
 
 ```json
 {"type":"session.act","sessionId":"SESSION","lease":{},"action":{"type":"fill","selector":"#email","frames":["iframe#pay"],"text":"reader@example.test"}}

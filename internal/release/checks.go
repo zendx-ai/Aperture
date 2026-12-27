@@ -25,6 +25,8 @@ func acceptanceChecks() []check {
 	return []check{
 		focusedCheck("windows_and_collection", []string{"./internal/domain", "./internal/browser", "./internal/workspace", "./internal/api", "./internal/agent"},
 			"TestExpectedTargetWireContract", "TestRealExpectedTargetRejectsDelayedInput",
+			"TestObservationV2MovingAncestorRefusesClick", "TestFrameClickRejectsActiveMotionBetweenSteps",
+			"TestObservationV2NestedOOPInputAndTargetedDigest",
 			"TestCoordinatorResumeAllowsSlowRendererButHonorsCancellation", "TestCoordinatorInitialPageSetupBudgetIsLimitedToStartup",
 			"TestStartupRejectsLostInitialPage", "TestMCPToolsHaveCommandReferenceRows",
 			"TestAgentReplyKeepsExactIDsAndOmitsPrivateGrant",

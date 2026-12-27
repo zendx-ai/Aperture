@@ -1,5 +1,19 @@
 # Validation record
 
+## Moving frame owners · 2026-12-27
+
+The packaged `6c7858c` run exposed an intermittent success in `TestObservationV2MovingAncestorRefusesClick/instant`. A second local fixture holds a frame in one position between animation steps. Before the correction, both instant and paced element clicks reported success during this active movement. Matching coordinates alone were insufficient.
+
+The first fix missed an outer frame that ran in the same process as its parent. The revised check visits every embedding element and converts coordinates only at process boundaries. Tests cover same-process, cross-process and mixed frame chains. They check that hover still works, the initial refusal precedes input dispatch, and the child receives a single press, release and click after the movement pauses while a color animation continues. The release gate also exercises the original moving-frame case and a stationary nested frame.
+
+The corrective Go snapshot has manifest SHA-256 `19baf11f18c9cf99a8bc1d92a5c8a5e915c7a575f538d42c76e77e2fba4d2860`. To check that snapshot from the repository root, run the following command.
+
+```sh
+shasum -a 256 internal/browser/actions.go internal/browser/input_guard.go \
+  internal/browser/observation_wiring_test.go internal/browser/page_scripts.go \
+  internal/release/checks.go | shasum -a 256
+```
+
 ## Covered Mac windows · 2026-12-27
 
 On Intel macOS 15.7.5 with the screen locked, a background window in `9d4e0ab` sometimes accepted a pointer command without delivering a press to the new document. The local form recorded pointer events and checked its fields after navigation. Regular Chrome 159 completed 2 of 16 background turns and all 16 headless turns. The original Intel Native Canvas build completed 0 of 8 background turns.

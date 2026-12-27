@@ -5,31 +5,34 @@ const observationTitleLimit = 500
 const jsVisible = `const visible=e=>{const r=Element.prototype.getBoundingClientRect.call(e),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&s.opacity!=='0'};`
 
 const jsQuery = `const query=(root,selector,pierce)=>{const found=Array.from(root.querySelectorAll(selector));if(pierce){for(const e of root.querySelectorAll('*'))if(e.shadowRoot)found.push(...query(e.shadowRoot,selector,true))}return found};`
-const jsSafeText = jsVisible + `
- // Form control names can shadow DOM properties. Only native accessors
- // can establish which siblings and children belong to a public record.
+
+// A named form control can shadow DOM properties. Both frame targeting and
+// protected text traversal need the actual parent, including slots and hosts.
+const jsComposedTree = `
  const nativeGetter=(proto,key)=>{
    const get=Object.getOwnPropertyDescriptor(proto,key).get;
    return node=>get.call(node);
  };
  const nodeKind=nativeGetter(Node.prototype,'nodeType');
- const nextNode=nativeGetter(Node.prototype,'nextSibling');
- const firstNode=nativeGetter(Node.prototype,'firstChild');
  const shadowOf=nativeGetter(Element.prototype,'shadowRoot');
- const tagOf=nativeGetter(Element.prototype,'tagName');
  const parentOf=nativeGetter(Node.prototype,'parentNode');
  const slotOf=nativeGetter(Element.prototype,'assignedSlot');
  const hostOf=nativeGetter(ShadowRoot.prototype,'host');
+ const composedParent=e=>{
+   const parent=slotOf(e)||parentOf(e);
+   return parent instanceof ShadowRoot?hostOf(parent):parent;
+ };
+`
+
+const jsSafeText = jsVisible + jsComposedTree + `
+ const nextNode=nativeGetter(Node.prototype,'nextSibling');
+ const firstNode=nativeGetter(Node.prototype,'firstChild');
+ const tagOf=nativeGetter(Element.prototype,'tagName');
  const sensitiveSelector='input[type="password" i],[autocomplete*="password" i],[autocomplete*="one-time-code" i],[autocomplete*="cc-" i]';
  const protectedHere=e=>Element.prototype.matches.call(e,sensitiveSelector);
- // A slot distributes light DOM into a component. At a shadow root,
- // continue from its host so nested components inherit the same boundary.
  const sensitive=e=>{
-   let n=e;
-   while(n&&nodeKind(n)===1){
+   for(let n=e;n&&nodeKind(n)===1;n=composedParent(n)){
      if(protectedHere(n))return true;
-     const parent=slotOf(n)||parentOf(n);
-     n=parent instanceof ShadowRoot?hostOf(parent):parent;
    }
    return false;
  };

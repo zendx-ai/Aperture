@@ -286,6 +286,105 @@ func TestObservationV2MovingAncestorRefusesClick(t *testing.T) {
 	}
 }
 
+func TestFrameClickRejectsActiveMotionBetweenSteps(t *testing.T) {
+	requireNativeChrome(t)
+	submit := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><button id="submit">Submit</button><output id="result">Untouched</output>
+<script>
+ const events = [];
+ for (const type of ["pointerdown", "pointerup", "click"]) {
+   document.querySelector('#submit').addEventListener(type, () => {
+     events.push(type);
+     document.querySelector('#result').textContent = events.length > 3 ? "Duplicate" : events.join(" ");
+   });
+ }
+</script>`)
+	})
+	child := httptest.NewServer(submit)
+	defer child.Close()
+	childURL := strings.Replace(child.URL, "127.0.0.1", "localhost", 1)
+	top := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		frameURL := childURL
+		switch req.URL.Path {
+		case "/mixed":
+			frameURL = "/middle"
+		case "/middle":
+			fmt.Fprintf(w, `<!doctype html><iframe src="%s"></iframe>`, childURL)
+			return
+		case "/same":
+			frameURL = "/local"
+		case "/local":
+			submit.ServeHTTP(w, req)
+			return
+		}
+		// Within a step even two correct coordinate samples will agree. The
+		// unrelated color effect remains active after the motion is paused.
+		fmt.Fprintf(w, `<!doctype html><style>
+ @keyframes jump { from {transform:translateX(0)} to {transform:translateX(100px)} }
+ @keyframes tint { from {color:black} to {color:blue} }
+ section {animation:jump 30s steps(2,end) infinite alternate}
+ form {animation:tint 1s linear infinite alternate}
+</style>
+<button id="pause" onclick="document.querySelector('section').style.animationPlayState='paused'">Pause movement</button>
+<section><form><input type="hidden" name="parentNode"><input type="hidden" name="getAnimations">
+<iframe width="480" height="280" src="%s"></iframe></form></section>`, frameURL)
+	}))
+	defer top.Close()
+	for _, tc := range []struct {
+		path   string
+		frames []string
+	}{
+		{"cross", []string{"iframe"}},
+		{"mixed", []string{"iframe", "iframe"}},
+		{"same", []string{"iframe"}},
+	} {
+		for _, mode := range []domain.InteractionMode{"instant", "natural"} {
+			t.Run(tc.path+"/"+string(mode), func(t *testing.T) {
+				root := t.TempDir()
+				prepareTestDirectories(t, root)
+				ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+				defer cancel()
+				id := uuid.NewString()
+				r, _, err := startSession(t, root, ctx, id, domain.Profile{
+					Engine: "chromium", Locale: "en-US", Timezone: "UTC", Interaction: mode,
+					Viewport: domain.Viewport{Width: 1000, Height: 800}, StartURL: top.URL + "/" + tc.path,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				click := domain.BrowserAction{Type: "click", Frames: tc.frames, Selector: "#submit"}
+				check := func(text string) {
+					t.Helper()
+					got, err := r.Verify(ctx, id, domain.Verification{Selector: "#result", Frames: click.Frames, Text: text})
+					if err != nil || !got.Confirmed {
+						t.Fatalf("expected %q in child: %+v, %v", text, got, err)
+					}
+				}
+				if err := r.Act(ctx, id, domain.BrowserAction{Type: "hover", Frames: click.Frames, Selector: click.Selector}); err != nil {
+					t.Fatalf("hover without a press: %v", err)
+				}
+				err = r.Act(ctx, id, click)
+				var coded interface{ CodeValue() string }
+				if !errors.As(err, &coded) || !strings.EqualFold(coded.CodeValue(), "target_not_found") {
+					t.Fatalf("click during stepped movement: %v", err)
+				}
+				var dispatched interface{ DispatchedValue() bool }
+				if !errors.As(err, &dispatched) || dispatched.DispatchedValue() {
+					t.Fatalf("initial motion refusal must precede input dispatch: %v", err)
+				}
+				check("Untouched")
+				if err := r.Act(ctx, id, domain.BrowserAction{Type: "click", Selector: "#pause"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.Act(ctx, id, click); err != nil {
+					t.Fatalf("paused frame with a color animation: %v", err)
+				}
+				check("pointerdown pointerup click")
+			})
+		}
+	}
+}
+
 func TestObservationV2PreparationFailuresAreNotDispatch(t *testing.T) {
 	requireNativeChrome(t)
 	for _, mode := range []domain.InteractionMode{"instant", "natural"} {
