@@ -22,6 +22,7 @@ import { resolveProfileEngine } from "./profile-engine";
 import { BulkToolbar } from "./bulk";
 import { WorkspaceImportDrawer } from "./transfer";
 import { ProfileMenuTrigger, profileMenuTarget } from "./context-menu";
+import { useAccountSearch } from "./account-search";
 
 type SortKey = "name" | "lastUsedAt" | "createdAt" | "status";
 
@@ -88,6 +89,7 @@ export function ProfilePane({
   const { execute, pendingTarget, pendingFor, stillWorkingTarget, profileLabels } = useClient();
   const storageKey = prefsStorageKey(state);
   const [search, setSearch] = useState("");
+  const accounts = useAccountSearch(search);
   const [prefs, setPrefs] = useState<ProfileViewPrefs>(() => loadViewPrefs(storageKey));
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -138,13 +140,13 @@ export function ProfilePane({
   }
 
   const filteredProfiles = useMemo(() => {
-    const query = search.toLowerCase();
+    const query = search.trim().toLowerCase();
     const list = activeProfiles.filter((item) => {
       const matchesSearch = [item.name, item.notes, ...item.tags]
         .join(" ")
         .toLowerCase()
         .includes(query);
-      if (!matchesSearch) return false;
+      if (!matchesSearch && !accounts.platforms.has(item.id)) return false;
       const running = state.sessions.some(
         (current) => current.profileId === item.id && occupied(current),
       );
@@ -178,7 +180,7 @@ export function ProfilePane({
       }
       return a.name.localeCompare(b.name);
     });
-  }, [activeProfiles, state.sessions, search, prefs]);
+  }, [activeProfiles, state.sessions, search, prefs, accounts.platforms]);
 
   const visible = new Set(filteredProfiles.map((profile) => profile.id));
   const hiddenSelection = validSelectedIds.filter((id) => !visible.has(id));
@@ -406,7 +408,10 @@ export function ProfilePane({
             <Search size={15} />
             <input
               aria-label="Search profiles"
-              placeholder="Search profiles or tags"
+              placeholder="Profiles, tags or accounts"
+              title="Search by profile, tag, platform, username or email"
+              autoComplete="off"
+              spellCheck={false}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -481,6 +486,16 @@ export function ProfilePane({
               <button type="button" className="text-button" onClick={clearFilters}>
                 Clear filters
               </button>
+              {accounts.notice && (
+                <span className="filter-warning" role="status">
+                  {accounts.notice}{" "}
+                  {accounts.retry && (
+                    <button type="button" className="text-button" onClick={accounts.retry}>
+                      Retry
+                    </button>
+                  )}
+                </span>
+              )}
               {hiddenProfile && (
                 <span role="status" className="filter-warning">
                   <strong>
@@ -537,6 +552,7 @@ export function ProfilePane({
                 .filter((current) => current.profileId === item.id)
                 .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
               const duplicateLabel = profileLabels.get(item.id);
+              const platform = accounts.platforms.get(item.id);
               const group =
                 item.groupId && !duplicateLabel
                   ? state.groups.find((g) => g.id === item.groupId)
@@ -569,6 +585,9 @@ export function ProfilePane({
                     </span>
                     <span className="profile-copy">
                       <strong title={label}>{item.name}</strong>
+                      {platform && (
+                        <span className="profile-tags account-match">{platform} account</span>
+                      )}
                       {duplicateLabel && (
                         <span className="profile-tags" title={duplicateLabel.detail}>
                           {duplicateLabel.detail}
@@ -653,7 +672,13 @@ export function ProfilePane({
               <div className="list-empty">
                 <Globe2 size={24} />
                 <p>
-                  {activeProfiles.length ? "No matching profiles" : "Your identities start here"}
+                  {accounts.loading
+                    ? "Searching accounts…"
+                    : accounts.notice
+                      ? "No matching profile names or tags"
+                      : activeProfiles.length
+                        ? "No matching profiles"
+                        : "Your identities start here"}
                 </p>
                 <span>
                   {activeProfiles.length

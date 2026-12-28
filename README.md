@@ -40,7 +40,7 @@
 
 | Isolated Identities | Built for AI Agents | Evidence Over Guesswork |
 | --- | --- | --- |
-| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (30 tools)**, **loopback HTTP (101 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
+| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (30 tools)**, **loopback HTTP (105 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
 
 ---
 
@@ -59,6 +59,8 @@ Watch live sessions side by side. Say or type **“All windows, scroll down then
 ### Browser Desk & Live Session Control
 
 Manage profiles, groups, tags, proxies, live sessions, input pacing, human takeover, element inspection, record collection, and write proposals from one desk.
+
+Use [Website accounts](docs/guide.md#website-accounts) to label a saved profile with a platform and username or email. Find it later from Browser search, **⌘K** or the [agent CLI](docs/agents-setup.md#find-a-profile-by-website-account) without launching a session.
 
 Right-click a profile or select **⋯** to start, edit, duplicate or move it to Trash. The menu names the profile it will affect. [See the shortcuts and recovery steps](docs/guide.md#right-click-menus-and-profile-deletion).
 
@@ -338,7 +340,7 @@ All release artifacts ship with `SHA256SUMS.txt`. Manual dry-runs are available 
 | [API & Agent Contract](docs/API.md) | HTTP auth, CLI/MCP, leases, proposals, errors, and external CDP |
 | [Client Setup Guide](docs/agents-setup.md) | Five agent client configurations, `doctor`, and Agent Skills |
 | [Page Loading and Overrides](docs/page-loading.md) | Save bandwidth, test a resource rule or preview local HTML and JavaScript changes |
-| [Command Reference](docs/reference/commands.md) | All 101 commands, 18 browser actions, and 30 MCP tool mappings |
+| [Command Reference](docs/reference/commands.md) | All 105 commands, 18 browser actions, and 30 MCP tool mappings |
 | [Architecture](docs/ARCHITECTURE.md) & [ADRs](docs/adr/) | Subsystem responsibilities and accepted design decisions |
 | [Feature Coverage](docs/FEATURES.md) & [Support Matrix](docs/SUPPORT.md) | Source status, engine capabilities, and qualification limits |
 | [Privacy Boundaries](docs/privacy-boundaries.md) | What stays isolated vs what websites can still observe |

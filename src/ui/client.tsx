@@ -28,6 +28,8 @@ type QueryCommand = Extract<
   CommandDraft,
   {
     type:
+      | "account.list"
+      | "account.find"
       | "task.defaults"
       | "task.list"
       | "task.get"

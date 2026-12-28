@@ -322,7 +322,9 @@ function App() {
   const [profileEditor, setProfileEditor] = useState<Profile | "new" | null>(null);
   const [deleteProfile, setDeleteProfile] = useState<Profile | null>(null);
   const { toasts, dismiss, notify } = useToasts();
-  const [focusTarget, setFocusTarget] = useState<"profile" | "page" | null>(null);
+  const [focusTarget, setFocusTarget] = useState<"profile" | "page" | { accounts: string } | null>(
+    null,
+  );
   const heading = useRef<HTMLHeadingElement>(null);
   const editorGeneration = useRef(0);
   const deleteDialog = useRef<HTMLDialogElement>(null);
@@ -470,7 +472,7 @@ function App() {
       focusTarget === "profile"
         ? content.current?.querySelector<HTMLButtonElement>('.profile-select[aria-pressed="true"]')
         : null;
-    (target ?? heading.current)?.focus();
+    if (typeof focusTarget === "string") (target ?? heading.current)?.focus();
     setFocusTarget(null);
   }, [focusTarget]);
   useEffect(() => {
@@ -487,6 +489,10 @@ function App() {
           onEdit={openEditor}
           onTrash={setDeleteProfile}
           onSelect={selectProfile}
+          onAccounts={(id) => {
+            selectProfile(id);
+            setFocusTarget({ accounts: id });
+          }}
           onStart={startProfile}
           onSession={selectSession}
           onCreate={() => openEditor("new")}
@@ -775,6 +781,8 @@ function App() {
                     },
                     state,
                     selectedProfileId: effectiveProfileId,
+                    revealAccountsFor:
+                      typeof focusTarget === "object" ? focusTarget?.accounts : undefined,
                     selectedSessionId: selectedRetained ? selectedSessionId : null,
                     onSelectProfile: selectProfile,
                     onSelectSession: selectSession,

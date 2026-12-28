@@ -560,6 +560,13 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 	}
 	updated, err := w.updateSession(session.ID, nil, func(s *domain.Session) {
 		s.Status = "running"
+		// A later check of the same proxy can replace the live Route on every
+		// connected session. Keep this profile's own preflight with its session.
+		if !profile.Disposable && launchRoute != nil && launchRoute.ExitIP != "" {
+			s.LaunchExit = &domain.LaunchExit{
+				ExitIP: launchRoute.ExitIP, Country: launchRoute.Country, CheckedAt: launchRoute.CheckedAt,
+			}
+		}
 		s.EngineVersion = info.Version
 		s.EngineFamily = info.EngineFamily
 		s.Qualification = info.Qualification

@@ -148,6 +148,23 @@ export type Command = (
       requestId: string;
     }
   | { type: "profile.keep"; profileId: string; name: string; requestId: string }
+  | { type: "account.list"; profileId: string }
+  | {
+      type: "account.find";
+      input: { query: string } | { platform: string; username?: string; email?: string };
+    }
+  | {
+      type: "account.save";
+      profileId: string;
+      input: {
+        id?: string;
+        expectedRevision?: number;
+        platform: string;
+        username?: string;
+        email?: string;
+      };
+    }
+  | { type: "account.remove"; profileId: string; input: { id: string; expectedRevision: number } }
   | { type: "profile.create"; input: ProfileInput }
   | {
       type: "profile.update";

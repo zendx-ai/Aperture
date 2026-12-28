@@ -30,7 +30,7 @@ func (w *Workspace) StateFor(ctx context.Context, viewer domain.Principal) (doma
 		return domain.WorkspaceState{}, err
 	}
 	defer done()
-	return w.state(ctx, viewer)
+	return w.state(ctx, viewer, true)
 }
 
 func applyLiveSession(s *domain.Session, info domain.RuntimeSessionInfo) {
@@ -115,17 +115,17 @@ func (w *Workspace) inspectWindows(ctx context.Context, principal domain.Princip
 	return live, nil
 }
 
-func (w *Workspace) state(ctx context.Context, viewer ...domain.Principal) (domain.WorkspaceState, error) {
+func (w *Workspace) state(ctx context.Context, principal domain.Principal, inspectLiveWindows bool) (domain.WorkspaceState, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.WorkspaceState{}, err
 	}
-	principal := domain.Principal{}
-	if len(viewer) != 0 {
-		principal = viewer[0]
-	}
-	live, err := w.inspectWindows(ctx, principal)
-	if err != nil {
-		return domain.WorkspaceState{}, err
+	var live map[string]domain.RuntimeSessionInfo
+	if inspectLiveWindows {
+		var err error
+		live, err = w.inspectWindows(ctx, principal)
+		if err != nil {
+			return domain.WorkspaceState{}, err
+		}
 	}
 	snapshot, err := w.store.ReadState(ctx)
 	if err != nil {

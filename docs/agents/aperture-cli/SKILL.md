@@ -21,6 +21,14 @@ aperture cli observe SESSION_ID
 
 Use a fresh, stable request ID for each intended action. After response loss, retry the identical request with the same ID to inspect its original outcome. A different action needs a different ID. Do not repeat an uncertain action with a new ID to force it through.
 
+### Find a saved profile by account
+
+When the user names a website account, first use `aperture cli account find -` with one private JSON object on stdin. Supply `platform` plus `username`, `email` or both. The platform is free text. A read credential can do an exact, case-insensitive lookup without opening a browser.
+
+- For one match, use `accountMatches.items[0].profileId` only if `total` is 1 and `truncated` is false. Confirm the requested destination and current account before acting.
+- For zero matches, report the miss. For multiple or truncated results, resolve the profile ID with the user. Never guess from a name or choose the first candidate automatically.
+- Listing full labels and changing them require admin authority. See [website account commands](../../reference/commands.md#website-accounts). Never put actual identifiers in command arguments or repeat them in logs. Keep secrets and sign-in data out of labels.
+
 ### Select a window and collect content
 
 For a delayed action or collection, keep the session ID, its generation and the observed page identity together. Substitute current values in the example. The operator’s tile number cannot replace a session ID.

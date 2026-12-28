@@ -8,6 +8,14 @@ Three questions matter when reading a privacy report.
 - **Can a site observe common characteristics?** Yes. The browser, rendering system, network and device can expose characteristics shared by several profiles.
 - **Will a site associate two visits or classify an action as automated?** That depends on information and decisions held by the site. Aperture cannot measure that from the local workspace.
 
+## Saved website account labels
+
+A [website account label](guide.md#website-accounts) is a private note about which profile to use. You supply the platform and a username or email. Aperture never needs a password or a sign-in token for this feature. A stale or mistaken label is possible. Check the active account on the site before acting.
+
+The directory uses the local workspace key and binds each encrypted list to its profile ID. Protect the entire workspace directory and its backups. General state and ordinary event notifications omit the saved labels. The trusted desktop and administrators can read a profile’s labels. A read-scoped agent can check an exact platform and identifier and learn which profiles match. Use that access only for trusted agents.
+
+The optional launch address is separate session evidence. It comes only from a successful launch that already checked the assigned proxy. Opening a label never probes your network. A changed connection revision invalidates the earlier value for the panel.
+
 ## Reading What sites see
 
 Select a profile and open **Details → What sites see**. An inactive profile shows configuration. With a running browser, the inspector combines policy, observations and any reported gaps. These represent different kinds of evidence.

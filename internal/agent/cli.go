@@ -18,6 +18,8 @@ const Usage = `Aperture CLI
   state
   doctor [--project ABSOLUTE_FOLDER]
   create <name>
+  account list <profile-id> | account find -
+  account save <profile-id> - | account remove <profile-id> -
   start <profile-id> [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
   quick [url] [--save-bandwidth] [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
   loading preview - | loading block <profile-id> - | loading set <profile-id> - | loading reset <profile-id>
@@ -57,7 +59,7 @@ const Usage = `Aperture CLI
   command <command-json>
   command -    read one JSON command from stdin (up to 2 MiB). Use for private inputs.
 
-Open the Aperture workspace first. APERTURE_URL, APERTURE_DATA_DIR and APERTURE_CLIENT select the connection. Declared submissions use proposal.create; review pending proposals in the app.
+Open the Aperture workspace first. APERTURE_URL, APERTURE_DATA_DIR and APERTURE_CLIENT select the connection. Account commands with - read private JSON from stdin. Declared submissions use proposal.create; review pending proposals in the app.
 `
 
 func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) error {
@@ -68,7 +70,7 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	if args[0] == "doctor" {
 		return RunDoctor(ctx, dataDir, args[1:], out)
 	}
-	client, err := NewClient(dataDir, clientOwner("cli"), true)
+	client, err := NewClient(dataDir, clientOwner("cli"), args[0] != "account")
 	if err != nil {
 		return err
 	}
@@ -107,6 +109,8 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		}
 		input, _ := json.Marshal(map[string]any{"name": name})
 		command = domain.Command{Type: "profile.create", Input: input}
+	case "account":
+		command, err = cliAccount(args[1:], os.Stdin)
 	case "start":
 		var input startInput
 		input, err = cliStartInput(args[1:], true)

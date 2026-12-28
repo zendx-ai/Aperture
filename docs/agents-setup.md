@@ -48,6 +48,20 @@ The skills teach observation, actions, workspace operations, request IDs, uncert
 
 The Windows view and microphone controls are human operator features in the trusted application, outside CLI/MCP. Agents cannot start listening or call the voice planner. For a multi-window goal, use separate session grants, inspect each page and send explicit guarded operations. For delayed profile changes and launches, use the [review guards](reference/commands.md#guard-a-delayed-action-or-collection). Workspace settings, diagnostics export and connection/credential setup also require the human UI; bearer tokens cannot perform these actions.
 
+## Find a profile by website account
+
+Start Aperture or its local service. Use the CLI or [local account commands](reference/commands.md#website-accounts) to find a saved profile even when its browser session is stopped. Supply private input on stdin. This example uses synthetic data.
+
+```sh
+aperture cli account find - <<'JSON'
+{"platform":"City Journal","username":"editor_weekly"}
+JSON
+```
+
+A read credential can find an exact platform plus username, email or both. Check `accountMatches.total` and `truncated`. Use the profile ID only when the result identifies the requested profile unambiguously. If none match, report the miss. If several match, ask which profile is intended. Do not start or switch browsers as a side effect of lookup.
+
+An administrator can use `account list PROFILE_ID`, `account save PROFILE_ID -` and `account remove PROFILE_ID -`. Treat the returned contact details as private. Read the current revision before editing or removing an entry. A label is a routing hint and cannot establish a current sign-in or grant browser control. Verify the active account before a consequential action.
+
 ## Observe before input
 
 Start from [the API session flow](API.md#session-flow), then observe before input. MCP and CLI default to interactive elements. Narrow a long page with `find`, or limit both text and elements with `scope`. Check `coverage` and `truncated` before claiming completeness.

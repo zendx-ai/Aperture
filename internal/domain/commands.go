@@ -140,6 +140,10 @@ var commandSpecs = map[string]CommandSpec{
 	"cookie.import":        {Fields: []string{"profileId", "input", "requestId"}, Required: []string{"profileId", "input", "requestId"}, Authority: AuthorityAdmin},
 	"profile.importCsv":    {Fields: []string{"input", "requestId"}, Required: []string{"input", "requestId"}, Authority: AuthorityAdmin},
 	"profile.identity":     {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityRead},
+	"account.list":         {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
+	"account.save":         {Fields: []string{"profileId", "input"}, Required: []string{"profileId", "input"}, Authority: AuthorityAdmin},
+	"account.remove":       {Fields: []string{"profileId", "input"}, Required: []string{"profileId", "input"}, Authority: AuthorityAdmin},
+	"account.find":         {Fields: []string{"input"}, Required: []string{"input"}, Authority: AuthorityRead},
 }
 
 // CommandAccepts reports whether the command type accepts the named field.
@@ -237,12 +241,24 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 	type wire Command
 	var value wire
 	if err := DecodeStrict(bytes.NewReader(data), &value); err != nil {
+		var header struct{ Type string }
+		if json.Unmarshal(data, &header) == nil && isAccountCommand(header.Type) {
+			return fmt.Errorf("invalid account command fields")
+		}
 		return err
 	}
 	spec, known := commandSpecs[value.Type]
 	fields, err := taggedFields(data, value.Type, slices.Concat(spec.Fields, []string{"omitState"}), known, spec.Required)
 	if err != nil {
+		if isAccountCommand(value.Type) {
+			return fmt.Errorf("invalid account command fields")
+		}
 		return err
+	}
+	if isAccountCommand(value.Type) {
+		if _, err := DecodeAccountCommandInput(Command(value)); err != nil {
+			return err
+		}
 	}
 	if policy, present := fields["pageLoading"]; present {
 		if err := checkRequiredConfigFields(policy, value.PageLoading); err != nil {
@@ -385,6 +401,12 @@ func (a BrowserAction) MarshalJSON() ([]byte, error) {
 
 // CommandNeedsHuman lists conditional sub-operations independently of token scope.
 func CommandNeedsHuman(c Command) bool {
+	if c.Type == "account.find" {
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(c.Input, &fields)
+		_, loose := fields["query"]
+		return loose
+	}
 	if c.Type == "session.act" && c.Action != nil && c.Action.Type == "dialog" {
 		return c.Action.Policy != DialogAttention
 	}

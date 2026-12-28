@@ -6,6 +6,8 @@ Use the [complete command reference](reference/commands.md) for exact fields, de
 
 ## HTTP
 
+[Website account labels](reference/commands.md#website-accounts) use `account.find`, `account.list`, `account.save` and `account.remove` through `POST /api/command`. Keep lookup input in the request body. General workspace state omits labels. The read-scoped exact lookup returns profile references and platform names. Listing or modifying labels requires an administrator or the trusted desktop.
+
 Read-only commands such as `task.list` and `run.records` accept `omitState: true` when only their result is needed. If a caller cancels a workspace read, a response that still reaches the caller can report HTTP 408 with `STATE_INTERRUPTED`. Request the current view again. A canceled write may already have taken effect. Check its outcome before retrying.
 
 The trusted Windows view can use [local speech](windows.md#local-speech). `POST /api/voice/transcribe` accepts one `language` query parameter (English by default), such as `zh`, `es-MX` or `auto`. Optional `translate=true` requests local translation to English. Send `Content-Type: audio/wav`, a 44-byte RIFF/WAVE PCM header and up to 20 seconds of mono 16 kHz signed 16-bit little-endian audio. It returns `{"text":"..."}`. The controller accepts this request only with a human UI session. A busy recognizer returns 409. A configured `APERTURE_VOICE_LARGE_MODEL` handles original-language recognition for additional languages and automatic detection. The primary model handles English, Mandarin and local translation. Unsupported input, missing configuration and recognizer errors are surfaced separately. Transcription never performs a browser action.

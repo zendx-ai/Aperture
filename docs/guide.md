@@ -30,6 +30,23 @@ On a narrow screen, open the page selector beside **Aperture** to switch views. 
 | Connections | Connect existing agents and manage their access. Follow [client setup](agents-setup.md). |
 | Settings | Set defaults, capacity, speech, window refresh, website input rules and notifications. Inspect engine availability. |
 
+## Website accounts
+
+Save a label when you know which account belongs in a profile. You can do this before signing in, while the browser is running or after closing it. No accounts are required.
+
+1. In **Browser**, select a saved profile. For a Quick session, save it as a profile first.
+2. Open **Details → Website accounts → Add website account**. You can also right-click the profile and choose **Website accounts**.
+3. Type any platform name, then enter the username, email or both. Choose **Save website account**. Repeat for other accounts, including a second account on the same platform.
+4. To find the profile later, type a platform, username or email into the profile search, or press **⌘K** on Mac or **Ctrl+K** elsewhere. Choose the intended profile from the results. This selects the profile without starting a session.
+
+![A search for a sample email finds two saved profiles. Website accounts shows the selected profile's Google and City Journal labels.](assets/website-accounts.jpg)
+
+**Edit** changes the saved label. **Remove** asks for confirmation and leaves the website account and its sign-in state alone. Changes do not follow a duplicated profile, a template, an exported archive or a checkpoint restored to a new profile. Trash hides labels until the original profile is restored. Permanent deletion removes its labels.
+
+Use only account identifiers. Keep passwords, verification codes and session data out of these fields. Labels are stored locally with workspace encryption. Aperture neither detects logins nor verifies that the label is current. Check the account shown by the website before acting. [Agent lookup](agents-setup.md#find-a-profile-by-website-account) uses an exact match.
+
+Connections belong to the whole profile. If a [fixed exit IP](proxy-pools.md) is required, the panel shows it. **Last verified at launch** shows an earlier check for this profile and its assigned proxy when available. An IP pool may assign another exit later. Aperture never changes your connection to make a label match.
+
 ## Work across windows
 
 Choose **Windows → Open practice pair** with two free slots. Type `Window 2, scroll down` and check that only the second tile moves. To save content without typing, choose **Collect**, select the windows and review the content type. Choose the microphone to speak, or hold **Space** outside a control. Choose **Settings → Windows and voice** to select a language, speech provider and preview refresh rate. For setup, command examples and privacy, follow the [Windows guide](windows.md).
@@ -96,9 +113,9 @@ Website downloads use managed private storage and explicit status. Agents read s
 
 ### Right-click menus and profile deletion
 
-In **Browser**, right-click a profile name or select its **⋯** button. The menu names the profile you clicked, even when another profile is selected. Choose **Edit profile**, **Duplicate profile**, **Save checkpoint** or **Copy profile ID**. A running profile offers **View session**. If you have control, choose **Stop session** before editing or removing a saved profile.
+In **Browser**, right-click a profile name or select its **⋯** button. The menu names the profile you clicked, even when another profile is selected. Choose **Edit profile**, **Website accounts**, **Duplicate profile**, **Save checkpoint** or **Copy profile ID**. A running profile offers **View session**. If you have control, choose **Stop session** before editing or removing a saved profile.
 
-![A saved profile’s menu showing Start session, Edit profile, Duplicate profile, Save checkpoint, Copy profile ID and Move to Trash](assets/profile-menu.jpg)
+![A saved profile’s menu showing Start session, Edit profile, Website accounts, Duplicate profile, Save checkpoint, Copy profile ID and Move to Trash](assets/profile-menu.jpg)
 
 **To remove a saved profile**, choose **Move to Trash**, check the name in the confirmation and confirm. **Details → Profile actions** offers the same option. If the browser is still stopping, wait for cleanup. A temporary Quick session is discarded on stop unless you save it first.
 

@@ -1,5 +1,27 @@
 # Validation record
 
+## Website accounts · 2026-12-28
+
+The [profile guide](guide.md#website-accounts) and [agent lookup](agents-setup.md#find-a-profile-by-website-account) cover the same optional labels. The [workspace tests](../internal/workspace/accounts_test.go) check restart, concurrent edits, duplicates, Trash, restore, purge, unreadable storage and omission of labels from ordinary state. The [HTTP](../internal/api/accounts_test.go) and [CLI](../internal/agent/accounts_test.go) checks verify exact lookup, access limits and private input handling.
+
+A local upgrade trial created two profiles with the previous Intel Mac package (`8860419`). The new package added four synthetic labels to one profile, including two on the same platform, Chinese characters and accented text. After a restart all four labels were searchable. The other profile still had none. A username and email from two different labels returned no matches. No browser session started. A check of the disposable workspace files found no plain UTF-8 label strings.
+
+A separate trial gave 203 profiles the same platform and username. The packaged CLI reported 203 matches and returned the first 200. Adding an email found the last profile. The desktop list updated after a rename, Trash and restore, and keyboard search selected the profile beyond the original limit. This trial used the real limit. The repeatable [UI tests](../tests/e2e/website-accounts.spec.ts) reduce it to one visible result for the ordering case and also cover concurrent agent edits, lookup recovery and a running profile.
+
+The [connection test](../internal/workspace/account_exit_test.go) separates each profile’s checked launch from updates to a shared connection. A local Chrome trial changed the test service’s reported exit after launch. A separate connection check left the profile’s launch record unchanged. Renaming the connection kept that record, while replacing the endpoint cleared it from the open panel. The required IP stayed in place and the next mismatched launch stopped. Opening the panel made no new connection check. These trials used no external accounts or paid providers. They do not test regional IP allocation.
+
+A separate packaged check saved a synthetic label before duplicating the profile, saving a template and creating two profiles from it. All three new profiles had empty directories. The sample identifiers were absent from the template, ordinary state, stored search preferences, request URLs and exported diagnostics. The downloaded diagnostics matched the preview including the final newline.
+
+The full run used Git trees `d38725d0f8b9` for `src`, `b601d11d6c5b` for `internal` and `014cd9c33e38` for `tests/e2e`. All 117 Playwright checks passed with the local Intel engine export available. Go passed 858 top-level tests and skipped 25 optional cases and helpers. See the [desktop study commands](#desktop-workflow-study--2026-12-28) below for the test environment.
+
+The browser run logged a canceled operation during an account search. The [HTTP regression](../internal/api/cancelled_state_test.go) reproduced an incorrect 500 response for both an abandoned desktop search and a closed account panel. These lookups need elevated permissions even though they only read data. When the caller cancels and the service returns that same cancellation, they now return 408. A failed save or an independent service error still reports a failure.
+
+After that correction, the `internal` tree was `19c27cdb5f16`. The frontend and Playwright test trees were unchanged. All 25 focused Chromium checks and 15 WebKit 26.6 checks passed. Five further repeats of shared account search passed. None of those three runs logged a workspace error. Rerunning the complete domain, API, agent and workspace packages passed 534 top-level tests and skipped six. These counts overlap the full suite.
+
+The production index had SHA-256 prefix `d4dd6c5ecb1e`. The rebuilt macOS Intel bundle matched the tested web assets byte for byte. It passed inventory verification, native navigation, startup, local API, CLI, MCP and shutdown checks. A new capture reproduced the [account screenshot](assets/website-accounts.jpg) byte for byte. The linker reported a duplicate Objective-C library. The build is unsigned and has no clean-machine qualification.
+
+All 36 UI unit tests, type, theme, lint, documentation and Go vet checks passed. Race checks covered account behavior, HTTP cancellation and the storage package. The CLI compiled for macOS and Linux on amd64 and arm64, and for Windows on amd64. Only macOS Intel was run.
+
 ## Desktop workflow study · 2026-12-28
 
 The [desktop study](research/desktop-workflows-2026-12-28.md) compares the packaged `8860419` interface with local changes on Intel macOS. Four models attempted six jobs in independent workspaces, then fresh assignments repeated the jobs. The UI was served from a production build to Playwright with local Chrome 159.0.8154.113 as the controlled browser. The [image record](assets/README.md) identifies the builds used for the stills. No external sites or accounts were used for the desktop trials.

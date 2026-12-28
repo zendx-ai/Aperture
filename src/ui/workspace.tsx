@@ -14,6 +14,7 @@ import { WritePanel } from "./workspace.write";
 interface Props {
   state: WorkspaceState;
   selectedProfileId: string | null;
+  revealAccountsFor?: string;
   selectedSessionId: string | null;
   onSelectProfile: (id: string) => void;
   onSelectSession: (id: string, profileId: string) => void;
@@ -29,6 +30,7 @@ interface Props {
 export function Workspace({
   state,
   selectedProfileId,
+  revealAccountsFor,
   selectedSessionId,
   onSelectProfile,
   onSelectSession,
@@ -47,6 +49,7 @@ export function Workspace({
     sessionId: selectedSessionId ?? undefined,
   });
   const profile = state.profiles.find((item) => item.id === selectedProfileId);
+  const revealAccounts = !!profile && profile.id === revealAccountsFor;
   const matchingSessions = state.sessions
     .filter((item) => item.profileId === selectedProfileId)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
@@ -132,8 +135,10 @@ export function Workspace({
         profiles
       ) : (
         <WorkspaceInspector
+          revealDetails={revealAccounts}
           details={
             <DetailsPanel
+              revealAccounts={revealAccounts}
               selection={selection}
               proxies={state.proxies}
               onEdit={onEdit}

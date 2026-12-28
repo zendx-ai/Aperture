@@ -278,6 +278,7 @@ type Session struct {
 	ProxyID         string           `json:"proxyId,omitempty"`
 	ProxyRevision   int              `json:"proxyRevision,omitempty"`
 	Route           *Route           `json:"route,omitempty"`
+	LaunchExit      *LaunchExit      `json:"launchExit,omitempty"`
 	Identity        IdentityCoverage `json:"identity"`
 	Geometry        *SessionGeometry `json:"geometry,omitempty"`
 	EngineFamily    string           `json:"engineFamily,omitempty"`
@@ -654,6 +655,8 @@ type CommandData struct {
 	CookieExport      *CookieExportResult   `json:"cookieExport,omitempty"`
 	CookieImport      *CookieImportResult   `json:"cookieImport,omitempty"`
 	Identity          *IdentityReport       `json:"identity,omitempty"`
+	Accounts          *ProfileAccounts      `json:"accounts,omitempty"`
+	AccountMatches    *AccountMatches       `json:"accountMatches,omitempty"`
 	Session           *Session              `json:"session,omitempty"`
 	Lease             *Lease                `json:"lease,omitempty"`
 	Observation       *Observation          `json:"observation,omitempty"`

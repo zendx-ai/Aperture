@@ -10,6 +10,8 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 
 [Work across windows](windows.md) to open two practice browsers, direct one by number and collect from both.
 
+[Find a saved profile by website account](guide.md#website-accounts) from the desktop or use [the agent lookup](agents-setup.md#find-a-profile-by-website-account).
+
 [Manage page loading](page-loading.md) to limit downloads and review changes on a test site.
 
 1. [Install and launch](../README.md#quick-start).

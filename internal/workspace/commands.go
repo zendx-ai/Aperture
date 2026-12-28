@@ -55,7 +55,8 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 	// The mutation is committed. A failed summary refresh must never invite
 	// another dispatch or discard the original operation ID or private grant.
 	if !c.OmitState {
-		state, stateErr := w.state(ctx, p)
+		inspectLiveWindows := data.Accounts == nil && data.AccountMatches == nil
+		state, stateErr := w.state(ctx, p, inspectLiveWindows)
 		if stateErr == nil {
 			out.State = &state
 		} else if data.Rows != nil || data.Overrides != nil || domain.CommandAuthorityFor(c) == domain.AuthorityRead {
@@ -388,6 +389,8 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		data, err = w.importProfilesCSV(c, p)
 	case "profile.identity":
 		data.Identity, err = w.profileIdentity(ctx, c.ProfileID, p)
+	case "account.list", "account.save", "account.remove", "account.find":
+		data, err = w.accountCommand(ctx, c)
 	default:
 		err = fail("unsupported_command", "This command is not implemented.", 400)
 	}

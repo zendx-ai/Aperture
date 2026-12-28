@@ -77,6 +77,14 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 		domain.AuthorityAdmin: {`{"type":"session.overrides","sessionId":"missing","input":{"operation":"list"}}`, `{"type":"profile.keep","profileId":"missing","name":"kept","requestId":"keep"}`, `{"type":"profile.create","input":{"name":"Matrix"}}`, `{"type":"profile.update","profileId":"missing","input":{}}`, `{"type":"profile.duplicate","profileId":"missing"}`, `{"type":"profile.delete","profileId":"missing"}`, `{"type":"collection.delete","collectionId":"missing"}`, `{"type":"checkpoint.create","profileId":"missing"}`, `{"type":"checkpoint.restore","checkpointId":"missing"}`, `{"type":"retention.update","input":{"enabled":false,"operationsDays":90,"runsDays":180,"artifactsDays":90}}`, `{"type":"retention.preview"}`, `{"type":"retention.prune","previewId":"missing","requestId":"prune"}`, `{"type":"task.save","input":{},"requestId":"save"}`, `{"type":"task.archive","taskId":"missing","input":{},"requestId":"archive"}`, `{"type":"session.attach","sessionId":"missing","requestId":"attach"}`, `{"type":"session.detach","sessionId":"missing"}`, `{"type":"proxy.create","input":{"line":"http://proxy.test:8080"},"requestId":"pc"}`, `{"type":"proxy.update","proxyId":"missing","input":{"name":"X"}}`, `{"type":"proxy.delete","proxyId":"missing"}`, `{"type":"proxy.paste","input":{"lines":["http://proxy.test:8080"]},"requestId":"pp"}`, `{"type":"proxy.rotate","proxyId":"missing","requestId":"pr"}`, `{"type":"group.create","input":{"name":"G"}}`, `{"type":"group.update","groupId":"missing","input":{"name":"G"}}`, `{"type":"group.delete","groupId":"missing"}`, `{"type":"profile.bulk","input":{"action":"trash","profileIds":["missing"],"params":{}},"requestId":"pb"}`, `{"type":"template.create","input":{"name":"T","settings":{}}}`, `{"type":"template.update","templateId":"missing","input":{"name":"T"}}`, `{"type":"template.delete","templateId":"missing"}`, `{"type":"template.instantiate","templateId":"missing","input":{"count":1},"requestId":"ti"}`, `{"type":"profile.trash","profileId":"missing"}`, `{"type":"profile.restore","profileId":"missing"}`, `{"type":"profile.purge","profileId":"missing","requestId":"ppg"}`, `{"type":"task.delete","taskId":"missing"}`, `{"type":"run.delete","runId":"missing"}`, `{"type":"checkpoint.delete","checkpointId":"missing"}`, `{"type":"artifact.delete","artifactId":"missing"}`, `{"type":"cookie.export","profileId":"missing","format":"json"}`, `{"type":"cookie.import","profileId":"missing","input":{"format":"json","mode":"merge","fileId":"missing"},"requestId":"ci"}`, `{"type":"profile.importCsv","input":{"fileId":"missing"},"requestId":"csv"}`},
 		domain.AuthorityHuman: {`{"type":"outcome.reconcile","kind":"evaluations","sessionId":"ended","members":[{"id":"missing","expectedRevision":1}],"outcome":"unresolved","reason":"Checked","requestId":"batch"}`, `{"type":"session.show","sessionId":"missing"}`, `{"type":"session.reopen","sessionId":"missing","display":"window"}`, `{"type":"session.takeover","sessionId":"missing"}`, `{"type":"session.resume","sessionId":"missing"}`, `{"type":"session.record","sessionId":"missing","enabled":false}`, `{"type":"session.pick","sessionId":"missing","ref":"r1"}`, `{"type":"profile.enginePolicy","profileId":"missing","input":{},"requestId":"policy"}`, `{"type":"proposal.approve","proposalId":"missing"}`, `{"type":"proposal.reject","proposalId":"missing"}`, `{"type":"settings.update","input":{}}`, `{"type":"run.accept","runId":"missing","input":{},"requestId":"accept"}`, `{"type":"session.dialog","sessionId":"missing","dialogId":"dialog","accept":false}`, `{"type":"outcome.reconcile","kind":"operation","id":"missing","outcome":"unresolved","reason":"Review","expectedRevision":1,"requestId":"reconcile"}`, `{"type":"proxy.acceptCountry","proxyId":"missing","input":{"revision":1,"country":"US"}}`, `{"type":"run.unaccept","runId":"missing"}`},
 	}
+	commands[domain.AuthorityRead] = append(commands[domain.AuthorityRead],
+		`{"type":"account.find","input":{"platform":"Fixture Portal","username":"Tester"},"omitState":true}`,
+	)
+	commands[domain.AuthorityAdmin] = append(commands[domain.AuthorityAdmin],
+		`{"type":"account.list","profileId":"missing","omitState":true}`,
+		`{"type":"account.save","profileId":"missing","input":{"platform":"Fixture Portal","username":"Tester"},"omitState":true}`,
+		`{"type":"account.remove","profileId":"missing","input":{"id":"missing","expectedRevision":1},"omitState":true}`,
+	)
 	type matrixCase struct {
 		name, method, path, body string
 		authority                domain.Authority
@@ -102,6 +110,7 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 		}
 	}
 	cases = append(cases,
+		matrixCase{"account find by query", "POST", "/api/command", `{"type":"account.find","input":{"query":"Fixture"},"omitState":true}`, domain.AuthorityHuman},
 		matrixCase{"create unattended", "POST", "/api/command", `{"type":"profile.create","input":{"name":"Human write","allowUnattendedWrites":true}}`, domain.AuthorityHuman},
 		matrixCase{"update unattended", "POST", "/api/command", `{"type":"profile.update","profileId":"missing","input":{"allowUnattendedWrites":true}}`, domain.AuthorityHuman},
 		matrixCase{"resolve attention", "POST", "/api/command", `{"type":"run.resume","runId":"missing","input":{"attentionId":"attention","note":"Review","expectedEpoch":1},"requestId":"attention"}`, domain.AuthorityHuman},
@@ -228,6 +237,7 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 		"group.create": 200, "group.update": 404, "group.delete": 404, "profile.bulk": 200,
 		"template.create": 200, "template.update": 404, "template.delete": 404, "template.instantiate": 404,
 		"profile.trash": 404, "profile.restore": 404, "profile.purge": 404,
+		"account.list": 404, "account.save": 404, "account.remove": 404, "account.find": 200, "account find by query": 200,
 		"retention.update": 200, "retention.preview": 200, "retention.prune": 404,
 		"task.delete": 404, "run.delete": 404, "run.unaccept": 404, "checkpoint.delete": 404, "artifact.delete": 404,
 		"cookie.export": 404, "cookie.import": 400, "profile.importCsv": 400,

@@ -12,6 +12,7 @@ import {
   Check,
   Circle,
   Clipboard,
+  ContactRound,
   Copy,
   CopyPlus,
   Ellipsis,
@@ -63,6 +64,7 @@ type Props = {
   onEdit: (profile: Profile) => void;
   onTrash: (profile: Profile) => void;
   onSelect: (id: string) => void;
+  onAccounts: (id: string) => void;
   onSession: (id: string, profileId: string) => void;
   onStart: (profile: Profile) => Promise<void>;
   onCreate: () => void;
@@ -438,6 +440,12 @@ export function AppContextMenu(props: Props) {
           icon: Pencil,
           disabled: unavailable,
           run: () => props.onEdit(profile),
+        },
+        {
+          label: "Website accounts",
+          icon: ContactRound,
+          disabled: busy || profile.purging,
+          run: () => props.onAccounts(profile.id),
         },
         {
           label: "Duplicate profile",

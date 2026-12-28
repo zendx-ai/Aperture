@@ -1,12 +1,14 @@
 # Documentation Image Provenance
 
-These 23 workspace screenshots use isolated workspaces, synthetic data and temporary local ports. Fourteen screenshots were captured for the 28 December 2026 desktop study. Nine earlier screenshots from 27–28 December retain their original scope. The three brand renders are unchanged. No user accounts, production credentials or external websites appear.
+These 25 workspace screenshots use isolated workspaces, synthetic data and temporary local ports. Eight images were captured for the website account update. Eight are from the desktop study and nine earlier screenshots from 27–28 December retain their original scope. The three brand renders are unchanged. No real account identifiers, production credentials or external website content appear.
 
 | Image | Source | What it shows |
 | --- | --- | --- |
+| [website-accounts.jpg](website-accounts.jpg) | Real UI capture | The same example address on two profiles and two labels on the selected profile. |
+| [account-connection.jpg](account-connection.jpg) | Real UI capture | A required address and last checked launch from a local test connection with an example IP. |
 | [profile-switcher.jpg](profile-switcher.jpg) | Real UI capture | Keyboard search for three synthetic profiles with the same name, including two in the same group. |
 | [profile-filters.jpg](profile-filters.jpg) | Real UI capture | One visible profile out of 1,000. The warning identifies a different checked profile hidden by the filter. |
-| [profile-menu.jpg](profile-menu.jpg) | Real UI capture | Right-click actions on a stopped saved profile, including Move to Trash. |
+| [profile-menu.jpg](profile-menu.jpg) | Real UI capture | Right-click actions on a stopped saved profile, including Website accounts and Move to Trash. |
 | [viewer-menu.jpg](viewer-menu.jpg) | Real UI capture | Live preview actions, including Pause preview and Capture screenshot. |
 | [trash-menu.jpg](trash-menu.jpg) | Real UI capture | Profile recovery and the separate permanent deletion action. |
 | [page-files.jpg](page-files.jpg) | Real UI capture | A current page’s resources, encoded and decoded sizes, placeholders and blocked files. |
@@ -33,14 +35,13 @@ These 23 workspace screenshots use isolated workspaces, synthetic data and tempo
 
 ## Capture Environment
 
-The desktop viewport was 1440 × 940 CSS pixels, with animations disabled and JPEG quality 92. Native Chromium used Chrome 159.0.8154.113 headlessly on Intel macOS. Use the addresses printed by your own local service when following the guides.
+The desktop viewport was 1440 × 940 CSS pixels, with animations disabled and JPEG quality 92. Native Chromium used Chrome 159.0.8154.113 on Intel macOS. The workspace ran under Playwright. Use the addresses printed by your own local service when following the guides.
 
 The 28 December study used production UI builds based on `8860419` with local changes. New stills use a 1× capture scale. These SHA-256 prefixes identify the generated index files, which reference content-hashed bundles.
 
-- `8dfeb402f72a` covers the profile, viewer and Trash menus, page loading, page files, practice session, Collect inspector, saved collection and four-window grid. They use the local practice pages and the [reading room demo](../../scripts/loading-demo.py).
+- `8dfeb402f72a` covers the Trash menu, page loading, page files, saved collection and four-window grid. They use the local practice pages and the [reading room demo](../../scripts/loading-demo.py).
 - `f1852a120746` covers the Task editor, preview and baseline comparison. They use the built-in catalog.
-- `8976e9612108` covers the bulk selection warning at 1,000 profiles. Two local CSV imports supplied the synthetic inventory. No session was launched.
-- `e9bfee1cdaae` covers the keyboard search results for repeated names. The ID fragments belong to an isolated local example.
+- `f258bdbd7e2f` covers the account panel, checked connection, profile and viewer menus, 1,000-profile filter, keyboard search for repeated names, practice session and Collect inspector. The 28 December account build was based on `c446864`. The local test origin never forwarded traffic to an outside site. The short profile IDs are temporary test values.
 - Earlier confirmation, checkpoint, Settings, Quick session and response override images were captured from the work based on `c706eb6`. Earlier speech and connection review stills use `57bf132` with local examples. These older stills can show the original navigation shortcut.
 
 To refresh the images, follow [Documentation maintenance](../DOCUMENTATION.md#capture-an-illustration). Inspect the results before publishing and update this record.

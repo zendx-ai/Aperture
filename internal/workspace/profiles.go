@@ -603,6 +603,9 @@ func (w *Workspace) deleteProfile(id string, disposableOnly bool) error {
 		if e := tx.RemoveSessionsForProfile(id); e != nil {
 			return e
 		}
+		if e := tx.Remove(accountDocument, id); e != nil {
+			return e
+		}
 		return tx.Remove("profile", id)
 	})
 }

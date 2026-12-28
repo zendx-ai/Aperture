@@ -34,6 +34,10 @@ Every command requires `type` and optionally accepts `omitState?: boolean`. Supp
 | Command | Fields in addition to `type` | Conditions and returned data |
 | --- | --- | --- |
 | `profile.keep` | `profileId`, `name`, `requestId` | Admin. Save a Quick session as a persistent profile before Stop. |
+| `account.find` | `input: {platform, username?, email?}` | Read. Match an account to saved profiles using a platform and at least one exact identifier. The desktop can also use the separate human-only `{query}` form. Returns `accountMatches`. |
+| `account.list` | `profileId` | Admin. Read the selected profile’s private `accounts` list, including any required exit IP and recorded launch check. |
+| `account.save` | `profileId`, `input: {platform, username?, email?, id?, expectedRevision?}` | Admin. Add a label or replace one by ID and revision. Returns the updated `accounts` list. |
+| `account.remove` | `profileId`, `input: {id, expectedRevision}` | Admin. Remove only this label. Returns the remaining `accounts` list. The website and browser session are unaffected. |
 | `profile.create` | `input: ProfileInput` | Requires `input.name`; returns `profile`. Supports `proxyId` or `proxyLine` (not both), `groupId`, `expectedProxyIp`, `strictProxy` and `geolocation`. Only a human can set `allowUnattendedWrites: true`. |
 | `profile.update` | `profileId`, `expectedProfile?`, `input: partial ProfileInput` | Profile must be inactive. Returns `profile`. Changing unattended-write policy or disabling `strictProxy` is human-only. |
 | `profile.duplicate` | `profileId` | Inactive profile; copies configuration into a new `profile` with a new seed and unattended writes disabled. Website state is not copied. |
@@ -135,6 +139,16 @@ Commands below define the implemented Wave 3 proxy, group, bulk, template, delet
 `GET /api/events` streams committed workspace changes over Server-Sent Events (`read` scope, `Authorization` header or UI cookie only; query-string tokens rejected). Reconnection uses `Last-Event-ID`; stale/invalid/future cursors emit `event: reset`, bounded slow-subscriber overflow closes after `reset`, and idle streams close immediately on token revocation, rotation or shutdown.
 
 `GET /api/sessions/:id/screencast` opens a single-viewer interactive WebSocket screencast (`human` UI cookie, loopback peer, and live human control required; agent/admin bearer tokens rejected with `HUMAN_REQUIRED`). `Page.startScreencast` runs on the active page while screencast frame events route through the coordinator with bounded queues, per-frame acquisition and child-frame origin checks, generation/page/document/viewport fencing (`STALE_SCREENCAST_FRAME`), serialized input through workspace locks, and automatic cleanup of held buttons, keys, and IME composition on disconnect, control loss, or navigation.
+
+### Website accounts
+
+Use [website account labels](../guide.md#website-accounts) to look up a saved profile. The same account may appear on more than one profile. Labels never sign in, collect credentials or prove which user is signed in.
+
+For an agent, `account.find` requires the platform and a username, email or both. Values match exactly after trimming and ignoring case. If both identifiers are present they must occur on one label. The human UI can instead search by a nonempty substring with `input: {query}`. An agent cannot use that form at any scope. The result `accountMatches: {items, total, truncated}` returns one entry per matched active saved profile, ordered by name and ID. Each entry has `profileId`, `profileName` and `platform`. The limit is 200 profiles. Resolve ambiguous results before choosing an ID. No lookup opens a session.
+
+The three management commands work on a stopped or running saved profile. They return `accounts: {profileId, items, expectedProxyIp?, lastVerifiedExit?}`. An item has `id`, `revision`, `platform` and at least one of `username` or `email`. Use a single line per field. The limits are 80 characters for platform, 160 for username and 254 for email. Add without an ID. Repeating an identical normalized add returns the existing item. To edit, send both `id` and the latest `expectedRevision` plus all desired fields. Omitting an optional identifier removes it. Revisions start at one. After a conflict, read the current list and review the new values before making another change.
+
+`lastVerifiedExit` contains `exitIp`, an optional `country` and `checkedAt` from a successful checked launch for this saved profile and the current revision of its assigned proxy. It can be absent. The history follows retained sessions and does not use a proxy’s most recent shared check. It cannot authorize a future launch. See [fixed exit requirements](../proxy-pools.md).
 
 ### Open a saved record in its profile
 
@@ -444,6 +458,10 @@ Use `aperture cli …` with an installed executable, or `npm run cli -- …` fro
 | --- | --- |
 | `state`; `doctor [--project ABSOLUTE_FOLDER]` | Compact workspace state; bounded connection diagnostics. |
 | `create NAME` | `profile.create` with name only; omitted name uses `New profile`. Use `command` for full ProfileInput. |
+| `account find -` | Read. Pass the JSON input for `account.find` through stdin. Returns profile matches only. |
+| `account list PROFILE_ID` | Admin. Read the profile’s private labels and any verified launch information. |
+| `account save PROFILE_ID -` | Admin. Provide the complete label input on stdin. Include the ID and revision for an edit. |
+| `account remove PROFILE_ID -` | Admin. Provide `{"id":"ACCOUNT_ID","expectedRevision":1}` on stdin. |
 | `start PROFILE_ID`; `quick [URL]` | Saved or disposable start. Options: `--display window|background|headless` (also `--display=…`), legacy `--headless[=true|false]`, `--dialogs auto|attention`, `--console-capture`, repeated `--allowed-origin ORIGIN` up to 32. Conflicting display/headless values fail. Use `command` for `inputMode` or a Quick session's explicit engine. |
 | `quick [URL] --save-bandwidth` | Quick sessions only. Sets image placeholders and blocks video and audio requests. |
 | `loading preview -` | Read a sample and optional policy from stdin. No contact with the website. |

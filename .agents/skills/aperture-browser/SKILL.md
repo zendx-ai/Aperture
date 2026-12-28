@@ -1,6 +1,6 @@
 ---
 name: aperture-browser
-description: Operate Aperture browser end-to-end across all agent-authorized features via CLI, MCP, or loopback HTTP — profiles, proxies, proxy region matching, groups, templates, bulk ops, cookies, CSV import, sessions, observation v2, actions/batch/bind, uploads/downloads, evaluate, diagnostics, collections, checkpoints, encrypted archives, retention, Tasks/Runs, proposals, and external CDP attachment.
+description: Operate Aperture browser end-to-end across all agent-authorized features via CLI, MCP, or loopback HTTP — profiles, website account lookup, proxies, proxy region matching, groups, templates, bulk ops, cookies, CSV import, sessions, observation v2, actions/batch/bind, uploads/downloads, evaluate, diagnostics, collections, checkpoints, encrypted archives, retention, Tasks/Runs, proposals, and external CDP attachment.
 ---
 
 # Aperture Browser Skill
@@ -48,6 +48,14 @@ aperture serve --data-dir "$APERTURE_DATA_DIR" --port 4318 --asset-dir /absolute
 ```
 
 Run `aperture doctor` again using the assigned origin and file-backed credential. Leave provisioning and missing credentials to the human Connections flow.
+
+### Find a saved profile by account
+
+When the user names a website account, first use `aperture cli account find -` with one private JSON object on stdin. Supply `platform` plus `username`, `email` or both. The platform is free text. A read credential can do an exact, case-insensitive lookup without opening a browser.
+
+- For one match, use `accountMatches.items[0].profileId` only if `total` is 1 and `truncated` is false. Confirm the requested destination and current account before acting.
+- For zero matches, report the miss. For multiple or truncated results, resolve the profile ID with the user. Never guess from a name or choose the first candidate automatically.
+- Listing full labels and changing them require admin authority. See [website account commands](references/full-feature-recipes.md#website-account-labels). Never put actual identifiers in command arguments or repeat them in logs. Keep secrets and sign-in data out of labels.
 
 ## 3. Core Browser Loop
 

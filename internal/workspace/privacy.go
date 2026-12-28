@@ -26,6 +26,7 @@ func publicBulkOperation(b domain.BulkOperation) domain.BulkOperation {
 }
 func publicSession(s domain.Session) domain.Session {
 	s.CredentialID = ""
+	s.LaunchExit = nil
 	s.ResumeNotes = liveResumeNotes(s.ResumeNotes, time.Now())
 	s.Pages = slices.Clone(s.Pages)
 	for i := range s.Pages {

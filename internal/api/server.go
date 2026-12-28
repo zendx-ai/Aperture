@@ -337,9 +337,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		}
 		result, err := s.workspace.Execute(r.Context(), command, principal)
 		if err != nil {
-			// A newer refresh can cancel a pending list read. Match only the
-			// request's own cancellation so a distinct service failure stays visible.
-			if authority == domain.AuthorityRead && err == r.Context().Err() {
+			// A refreshed list or closed panel can cancel a read. Account lookups
+			// can require elevated access even though they change nothing.
+			if err == r.Context().Err() && (authority == domain.AuthorityRead || domain.IsAccountLookup(command.Type)) {
 				writeInterruptedRead(w)
 				return
 			}

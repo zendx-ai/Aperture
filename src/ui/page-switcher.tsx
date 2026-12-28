@@ -2,6 +2,7 @@ import { Check, Globe2, type Monitor, Search, X } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useClient, type View } from "./client";
+import { useAccountSearch } from "./account-search";
 import type { Profile } from "../shared/types";
 import "./page-switcher.css";
 
@@ -42,6 +43,7 @@ function destinations(
   profiles: readonly Profile[],
   query: string,
   limit: number,
+  accountPlatforms: ReadonlyMap<string, string>,
 ) {
   const text = query.trim().toLowerCase();
   if (!text) return { results: pages as readonly Destination[], remaining: 0 };
@@ -63,17 +65,24 @@ function destinations(
       related.push(page);
   }
   const matches: Destination[] = [];
-  let remaining = 0;
+  const byAccount: Destination[] = [];
   for (const profile of profiles) {
+    if (profile.trashedAt || profile.disposable) continue;
     const name = profile.name.toLowerCase();
-    if (profile.trashedAt || profile.disposable || !terms.every((term) => name.includes(term)))
-      continue;
+    const byName = terms.every((term) => name.includes(term));
+    if (!byName && !accountPlatforms.has(profile.id)) continue;
     const choice = { id: "profile-" + profile.id, label: profile.name, profile, icon: Globe2 };
     if (name === text) direct.push(choice);
-    else if (matches.length < limit) matches.push(choice);
-    else remaining++;
+    else if (byName) matches.push(choice);
+    else byAccount.push(choice);
   }
-  return { results: [...direct, ...matches, ...related], remaining };
+  // A late account reply should not move a name match down the list.
+  byAccount.sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+  const candidates = [...matches, ...byAccount];
+  return {
+    results: [...direct, ...candidates.slice(0, limit), ...related],
+    remaining: Math.max(0, candidates.length - limit),
+  };
 }
 const pageSize = 12;
 
@@ -87,7 +96,8 @@ export function PageSwitcher({ pages, view, onSelect, profiles, onProfile }: Pag
   const [limit, setLimit] = useState(pageSize);
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
-  const { results, remaining } = destinations(pages, profiles, query, limit);
+  const accounts = useAccountSearch(query);
+  const { results, remaining } = destinations(pages, profiles, query, limit, accounts.platforms);
   const preferred = highlighted ?? (query.trim() ? null : view);
   const active = results.find((page) => page.id === preferred) ?? results[0];
   const activeId = active && `${id}-${active.id}`;
@@ -212,7 +222,8 @@ export function PageSwitcher({ pages, view, onSelect, profiles, onProfile }: Pag
               aria-controls={`${id}-results`}
               aria-activedescendant={activeId}
               autoComplete="off"
-              placeholder="Search pages, saved profiles or actions…"
+              placeholder="Search pages, profiles or accounts…"
+              spellCheck={false}
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -237,6 +248,7 @@ export function PageSwitcher({ pages, view, onSelect, profiles, onProfile }: Pag
           >
             {results.map((choice) => {
               const { id: page, label, icon: Icon } = choice;
+              const platform = "profile" in choice && accounts.platforms.get(choice.profile.id);
               return (
                 <li
                   key={page}
@@ -252,6 +264,7 @@ export function PageSwitcher({ pages, view, onSelect, profiles, onProfile }: Pag
                     {"profile" in choice
                       ? (profileLabels.get(choice.profile.id)?.title ?? label)
                       : label}
+                    {platform && <small className="account-match">{platform} account</small>}
                   </span>
                   {"profile" in choice && <span className="page-switcher-current">Profile</span>}
                   {page === view && (
@@ -275,9 +288,21 @@ export function PageSwitcher({ pages, view, onSelect, profiles, onProfile }: Pag
               Show more profiles ({remaining} remaining)
             </button>
           )}
-          {!results.length && (
+          {accounts.notice && (
             <p className="page-switcher-empty" role="status">
-              No pages match. Try a shorter page or profile name.
+              {accounts.notice}{" "}
+              {accounts.retry && (
+                <button className="text-button" type="button" onClick={accounts.retry}>
+                  Retry
+                </button>
+              )}
+            </p>
+          )}
+          {!results.length && !accounts.notice && (
+            <p className="page-switcher-empty" role="status">
+              {accounts.loading
+                ? "Searching accounts…"
+                : "No pages match. Try another page, profile or account."}
             </p>
           )}
           <div className="page-switcher-keys">

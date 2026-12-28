@@ -13,15 +13,18 @@ import type { Selection } from "./workspace.types";
 import { describeLoading } from "./page-loading";
 import { PageOverrideButton } from "./page-overrides";
 import { PageFilesButton } from "./page-files";
+import { ProfileAccounts } from "./profile-accounts";
 
 export function DetailsPanel({
   selection,
+  revealAccounts,
   proxies = [],
   onEdit,
   onDelete,
   onSelectProfile,
 }: {
   selection: Selection;
+  revealAccounts?: boolean;
   proxies?: Proxy[];
   onEdit: (profile: Profile) => void;
   onDelete: (profile: Profile) => void;
@@ -41,6 +44,11 @@ export function DetailsPanel({
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   return (
     <>
+      {profile && !profile.disposable && !profile.trashedAt && !profile.purging && (
+        <div className="inspector-section accounts-section">
+          <ProfileAccounts key={profile.id} profile={profile} reveal={revealAccounts} />
+        </div>
+      )}
       {live && session && selection.page && session.control !== "external" && (
         <div className="inspector-section">
           <PageFilesButton
@@ -165,6 +173,9 @@ export function DetailsPanel({
                 <>
                   <Row label="Storage">
                     {profile.disposable ? "Quick session" : "Saved profile"}
+                    {profile.disposable && (
+                      <small>Choose Save as profile before adding website accounts.</small>
+                    )}
                   </Row>
                   <Row label="Locale">
                     {profile.locale}

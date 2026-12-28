@@ -68,6 +68,31 @@ Notes:
 
 ---
 
+### Website account labels
+
+Use these commands independently as needed. The examples use synthetic identifiers. For real values, supply one JSON object on private stdin. Keep responses containing contact details out of shared output.
+
+```sh
+aperture cli account find - <<'JSON'
+{"platform":"City Journal","username":"editor_weekly"}
+JSON
+
+aperture cli account list PROFILE_ID
+aperture cli account save PROFILE_ID - <<'JSON'
+{"platform":"City Journal","username":"editor_weekly","email":"editor@example.test"}
+JSON
+aperture cli account save PROFILE_ID - <<'JSON'
+{"id":"LABEL_ID","expectedRevision":1,"platform":"City Journal","email":"editor@example.test"}
+JSON
+aperture cli account remove PROFILE_ID - <<'JSON'
+{"id":"LABEL_ID","expectedRevision":2}
+JSON
+```
+
+`find` requires read scope. Use the exact platform and at least one identifier. Check the count and choose an unambiguous profile ID. All other account commands require admin. Use the actual ID and revision from `accounts.items` for edits and removals. An edit replaces the label, so include every field to keep. If the revision changed, reload before deciding how to proceed.
+
+Removing a label leaves the site session alone. No command checks the site login. `accounts.expectedProxyIp` is a configured requirement. `accounts.lastVerifiedExit` is an optional historical check for that profile and saved connection. Never infer a fixed address, current location, sign-in or authority to act from an earlier check.
+
 ## 2. Proxies & Region Matching (`admin` to mutate, `run` to check, `read` to list)
 
 ```sh

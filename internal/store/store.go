@@ -190,15 +190,21 @@ func set(exec func(string, ...any) (sql.Result, error), kind, id string, value a
 	return err
 }
 func (s *Store) Secret(kind, id string) (string, error) {
+	value, _, err := s.LookupSecret(kind, id)
+	return value, err
+}
+
+// LookupSecret distinguishes a missing document from a document missing its sealed value.
+func (s *Store) LookupSecret(kind, id string) (string, bool, error) {
 	var value sql.NullString
 	err := s.reads.QueryRow("SELECT secret FROM documents WHERE kind=? AND id=?", kind, id).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", false, nil
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return value.String, nil
+	return value.String, true, nil
 }
 func (s *Store) Remove(kind, id string) error {
 	if kind == "operation" {

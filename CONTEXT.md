@@ -13,6 +13,8 @@ _Avoid_: Account (a website account is separate).
 
 **Website account**: An identity recognized by a particular website, with that website's permissions and sign-in state. A Profile can use accounts on several websites, and the same website account can be used from several Profiles.
 
+A **website account label** is an optional, operator-entered association between a saved Profile and a platform plus a username, email or both. It helps locate a Profile. It confers no website permissions and provides no evidence of a current sign-in.
+
 **Engine**: A browser implementation selected by a profile, with an explicit version, platform, capabilities and availability. The desktop interface is separate from the engine.
 
 **Session**: One running browser instance using a profile or disposable identity.

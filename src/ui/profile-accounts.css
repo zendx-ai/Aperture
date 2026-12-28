@@ -1,0 +1,120 @@
+.inspector-section.accounts-section {
+  padding-block: 10px;
+}
+
+.profile-accounts {
+  min-width: 0;
+}
+
+.profile-accounts > button {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.profile-accounts > button svg:last-child {
+  margin-left: auto;
+}
+
+.profile-copy .account-match,
+.page-switcher-label .account-match {
+  color: var(--accent);
+  display: block;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.profile-accounts-panel,
+.profile-account-editor {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.profile-accounts-panel {
+  justify-items: start;
+  margin-top: 8px;
+}
+
+.profile-accounts-panel p {
+  display: block;
+  margin: 0;
+}
+
+.account-connection {
+  justify-self: stretch;
+  padding: 8px 10px;
+  background: var(--surface-inset);
+  border-radius: var(--radius);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.account-connection strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-accounts-list {
+  display: grid;
+  align-self: stretch;
+  justify-self: stretch;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-accounts-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 2px 8px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-account-identity {
+  display: grid;
+  flex: 1 1 94px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.profile-account-identity span {
+  color: var(--muted);
+}
+
+.profile-accounts-list .button-row {
+  gap: 2px;
+}
+
+.profile-account-editor {
+  justify-self: stretch;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: 12px;
+}
+
+.profile-account-editor .field,
+.profile-account-editor input {
+  min-width: 0;
+}
+
+.profile-account-editor button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.profile-account-status {
+  color: var(--success);
+  font-size: 11px;
+}
+
+.profile-account-status:empty {
+  position: absolute;
+}

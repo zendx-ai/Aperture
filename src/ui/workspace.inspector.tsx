@@ -1,8 +1,15 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { moveTab } from "./common";
 const tabs = ["details", "inspect", "collect", "write"] as const;
-export function WorkspaceInspector(panels: Record<(typeof tabs)[number], ReactNode>) {
-  const [inspector, setInspector] = useState<(typeof tabs)[number]>("details");
+export function WorkspaceInspector({
+  revealDetails,
+  ...panels
+}: Record<(typeof tabs)[number], ReactNode> & { revealDetails?: boolean }) {
+  const [selected, setInspector] = useState<(typeof tabs)[number]>("details");
+  const inspector = revealDetails ? "details" : selected;
+  useEffect(() => {
+    if (revealDetails) setInspector("details");
+  }, [revealDetails]);
   return (
     <aside className="inspector-pane" aria-label="Session inspector">
       <div className="inspector-tabs" role="tablist" aria-label="Inspector views">

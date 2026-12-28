@@ -56,6 +56,11 @@ func TestInterruptedReadCommandOnlyClassifiesItsOwnCancellation(t *testing.T) {
 		status     int
 	}{
 		{"abandoned list", `{"type":"task.list","omitState":true}`, true, context.Canceled, 408},
+		{"desktop account search", `{"type":"account.find","input":{"query":"Editorial"},"omitState":true}`, true, context.Canceled, 408},
+		{"closed account panel", `{"type":"account.list","profileId":"example","omitState":true}`, true, context.Canceled, 408},
+		{"account list still open", `{"type":"account.list","profileId":"example"}`, false, context.Canceled, 500},
+		{"unrelated lookup error", `{"type":"account.find","input":{"query":"Editorial"}}`, true, sql.ErrConnDone, 500},
+		{"account edit", `{"type":"account.save","profileId":"example","input":{"platform":"Editorial","username":"writer"}}`, true, context.Canceled, 500},
 		{"live caller", `{"type":"task.list"}`, false, context.Canceled, 500},
 		{"independent failure", `{"type":"task.list"}`, true, sql.ErrConnDone, 500},
 		{"mutation", `{"type":"session.quick"}`, true, context.Canceled, 500},

@@ -9,6 +9,10 @@ Use this skill for repeatable, bounded multi-page collection, baseline compariso
 
 Connect and verify the local credential using the Browser skill first. A voice request can queue a Run. Check existing Runs before starting another. For a reviewed `run.start`, include the Task’s `input.taskRevision` and the saved profile’s top-level `expectedProfile: {id, updatedAt, proxyId?, proxyRevision?}`. Include both current proxy fields when assigned. On a revision conflict, re-read the Task and profile. Microphone access and voice review are human-only. `read` can inspect saved outputs, `run` can execute an existing Task, and `admin` can author one. From a source checkout, replace `aperture cli` with `npm run -s cli --`. The Windows view and microphone controls belong to the human operator and have no CLI/MCP equivalent.
 
+## Choose the intended profile
+
+If a task is for a website account, use `aperture cli account find -` with a private JSON object on stdin containing the platform and username or email. Verify that exactly one profile matches and that its ID agrees with the task configuration. Resolve ambiguity or an ID mismatch before running a task. A saved label cannot confirm who is currently signed in.
+
 ## Check page loading
 
 During a separate test session, use `aperture cli files SESSION_ID --page PAGE_ID --limit 20` to inspect response sizes. If a file is optional, review the top-level website and exact path before testing a rule. Make profile changes only between runs, then verify record counts, field values and coverage. Unknown bytes and omitted requests are not evidence of savings.

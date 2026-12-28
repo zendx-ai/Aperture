@@ -400,6 +400,9 @@ func (w *Workspace) finishProfilePurge(ctx context.Context, profileID string, c 
 		if e := tx.Remove("profile", profileID); e != nil {
 			return e
 		}
+		if e := tx.Remove(accountDocument, profileID); e != nil {
+			return e
+		}
 		if c != nil && principal != nil {
 			return w.saveTaskRequestLocked(tx, *c, *principal, taskRequest{ProfileID: profileID, ProfilePurged: true})
 		}

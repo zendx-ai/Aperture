@@ -28,6 +28,14 @@ Aperture supports HTTP, HTTPS and SOCKS5 upstreams. Pick the protocol specified 
 
 When the provider changes an address, stop and review the replacement. To remove only the address check, turn off **Require a fixed exit IP**. Removing the proxy while the requirement is set is rejected. Reopening stops the old session before checking the replacement, so a failed reopen leaves the browser stopped.
 
+## Read a profile’s launch history
+
+**Browser → Details → Website accounts** can show the required exit IP and **Last verified at launch**. The latter comes from a retained, successful launch with a proxy check for this specific profile and the current revision of its saved connection. Renaming the connection keeps that history. Changing the endpoint or credentials hides checks from the older revision. It is absent for an unchecked route or when matching history is unavailable. Opening this panel makes no outside request. A separate **Check proxy** action checks the shared connection and cannot rewrite a profile’s launch history.
+
+![The account panel distinguishes the required exit IP from a dated launch check using synthetic data.](assets/account-connection.jpg)
+
+Every account label on the profile shares its connection settings. A fixed requirement still needs a fresh match on launch. The optional strict country check can reject the wrong country. It cannot choose a new address in the same city or allocate one from a provider. A new pool assignment requires a deliberate connection change. The panel never converts an observed address into a fixed requirement.
+
 ## Operate with an agent
 
 For the desktop equivalent, open **Windows** and use a [reviewed voice or text assignment](voice-workflows.md#assign-a-saved-connection). The review shows the saved connection and required address before the profile changes.

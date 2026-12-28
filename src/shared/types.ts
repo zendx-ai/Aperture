@@ -415,7 +415,30 @@ export interface IdentitySuggestions {
   locale?: string;
 }
 
+export interface WebsiteAccount {
+  id: string;
+  revision: number;
+  platform: string;
+  username?: string;
+  email?: string;
+}
+
+export interface AccountMatch {
+  profileId: string;
+  profileName: string;
+  platform: string;
+}
+
+export interface WebsiteAccountList {
+  profileId: string;
+  items: WebsiteAccount[];
+  expectedProxyIp?: string;
+  lastVerifiedExit?: { exitIp: string; country?: string; checkedAt: string };
+}
+
 export interface CommandData extends TaskCommandData {
+  accounts?: WebsiteAccountList;
+  accountMatches?: { items: AccountMatch[]; total: number; truncated: boolean };
   decision?: import("./loading.types").LoadingDecision;
   overrides?: import("./loading.types").PageOverrides;
   files?: import("./loading.types").PageFiles;
