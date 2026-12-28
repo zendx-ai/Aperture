@@ -1,6 +1,10 @@
 """Release decisions exercised before any credentials or uploads are available."""
 import hashlib
+import os
 import unittest
+from unittest.mock import patch
+
+import release
 
 from release import build_targets, plan, expected_assets, verify_existing, verify_manifest
 
@@ -22,6 +26,35 @@ class Publication(unittest.TestCase):
             self.assertEqual(self.version(ref=ref, event="workflow_dispatch"), ("v0.2.0", False))
         self.assertEqual(self.version(event="workflow_dispatch", tag="v0.2.0"), ("v0.2.0", False))
         self.assertFalse(self.version(ref="refs/heads/other")[1])
+
+    def test_main_retries_an_unclaimed_version_and_skips_tagged_versions(self):
+        metadata = ["0.2.0"] * 4
+        self.assertTrue(plan(*metadata, "refs/heads/main", "push", "", claimed=False)[1])
+        self.assertFalse(plan(*metadata, "refs/heads/main", "push", "", claimed=True)[1])
+        self.assertTrue(plan(*metadata, "refs/tags/v0.2.0", "push", "", claimed=True)[1])
+        self.assertFalse(plan(*metadata, "refs/heads/main", "workflow_dispatch", "", claimed=False)[1])
+
+    def test_rerunning_the_commit_that_claimed_the_tag_can_finish_it(self):
+        old, new = "a" * 40, "b" * 40
+        self.assertFalse(release.claimed_elsewhere("v0.2.0", old, []))
+        with patch.object(release, "command", return_value=old):
+            self.assertFalse(release.claimed_elsewhere("v0.2.0", old, ["v0.2.0"]))
+            self.assertTrue(release.claimed_elsewhere("v0.2.0", new, ["v0.2.0"]))
+        with patch.object(release, "command", return_value=new) as command:
+            self.assertFalse(release.superseded("example/repo", "0.2.0", old, tagged=True))
+            command.assert_not_called()
+
+    def test_pre_tag_check_uses_live_main_not_event_checkout(self):
+        old, new = "a" * 40, "b" * 40
+        with patch.dict(os.environ, GITHUB_REF="refs/heads/main"):
+            with patch.object(release, "command", side_effect=[new, "0.2.0"]) as command:
+                self.assertTrue(release.superseded("example/repo", "0.2.0", old, tagged=False))
+                self.assertIn("repos/example/repo/git/ref/heads/main", command.call_args_list[0].args)
+                self.assertIn("?ref=" + new, " ".join(command.call_args_list[1].args))
+            with patch.object(release, "command", return_value=old):
+                self.assertFalse(release.superseded("example/repo", "0.2.0", old, tagged=False))
+            with patch.object(release, "command", side_effect=[new, "0.3.0"]):
+                self.assertFalse(release.superseded("example/repo", "0.2.0", old, tagged=False))
 
     def test_wrong_versions_never_change_artifact_identity(self):
         versions = ["0.2.0"] * 4

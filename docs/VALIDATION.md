@@ -12,6 +12,8 @@ The native Go tests covered Windows file permissions, refusal of unsafe storage,
 
 A [Windows-only rehearsal](https://github.com/zendx-ai/Aperture/actions/runs/52250590162) repeated the packaged checks and passed 14 Windows-specific Go tests. It exercised a PowerShell command containing spaces, a dollar sign, and straight and typographic apostrophes. The WebView2 fixture also received a connection attempt at the local stream route. That check confirms routing. It does not verify delivery of a worker video stream.
 
+The first publication attempt stopped before tagging because the Windows path test exposed a fourth PowerShell delimiter, the reversed apostrophe (U+201B). The [corrected rehearsal](https://github.com/zendx-ai/Aperture/actions/runs/52252327441) passed the path test and the packaged desktop checks. Release planning now retries untagged versions on the next push to the default branch. A tagged commit can resume a release that has no draft or uploaded assets. Existing drafts and partial uploads require inspection.
+
 The Mac integration run passed 117 Playwright checks. All 36 UI unit tests, 35 focused race tests and cross-platform vet checks passed. These results cover local fixtures and hosted runner environments. Both desktop apps remain unsigned previews. The checks do not qualify Windows on ARM, third-party sign-in, physical audio devices, OS distribution signing or independent clean installation.
 
 ## Website accounts · 2026-12-28

@@ -332,7 +332,7 @@ npm run test:desktop      # Packaged smoke (interactive Intel macOS 15+)
 
 ## Automated Releases
 
-The [release workflow](.github/workflows/release.yml) publishes a developer preview when a new version reaches `main`. Update [VERSION](internal/buildinfo/VERSION), [package.json](package.json) and both version fields in [package-lock.json](package-lock.json) in the same commit. A matching version tag can start the same pipeline. The canonical tag always contains the full version.
+The [release workflow](.github/workflows/release.yml) publishes a developer preview when a new version reaches `main`. Update [VERSION](internal/buildinfo/VERSION), [package.json](package.json) and both version fields in [package-lock.json](package-lock.json) in the same commit. If a build fails before tagging, the next push to `main` retries that version automatically. A matching version tag can start the same pipeline. The canonical tag always contains the full version.
 
 Every release includes Windows x64 and Intel macOS desktop ZIPs, five CLI archives, the Mac file manifest and SHA-256 checksums. The CLI packages include the web interface and both agent skills. The Windows job opens the packaged app, verifies the navigation guard and runs a local Chrome profile through closing and reopening.
 

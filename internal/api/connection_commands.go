@@ -4,7 +4,8 @@ import "strings"
 
 // Build copyable commands for the machine running the local controller.
 // Values can include spaces, quotes and characters significant to the shell.
-var powerShellQuotes = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚")
+// PowerShell's tokenizer also treats the high reversed quote as a delimiter.
+var powerShellQuotes = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
 
 func quoteForShell(platform, value string) string {
 	if platform == "windows" {

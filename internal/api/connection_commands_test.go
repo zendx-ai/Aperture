@@ -6,7 +6,7 @@ import (
 )
 
 func TestPowerShellPathLiteral(t *testing.T) {
-	if got := quoteForShell("windows", "O’Brien ‘draft’ ‚test‛"); got != "'O’’Brien ‘‘draft’’ ‚‚test‛'" {
+	if got := quoteForShell("windows", "O’Brien ‘draft’ ‚test‛"); got != "'O’’Brien ‘‘draft’’ ‚‚test‛‛'" {
 		t.Errorf("PowerShell path literal = %s", got)
 	}
 }

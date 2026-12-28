@@ -20,7 +20,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def plan(version, package, lock, root, ref, event, requested):
+def plan(version, package, lock, root, ref, event, requested, *, claimed=False):
     require(VERSION.fullmatch(version) and version == package == lock == root,
             "VERSION, package.json and both lockfile versions must agree")
     tag = "v" + version
@@ -33,7 +33,7 @@ def plan(version, package, lock, root, ref, event, requested):
         require(ref in ("refs/tags/" + tag, "refs/tags/v" + major, f"refs/tags/v{major}.{minor}"),
                 "The pushed tag must match the product version or its major/minor series")
         return tag, event == "push"
-    return tag, ref == "refs/heads/main" and event == "push"
+    return tag, ref == "refs/heads/main" and event == "push" and not claimed
 
 
 def build_targets(event, windows_only):
@@ -47,13 +47,22 @@ def build_targets(event, windows_only):
     return targets
 
 
+def claimed_elsewhere(tag, revision, tags):
+    # A rerun of the original commit can finish a release after tag creation.
+    return tag in tags and command("git", "rev-parse", "refs/tags/" + tag + "^{commit}") != revision
+
+
 def metadata():
     package = json.loads(Path("package.json").read_text(encoding="utf-8"))
     lock = json.loads(Path("package-lock.json").read_text(encoding="utf-8"))
     version = Path("internal/buildinfo/VERSION").read_text().strip()
-    tag, publish = plan(version, package["version"], lock["version"], lock["packages"][""]["version"],
-                        os.environ["GITHUB_REF"], os.environ["GITHUB_EVENT_NAME"], os.getenv("INPUT_TAG", ""))
+    # A failed build leaves the version unclaimed. A later fix on main can
+    # finish it without a second bump. Existing tags are never moved.
     revision = command("git", "rev-parse", "HEAD")
+    tags = command("git", "tag", "--list").splitlines()
+    tag, publish = plan(version, package["version"], lock["version"], lock["packages"][""]["version"],
+                        os.environ["GITHUB_REF"], os.environ["GITHUB_EVENT_NAME"], os.getenv("INPUT_TAG", ""),
+                        claimed=claimed_elsewhere("v" + version, revision, tags))
     require(revision == os.environ["GITHUB_SHA"], "Release checkout does not match the event")
     if publish:
         subprocess.run(["git", "merge-base", "--is-ancestor", revision, "refs/remotes/origin/main"], check=True)
@@ -177,6 +186,19 @@ def verify_existing(release, names):
             "Draft or incomplete release exists. Inspect it before retrying. No assets were replaced.")
 
 
+def superseded(repo, version, revision, *, tagged):
+    if tagged or os.environ["GITHUB_REF"] != "refs/heads/main":
+        return False
+    # actions/checkout can pin origin/main to the event commit. Read the live
+    # branch immediately before claiming the tag, then inspect that exact tree.
+    latest = command("gh", "api", f"repos/{repo}/git/ref/heads/main", "--jq", ".object.sha")
+    if latest == revision:
+        return False
+    newer_version = command("gh", "api", f"repos/{repo}/contents/internal/buildinfo/VERSION?ref={latest}",
+                            "-H", "Accept: application/vnd.github.raw+json")
+    return newer_version == version
+
+
 def publish(version, revision):
     repo = os.environ["GITHUB_REPOSITORY"]
     tag = "v" + version
@@ -184,9 +206,9 @@ def publish(version, revision):
             "Only the verified push may publish")
     subprocess.run(["git", "merge-base", "--is-ancestor", revision, "origin/main"], check=True)
     ref = "refs/tags/" + tag
-    tagged = subprocess.run(["git", "show-ref", "--verify", "--quiet", ref]).returncode == 0
+    tagged = ref in command("gh", "api", f"repos/{repo}/git/matching-refs/tags/{tag}", "--jq", ".[].ref").splitlines()
     if tagged:
-        require(command("git", "rev-parse", ref + "^{commit}") == revision,
+        require(command("gh", "api", f"repos/{repo}/commits/{tag}", "--jq", ".sha") == revision,
                 "The release tag points to a different commit. Choose a new version.")
     releases = json.loads(command("gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"))
     for release in (r for page in releases for r in page):
@@ -195,6 +217,9 @@ def publish(version, revision):
             verify_existing(release, expected_assets(version) | {"SHA256SUMS.txt"})
             print("Already published at this commit. No changes:", release["html_url"])
             return
+    if superseded(repo, version, revision, tagged=tagged):
+        print("A newer commit on main is building the same version. Leaving publication to that run.")
+        return
     # Create the canonical ref first. GitHub rejects competing attempts to claim a version.
     if not tagged:
         subprocess.run(["gh", "api", "-X", "POST", f"repos/{repo}/git/refs", "-f", "ref=" + ref,
