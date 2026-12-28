@@ -42,12 +42,18 @@ func TestOwnerCleanupRetainsAmbiguousProfileProcess(t *testing.T) {
 	}
 	root := t.TempDir()
 	dir := filepath.Join(root, "profile with space")
-	// sh keeps the trailing argument in its command line as $0.
-	child := exec.Command("sh", "-c", "sleep 30", "--user-data-dir="+dir)
-	if err := child.Start(); err != nil {
+	// A shell may replace itself with an external command and lose $0.
+	// Keep it in a shell builtin until cleanup closes the input pipe.
+	child := exec.Command("sh", "-c", "read -r done", "--user-data-dir="+dir)
+	input, err := child.StdinPipe()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	if err := child.Start(); err != nil {
+		_ = input.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = input.Close(); _ = child.Wait() })
 	r := New(root)
 	defer r.Close()
 	record := func(id, clock string) string {

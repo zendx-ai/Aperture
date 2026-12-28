@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf16"
 
@@ -17,9 +16,12 @@ import (
 )
 
 const (
-	screencastFrameQueueCap = 3
-	screencastFrameHistory  = 64
-	screencastAckTimeout    = 2 * time.Second
+	screencastFrameQueueCap   = 3
+	screencastFrameHistory    = 64
+	screencastAckTimeout      = 2 * time.Second
+	screencastStartAttempts   = 3
+	screencastWatchInterval   = 120 * time.Millisecond
+	screencastFirstFrameTicks = 10
 )
 
 type screencastKey struct {
@@ -50,48 +52,73 @@ type screencastState struct {
 	frameOrder     []string
 	frames         chan domain.ScreencastFrame
 	rawFrames      chan rawScreencastMsg
-	navCh          chan proto.TargetTargetID
-	stopCh         chan struct{}
-	stopOnce       sync.Once
-	closed         atomic.Bool
+	navCh          chan struct{}
+	ctx            context.Context
 	cancel         context.CancelFunc
+	done           chan struct{}
 	heldButton     proto.InputMouseButton
 	heldX, heldY   float64
 	pressedKeys    []screencastKey
 	composing      bool
-	awaitingFrame  atomic.Bool
+	// Owned by the watch loop after the first start.
+	startsLeft     int
+	frameTicksLeft int
 }
 
+// Only the stream owner issues start and stop commands. A new viewer must
+// not start until the previous worker's last stop has returned.
 func (sc *screencastState) close() {
-	sc.stopOnce.Do(func() {
-		sc.closed.Store(true)
-		sc.mu.Lock()
-		r := sc.running
-		sc.mu.Unlock()
-		if r != nil {
-			r.screencastEpoch.Add(1)
+	sc.cancel()
+	<-sc.done
+}
+
+func (sc *screencastState) finish() {
+	sc.cancel()
+	sc.stopTargetScreencast()
+	s := sc.running
+	s.mu.Lock()
+	if s.screencast == sc {
+		s.screencast = nil
+	}
+	s.mu.Unlock()
+	close(sc.frames)
+	close(sc.done)
+}
+
+func (sc *screencastState) invalidateFramesLocked() {
+	sc.running.screencastEpoch.Add(1)
+	sc.docKey = ""
+	clear(sc.frameSet)
+	sc.frameOrder = nil
+	// A slow consumer may still have images from the previous document.
+	for {
+		select {
+		case <-sc.frames:
+		default:
+			return
 		}
-		close(sc.stopCh)
-		if sc.cancel != nil {
-			sc.cancel()
-		}
-		sc.releaseAllInputs()
-		sc.stopTargetScreencast()
-	})
+	}
 }
 
 func (sc *screencastState) stopTargetScreencast() {
+	sc.frameTicksLeft = 0
 	sc.mu.Lock()
 	targetSess := sc.sessionID
-	r := sc.running
 	sc.sessionID = ""
+	// The worker is the only receiver here. Frame producers use sc.mu.
+	for range len(sc.rawFrames) {
+		<-sc.rawFrames
+	}
+	sc.invalidateFramesLocked()
 	sc.mu.Unlock()
-	if r == nil || targetSess == "" {
+
+	sc.releaseAllInputs()
+	if targetSess == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, _ = r.browser.Call(ctx, string(targetSess), (proto.PageStopScreencast{}).ProtoReq(), proto.PageStopScreencast{})
+	_, _ = sc.running.browser.Call(ctx, string(targetSess), (proto.PageStopScreencast{}).ProtoReq(), proto.PageStopScreencast{})
 }
 
 func (sc *screencastState) releaseAllInputs() {
@@ -146,6 +173,17 @@ func (sc *screencastState) releaseAllInputs() {
 	}
 }
 
+func screencastDocument(ctx context.Context, p *pageState, allowedOrigins []string) (frameDocument, error) {
+	doc, err := p.topDocument(ctx)
+	if err != nil {
+		return frameDocument{}, err
+	}
+	if len(allowedOrigins) > 0 && !p.permitsDocOrigins(doc, allowedOrigins) {
+		return frameDocument{}, failure("SCOPE_VIOLATION", "This page origin is outside the allowed origins.")
+	}
+	return doc, nil
+}
+
 func (r *Runtime) StartScreencast(ctx context.Context, sessionID string, allowedOrigins []string) (<-chan domain.ScreencastFrame, func(), error) {
 	s, err := r.get(sessionID)
 	if err != nil {
@@ -159,12 +197,9 @@ func (r *Runtime) StartScreencast(ctx context.Context, sessionID string, allowed
 		return nil, nil, err
 	}
 	p.attachLocator(s)
-	doc, err := p.topDocument(ctx)
+	doc, err := screencastDocument(ctx, p, allowedOrigins)
 	if err != nil {
 		return nil, nil, err
-	}
-	if len(allowedOrigins) > 0 && !p.permitsDocOrigins(doc, allowedOrigins) {
-		return nil, nil, failure("SCOPE_VIOLATION", "This page origin is outside the allowed origins.")
 	}
 	clearPickHighlight(ctx, s, p)
 	viewW, viewH, _, _, dpr, err := inspectScreencastViewport(ctx, s, p, doc)
@@ -186,50 +221,54 @@ func (r *Runtime) StartScreencast(ctx context.Context, sessionID string, allowed
 		frameSet:       map[string]bool{},
 		frames:         make(chan domain.ScreencastFrame, screencastFrameQueueCap),
 		rawFrames:      make(chan rawScreencastMsg, 4),
-		navCh:          make(chan proto.TargetTargetID, 4),
-		stopCh:         make(chan struct{}),
+		navCh:          make(chan struct{}, 1),
+		ctx:            viewCtx,
 		cancel:         viewCancel,
+		done:           make(chan struct{}),
+		startsLeft:     screencastStartAttempts - 1,
+		frameTicksLeft: screencastFirstFrameTicks,
 	}
 
-	s.mu.Lock()
-	if s.screencast != nil {
-		old := s.screencast
-		s.screencast = nil
-		s.mu.Unlock()
-		old.close()
-	} else {
-		s.screencast = nil
-		s.mu.Unlock()
-	}
-
-	// Register BEFORE StartScreencast so early CDP frames are never dropped.
-	sc.awaitingFrame.Store(true)
-	s.screencastEpoch.Add(1)
-	s.mu.Lock()
-	s.screencast = sc
-	s.mu.Unlock()
-
-	if err := startPageScreencast(ctx, p); err != nil {
+	// Register before starting to accept frames sent with the CDP reply.
+	// Keep any outgoing viewer registered through its final cleanup.
+	for {
 		s.mu.Lock()
-		if s.screencast == sc {
-			s.screencast = nil
+		if s.stopping || s.pages[s.active] != p {
+			s.mu.Unlock()
+			viewCancel()
+			return nil, nil, failure("VIEWER_CLOSED", "The active tab changed while opening the preview.")
+		}
+		prior := s.screencast
+		if prior == nil {
+			s.screencastEpoch.Add(1)
+			s.screencast = sc
+			s.mu.Unlock()
+			break
 		}
 		s.mu.Unlock()
-		sc.close()
+		prior.close()
+		// The previous viewer may have been stopping during a redirect.
+		if _, err := screencastDocument(ctx, p, sc.allowedOrigins); err != nil {
+			viewCancel()
+			return nil, nil, err
+		}
+	}
+
+	startCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	stopCancel := context.AfterFunc(viewCtx, cancel)
+	err = startPageScreencast(startCtx, p)
+	stopCancel()
+	cancel()
+	if err != nil || viewCtx.Err() != nil {
+		sc.finish()
+		if err == nil {
+			err = failure("VIEWER_CLOSED", "The viewer closed while opening the preview.")
+		}
 		return nil, nil, err
 	}
 
-	go sc.runAckAndWatchLoop(viewCtx)
-
-	stop := func() {
-		s.mu.Lock()
-		if s.screencast == sc {
-			s.screencast = nil
-		}
-		s.mu.Unlock()
-		sc.close()
-	}
-	return sc.frames, stop, nil
+	go sc.runAckAndWatchLoop()
+	return sc.frames, sc.close, nil
 }
 
 func startPageScreencast(ctx context.Context, p *pageState) error {
@@ -295,183 +334,152 @@ func inspectScreencastViewport(ctx context.Context, s *running, p *pageState, do
 	return w, h, sx, sy, dpr, nil
 }
 
-func (sc *screencastState) runAckAndWatchLoop(ctx context.Context) {
-	defer close(sc.frames)
-	ticker := time.NewTicker(120 * time.Millisecond)
+func (sc *screencastState) runAckAndWatchLoop() {
+	defer sc.finish()
+	ticker := time.NewTicker(screencastWatchInterval)
 	defer ticker.Stop()
-
-	nudgeTicks := 0
-	for {
+	for sc.ctx.Err() == nil {
 		select {
-		case <-ctx.Done():
-			return
-		case <-sc.stopCh:
+		case <-sc.ctx.Done():
 			return
 		case raw := <-sc.rawFrames:
-			nudgeTicks = 0
-			sc.processRawFrame(ctx, raw)
-		case targetID := <-sc.navCh:
-			nudgeTicks = 0
-			sc.handleTopNavigated(ctx, targetID)
+			sc.processRawFrame(sc.ctx, raw)
+		case <-sc.navCh:
+			sc.reconcileActiveTarget(true)
 		case <-ticker.C:
-			if sc.closed.Load() {
-				return
-			}
-			sc.reconcileActiveTarget(ctx)
-			// Headless Chrome stops emitting screencast frames after static navigations
-			// while hidden; one lightweight screenshot wakes the compositor cleanly.
-			if !sc.closed.Load() && sc.awaitingFrame.Load() {
-				nudgeTicks++
-				if nudgeTicks >= 2 {
-					sc.awaitingFrame.Store(false)
-					nudgeTicks = 0
-					sc.nudgeHeadlessCompositor(ctx)
-				}
-			} else {
-				nudgeTicks = 0
-			}
+			sc.reconcileActiveTarget(false)
 		}
 	}
 }
 
-func (sc *screencastState) nudgeHeadlessCompositor(ctx context.Context) {
-	sc.mu.Lock()
-	r := sc.running
-	pageID := sc.pageID
-	sc.mu.Unlock()
-	if r == nil || pageID == "" {
-		return
-	}
-	p, err := r.current(pageID)
-	if err != nil || p == nil {
-		return
-	}
-	c, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	q := 65
-	_, _ = (proto.PageCaptureScreenshot{Format: proto.PageCaptureScreenshotFormatJpeg, Quality: &q}).Call(p.page.Context(c))
-}
-
 func (sc *screencastState) notifyTopNavigated(targetID proto.TargetTargetID) {
-	sc.mu.Lock()
-	r := sc.running
-	sc.mu.Unlock()
-	if r != nil {
-		r.screencastEpoch.Add(1)
+	p, err := sc.running.current("")
+	if err != nil || p.page.TargetID != targetID {
+		return
 	}
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if sc.ctx.Err() != nil {
+		return
+	}
+	sc.invalidateFramesLocked()
+	// A burst of redirects needs only one fresh lookup of the active page.
 	select {
-	case sc.navCh <- targetID:
+	case sc.navCh <- struct{}{}:
 	default:
 	}
 }
 
-func (sc *screencastState) handleTopNavigated(ctx context.Context, targetID proto.TargetTargetID) {
-	// Drain any queued frames from the pre-navigation document.
-	for {
-		select {
-		case <-sc.rawFrames:
-		default:
-			goto drained
-		}
-	}
-drained:
-	sc.mu.Lock()
-	r := sc.running
-	pageID := sc.pageID
-	allowedOrigins := slices.Clone(sc.allowedOrigins)
-	sc.mu.Unlock()
-	if r == nil || pageID == "" || sc.closed.Load() {
-		return
-	}
-	r.screencastEpoch.Add(1)
-	p, err := r.current(pageID)
-	if err != nil || p == nil || p.page.TargetID != targetID {
-		return
-	}
-	sc.releaseAllInputs()
-	sc.mu.Lock()
-	sc.frameSet = map[string]bool{}
-	sc.frameOrder = nil
-	sessID := sc.sessionID
-	sc.mu.Unlock()
-	if sessID != "" {
-		c, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_, _ = r.browser.Call(c, string(sessID), (proto.PageStopScreencast{}).ProtoReq(), proto.PageStopScreencast{})
-		cancel()
-	}
-	if doc, docErr := p.topDocument(ctx); docErr != nil || (len(allowedOrigins) > 0 && !p.permitsDocOrigins(doc, allowedOrigins)) {
-		return
-	}
-	sc.awaitingFrame.Store(true)
-	_ = startPageScreencast(ctx, p)
+func (sc *screencastState) isCurrent(p *pageState) bool {
+	active, err := sc.running.current("")
+	return err == nil && active == p && sc.ctx.Err() == nil && len(sc.navCh) == 0
 }
 
-func (sc *screencastState) reconcileActiveTarget(ctx context.Context) {
+func (sc *screencastState) reconcileActiveTarget(navigated bool) {
+	p, err := sc.running.current("")
+	if err != nil || sc.ctx.Err() != nil {
+		return
+	}
 	sc.mu.Lock()
-	r := sc.running
-	curPageID := sc.pageID
-	curSessID := sc.sessionID
-	allowedOrigins := sc.allowedOrigins
+	pageID, sessionID := sc.pageID, sc.sessionID
 	sc.mu.Unlock()
-	if r == nil {
-		return
-	}
-	p, err := r.current("")
-	if err != nil || p == nil {
-		return
-	}
-	if p.id != curPageID || p.page.SessionID != curSessID {
-		// Active tab switched: release held inputs and move Page.startScreencast to the new page.
-		sc.releaseAllInputs()
-		if curSessID != "" {
-			c, cancel := context.WithTimeout(ctx, 2*time.Second)
-			_, _ = r.browser.Call(c, string(curSessID), (proto.PageStopScreencast{}).ProtoReq(), proto.PageStopScreencast{})
-			cancel()
-		}
-		p.attachLocator(r)
-		doc, err := p.topDocument(ctx)
-		if err != nil {
-			return
-		}
-		if len(allowedOrigins) > 0 && !p.permitsDocOrigins(doc, allowedOrigins) {
-			return
-		}
-		w, h, _, _, dpr, err := inspectScreencastViewport(ctx, r, p, doc)
-		if err != nil {
-			return
-		}
+	switch {
+	case navigated || p.id != pageID || sessionID != "" && p.page.SessionID != sessionID:
+		sc.stopTargetScreencast()
 		sc.mu.Lock()
 		sc.pageID = p.id
-		sc.sessionID = p.page.SessionID
-		sc.docKey = fmt.Sprintf("%s:%d", doc.frame, doc.epoch)
-		sc.origin = doc.origin
-		sc.width = w
-		sc.height = h
-		sc.dpr = dpr
-		sc.frameSet = map[string]bool{}
-		sc.frameOrder = nil
 		sc.mu.Unlock()
-		sc.awaitingFrame.Store(true)
-		_ = startPageScreencast(ctx, p)
+		sc.startsLeft = screencastStartAttempts
+		sc.restartStream(p)
+	case sessionID == "" && sc.startsLeft > 0:
+		sc.restartStream(p)
+	case sc.frameTicksLeft > 0:
+		// A static page may send only one frame, and that frame may be
+		// unusable. Only a validated, published frame ends recovery.
+		sc.frameTicksLeft--
+		switch sc.frameTicksLeft {
+		case screencastFirstFrameTicks - 2:
+			sc.nudgeHeadlessCompositor(p)
+		case 0:
+			sc.stopTargetScreencast()
+			sc.finishAttempt(p)
+		}
 	}
+}
+
+// A failed attempt belongs to its tab. Forget the stopped binding on a
+// switch, even if that tab becomes active again before the next watch tick.
+func (sc *screencastState) checkRestartTarget(p *pageState) bool {
+	if sc.isCurrent(p) {
+		return true
+	}
+	sc.mu.Lock()
+	sc.pageID = ""
+	sc.mu.Unlock()
+	return false
+}
+
+func (sc *screencastState) finishAttempt(p *pageState) {
+	if sc.checkRestartTarget(p) && sc.startsLeft == 0 {
+		sc.cancel()
+	}
+}
+
+func (sc *screencastState) restartStream(p *pageState) {
+	if !sc.checkRestartTarget(p) {
+		return
+	}
+	sc.startsLeft--
+	ctx, cancel := context.WithTimeout(sc.ctx, 2*time.Second)
+	defer cancel()
+	p.attachLocator(sc.running)
+	doc, err := p.topDocument(ctx)
+	if err != nil {
+		sc.finishAttempt(p)
+		return
+	}
+	if !sc.checkRestartTarget(p) {
+		return
+	}
+	if len(sc.allowedOrigins) > 0 && !p.permitsDocOrigins(doc, sc.allowedOrigins) {
+		sc.startsLeft = 0
+		return
+	}
+	sc.mu.Lock()
+	sc.sessionID = p.page.SessionID
+	sc.mu.Unlock()
+	if err := startPageScreencast(ctx, p); err != nil {
+		sc.stopTargetScreencast()
+		sc.finishAttempt(p)
+		return
+	}
+	sc.frameTicksLeft = screencastFirstFrameTicks
+}
+
+func (sc *screencastState) nudgeHeadlessCompositor(p *pageState) {
+	ctx, cancel := context.WithTimeout(sc.ctx, time.Second)
+	defer cancel()
+	if _, err := screencastDocument(ctx, p, sc.allowedOrigins); err != nil || !sc.isCurrent(p) {
+		return
+	}
+	// Wake the hidden compositor, never publish the screenshot itself.
+	q := 65
+	_, _ = (proto.PageCaptureScreenshot{Format: proto.PageCaptureScreenshotFormatJpeg, Quality: &q}).Call(p.page.Context(ctx))
 }
 
 func (s *running) screencastFrameEvent(sessionID proto.TargetSessionID, ev *proto.PageScreencastFrame) {
 	s.mu.Lock()
 	sc := s.screencast
 	s.mu.Unlock()
-	if sc == nil || ev == nil || sc.closed.Load() {
+	if sc == nil || ev == nil || sc.ctx.Err() != nil {
 		return
 	}
-	epoch := s.screencastEpoch.Load()
 	sc.mu.Lock()
-	activeSess := sc.sessionID
-	sc.mu.Unlock()
-	if activeSess != sessionID {
+	defer sc.mu.Unlock()
+	if sc.sessionID == "" || sc.sessionID != sessionID || len(sc.navCh) != 0 {
 		return
 	}
-	sc.awaitingFrame.Store(false)
-	msg := rawScreencastMsg{sessionID: sessionID, captureEpoch: epoch, ev: ev}
+	msg := rawScreencastMsg{sessionID: sessionID, captureEpoch: s.screencastEpoch.Load(), ev: ev}
 	select {
 	case sc.rawFrames <- msg:
 	default:
@@ -487,7 +495,7 @@ func (s *running) screencastFrameEvent(sessionID proto.TargetSessionID, ev *prot
 }
 
 func (sc *screencastState) processRawFrame(parent context.Context, raw rawScreencastMsg) {
-	if sc.closed.Load() {
+	if parent.Err() != nil {
 		return
 	}
 	sc.mu.Lock()
@@ -504,29 +512,26 @@ func (sc *screencastState) processRawFrame(parent context.Context, raw rawScreen
 	_, _ = s.browser.Call(ackCtx, string(raw.sessionID), (proto.PageScreencastFrameAck{SessionID: raw.ev.SessionID}).ProtoReq(), proto.PageScreencastFrameAck{SessionID: raw.ev.SessionID})
 	ackCancel()
 
-	if sc.closed.Load() || s.screencastEpoch.Load() != raw.captureEpoch {
+	if parent.Err() != nil || s.screencastEpoch.Load() != raw.captureEpoch || len(raw.ev.Data) == 0 {
 		return
 	}
-	p, err := s.current(pageID)
-	if err != nil || p == nil {
+	p, err := s.current("")
+	if err != nil || p.id != pageID {
 		return
 	}
 	p.attachLocator(s)
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	ctx = domain.HumanInputContext(ctx)
-	doc, err := p.topDocument(ctx)
+	doc, err := screencastDocument(ctx, p, allowedOrigins)
 	if err != nil {
-		return
-	}
-	if len(allowedOrigins) > 0 && !p.permitsDocOrigins(doc, allowedOrigins) {
 		return
 	}
 	viewW, viewH, sx, sy, dpr, err := inspectScreencastViewport(ctx, s, p, doc)
 	if err != nil {
 		return
 	}
-	if sc.closed.Load() || s.screencastEpoch.Load() != raw.captureEpoch {
+	if !sc.isCurrent(p) {
 		return
 	}
 	pageScale := 1.0
@@ -541,6 +546,10 @@ func (sc *screencastState) processRawFrame(parent context.Context, raw rawScreen
 	frameID := uuid.NewString()
 
 	sc.mu.Lock()
+	if s.screencastEpoch.Load() != raw.captureEpoch || len(sc.navCh) != 0 {
+		sc.mu.Unlock()
+		return
+	}
 	stateChanged := sc.docKey != docKey || sc.width != viewW || sc.height != viewH || sc.pageID != p.id
 	if stateChanged {
 		sc.docKey = docKey
@@ -582,6 +591,12 @@ func (sc *screencastState) processRawFrame(parent context.Context, raw rawScreen
 		Data:              base64.StdEncoding.EncodeToString(raw.ev.Data),
 	}
 
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if parent.Err() != nil || s.screencastEpoch.Load() != raw.captureEpoch || len(sc.navCh) != 0 {
+		return
+	}
+	sc.frameTicksLeft = 0
 	select {
 	case sc.frames <- frame:
 	default:
@@ -798,7 +813,7 @@ func (r *Runtime) ScreencastInput(ctx context.Context, sessionID string, allowed
 	liveDocKey := fmt.Sprintf("%s:%d", doc.frame, doc.epoch)
 
 	sc.mu.Lock()
-	validFrame := sc.pageID == in.PageID &&
+	validFrame := sc.ctx.Err() == nil && sc.pageID == in.PageID &&
 		p.id == in.PageID &&
 		liveDocKey == in.DocKey &&
 		sc.docKey == liveDocKey &&
@@ -817,6 +832,12 @@ func (r *Runtime) ScreencastInput(ctx context.Context, sessionID string, allowed
 		return err
 	}
 
+	sc.mu.Lock()
+	stillValid := sc.ctx.Err() == nil && sc.frameSet[in.FrameID]
+	sc.mu.Unlock()
+	if !stillValid || !sc.isCurrent(p) {
+		return failure("STALE_SCREENCAST_FRAME", "The page changed while checking the input. Wait for the updated frame.")
+	}
 	page := p.page.Context(ctx)
 	switch in.Type {
 	case "mouseDown", "mouseMove", "mouseUp", "wheel":
