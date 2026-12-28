@@ -152,6 +152,9 @@ func (s *running) installCoordinator(ctx context.Context) error {
 		for message := range events {
 			s.executionEvent(message)
 			s.queueDiagnostic(diagnostics, message)
+			if s.solver != nil {
+				s.solver.wakeFor(message.Method)
+			}
 			switch message.Method {
 			case "Fetch.requestPaused":
 				s.loadingPaused(listening.GetContext(), message, diagnostics)

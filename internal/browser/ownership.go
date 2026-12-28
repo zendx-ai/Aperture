@@ -62,6 +62,7 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 		return nil, failure("CLEANUP_UNCONFIRMED", "Browser cleanup is in progress; retry stop.")
 	}
 	s.stopping = true
+	s.stopChallengeWatcher()
 	rec := s.recorder
 	relay := s.proxyRelay
 	s.mu.Unlock()

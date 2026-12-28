@@ -76,7 +76,7 @@ For login, CAPTCHA, permission or an uncertain write, request attention with a p
 aperture cli command '{"type":"session.attention","sessionId":"SESSION_ID","reason":"Please sign in, then use Return to agent so I can recover control and observe the result."}'
 ```
 
-Tell the person which session needs help, what to resolve and which outcome remains unknown. Wait for resolution. Human-only approval, takeover, policy changes and manual reconciliation remain in the trusted application. Automatic CAPTCHA providers are unavailable. The Windows view and microphone are human operator features in the trusted application, outside CLI/MCP. Agents cannot start listening. Workspace settings also require the human UI; inspect current values in state and request an operator change.
+Tell the person which session needs help, what to resolve and which outcome remains unknown. Wait for resolution. Human-only approval, takeover, policy changes and manual reconciliation remain in the trusted application. External CAPTCHA providers are unavailable; the built-in capability-based challenge solver may clear a recognized visible click or slider verification frame automatically and reports `Session.challenge`. The Windows view and microphone are human operator features in the trusted application, outside CLI/MCP. Agents cannot start listening. Workspace settings also require the human UI; inspect current values in state and request an operator change.
 
 For an approved [fixed exit](../../proxy-pools.md), use `proxy.list`, check the assignment with `proxy.check`, then set `proxyId` and `expectedProxyIp` on the stopped profile. Use `aperture cli command -` for private provisioning. Verify the observed launch route. Stop on a mismatch.
 

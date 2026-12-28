@@ -471,8 +471,9 @@ export function SettingsPage({
       <section className="settings-note">
         <LockKeyhole size={17} />
         <p>
-          Automatic CAPTCHA providers are not enabled. Browser sessions support manual attention and
-          takeover.
+          The built-in capability-based challenge solver runs locally on recognized visible
+          verification frames. External CAPTCHA providers are not enabled; manual attention and
+          takeover remain available.
         </p>
       </section>
     </div>

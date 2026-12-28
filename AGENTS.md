@@ -2,7 +2,7 @@
 
 DO NOT send optional commentary.
 
-The user delegated implementation decisions. Use Sol for routine implementation; consult Astra and Claude Opus 5.5 for decisions that need ultra-level reasoning. Record actual model provenance and distinguish incomplete consultations from completed reviews. Automatic CAPTCHA providers remain backlog-only.
+The user delegated implementation decisions. Use Sol for routine implementation; consult Astra and Claude Opus 5.5 for decisions that need ultra-level reasoning. Record actual model provenance and distinguish incomplete consultations from completed reviews. External automatic CAPTCHA providers remain backlog-only; the capability-based built-in challenge solver (Turnstile and DataDome profiles) is current behavior.
 
 Read `CONTEXT.md` for domain terms. For current expansion work, read `.scratch/aperture-expansion/spec.md`, its decisions and the relevant ticket. The production core and release gates remain in `.scratch/aperture-production/spec.md`. The original draft remains in `.scratch/aperture-v1/spec.md`. Local tracker conventions live in `docs/agents/issue-tracker.md`.
 

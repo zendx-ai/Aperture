@@ -36,6 +36,7 @@ func (w *Workspace) StateFor(ctx context.Context, viewer domain.Principal) (doma
 func applyLiveSession(s *domain.Session, info domain.RuntimeSessionInfo) {
 	s.RuntimeEnabled = info.RuntimeEnabled
 	s.RuntimeEnabledReason = info.RuntimeEnabledReason
+	s.Challenge = domain.CloneChallengeState(info.Challenge)
 	s.EngineVersion = info.Version
 	s.Pages = info.Pages
 	s.ActivePageID = info.ActivePageID

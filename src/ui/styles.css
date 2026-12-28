@@ -1129,6 +1129,12 @@ time {
 .controller-bar:has(.human) {
   background: var(--accent-soft);
 }
+.controller-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .controller-state {
   display: flex;
   align-items: center;
@@ -1136,6 +1142,27 @@ time {
   color: var(--muted);
   font-size: 11px;
   min-width: 0;
+}
+.challenge-state {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 10px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.challenge-state.solving,
+.challenge-state.detected {
+  color: var(--accent);
+}
+.challenge-state.solved {
+  color: var(--success, var(--accent));
+}
+.challenge-state.unresolved {
+  color: var(--warning);
 }
 .controller-state strong {
   font-weight: 550;

@@ -574,6 +574,7 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		s.EngineFamily = info.EngineFamily
 		s.Qualification = info.Qualification
 		s.KeychainMode = info.KeychainMode
+		s.Challenge = domain.CloneChallengeState(info.Challenge)
 		s.Pages = info.Pages
 		s.ActivePageID = info.ActivePageID
 		if startupScopeViolated {

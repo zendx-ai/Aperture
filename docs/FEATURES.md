@@ -24,6 +24,7 @@ Every workspace page has a [right-click menu](guide.md#right-click-menus-and-pro
 | Engines and identity | Select native Chrome, explicit testing/legacy modes, optional native Canvas or experimental Linux worker; configure `hardwareMode` (`native` or `same-class`) and inspect capabilities | [Support](SUPPORT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md), [native engine](../engine/README.md), [worker notice](../docker/ENGINE-NOTICE.md); separate state or same-class alignment is not a universal persona |
 | Proxy connections | Save endpoints, check routes, require a specific exit IP on launch and reopen, or verify a country. Provider account management stays external. | [Provider compatibility and agent operations](proxy-pools.md) |
 | Identity settings | Configure locale, timezone, viewport, seed, `hardwareMode`, and reusable proxy (HTTP/HTTPS/SOCKS5); inspect geometry and hardware coherence diagnostics | [Practice guide](guide.md), [API](API.md); Linux worker accurately reports `--disable-spoofing=canvas` |
+| Built-in challenge solver | One capability-based engine clicks verification controls or drags sliders to explicit/visual/end targets with trusted pointer input; declarative profiles cover Turnstile and DataDome and report `detected`, `solving`, `solved` or `unresolved` on `Session.challenge` | [ADR 0014](adr/0014-built-in-challenge-solver.md); no external provider, token injection or acceptance guarantee; skipped for external control, dialogs and maintenance |
 | Page loading | Image placeholders, media blocking, website-specific file rules, per-request sizes, hidden elements and reviewed test-site overrides | [Page loading](page-loading.md) |
 | Session lifecycle/display | Start/stop saved or Quick sessions, show a window, reopen in a display mode | [Commands](reference/commands.md), [recovery](diagrams/control-and-recovery.md); cleanup must finish before reuse |
 | Tabs and input | Navigate/back/forward/reload, create/switch/close pages, click/fill/type/press/scroll/pointer, wait/hover/select | [Browser actions](reference/commands.md), [practice guide](guide.md); locators, scope and current control apply |
@@ -76,7 +77,7 @@ The [blueprint](BLUEPRINT.md#improve-the-recurring-journey) adds proposed activa
 
 ## Deferred features and qualification
 
-The [backlog](BACKLOG.md#deferred-product-families) retains scheduling, cloud/teams/sync, embedded planning/RPA/synchronization, additional engines/platforms, extensions, mobile/media, commercial systems and automatic challenge providers. [Support](SUPPORT.md) owns platform/engine evidence; [Release](RELEASE.md) owns distribution gates.
+The [backlog](BACKLOG.md#deferred-product-families) retains scheduling, cloud/teams/sync, embedded planning/RPA/synchronization, additional engines/platforms, extensions, mobile/media, commercial systems and external automatic challenge providers. [Support](SUPPORT.md) owns platform/engine evidence; [Release](RELEASE.md) owns distribution gates.
 
 ## Maintain coverage
 

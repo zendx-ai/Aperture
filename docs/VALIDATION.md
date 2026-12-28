@@ -1,5 +1,15 @@
 # Validation record
 
+## Capability-based built-in challenge solver · 2026-12-28
+
+The runtime owns one local capability-based challenge watcher; no external CAPTCHA provider was called or purchased. [ADR 0014](adr/0014-built-in-challenge-solver.md) records the scope and exclusions. Declarative profiles identify recognized verification frames (Turnstile and DataDome), while the shared engine inspects a short-lived isolated world without `Runtime.enable`, chooses a generic click or slider drag from visible affordances, sends trusted natural pointer input and reports `Session.challenge` (`kind`, `label`, `provider`, `phase`, attempts, origins and evidence). A dispatch alone is never recorded as success.
+
+- `go test ./internal/browser -run 'TestChallengeFrameProfiles|TestChallengeSolver|TestSliderGap' -count=1 -v -timeout=180s` passed. Loopback cross-origin fixtures proved a trusted verification click, a DataDome-profile slider dragged to its explicit visible target, a visual-gap puzzle drag from screenshot gap detection, interstitial clearance to a normal page, zero input on an ordinary iframe and `RuntimeEnabled == false` throughout.
+- `go test -race ./internal/browser -run 'TestChallengeFrameProfiles|TestChallengeSolver|TestSliderGap' -count=1 -timeout=240s` passed. The workspace challenge-state propagation/clone test passed; domain, API and agent focused packages passed in the preceding run.
+- `npm run typecheck`, `npm run check`, `npm run docs:check`, `npm run test:ui` and `npm run build` passed.
+- Live DataDome observation: a clean Aperture window opened a loopback wrapper containing a real `https://geo.captcha-delivery.com/captcha/` frame assembled from DataDome's current block payload. After adding the `document.readyState == "complete"` readiness gate, the generic engine reported `kind=datadome`, label `DataDome`, detected the explicit visible slider target, completed one trusted drag and reported `phase=solved` with `attempts=1`; the solved timestamp stayed stable on later polls and `RuntimeEnabled` remained false. Direct inspection confirmed the vendor page's own success state: `#captcha__element.captcha-success`, `.sliderContainer.slider-success` and `#analyticsCaptchaPassed[data-analytics-captcha-passed="true"]`. An earlier pre-gate run needed three gestures across reloads before reaching the same markers. This is a bounded real-widget observation, not a cross-site success-rate claim.
+- Real Turnstile direct-network observation from the earlier iteration remained limited by throttled challenge-script transfer and a Cloudflare `/fo/` 400 reload loop; the local click/interstitial fixtures verify that engine path. Through a copied saved US proxy exit `https://mindtrip.ai/` returned the normal homepage with no challenge. Real-site acceptance across destinations and account safety remain unqualified.
+
 ## Read-only inspection and public archives · 2026-12-28
 
 The verification scope is the public-response and read-only change over `891ba6d`. Checks used private source exports and isolated workspaces on Intel macOS, Go 1.27.5 and Node 26.15.1. Unrelated local browser changes were kept separate.

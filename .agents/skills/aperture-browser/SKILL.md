@@ -7,7 +7,7 @@ description: Operate Aperture browser end-to-end across all agent-authorized fea
 
 Use this skill to run Aperture programmatically without manual UI steps for every feature an agent credential (`read`, `run`, or `admin`) is allowed to perform. For repeatable collection recipes (`task.save`, `run.start`, pagination, comparison, export), also load [`../aperture-tasks/SKILL.md`](../aperture-tasks/SKILL.md).
 
-Aperture separates **agent-operable commands** from **human-only safety gates**. Never claim universal undetectability, account safety, or exactly-once third-party writes, and never attempt to bypass human approvals, `strictProxy` country acceptance, or interactive CAPTCHA/login challenges.
+Aperture separates **agent-operable commands** from **human-only safety gates**. Never claim universal undetectability, account safety, or exactly-once third-party writes, and never bypass human approvals or `strictProxy` country acceptance. The browser runtime's built-in capability-based challenge solver operates automatically on recognized visible verification frames and reports `Session.challenge`; do not substitute external CAPTCHA providers or inject tokens.
 
 ## 1. Connect & Check Authority
 

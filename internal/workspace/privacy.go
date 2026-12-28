@@ -50,6 +50,7 @@ func hideExcludedPageSnapshot(s *domain.Session) {
 
 func publicSession(s domain.Session) domain.Session {
 	s.CredentialID = ""
+	s.Challenge = domain.CloneChallengeState(s.Challenge)
 	if !captureActive(s) {
 		s.Capture = nil
 	}

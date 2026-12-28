@@ -14,7 +14,7 @@ The desktop window is distinct from the target browser. Native Chromium or the p
 - Use **Wails 3** as the desktop host and **Go** for the persistent Workspace, local HTTP server, CLI, stdio MCP, browser runtime and capture orchestration. Ship no Electron or Node/Bun runtime with the finished desktop app. Build tooling may use Node.
 - Keep the React interface and its existing HTTP command contract. The Go host starts the local controller, opens its loopback UI, and shuts down browser resources before exit.
 - Preserve supported profile data, SQLite state, encrypted proxy configuration, checkpoints and agent-token semantics where possible. A necessary migration must be explicit and tested; a new app-data default must not silently create an empty workspace.
-- Keep real target websites in separate browser engines. Expose actual engine capabilities, meaningful errors and uncertain write outcomes. Automatic CAPTCHA providers remain backlog-only.
+- Keep real target websites in separate browser engines. Expose actual engine capabilities, meaningful errors and uncertain write outcomes. External CAPTCHA providers remain backlog-only; the local built-in challenge solver is covered by ADR 0014.
 - Keep a small exported command interface. Internal Go packages concentrate durable storage, Workspace behavior, real browser execution and transport adapters. Source filenames are lowercase, following `zendx-ai/desktop` conventions; Go platform suffixes and conventional `README.md` names remain idiomatic.
 - Pin the Wails 3 beta version and verify its release behavior. Do not market sample Wails bundle-size or startup numbers as measurements of Aperture.
 

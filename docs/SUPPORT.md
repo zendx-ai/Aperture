@@ -37,7 +37,7 @@ The historical gate report retained locally at `release/stable/gates.json` was g
 
 The commands identify repeatable checks; a row is not a claim that every command ran on every revision. [VALIDATION.md](VALIDATION.md) records the dated scopes and separates the earlier Electron evidence. The subsequent [defect review](review-2026-10-03.md) records its own working-tree status. [Documentation verification](documentation-validation.md) states exactly what this documentation change reran.
 
-Read the [backlog](BACKLOG.md) for release gates: signed distribution, engine rights/updates, external workflow validation and commercial work. Automatic CAPTCHA providers remain backlog-only; manual attention and resume are available now.
+Read the [backlog](BACKLOG.md) for release gates: signed distribution, engine rights/updates, external workflow validation and commercial work. External automatic CAPTCHA providers remain backlog-only; the built-in capability-based challenge solver runs locally for recognized click/slider verification frames, and manual attention and resume remain available.
 
 ## Distribution and updates
 

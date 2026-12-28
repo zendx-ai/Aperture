@@ -151,6 +151,19 @@ export interface IdentityCoverage {
   coverage: "complete" | "partial";
   gaps: { context: string; field: string; reason: string; at: string }[];
 }
+export type ChallengePhase = "detected" | "solving" | "solved" | "unresolved";
+export interface ChallengeState {
+  kind: string;
+  label?: string;
+  provider: "built-in";
+  phase: ChallengePhase;
+  attempts: number;
+  pageOrigin?: string;
+  frameOrigin?: string;
+  updatedAt: string;
+  solvedAt?: string;
+  detail?: string;
+}
 export interface Session extends EngineIdentity {
   capture?: import("./capture.types").CapturePolicy;
   runtimeEnabled: boolean;
@@ -189,6 +202,7 @@ export interface Session extends EngineIdentity {
   launchFailed?: boolean;
   failureReason?: string | null;
   attentionReason: string | null;
+  challenge?: ChallengeState;
   metrics: SessionMetrics;
   recording: boolean;
   inputMode: InputMode;

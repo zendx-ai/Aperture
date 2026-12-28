@@ -53,7 +53,7 @@ Aperture supplies a browser workspace and bounded collection execution. An exter
 
 Use saved profiles for persistent identities, Quick sessions for disposable work, ad hoc collection for one visible bounded capture, and Tasks/Runs for saved recipe configuration, page commits, recovery, comparison and result packets. Neither a captured page nor a successful transport proves complete website coverage or a committed third-party write.
 
-Retention settings, preview, and pruning (`retention.update`, `retention.preview`, `retention.prune`) require `admin` authority, leave scheduled daily pruning disabled by default, protect replay-prevention tombstones, unresolved items, accepted baselines, and transitive bindings/evidence, and require explicit preview confirmation before pruning. Automatic CAPTCHA providers remain backlog-only.
+Retention settings, preview, and pruning (`retention.update`, `retention.preview`, `retention.prune`) require `admin` authority, leave scheduled daily pruning disabled by default, protect replay-prevention tombstones, unresolved items, accepted baselines, and transitive bindings/evidence, and require explicit preview confirmation before pruning. Sessions expose an optional `challenge` object (`kind`, `label`, `provider`, `phase`, `attempts`, origins, timestamps and detail) from the built-in capability-based challenge solver. External CAPTCHA providers remain backlog-only.
 
 ## Session flow
 
@@ -156,7 +156,7 @@ Structured public URLs omit authority credentials while preserving path/query/fr
 
 `checkpoint.create` requires a stopped saved profile. Restore with `checkpoint.restore`, creating a new profile. Omit `name` to use the original name with a " restored" suffix. A supplied `name` must be nonblank and at most 100 units. Invalid supplied names return `validation_error` naming `name` over HTTP and direct Execute. Go callers can set `NameProvided: true` to supply an empty name explicitly. The manifest declares included files and omitted live state; corruption does not replace the original. Keep the private workspace key for managed proxy secrets. Do not assume cross-OS or device-bound authentication portability.
 
-`session.screenshot` captures the current page. `session.record` toggles bounded local recording when advertised by the runtime. `session.attention` pauses mediated agent ownership; the local operator resumes or stops after login/challenge handling. The future `ChallengeProvider` interface is reserved, not an automatic solver.
+`session.screenshot` captures the current page. `session.record` toggles bounded local recording when advertised by the runtime. `session.attention` pauses mediated agent ownership; the local operator resumes or stops after login/challenge handling. The `ChallengeProvider` interface is reserved for external providers, not the built-in solver.
 
 ## MCP
 

@@ -24,6 +24,6 @@ The available machine is an Intel Mac. Chromium supports an arm64 Mac cross-buil
 
 Receipt evolution does not invalidate existing installed Intel builds or let new candidates inherit their runtime acceptance. Platform recipe/exporter maintenance grows, but exact artifact identity and failed-install preservation remain one shared contract. Native Apple Silicon/Linux/Windows, clean installation, signing/notarization and redistribution acceptance require their own evidence when prerequisites become available.
 
-This extends [ADR 0002](0002-native-canvas-rendering.md) without expanding its Canvas patch or detector claims, and preserves [ADR 0001](0001-wails-go-runtime.md)'s separation between desktop controller and target engines. Universal undetectability, account safety and exactly-once third-party writes remain outside product guarantees. Automatic CAPTCHA providers remain backlog-only.
+This extends [ADR 0002](0002-native-canvas-rendering.md) without expanding its Canvas patch or detector claims, and preserves [ADR 0001](0001-wails-go-runtime.md)'s separation between desktop controller and target engines. External CAPTCHA providers remain backlog-only; the built-in challenge solver is decoupled from engine receipts (ADR 0014).
 
 The local-only effort specification owns acceptance, dependencies and actual consultation/model provenance. Completed tools-disabled architecture advice is not a completed source/code review or runtime check.

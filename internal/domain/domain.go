@@ -267,6 +267,7 @@ type Session struct {
 	EffectiveLocale      string               `json:"effectiveLocale,omitempty"`
 	EffectiveTimezone    string               `json:"effectiveTimezone,omitempty"`
 	AttentionStartedAt   string               `json:"attentionStartedAt,omitempty"`
+	Challenge            *ChallengeState      `json:"challenge,omitempty"`
 	Dialog               *Dialog              `json:"dialog,omitempty"`
 	Dialogs              DialogPolicy         `json:"dialogs,omitempty"`
 	AllowedOrigins       []string             `json:"allowedOrigins,omitempty"`
@@ -794,6 +795,7 @@ type RuntimeLaunch struct {
 type RuntimeSessionInfo struct {
 	RuntimeEnabled       bool                 `json:"runtimeEnabled"`
 	RuntimeEnabledReason RuntimeEnabledReason `json:"runtimeEnabledReason,omitempty"`
+	Challenge            *ChallengeState      `json:"challenge,omitempty"`
 	Identity             IdentityCoverage     `json:"identity"`
 	Geometry             *SessionGeometry     `json:"geometry,omitempty"`
 	EngineFamily         string               `json:"engineFamily,omitempty"`

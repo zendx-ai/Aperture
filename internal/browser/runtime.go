@@ -98,6 +98,9 @@ type Runtime struct {
 	nativeDiscoveryMu sync.Mutex
 	nativeDiscovery   nativeDiscovery
 	bundleVersion     bundleVersionCache
+	// challengeTestOrigins lets loopback integration fixtures exercise the
+	// same solver path without allowing arbitrary production origins.
+	challengeTestOrigins map[string]bool
 }
 
 func New(dataDir string) *Runtime {

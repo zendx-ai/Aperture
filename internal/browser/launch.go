@@ -181,6 +181,7 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 		r.nativeVersionPath = s.enginePolicy.Executable
 	}
 	r.mu.Unlock()
+	s.startChallengeWatcher(r.runtimeCtx)
 	// prepare already enforced scope after the startup document; a reported
 	// violation leaves a running session in attention for a person (B-M4).
 	info, err := r.initialSessionInfo(ctx, in.SessionID)
@@ -461,6 +462,7 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 		return nil, failure("ENGINE_LAUNCH_FAILED", "Chromium version could not be read.")
 	}
 	s := &running{input: in, browser: b, launcher: l, version: v.Product, pages: map[string]*pageState{}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, identityReady: make(chan struct{}), bootstrapReady: make(chan struct{}), display: display, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, coverage: domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}, metrics: domain.SessionMetrics{MemorySource: "Unavailable; not sampled"}, enginePolicy: policy}
+	s.solver = newChallengeSolver(s)
 	s.runtime = r
 	s.cdpEndpoint = transport.endpoint
 	s.sendCDP = transport.socket.send

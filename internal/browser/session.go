@@ -76,6 +76,7 @@ type running struct {
 	terminateOnce          sync.Once
 	runOrigins             map[string]bool
 	enginePolicy           nativeProfilePolicy
+	solver                 *challengeSolver
 	mu                     sync.Mutex
 	previewMu              sync.Mutex
 	previewFrames          []previewFrameSnapshot
@@ -327,7 +328,7 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 	if e = checkContext(ctx); e != nil {
 		return domain.RuntimeSessionInfo{}, e
 	}
-	return domain.RuntimeSessionInfo{RuntimeEnabled: runtimeEnabled, RuntimeEnabledReason: runtimeReason, Identity: coverage, Geometry: geometry, Version: s.version, EngineFamily: s.enginePolicy.Family, Qualification: s.enginePolicy.qualification(), KeychainMode: s.enginePolicy.KeychainMode, Pages: pages, ActivePageID: pageID, Metrics: metrics, Recording: recording}, nil
+	return domain.RuntimeSessionInfo{RuntimeEnabled: runtimeEnabled, RuntimeEnabledReason: runtimeReason, Challenge: s.challengeSnapshot(), Identity: coverage, Geometry: geometry, Version: s.version, EngineFamily: s.enginePolicy.Family, Qualification: s.enginePolicy.qualification(), KeychainMode: s.enginePolicy.KeychainMode, Pages: pages, ActivePageID: pageID, Metrics: metrics, Recording: recording}, nil
 }
 
 func nativeMemory(ctx context.Context, b *rod.Browser) *float64 {

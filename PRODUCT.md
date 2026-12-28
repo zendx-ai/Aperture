@@ -30,7 +30,7 @@ On October 23, the user selected successful recurring work with less setup and s
 
 ## Capabilities and Constraints
 
-Aperture runs real browsers and persists real data; mocked sessions, invented performance scores and fake completion are unacceptable. Distinguish native host identity from seed-based engine identity. Fast control and natural input pacing are independently configurable. Saved profiles and disposable sessions have explicit storage behavior. A restored browser profile cannot guarantee a website will retain authentication. Automatic CAPTCHA handling is backlog-only; preserve a provider interface and manual handoff.
+Aperture runs real browsers and persists real data; mocked sessions, invented performance scores and fake completion are unacceptable. Distinguish native host identity from seed-based engine identity. Fast control and natural input pacing are independently configurable. Saved profiles and disposable sessions have explicit storage behavior. A restored browser profile cannot guarantee a website will retain authentication. A built-in capability-based challenge solver handles visible click and slider verification frames (profiles for Turnstile and DataDome) with bounded trusted input and a session `challenge` status; external CAPTCHA providers remain backlog-only, with manual handoff preserved. No automatic acceptance guarantee follows.
 
 ## Brand Commitments
 

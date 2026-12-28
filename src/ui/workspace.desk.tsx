@@ -60,6 +60,7 @@ export function BrowserDesk({
   onSelectSession: (id: string, profileId: string) => void;
 }) {
   const { profile, session, live, reserved, human, page, engine } = selection;
+  const challengeLabel = session?.challenge?.label || "Verification";
   const { execute, notify, pendingTarget, pendingFor, connectionError, refresh, profileLabels } =
     useClient();
   const profileLabel = profile ? (profileLabels.get(profile.id)?.title ?? profile.name) : undefined;
@@ -398,12 +399,29 @@ export function BrowserDesk({
             </p>
           )}
           <div className="controller-bar">
-            <span
-              className={`controller-state ${human ? "human" : session.control === "attention" ? "attention" : ""}`}
-            >
-              {human ? <Hand size={14} /> : <MousePointer2 size={14} />}
-              <strong>{controlLabel(session, "desk")}</strong>
-            </span>
+            <div className="controller-summary">
+              <span
+                className={`controller-state ${human ? "human" : session.control === "attention" ? "attention" : ""}`}
+              >
+                {human ? <Hand size={14} /> : <MousePointer2 size={14} />}
+                <strong>{controlLabel(session, "desk")}</strong>
+              </span>
+              {session.challenge && (
+                <span
+                  className={`challenge-state ${session.challenge.phase}`}
+                  role="status"
+                  title={session.challenge.detail || "Built-in challenge solver"}
+                >
+                  {session.challenge.phase === "solved"
+                    ? `${challengeLabel} solved`
+                    : session.challenge.phase === "unresolved"
+                      ? `${challengeLabel} unresolved`
+                      : session.challenge.phase === "solving"
+                        ? `Solving ${challengeLabel}`
+                        : `${challengeLabel} detected`}
+                </span>
+              )}
+            </div>
             {(human ||
               !state.runs.some(
                 (run) => run.sessionId === session.id && run.status === "waiting-human",

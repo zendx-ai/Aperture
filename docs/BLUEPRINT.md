@@ -59,4 +59,4 @@ The earlier support-cost example remains illustrative: at $60/hour, 30 minutes o
 
 The current tree is not a newly qualified release. The retained October 3 gate report records `productionReady: false`; it does not cover later expansion changes. Signing, notarization, Gatekeeper and exact-candidate clean-install evidence remain external requirements. Use [Release](RELEASE.md) and [Support](SUPPORT.md) for gate and platform scope.
 
-Scheduling, a general embedded planner, visual RPA, a synchronizer, teams/cloud sync, mobile/cloud phones, a proxy shop, extension management and additional desktop qualification remain deferred. Automatic CAPTCHA providers remain backlog-only. [Backlog](BACKLOG.md) preserves these distinctions and the wider research inventory.
+Scheduling, a general embedded planner, visual RPA, a synchronizer, teams/cloud sync, mobile/cloud phones, a proxy shop, extension management and additional desktop qualification remain deferred. External automatic CAPTCHA providers remain backlog-only; the built-in local capability-based challenge solver is current behavior. [Backlog](BACKLOG.md) preserves these distinctions and the wider research inventory.
