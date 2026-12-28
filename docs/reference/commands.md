@@ -518,6 +518,7 @@ Use generated Connections configuration for the executable, arguments and enviro
 | --- | --- |
 | `aperture_open` | `profileId`, `url`, optional `requestId` → `profile.open`; uses this client’s private grant and returns public control metadata. |
 | `aperture_capture` | Use `stats` or `export` with `sessionId`. Export accepts `requestId`. Use `lookup` with `artifactId` and the exact `input` key for bytes. Use `replay` with `artifactId` and optional `input` for the index or a document. See [response evidence](../response-evidence.md). |
+| `aperture_challenge` | `sessionId` → read `Session.challenge` for that session (kind, label, provider, model, phase, attempts, origins and evidence). The runtime solver runs automatically; this is a read-only view. |
 | `aperture_workspace` | `view?` defaults to `all` for compact state. `mine` lists this controller’s running sessions. `capacity` reports reservations and free slots. |
 | `aperture_proxy` | `operation` is `list` (optional `cursor` and `limit` 1–500), `check` (`proxyId`), `bind` (`profileId`, `proxyId`, `expectedProxyIp`) or `unpin` (`profileId`). Maps to `proxy.list`, `proxy.check` or an admin `profile.update` on a stopped profile. Bind and unpin also accept the optional `proxyGuard` precondition. Unpin keeps the proxy. |
 | `aperture_create_profile` | ProfileInput directly → `profile.create`. |

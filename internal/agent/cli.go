@@ -19,6 +19,7 @@ const Usage = `Aperture CLI
 
   state
   sessions [--mine]
+  challenge <session-id>
   capacity [--wait-ms N]
   cleanup-plan <profile-id>
   doctor [--project ABSOLUTE_FOLDER]
@@ -119,6 +120,22 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		}
 		printJSON(out, CompactState(state))
 		return nil
+	}
+	if args[0] == "challenge" {
+		if len(args) != 2 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
+			return fmt.Errorf("usage: challenge <session-id>")
+		}
+		state, err := client.State(ctx)
+		if err != nil {
+			return err
+		}
+		for _, session := range state.Sessions {
+			if session.ID == args[1] {
+				printJSON(out, session.Challenge)
+				return nil
+			}
+		}
+		return fmt.Errorf("session not found: %s", args[1])
 	}
 	if args[0] == "upload" {
 		if len(args) != 2 {

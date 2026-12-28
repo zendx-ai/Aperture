@@ -18,7 +18,7 @@ func ShippedSkills() []string {
 func ShippedMCPTools() []string {
 	return []string{
 		"aperture_act", "aperture_attention", "aperture_batch",
-		"aperture_bind", "aperture_capture", "aperture_checkpoint", "aperture_collect",
+		"aperture_bind", "aperture_capture", "aperture_challenge", "aperture_checkpoint", "aperture_collect",
 		"aperture_collection_records", "aperture_console", "aperture_control",
 		"aperture_create_profile", "aperture_downloads", "aperture_evaluate",
 		"aperture_export", "aperture_network", "aperture_observe",

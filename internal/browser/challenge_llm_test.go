@@ -86,3 +86,29 @@ func TestChallengeLLMErrorRedactsKey(t *testing.T) {
 		t.Fatalf("LLM error leaked the key: %v", err)
 	}
 }
+
+func TestChallengeLLMConfigReadsWorkspaceDefaultKeyFile(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "challenge-llm.key"), []byte("workspace-secret\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APERTURE_CHALLENGE_LLM_API_KEY", "")
+	t.Setenv("APERTURE_CHALLENGE_LLM_KEY_FILE", "")
+	t.Setenv("APERTURE_DATA_DIR", root)
+	client := newChallengeLLMFromEnv()
+	if client == nil || client.apiKey != "workspace-secret" || client.endpoint != challengeLLMDefaultURL || client.model != challengeLLMDefaultModel {
+		t.Fatalf("workspace default key was not loaded: %+v", client)
+	}
+}
+
+func TestPackagedAppDefaultKeyPath(t *testing.T) {
+	root := t.TempDir()
+	paths := challengeLLMKeyPaths("", "/Applications/Aperture.app/Contents/MacOS/Aperture", "darwin", root)
+	if len(paths) != 1 || paths[0] != filepath.Join(root, "Library", "Application Support", "aperture-browser", "workspace", "challenge-llm.key") {
+		t.Fatalf("unexpected packaged key paths: %v", paths)
+	}
+	paths = challengeLLMKeyPaths(root, "/usr/local/bin/aperture", "darwin", root)
+	if len(paths) != 1 || paths[0] != filepath.Join(root, "challenge-llm.key") {
+		t.Fatalf("unexpected workspace key paths: %v", paths)
+	}
+}

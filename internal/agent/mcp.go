@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"aperture/internal/buildinfo"
@@ -169,6 +170,21 @@ func NewMCPServer(client *Client) *mcp.Server {
 			result["recoveryNotices"] = notices
 		}
 		return nil, result, nil
+	})
+	mcp.AddTool(server, tool("aperture_challenge", "Inspect Session.challenge for one session: kind, label, provider (built-in or byok-llm), model, phase, attempts, origins and verification evidence. Empty or null means no recognized challenge is active. The runtime solver runs automatically; this tool only reads state.", true), func(ctx context.Context, _ *mcp.CallToolRequest, in idInput) (*mcp.CallToolResult, any, error) {
+		if strings.TrimSpace(in.SessionID) == "" {
+			return toolError(errors.New("sessionId is required"))
+		}
+		state, err := client.State(ctx)
+		if err != nil {
+			return toolError(err)
+		}
+		for _, session := range state.Sessions {
+			if session.ID == in.SessionID {
+				return nil, map[string]any{"sessionId": session.ID, "challenge": session.Challenge}, nil
+			}
+		}
+		return toolError(fmt.Errorf("session not found: %s", in.SessionID))
 	})
 	mcp.AddTool(server, tool("aperture_proxy", "List saved connections (read), check one proxyId (run), bind an inactive profileId to proxyId and expectedProxyIp with optional expectedProfile and proxyGuard, or unpin only the IP requirement on profileId (admin). Check proxy.lastCheck.error and exitIp. Bind and unpin accept proxyGuard for the previous assignment and selected revision. An observation covers one request. Never submit passwords or provider tokens.", false), call(client, proxyCommand))
 	mcp.AddTool(server, tool("aperture_create_profile", "Create a durable isolated browser profile. Use a saved proxyId with expectedProxyIp to check a fixed exit before launch. Read engine availability and capabilities first: chromium uses the host browser, fingerprint uses a Linux worker, and native-fingerprint uses source-built native Chromium with Canvas text variation.", false), call(client, func(input domain.ProfileInput) (domain.Command, error) {

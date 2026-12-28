@@ -283,3 +283,51 @@ func TestMCPErrorRetainsOperationID(t *testing.T) {
 		t.Fatalf("MCP lost operation ID: %+v", result)
 	}
 }
+
+func TestMCPChallengeToolReadsSessionChallenge(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/state" {
+			w.WriteHeader(404)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(domain.WorkspaceState{
+			Version: "0.2.0",
+			Sessions: []domain.Session{{ID: "session-one", Challenge: &domain.ChallengeState{
+				Kind: "recaptcha", Label: "reCAPTCHA", Provider: "byok-llm", Model: "deepseek-flash", Phase: "solved", Attempts: 2, Detail: "verified",
+			}}},
+		})
+	}))
+	defer api.Close()
+	t.Setenv("APERTURE_URL", api.URL)
+	t.Setenv("APERTURE_TOKEN", "test-token")
+	client, err := NewClient(t.TempDir(), "challenge-test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := NewMCPServer(client)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	ss, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0.2.0"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_challenge", Arguments: map[string]any{"sessionId": "session-one"}})
+	if err != nil || result.IsError {
+		t.Fatalf("challenge tool failed: %v %#v", err, result)
+	}
+	text := result.Content[0].(*mcp.TextContent).Text
+	if !strings.Contains(text, "byok-llm") || !strings.Contains(text, "deepseek-flash") || !strings.Contains(text, "solved") {
+		t.Fatalf("challenge result missing attribution: %s", text)
+	}
+	missing, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aperture_challenge", Arguments: map[string]any{"sessionId": "unknown"}})
+	if err != nil || !missing.IsError {
+		t.Fatalf("unknown session should be a tool error: %v %#v", err, missing)
+	}
+}

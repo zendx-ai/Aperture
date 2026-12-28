@@ -73,6 +73,15 @@ func TestChallengeFrameProfiles(t *testing.T) {
 	if vercelProfile, found := solver.profileForInterstitial(vercel); !found || vercelProfile.Kind != "vercel" {
 		t.Fatal("Vercel Security Checkpoint was not classified")
 	}
+	if awsProfile, found := solver.profileForFrameURL("https://abc123.token.awswaf.com/abc/captcha/v1/index.html"); !found || awsProfile.Kind != "awswaf" {
+		t.Fatal("AWS WAF frame was not classified")
+	}
+	if geetestProfile, found := solver.profileForFrameURL("https://gcaptcha4.geetest.com/captcha/v4/index.html"); !found || geetestProfile.Kind != "geetest" {
+		t.Fatal("GeeTest frame was not classified")
+	}
+	if arkoseProfile, found := solver.profileForFrameURL("https://client-api.arkoselabs.com/fc/gt2/public_key/demo"); !found || arkoseProfile.Kind != "arkose" {
+		t.Fatal("Arkose frame was not classified")
+	}
 }
 
 func TestChallengeSolverClicksTrustedCheckbox(t *testing.T) {
@@ -707,5 +716,109 @@ document.querySelector("#verify").addEventListener("click",function(event){if(!e
 	}
 	if llmCalls.Load() != 2 || !llmAuth || !llmImage {
 		t.Fatalf("LLM calls/auth/image mismatch: calls=%d auth=%v image=%v", llmCalls.Load(), llmAuth, llmImage)
+	}
+}
+
+func TestChallengeSolverReportsPassiveAWSWAFChallengeFromScriptMetadata(t *testing.T) {
+	requireNativeChrome(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>Please wait</title>
+<script type="application/json" id="waf-marker" src="https://fixture.edge.sdk.awswaf.com/abc123/challenge.js"></script></head>
+<body><h1>Verifying connection</h1><script>setTimeout(function(){var marker=document.querySelector("#waf-marker");if(marker)marker.remove();history.replaceState(null,"","/destination");document.title="Destination ready";document.body.innerHTML="<h1>Protected destination</h1>";},2200);</script></body></html>`)
+	}))
+	defer site.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	runtime := testRuntime(t, root)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	id := "aws-passive"
+	profile := domain.Profile{ID: id, Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1000, Height: 760}, Interaction: "instant", StartURL: site.URL}
+	info, err := runtime.Launch(ctx, sessionLaunch(root, id, profile))
+	if err != nil {
+		t.Fatalf("launch AWS WAF passive fixture: %v", err)
+	}
+	t.Cleanup(func() { _, _ = runtime.Stop(context.Background(), id) })
+	deadline := time.Now().Add(10 * time.Second)
+	sawDetected := false
+	for time.Now().Before(deadline) {
+		info, err = runtime.Info(ctx, id)
+		if err == nil && info.Challenge != nil {
+			if info.Challenge.Kind == "awswaf" && info.Challenge.Phase == challengePhaseDetected {
+				sawDetected = true
+			}
+			if info.Challenge.Phase == challengePhaseSolved {
+				break
+			}
+		}
+		time.Sleep(45 * time.Millisecond)
+	}
+	if !sawDetected || err != nil || info.Challenge == nil || info.Challenge.Phase != challengePhaseSolved {
+		t.Fatalf("AWS WAF passive challenge was not detected then cleared: sawDetected=%v info=%+v err=%v", sawDetected, info.Challenge, err)
+	}
+	if info.Challenge.Kind != "awswaf" || info.Challenge.Label != "AWS WAF" || info.Challenge.Attempts != 0 || info.RuntimeEnabled {
+		t.Fatalf("unexpected AWS WAF state: challenge=%+v runtimeEnabled=%v", *info.Challenge, info.RuntimeEnabled)
+	}
+}
+
+func TestChallengeSolverScrollsOffscreenVerificationIntoView(t *testing.T) {
+	requireNativeChrome(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>Offscreen verification fixture</title>
+<style>html,body{margin:0}#spacer{height:1400px}</style></head><body><div id="spacer"></div>
+<iframe id="frame" title="reCAPTCHA" src="/recaptcha/api2/anchor?k=offscreen" style="display:block;width:304px;height:78px;border:0"></iframe><p id="status">waiting</p>
+<script>window.addEventListener("message",function(event){if(event.data&&event.data.type==="aperture-offscreen-fixture"){document.querySelector("#status").textContent="verified:"+event.data.trusted;}});</script></body></html>`)
+		case "/recaptcha/api2/anchor":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>reCAPTCHA</title><style>html,body{margin:0} #check{margin:4px;width:290px;height:70px;cursor:pointer}</style></head>
+<body><div id="check" role="checkbox" aria-label="I'm not a robot">I'm not a robot</div>
+<script>document.getElementById("check").addEventListener("click",function(event){if(!event.isTrusted)return;this.setAttribute("aria-checked","true");this.className="success";parent.postMessage({type:"aperture-offscreen-fixture",trusted:true},"*");});</script></body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer site.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	runtime := testRuntime(t, root)
+	runtime.challengeTestOrigins = map[string]bool{site.URL: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	id := "offscreen-checkbox"
+	profile := domain.Profile{ID: id, Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1000, Height: 700}, Interaction: "instant", StartURL: site.URL}
+	info, err := runtime.Launch(ctx, sessionLaunch(root, id, profile))
+	if err != nil {
+		t.Fatalf("launch offscreen fixture: %v", err)
+	}
+	t.Cleanup(func() { _, _ = runtime.Stop(context.Background(), id) })
+	deadline := time.Now().Add(12 * time.Second)
+	var status string
+	for time.Now().Before(deadline) {
+		observed, evalErr := runtime.Evaluate(ctx, id, domain.EvaluateInput{Expression: `document.querySelector("#status").textContent`})
+		if evalErr == nil {
+			status = testEvalString(observed.Value)
+			if status == "verified:true" {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if status != "verified:true" {
+		screenshot, _ := runtime.Info(ctx, id)
+		t.Fatalf("offscreen verification control was not scrolled and clicked: status=%q challenge=%+v", status, screenshot.Challenge)
+	}
+	for time.Now().Before(deadline) {
+		info, _ = runtime.Info(ctx, id)
+		if info.Challenge != nil && info.Challenge.Phase == challengePhaseSolved {
+			break
+		}
+		time.Sleep(70 * time.Millisecond)
+	}
+	if info.Challenge == nil || info.Challenge.Phase != challengePhaseSolved || info.Challenge.Attempts != 1 || info.RuntimeEnabled {
+		t.Fatalf("unexpected offscreen state: %+v runtimeEnabled=%v", info.Challenge, info.RuntimeEnabled)
 	}
 }

@@ -33,3 +33,17 @@ func TestChallengeStateTravelsWithLiveSessionWithoutSharedPointers(t *testing.T)
 		t.Fatal("public session shared the stored challenge pointer")
 	}
 }
+
+func TestWorkspaceCapacitySnapshotClonesChallenge(t *testing.T) {
+	sessions := []domain.Session{{ID: "s1", Status: "running", Control: "agent", Challenge: &domain.ChallengeState{
+		Kind: "hcaptcha", Label: "hCaptcha", Provider: "byok-llm", Model: "deepseek-flash", Phase: "solved", Attempts: 4,
+	}}}
+	capacity := workspaceCapacity(3, sessions, domain.Principal{Kind: "agent"})
+	if len(capacity.Holders) != 1 || capacity.Holders[0].Challenge == nil || capacity.Holders[0].Challenge.Provider != "byok-llm" {
+		t.Fatalf("capacity dropped challenge state: %+v", capacity.Holders)
+	}
+	capacity.Holders[0].Challenge.Phase = "detected"
+	if sessions[0].Challenge.Phase != "solved" {
+		t.Fatal("capacity shared the stored challenge pointer")
+	}
+}

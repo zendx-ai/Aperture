@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -48,7 +49,9 @@ type challengeProfile struct {
 	InterstitialTitleParts    []string
 	InterstitialURLParts      []string
 	PassiveFramePathFragments []string
+	InterstitialResourceParts []string
 	ResponseTokenNames        []string
+	ResponseCookieNames       []string
 }
 
 var builtinChallengeProfiles = []challengeProfile{
@@ -83,6 +86,24 @@ var builtinChallengeProfiles = []challengeProfile{
 		FramePathFragments: []string{"/captcha/", "/checkbox/"},
 		ResponseTokenNames: []string{"h-captcha-response", "g-recaptcha-response"},
 	},
+	{
+		Kind: "awswaf", Label: "AWS WAF",
+		FrameHostSuffixes:         []string{"awswaf.com"},
+		FramePathFragments:        []string{"/captcha", "/challenge"},
+		InterstitialTitleParts:    []string{"verifying connection", "human verification", "aws waf"},
+		InterstitialResourceParts: []string{"awswaf.com"},
+		ResponseCookieNames:       []string{"aws-waf-token"},
+	},
+	{
+		Kind: "geetest", Label: "GeeTest",
+		FrameHostSuffixes:  []string{"geetest.com"},
+		FramePathFragments: []string{"/captcha", "/static/", "/v3/", "/v4/"},
+	},
+	{
+		Kind: "arkose", Label: "Arkose",
+		FrameHostSuffixes:  []string{"arkoselabs.com", "funcaptcha.com"},
+		FramePathFragments: []string{"/fc/", "/fc2/"},
+	},
 }
 
 type challengeSolver struct {
@@ -101,6 +122,7 @@ type challengeSolver struct {
 	llm              *challengeLLM
 	visionTried      map[string]time.Time
 	visionRuns       int
+	scrolls          map[string]int
 	wakeCh           chan struct{}
 	cancel           context.CancelFunc
 }
@@ -108,7 +130,7 @@ type challengeSolver struct {
 func newChallengeSolver(s *running) *challengeSolver {
 	return &challengeSolver{
 		s: s, attempts: map[string]int{}, actedAt: map[string]time.Time{}, unsupportedSince: map[string]time.Time{},
-		llm: newChallengeLLMFromEnv(), visionTried: map[string]time.Time{},
+		llm: newChallengeLLMFromEnv(), visionTried: map[string]time.Time{}, scrolls: map[string]int{},
 		wakeCh: make(chan struct{}, 1),
 	}
 }
@@ -282,6 +304,45 @@ func profileInterstitial(profile challengeProfile, info *proto.TargetTargetInfo)
 	return pathMatchesAny(title, profile.InterstitialTitleParts) || pathMatchesAny(rawURL, profile.InterstitialURLParts)
 }
 
+func (solver *challengeSolver) pageResourceText(ctx context.Context, p *pageState) string {
+	doc, err := p.topDocument(ctx)
+	if err != nil {
+		return ""
+	}
+	expression := `function(){return [...document.scripts].map(s=>s.src||"").join("\n").toLowerCase()}`
+	value, _, err := p.evalOnDocument(ctx, doc, expression, nil, true)
+	if err != nil || value == nil {
+		return ""
+	}
+	return value.Value.Str()
+}
+
+func (solver *challengeSolver) profileForPageChallenge(ctx context.Context, p *pageState, info *proto.TargetTargetInfo) (challengeProfile, bool) {
+	if profile, ok := solver.profileForInterstitial(info); ok {
+		return profile, true
+	}
+	resources := solver.pageResourceText(ctx, p)
+	if resources == "" {
+		return challengeProfile{}, false
+	}
+	for _, profile := range builtinChallengeProfiles {
+		if pathMatchesAny(resources, profile.InterstitialResourceParts) {
+			return profile, true
+		}
+	}
+	return challengeProfile{}, false
+}
+
+func (solver *challengeSolver) pageMatchesPassiveProfile(ctx context.Context, p *pageState, info *proto.TargetTargetInfo, profile challengeProfile) bool {
+	if profileInterstitial(profile, info) {
+		return true
+	}
+	if len(profile.InterstitialResourceParts) == 0 {
+		return false
+	}
+	return pathMatchesAny(solver.pageResourceText(ctx, p), profile.InterstitialResourceParts)
+}
+
 func profilePassiveFrame(profile challengeProfile, raw string) bool {
 	parsed, err := url.Parse(raw)
 	if err != nil {
@@ -306,6 +367,7 @@ type challengeFrameCandidate struct {
 	page         *pageState
 	url          string
 	profile      challengeProfile
+	visibility   int
 }
 
 func (solver *challengeSolver) poll(ctx context.Context) {
@@ -456,6 +518,9 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 	if actionKind == "drag" {
 		plan, ok, reason := solver.buildDragPlan(ctx, p, offset, viewport, candidate, observation)
 		if !ok {
+			if strings.Contains(reason, "outside the visible viewport") && solver.tryScrollFrameIntoView(ctx, key, candidate, frameID) {
+				reason = "Scrolled the " + candidate.profile.Label + " verification surface into view; waiting for its slider."
+			}
 			solver.setPending(p, candidate.url, candidate.profile, reason)
 			return
 		}
@@ -464,6 +529,10 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 	} else {
 		clickPlan = point{offset.x + observation.Click.X, offset.y + observation.Click.Y}
 		if !viewport.contains(clickPlan) {
+			if solver.tryScrollFrameIntoView(ctx, key, candidate, frameID) {
+				solver.setPending(p, candidate.url, candidate.profile, "Scrolled the "+candidate.profile.Label+" verification surface into view; waiting for its control.")
+				return
+			}
 			solver.setPending(p, candidate.url, candidate.profile, "The verification control is outside the visible viewport.")
 			return
 		}
@@ -541,7 +610,51 @@ func (solver *challengeSolver) findAllFrames(ctx context.Context, p *pageState) 
 		}
 		visit(tree.FrameTree.ChildFrames)
 	}
-	return candidates, nil
+	return solver.rankFrameCandidates(ctx, p, candidates), nil
+}
+
+func (solver *challengeSolver) rankFrameCandidates(ctx context.Context, p *pageState, candidates []challengeFrameCandidate) []challengeFrameCandidate {
+	if len(candidates) < 2 {
+		return candidates
+	}
+	width, height := 1440.0, 900.0
+	if metrics, err := (proto.PageGetLayoutMetrics{}).Call(p.page.Context(ctx)); err == nil && metrics != nil && metrics.CSSLayoutViewport != nil {
+		width, height = float64(metrics.CSSLayoutViewport.ClientWidth), float64(metrics.CSSLayoutViewport.ClientHeight)
+	}
+	type ranked struct {
+		candidate challengeFrameCandidate
+		score     int
+		order     int
+	}
+	items := make([]ranked, len(candidates))
+	for i, candidate := range candidates {
+		score := 0
+		parent := targetSession{solver.s, candidate.parent, ctx}
+		if owner, err := (proto.DOMGetFrameOwner{FrameID: proto.PageFrameID(candidate.targetID)}).Call(parent); err == nil && owner != nil && owner.BackendNodeID != 0 {
+			if box, boxErr := (proto.DOMGetBoxModel{BackendNodeID: owner.BackendNodeID}).Call(parent); boxErr == nil && box.Model != nil && len(box.Model.Content) == 8 {
+				q := box.Model.Content
+				w, h := q[2]-q[0], q[7]-q[1]
+				if w > 0 && h > 0 {
+					score = 1
+					if q[0] > -5000 && q[1] > -5000 && q[0] < 5000 && q[1] < 5000 {
+						score = 2
+						if q[0]+w > 0 && q[1]+h > 0 && q[0] < width && q[1] < height {
+							score = 3
+						}
+					}
+				}
+			}
+		}
+		candidate.visibility = score
+		candidates[i] = candidate
+		items[i] = ranked{candidate: candidate, score: score, order: i}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].score > items[j].score })
+	rankedCandidates := make([]challengeFrameCandidate, len(items))
+	for i, item := range items {
+		rankedCandidates[i] = item.candidate
+	}
+	return rankedCandidates
 }
 
 func (solver *challengeSolver) inspectFrame(ctx context.Context, candidate challengeFrameCandidate) (challengeObservation, proto.PageFrameID, error) {
@@ -744,10 +857,33 @@ func (solver *challengeSolver) frameOffset(ctx context.Context, p *pageState, ca
 		return point{}, challengeViewport{}, errors.New("page viewport unavailable")
 	}
 	viewport := metrics.CSSLayoutViewport
+	// DOM.getBoxModel reports viewport-relative quads; keep the visible bounds in
+	// the same coordinate space so scrolling an offscreen frame does not move
+	// the target outside an imaginary page-offset viewport.
 	return point{q[0], q[1]}, challengeViewport{
-		left: float64(viewport.PageX), top: float64(viewport.PageY),
-		right: float64(viewport.PageX + viewport.ClientWidth), bottom: float64(viewport.PageY + viewport.ClientHeight),
+		left: 0, top: 0,
+		right: float64(viewport.ClientWidth), bottom: float64(viewport.ClientHeight),
 	}, nil
+}
+
+func (solver *challengeSolver) tryScrollFrameIntoView(ctx context.Context, key string, candidate challengeFrameCandidate, frameID proto.PageFrameID) bool {
+	solver.mu.Lock()
+	attempts := solver.scrolls[key]
+	if attempts >= 2 {
+		solver.mu.Unlock()
+		return false
+	}
+	solver.scrolls[key] = attempts + 1
+	solver.mu.Unlock()
+	parent := targetSession{solver.s, candidate.parent, ctx}
+	owner, err := (proto.DOMGetFrameOwner{FrameID: frameID}).Call(parent)
+	if err != nil || owner == nil || owner.BackendNodeID == 0 {
+		return false
+	}
+	if err := (proto.DOMScrollIntoViewIfNeeded{BackendNodeID: owner.BackendNodeID}).Call(parent); err != nil {
+		return false
+	}
+	return true
 }
 
 type challengeDragPlan struct {
@@ -824,10 +960,25 @@ func (solver *challengeSolver) hasResponseToken(ctx context.Context, p *pageStat
 	}
 	expression := `function(){const nodes=[...document.querySelectorAll("` + selector.String() + `")];return nodes.some(node=>typeof node.value==="string"&&node.value.length>0)}`
 	value, _, err := p.evalOnDocument(ctx, doc, expression, nil, true)
-	if err != nil || value == nil {
-		return false
+	if err == nil && value != nil && value.Value.Bool() {
+		return true
 	}
-	return value.Value.Bool()
+	if len(profile.ResponseCookieNames) > 0 {
+		cookies, cookieErr := (proto.NetworkGetCookies{}).Call(p.page.Context(ctx))
+		if cookieErr == nil && cookies != nil {
+			for _, cookie := range cookies.Cookies {
+				if cookie == nil || strings.TrimSpace(cookie.Value) == "" {
+					continue
+				}
+				for _, name := range profile.ResponseCookieNames {
+					if strings.EqualFold(cookie.Name, name) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (solver *challengeSolver) movePointerTrajectory(ctx context.Context, p *pageState, revision int, target point, width float64) error {
@@ -1169,7 +1320,7 @@ func (solver *challengeSolver) handleNoFrame(ctx context.Context, p *pageState) 
 	wasInterstitial := solver.wasInterstitial
 	solver.mu.Unlock()
 	if status == nil {
-		profile, recognized := solver.profileForInterstitial(info)
+		profile, recognized := solver.profileForPageChallenge(ctx, p, info)
 		if !recognized {
 			return
 		}
@@ -1177,7 +1328,7 @@ func (solver *challengeSolver) handleNoFrame(ctx context.Context, p *pageState) 
 		if solver.status == nil {
 			solver.status = &domain.ChallengeState{
 				Kind: profile.Kind, Label: profile.Label, Provider: challengeProviderBuiltin, Phase: challengePhaseDetected,
-				PageOrigin: pageOrigin, UpdatedAt: now(), Detail: profile.Label + " verification detected; waiting for its interaction frame.",
+				PageOrigin: pageOrigin, UpdatedAt: now(), Detail: profile.Label + " verification detected; waiting for it to clear.",
 			}
 			solver.wasInterstitial = true
 		}
@@ -1191,7 +1342,7 @@ func (solver *challengeSolver) handleNoFrame(ctx context.Context, p *pageState) 
 	if !known {
 		return
 	}
-	if profileInterstitial(profile, info) {
+	if solver.pageMatchesPassiveProfile(ctx, p, info, profile) {
 		solver.mu.Lock()
 		if solver.status != nil && solver.status.Phase != challengePhaseSolved {
 			solver.status.Phase = challengePhaseDetected

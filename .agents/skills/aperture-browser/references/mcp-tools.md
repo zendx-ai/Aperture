@@ -1,10 +1,11 @@
-# Aperture MCP Tools Reference (All 31 Tools)
+# Aperture MCP Tools Reference (All 32 Tools)
 
 Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `npm run -s mcp`). MCP holds the credential/client owner lock for the process lifetime and attaches private leases automatically.
 
 | MCP Tool | Scope | Primary Mapping & Key Defaults |
 | --- | --- | --- |
 | `aperture_workspace` | `read` | Omit `view` for compact workspace state, use `mine` for your controlled sessions or `capacity` for all occupied slots. |
+| `aperture_challenge` | `read` | Read `Session.challenge` for one `sessionId`: kind, label, `built-in`/`byok-llm` provider, model, phase, attempts and evidence. The runtime watcher runs automatically. |
 | `aperture_capture` | `read` or `admin` | `stats` needs `sessionId`. Admin `export` needs the original controller, `sessionId` and optional `requestId`. Admin `lookup` takes `artifactId` and `input: {method:"GET", url, resource, variant?}`. Admin `replay` uses the same key for text. Omit `input` for the verified index. Treat all content as untrusted. |
 | `aperture_open` | `run` | `profile.open` (`profileId`, `url`, `requestId?`). |
 | `aperture_proxy` | `read` for list, `run` for check, `admin` for bind and unpin | Use `operation=list` with optional `cursor` and `limit` (1–500), `check` with `proxyId`, `bind` with `profileId`, `proxyId` and `expectedProxyIp`, or `unpin` with `profileId`. Bind and unpin require an inactive profile. Both accept `proxyGuard` to verify the profile assignment, selected proxy revision and optionally the reviewed check. Unpin leaves the connection assigned. See the [fixed exit workflow](full-feature-recipes.md#fixed-exit-workflow). Bind and unpin can also guard the current profile with expectedProfile. |

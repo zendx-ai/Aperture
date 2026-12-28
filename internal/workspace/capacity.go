@@ -40,6 +40,7 @@ func workspaceCapacity(maxSessions int, sessions []domain.Session, viewer domain
 			Control:   s.Control,
 			Reason:    capacityReason(s),
 			Mine:      viewer.Kind == "agent" && recoverEligible(s, viewer) == nil,
+			Challenge: domain.CloneChallengeState(s.Challenge),
 		})
 	}
 	capacity.Reserved = len(capacity.Holders)

@@ -18,5 +18,6 @@ type CapacityHolder struct {
 	Control   string `json:"control"`
 	Reason    string `json:"reason"`
 	// Mine identifies the current agent controller. Actions still require a valid lease.
-	Mine bool `json:"mine"`
+	Mine      bool            `json:"mine"`
+	Challenge *ChallengeState `json:"challenge,omitempty"`
 }
