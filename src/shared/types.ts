@@ -155,7 +155,8 @@ export type ChallengePhase = "detected" | "solving" | "solved" | "unresolved";
 export interface ChallengeState {
   kind: string;
   label?: string;
-  provider: "built-in";
+  provider: "built-in" | "byok-llm";
+  model?: string;
   phase: ChallengePhase;
   attempts: number;
   pageOrigin?: string;

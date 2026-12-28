@@ -472,7 +472,7 @@ export function SettingsPage({
         <LockKeyhole size={17} />
         <p>
           The built-in capability-based challenge solver runs locally on recognized visible
-          verification frames. External CAPTCHA providers are not enabled; manual attention and
+          verification surfaces. External CAPTCHA providers are not enabled; manual attention and
           takeover remain available.
         </p>
       </section>

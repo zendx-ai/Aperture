@@ -66,3 +66,9 @@ The app runs target pages separately from the trusted interface. Agent credentia
 The private workspace contains sensitive data. The entire directory is not encrypted by Aperture. Protect access to the operating-system account, local files, profile copies and exports. A redacted diagnostics preview is a separate artifact with a narrower set of fields.
 
 A successful local test is evidence for the particular boundary it exercises. No detection percentage, guarantee of anonymity or account-safety claim follows. See [support and qualification](SUPPORT.md), [the command reference](reference/commands.md) and [validation history](VALIDATION.md).
+
+## BYOK visual challenge solver
+
+The built-in click, slider and passive challenge solver is local and sends no verification data to an LLM. An optional **BYOK LLM fallback** for image-grid and visual verification is disabled unless `APERTURE_CHALLENGE_LLM_API_KEY` or `APERTURE_CHALLENGE_LLM_KEY_FILE` is set.
+
+When enabled, Aperture may send a JPEG viewport screenshot, bounded page/frame text, the challenge kind and recent action labels to the configured OpenAI-compatible multimodal endpoint. The provider's own retention, billing and privacy terms apply. The API key is read from the private environment/file, is not written into workspace state or artifacts, and is redacted from bounded errors and logs. `Session.challenge` exposes only `provider: "byok-llm"` and the non-secret `model` name. Disabling the environment/file configuration restores fully local challenge handling.

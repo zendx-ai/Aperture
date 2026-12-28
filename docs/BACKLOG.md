@@ -47,7 +47,7 @@ These proposed improvements need scoped implementation tickets. They do not crea
 
 ## Automatic challenge providers
 
-External automatic CAPTCHA providers remain **backlog-only**. The existing provider contract is not a working external provider. The local [built-in capability-based challenge solver](adr/0014-built-in-challenge-solver.md) is current runtime behavior for recognized click/slider verification frames and reports evidence on `Session.challenge`; manual Attention, takeover and resume remain available.
+External automatic CAPTCHA providers remain **backlog-only**. The existing provider contract is not a working external provider. The local [built-in capability-based challenge solver](adr/0014-built-in-challenge-solver.md) is current runtime behavior for recognized click, slider and passive verification surfaces and reports evidence on `Session.challenge`; manual Attention, takeover and resume remain available.
 
 A future integration needs explicit provider choice, private credentials, supported families, time/cost/concurrency limits, cancellation and attribution. Provider success does not prove destination acceptance or completion. Preserve control generations and operation identity; never replay uncertain submissions automatically. No provider was purchased or invoked by this work.
 

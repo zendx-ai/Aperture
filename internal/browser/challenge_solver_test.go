@@ -7,12 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"aperture/internal/domain"
+	"github.com/go-rod/rod/lib/proto"
 )
 
 func TestChallengeFrameProfiles(t *testing.T) {
@@ -59,6 +62,16 @@ func TestChallengeFrameProfiles(t *testing.T) {
 	}
 	if _, found := solver.profileForFrameURL("https://example.test/captcha/?initialCid=test"); found {
 		t.Fatal("untrusted host was classified as a challenge frame")
+	}
+	if recaptcha, found := solver.profileForFrameURL("https://www.google.com/recaptcha/api2/anchor?k=test"); !found || recaptcha.Kind != "recaptcha" {
+		t.Fatal("reCAPTCHA anchor frame was not classified")
+	}
+	if hcaptcha, found := solver.profileForFrameURL("https://newassets.hcaptcha.com/captcha/v1/test/static/index.html"); !found || hcaptcha.Kind != "hcaptcha" {
+		t.Fatal("hCaptcha frame was not classified")
+	}
+	vercel := &proto.TargetTargetInfo{Title: "Vercel Security Checkpoint", URL: "https://www.example.com/"}
+	if vercelProfile, found := solver.profileForInterstitial(vercel); !found || vercelProfile.Kind != "vercel" {
+		t.Fatal("Vercel Security Checkpoint was not classified")
 	}
 }
 
@@ -457,5 +470,242 @@ document.addEventListener("mouseup",function(){if(!dragging)return;dragging=fals
 	}
 	if info.RuntimeEnabled {
 		t.Fatal("visual puzzle solving enabled Runtime")
+	}
+}
+
+func TestChallengeSolverReportsPassiveTopLevelCheckpoint(t *testing.T) {
+	requireNativeChrome(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>Vercel Security Checkpoint</title></head>
+<body><h1>We're verifying your browser</h1><p>This can take a few seconds.</p>
+<script>setTimeout(function(){history.replaceState(null,"","/ready");document.title="Destination ready";document.body.innerHTML="<h1>Protected destination</h1>";}, 2200);</script></body></html>`)
+	}))
+	defer site.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	runtime := testRuntime(t, root)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	id := "vercel-passive"
+	profile := domain.Profile{ID: id, Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1000, Height: 760}, Interaction: "instant", StartURL: site.URL}
+	info, err := runtime.Launch(ctx, sessionLaunch(root, id, profile))
+	if err != nil {
+		t.Fatalf("launch passive checkpoint fixture: %v", err)
+	}
+	t.Cleanup(func() { _, _ = runtime.Stop(context.Background(), id) })
+	deadline := time.Now().Add(10 * time.Second)
+	sawDetected := false
+	for time.Now().Before(deadline) {
+		info, err = runtime.Info(ctx, id)
+		if err == nil && info.Challenge != nil {
+			if info.Challenge.Kind == "vercel" && info.Challenge.Phase == challengePhaseDetected {
+				sawDetected = true
+			}
+			if info.Challenge.Phase == challengePhaseSolved {
+				break
+			}
+		}
+		time.Sleep(45 * time.Millisecond)
+	}
+	if !sawDetected || err != nil || info.Challenge == nil || info.Challenge.Phase != challengePhaseSolved {
+		t.Fatalf("passive Vercel checkpoint was not detected then cleared: sawDetected=%v info=%+v err=%v", sawDetected, info.Challenge, err)
+	}
+	if info.Challenge.Kind != "vercel" || info.Challenge.Label != "Vercel" || info.Challenge.Attempts != 0 || info.RuntimeEnabled {
+		t.Fatalf("unexpected Vercel state: challenge=%+v runtimeEnabled=%v", *info.Challenge, info.RuntimeEnabled)
+	}
+	if !strings.Contains(info.Challenge.Detail, "normal page") {
+		t.Fatalf("Vercel solved state lacks clearance evidence: %+v", *info.Challenge)
+	}
+}
+
+func TestChallengeSolverHandlesSameProcessVerificationFrame(t *testing.T) {
+	requireNativeChrome(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>Checkbox verification fixture</title>
+<style>#anchor{margin:100px auto;display:block;width:304px;height:78px;border:0}</style></head><body>
+<iframe id="anchor" title="reCAPTCHA" src="/recaptcha/api2/anchor?k=fixture"></iframe><p id="status">waiting</p>
+<script>window.addEventListener("message",function(event){if(event.data&&event.data.type==="aperture-recaptcha-fixture"){document.querySelector("#status").textContent="verified:"+event.data.trusted;}});</script></body></html>`)
+		case "/recaptcha/api2/anchor":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>reCAPTCHA</title><style>html,body{margin:0;width:304px;height:78px}#check{width:290px;height:70px;margin:4px;cursor:pointer}</style></head>
+<body><div id="check" role="checkbox" aria-checked="false" aria-label="I'm not a robot">I'm not a robot</div>
+<script>document.getElementById("check").addEventListener("click",function(event){this.setAttribute("aria-checked","true");this.className="success";parent.postMessage({type:"aperture-recaptcha-fixture",trusted:event.isTrusted},"*");});</script></body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer site.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	runtime := testRuntime(t, root)
+	runtime.challengeTestOrigins = map[string]bool{site.URL: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	id := "same-process-recaptcha"
+	profile := domain.Profile{ID: id, Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1000, Height: 760}, Interaction: "instant", StartURL: site.URL}
+	info, err := runtime.Launch(ctx, sessionLaunch(root, id, profile))
+	if err != nil {
+		t.Fatalf("launch same-process fixture: %v", err)
+	}
+	t.Cleanup(func() { _, _ = runtime.Stop(context.Background(), id) })
+	deadline := time.Now().Add(12 * time.Second)
+	var status string
+	for time.Now().Before(deadline) {
+		observed, evalErr := runtime.Evaluate(ctx, id, domain.EvaluateInput{Expression: `document.querySelector("#status").textContent`})
+		if evalErr == nil {
+			status = testEvalString(observed.Value)
+			if status == "verified:true" {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if status != "verified:true" {
+		latest, _ := runtime.Info(ctx, id)
+		t.Fatalf("same-process verification frame was not clicked: status=%q challenge=%+v", status, latest.Challenge)
+	}
+	for time.Now().Before(deadline) {
+		info, _ = runtime.Info(ctx, id)
+		if info.Challenge != nil && info.Challenge.Phase == challengePhaseSolved {
+			break
+		}
+		time.Sleep(70 * time.Millisecond)
+	}
+	if info.Challenge == nil || info.Challenge.Kind != "recaptcha" || info.Challenge.Label != "reCAPTCHA" || info.Challenge.Phase != challengePhaseSolved || info.Challenge.Attempts != 1 {
+		t.Fatalf("unexpected same-process profile state: %+v", info.Challenge)
+	}
+	if info.RuntimeEnabled {
+		t.Fatal("same-process solving enabled Runtime")
+	}
+}
+
+func TestChallengeSolverUsesBYOKVisionForImageGrid(t *testing.T) {
+	requireNativeChrome(t)
+	const gridWidth, gridHeight = 1000.0, 800.0
+	var llmCalls atomic.Int32
+	var llmAuth, llmImage bool
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		llmAuth = r.Header.Get("Authorization") == "Bearer test-key"
+		var body struct {
+			Messages []struct {
+				Content []struct {
+					Type     string `json:"type"`
+					ImageURL *struct {
+						URL string `json:"url"`
+					} `json:"image_url"`
+				} `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "bad json", 400)
+			return
+		}
+		for _, part := range body.Messages[0].Content {
+			if part.Type == "image_url" && part.ImageURL != nil && strings.HasPrefix(part.ImageURL.URL, "data:image/jpeg;base64,") {
+				llmImage = true
+			}
+		}
+		n := llmCalls.Add(1)
+		var action string
+		switch n {
+		case 1:
+			// Correct tile center in viewport CSS coordinates: (500, 430).
+			action = `{"action":"click","x":500,"y":538,"reason":"click matching tile"}`
+		case 2:
+			// Verify control center: (500, 505).
+			action = `{"action":"click","x":500,"y":631,"reason":"verify selected tile"}`
+		default:
+			action = `{"action":"give_up","reason":"unexpected extra step"}`
+		}
+		response, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": action}}}})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(response)
+	}))
+	defer llm.Close()
+	_ = gridWidth
+	_ = gridHeight
+	keyPath := filepath.Join(t.TempDir(), "byok.key")
+	if err := os.WriteFile(keyPath, []byte("test-key\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APERTURE_CHALLENGE_LLM_API_KEY", "")
+	t.Setenv("APERTURE_CHALLENGE_LLM_KEY_FILE", keyPath)
+	t.Setenv("APERTURE_CHALLENGE_LLM_URL", llm.URL)
+	t.Setenv("APERTURE_CHALLENGE_LLM_MODEL", "fixture-vision")
+	t.Setenv("APERTURE_CHALLENGE_LLM_STEPS", "5")
+	t.Setenv("APERTURE_CHALLENGE_LLM_RUNS", "1")
+	t.Setenv("APERTURE_CHALLENGE_LLM_SETTLE_MS", "250")
+	t.Setenv("APERTURE_CHALLENGE_LLM_TIMEOUT_SECONDS", "10")
+
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>Image verification fixture</title>
+<style>html,body{margin:0;width:1000px;height:800px}#frame{position:absolute;left:330px;top:180px;width:340px;height:360px;border:0}</style></head>
+<body><iframe id="frame" title="reCAPTCHA" src="/recaptcha/api2/anchor?k=fixture"></iframe><textarea id="token" name="g-recaptcha-response"></textarea><p id="status">waiting</p>
+<script>window.addEventListener("message",function(event){if(event.data&&event.data.type==="aperture-vision-fixture"){document.querySelector("#status").textContent="verified:"+event.data.trusted;document.querySelector("#token").value="fixture-token";}});</script></body></html>`)
+		case "/recaptcha/api2/anchor":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>reCAPTCHA</title><style>
+html,body{margin:0;width:340px;height:360px;font:14px system-ui}#check{position:absolute;left:20px;top:20px;width:300px;height:60px;cursor:pointer;border:1px solid #555}
+#grid{position:absolute;left:20px;top:100px;width:300px;height:198px;display:none;grid-template-columns:repeat(3,96px);gap:6px}
+.tile{width:96px;height:96px;background:#bbb;cursor:pointer}.tile.selected{outline:4px solid #00aa55}
+#verify{position:absolute;left:120px;top:310px;width:100px;height:30px;display:none;cursor:pointer;border:1px solid #555;text-align:center;line-height:30px}
+#verify.success{background:#8f8}</style></head>
+<body><div id="check" role="checkbox" aria-checked="false" aria-label="I'm not a robot">I'm not a robot</div>
+<div id="grid"><div class="tile" data-index="0"></div><div class="tile" data-index="1"></div><div class="tile" data-index="2"></div><div class="tile" data-index="3"></div><div class="tile" data-index="4"></div><div class="tile" data-index="5"></div></div>
+<div id="verify">Verify</div>
+<script>
+let selected=false;
+document.querySelector("#check").addEventListener("click",function(event){if(!event.isTrusted)return;this.setAttribute("aria-checked","true");this.style.display="none";document.querySelector("#grid").style.display="grid";document.querySelector("#verify").style.display="block";});
+for(const tile of document.querySelectorAll(".tile")){tile.addEventListener("click",function(event){if(!event.isTrusted)return;if(this.dataset.index==="4"){selected=true;this.classList.add("selected");}});}
+document.querySelector("#verify").addEventListener("click",function(event){if(!event.isTrusted||!selected)return;this.classList.add("success");parent.postMessage({type:"aperture-vision-fixture",trusted:true},"*");});
+</script></body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer site.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	runtime := testRuntime(t, root)
+	runtime.challengeTestOrigins = map[string]bool{site.URL: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	id := "byok-vision-grid"
+	profile := domain.Profile{ID: id, Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1000, Height: 800}, Interaction: "instant", StartURL: site.URL}
+	info, err := runtime.Launch(ctx, sessionLaunch(root, id, profile))
+	if err != nil {
+		t.Fatalf("launch BYOK fixture: %v", err)
+	}
+	t.Cleanup(func() { _, _ = runtime.Stop(context.Background(), id) })
+	deadline := time.Now().Add(18 * time.Second)
+	for time.Now().Before(deadline) {
+		info, _ = runtime.Info(ctx, id)
+		if info.Challenge != nil && info.Challenge.Phase == challengePhaseSolved {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	status, _ := runtime.Evaluate(ctx, id, domain.EvaluateInput{Expression: `document.querySelector("#status").textContent`})
+	if info.Challenge == nil || info.Challenge.Phase != challengePhaseSolved || testEvalString(status.Value) != "verified:true" {
+		t.Fatalf("BYOK vision did not solve image grid: challenge=%+v status=%v", info.Challenge, status.Value)
+	}
+	if info.Challenge.Provider != challengeLLMProvider || info.Challenge.Model != "fixture-vision" || info.Challenge.Attempts != 3 {
+		t.Fatalf("unexpected BYOK state: %+v", *info.Challenge)
+	}
+	if !strings.Contains(info.Challenge.Detail, "BYOK LLM") || strings.Contains(info.Challenge.Detail, "test-key") {
+		t.Fatalf("BYOK detail lacked attribution or leaked key: %q", info.Challenge.Detail)
+	}
+	if info.RuntimeEnabled {
+		t.Fatal("BYOK vision enabled Runtime")
+	}
+	if llmCalls.Load() != 2 || !llmAuth || !llmImage {
+		t.Fatalf("LLM calls/auth/image mismatch: calls=%d auth=%v image=%v", llmCalls.Load(), llmAuth, llmImage)
 	}
 }

@@ -23,6 +23,7 @@ type ChallengeState struct {
 	Kind        string `json:"kind"`
 	Label       string `json:"label,omitempty"`
 	Provider    string `json:"provider"`
+	Model       string `json:"model,omitempty"`
 	Phase       string `json:"phase"`
 	Attempts    int    `json:"attempts"`
 	PageOrigin  string `json:"pageOrigin,omitempty"`

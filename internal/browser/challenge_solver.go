@@ -67,6 +67,22 @@ var builtinChallengeProfiles = []challengeProfile{
 		FramePathFragments:        []string{"/captcha/", "/interstitial/", "/blocker/"},
 		PassiveFramePathFragments: []string{"/interstitial/"},
 	},
+	{
+		Kind: "vercel", Label: "Vercel",
+		InterstitialTitleParts: []string{"vercel security checkpoint", "we're verifying your browser", "failed to verify your browser"},
+	},
+	{
+		Kind: "recaptcha", Label: "reCAPTCHA",
+		FrameHostSuffixes:  []string{"google.com", "recaptcha.net"},
+		FramePathFragments: []string{"/recaptcha/"},
+		ResponseTokenNames: []string{"g-recaptcha-response"},
+	},
+	{
+		Kind: "hcaptcha", Label: "hCaptcha",
+		FrameHostSuffixes:  []string{"hcaptcha.com"},
+		FramePathFragments: []string{"/captcha/", "/checkbox/"},
+		ResponseTokenNames: []string{"h-captcha-response", "g-recaptcha-response"},
+	},
 }
 
 type challengeSolver struct {
@@ -82,6 +98,9 @@ type challengeSolver struct {
 	lastAction       time.Time
 	lastActionDetail string
 	wasInterstitial  bool
+	llm              *challengeLLM
+	visionTried      map[string]time.Time
+	visionRuns       int
 	wakeCh           chan struct{}
 	cancel           context.CancelFunc
 }
@@ -89,6 +108,7 @@ type challengeSolver struct {
 func newChallengeSolver(s *running) *challengeSolver {
 	return &challengeSolver{
 		s: s, attempts: map[string]int{}, actedAt: map[string]time.Time{}, unsupportedSince: map[string]time.Time{},
+		llm: newChallengeLLMFromEnv(), visionTried: map[string]time.Time{},
 		wakeCh: make(chan struct{}, 1),
 	}
 }
@@ -306,13 +326,20 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	candidate, found, err := solver.findFrame(ctx, p)
+	candidates, err := solver.findAllFrames(ctx, p)
 	if err != nil {
 		return
 	}
-	if !found {
+	if len(candidates) == 0 {
 		solver.handleNoFrame(ctx, p)
 		return
+	}
+	candidate := candidates[0]
+	for _, possible := range candidates {
+		if !isRetryFrame(possible.profile, possible.url) {
+			candidate = possible
+			break
+		}
 	}
 	if candidate.parentTarget != p.page.TargetID {
 		return
@@ -334,6 +361,16 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 			pageOrigin = origin
 		}
 	}
+	interstitial := profileInterstitial(candidate.profile, pageInfo) || profilePassiveFrame(candidate.profile, candidate.url)
+	visionFallback := func() bool {
+		if solver.llm == nil {
+			return false
+		}
+		if solver.trySolveWithVision(ctx, p, candidate, pageOrigin, frameOrigin, interstitial) {
+			return true
+		}
+		return solver.visionAlreadyTried(solver.visionKey(p, candidate.profile))
+	}
 	key := candidateKey(candidate)
 	if observation.Success || (observation.Height > 0 && solver.wasActed(key) && solver.hasResponseToken(ctx, p, candidate.profile)) {
 		solver.markSolved(candidate.profile, pageOrigin, frameOrigin, candidate.profile.Label+" reported verification success.")
@@ -347,6 +384,9 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 		solver.setPending(p, candidate.url, candidate.profile, "Waiting for the "+candidate.profile.Label+" interaction controls to finish loading.")
 		return
 	}
+	if solver.llm != nil && solver.visionCandidate(candidates) && visionFallback() {
+		return
+	}
 	actionKind := ""
 	if observation.Drag != nil {
 		actionKind = "drag"
@@ -354,6 +394,9 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 		actionKind = "click"
 	}
 	if actionKind == "" {
+		if visionFallback() {
+			return
+		}
 		solver.mu.Lock()
 		started, existed := solver.unsupportedSince[key]
 		if !existed {
@@ -374,6 +417,9 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 
 	actions, lastAction, withinWindow := solver.actionAllowance(key)
 	if actions >= challengeMaxFrameActions {
+		if visionFallback() {
+			return
+		}
 		if lastAction.IsZero() || time.Since(lastAction) >= challengeSettleAfterAction {
 			solver.markUnresolved(candidate.profile, pageOrigin, frameOrigin, candidate.profile.Label+" did not confirm success after the bounded frame actions.")
 		} else {
@@ -382,6 +428,9 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 		return
 	}
 	if !withinWindow {
+		if visionFallback() {
+			return
+		}
 		solver.markUnresolved(candidate.profile, pageOrigin, frameOrigin, "Automatic verification actions reached the session budget; retry after the challenge window.")
 		return
 	}
@@ -421,7 +470,6 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 		detail = "Clicked the " + candidate.profile.Label + " verification control with trusted pointer input."
 	}
 	revision := p.rev()
-	interstitial := profileInterstitial(candidate.profile, pageInfo) || profilePassiveFrame(candidate.profile, candidate.url)
 	record := func() {
 		solver.recordAttempt(key, candidate.profile, pageOrigin, frameOrigin, interstitial, detail)
 	}
@@ -442,14 +490,15 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 	}
 }
 
-func (solver *challengeSolver) findFrame(ctx context.Context, p *pageState) (challengeFrameCandidate, bool, error) {
+func (solver *challengeSolver) findAllFrames(ctx context.Context, p *pageState) ([]challengeFrameCandidate, error) {
 	s := solver.s
 	list, err := (proto.TargetGetTargets{}).Call(s.browser.Context(ctx))
 	if err != nil {
-		return challengeFrameCandidate{}, false, err
+		return nil, err
 	}
+	var candidates []challengeFrameCandidate
+	seen := map[string]bool{}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, info := range list.TargetInfos {
 		if info.Type != "iframe" {
 			continue
@@ -463,15 +512,36 @@ func (solver *challengeSolver) findFrame(ctx context.Context, p *pageState) (cha
 			continue
 		}
 		parent := s.targetSessions[tracked.parent]
-		if parent == nil || parent.info == nil || parent.info.Type != proto.TargetTargetInfoTypePage {
+		if parent == nil || parent.info == nil || parent.info.Type != proto.TargetTargetInfoTypePage || parent.info.TargetID != p.page.TargetID {
 			continue
 		}
-		if parent.info.TargetID != p.page.TargetID {
-			continue
-		}
-		return challengeFrameCandidate{targetID: info.TargetID, sessionID: tracked.session, parentTarget: parent.info.TargetID, parent: tracked.parent, page: p, url: info.URL, profile: profile}, true, nil
+		seen[string(info.TargetID)] = true
+		candidates = append(candidates, challengeFrameCandidate{targetID: info.TargetID, sessionID: tracked.session, parentTarget: parent.info.TargetID, parent: tracked.parent, page: p, url: info.URL, profile: profile})
 	}
-	return challengeFrameCandidate{}, false, nil
+	s.mu.Unlock()
+	// Same-process child frames have no separate iframe target. Page.getFrameTree
+	// exposes their frame IDs in the owning page session so the same capability
+	// probe and point conversion still apply.
+	tree, err := (proto.PageGetFrameTree{}).Call(p.page.Context(ctx))
+	if err == nil && tree != nil && tree.FrameTree != nil && tree.FrameTree.Frame != nil {
+		var visit func(children []*proto.PageFrameTree)
+		visit = func(children []*proto.PageFrameTree) {
+			for _, child := range children {
+				if child == nil || child.Frame == nil || seen[string(child.Frame.ID)] {
+					continue
+				}
+				if profile, ok := solver.profileForFrameURL(child.Frame.URL); ok {
+					candidates = append(candidates, challengeFrameCandidate{
+						targetID: proto.TargetTargetID(child.Frame.ID), sessionID: p.page.SessionID,
+						parentTarget: p.page.TargetID, parent: p.page.SessionID, page: p, url: child.Frame.URL, profile: profile,
+					})
+				}
+				visit(child.ChildFrames)
+			}
+		}
+		visit(tree.FrameTree.ChildFrames)
+	}
+	return candidates, nil
 }
 
 func (solver *challengeSolver) inspectFrame(ctx context.Context, candidate challengeFrameCandidate) (challengeObservation, proto.PageFrameID, error) {
@@ -1126,7 +1196,7 @@ func (solver *challengeSolver) handleNoFrame(ctx context.Context, p *pageState) 
 		if solver.status != nil && solver.status.Phase != challengePhaseSolved {
 			solver.status.Phase = challengePhaseDetected
 			solver.status.UpdatedAt = now()
-			solver.status.Detail = "Waiting for " + profile.Label + " to attach its verification frame."
+			solver.status.Detail = "Waiting for " + profile.Label + " verification to complete."
 		}
 		solver.mu.Unlock()
 		return
