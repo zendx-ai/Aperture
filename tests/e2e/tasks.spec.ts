@@ -30,6 +30,27 @@ test("practice task runs real pagination, preserves exact values, accepts and co
   };
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await page.getByRole("button", { name: "Set up practice task" }).click();
+  // A running task sends frequent progress events. Its views only need their own data.
+  const unnecessaryReads = new Set<string>();
+  page.on("request", (request) => {
+    if (!request.url().endsWith("/api/command") || request.method() !== "POST") return;
+    const value = request.postDataJSON() as Command;
+    if (
+      value.type === "task.defaults" ||
+      (!value.omitState &&
+        [
+          "task.list",
+          "task.get",
+          "run.list",
+          "run.get",
+          "run.records",
+          "run.events",
+          "run.compare",
+        ].includes(value.type))
+    ) {
+      unnecessaryReads.add(value.type);
+    }
+  });
   await page.getByLabel("Task name", { exact: true }).fill(`Collection practice ${Date.now()}`);
   const identityField = page.locator(".task-field").first();
   await identityField.getByRole("combobox", { name: "Read", exact: true }).selectOption("text");
@@ -101,6 +122,11 @@ test("practice task runs real pagination, preserves exact values, accepts and co
   await expect.poll(() => page.locator(".task-run-picker select").inputValue()).not.toBe(runId);
   await expectCompleted();
   await page.getByRole("tab", { name: "Compare with baseline" }).click();
+  await expect(page.locator(".run-changes")).toContainText("Desk lamp · 台灯");
+  await expect(page.locator(".run-changes")).toContainText("0007.50");
+  await expect(page.locator(".task-run-picker option").filter({ hasText: /Baseline/ })).toHaveCount(
+    1,
+  );
   await expect(page.locator(".run-changes li")).toHaveCount(5);
   await expect(page.locator(".run-changes").getByText("unchanged", { exact: true })).toHaveCount(5);
   await page.getByRole("button", { name: "Accept as baseline" }).click();
@@ -119,7 +145,7 @@ test("practice task runs real pagination, preserves exact values, accepts and co
   await page.keyboard.press("Home");
   await expect(page.getByRole("tab", { name: "Records", exact: true })).toBeFocused();
   await expect(page.locator(".run-table tbody tr")).toHaveCount(5);
-  await page.locator(".main-content").evaluate((element) => {
+  await page.locator(".task-detail").evaluate((element) => {
     element.scrollTop = 0;
   });
   await page.screenshot({ path: ".data/production-validation/tasks-desktop.png" });
@@ -140,6 +166,10 @@ test("practice task runs real pagination, preserves exact values, accepts and co
     .filter({ hasText: exported.artifact!.name });
   await expect(exportedRow).toBeVisible();
   await expect(exportedRow.getByText("Run export", { exact: true })).toBeVisible();
+  await expect(exportedRow).toContainText(before.run!.name);
+  await page.getByLabel("Search artifacts", { exact: true }).fill(before.run!.name);
+  await expect(exportedRow).toBeVisible();
+  expect([...unnecessaryReads]).toEqual([]);
 });
 
 test("late task mutations stay with their original selection and run-list retry clears its error", async ({

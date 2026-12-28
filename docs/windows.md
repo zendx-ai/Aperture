@@ -8,11 +8,13 @@ Each tile in **Windows** shows the active tab of one live Aperture session. Sele
 2. Choose **Open practice pair**. With one free slot, the button opens a single practice window. The practice pages use temporary Chrome sessions and synthetic data.
 3. Type `Window 2, scroll down` and press **Enter**. Look for the highlighted tile and the result naming window 2.
 4. Choose **Collect**, select **All windows** and **Articles**, then choose **Review collection**. You can also type `All windows, collect articles`. Check the window names and site addresses, then choose **Collect records**. Each result opens its own collection. Check the number saved, duplicates and coverage before exporting.
-5. Use the arrow on a tile to open that session in **Browser**. Stop a temporary session when finished. Keep it as a saved profile first if you need the website state.
+5. Use the arrow on a tile to open it in **Browser**. To close a window you control, choose **Stop** beside its address and confirm the window number and name. In the compact grid, select a window first. **Keep running** cancels. Save a Quick session as a profile before stopping if you need its website state.
+
+The address normally hides query values and fragments. Focus the field to inspect the complete address. To compare two destinations side by side, use the eye button on each applicable address bar. Hide them again before sharing your screen. To review an agent-owned window, open it in Browser and check the controller before taking over.
 
 ![Four live research windows in a two-by-two layout with a numbered address bar and command box](assets/workspace-windows.jpg)
 
-The example shows four local pages with synthetic articles. The practice pair uses the built-in practice pages. For empty results, check the capture limits. If a text or node limit omitted content, choose a narrower selector in **Browser**.
+The example shows four local reading and catalog pages. The practice pair uses the built-in practice pages. For empty results, check the capture limits. If a text or node limit omitted content, choose a narrower selector in **Browser**.
 
 ## Plan work across windows
 

@@ -310,8 +310,8 @@ test("workspace defaults stay editable across section jumps and page changes", a
 test("page search works from the keyboard without taking over an open editor", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
-  const trigger = page.getByRole("button", { name: "Find a page", exact: true });
-  const dialog = page.getByRole("dialog", { name: "Find a page" });
+  const trigger = page.getByRole("button", { name: "Pages & profiles", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Pages and profiles" });
   await trigger.click();
   const search = dialog.getByRole("combobox", { name: "Search pages" });
   await expect(search).toBeFocused();

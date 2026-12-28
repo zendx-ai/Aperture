@@ -324,6 +324,7 @@ export function PageLoadingFields({
         Page loading <span className="badge neutral">{describeLoading(policy)}</span>
       </summary>
       <div className="details-fields">
+        <h4>Defaults for all sites in this profile</h4>
         <button
           type="button"
           className="loading-preset"
@@ -367,8 +368,8 @@ export function PageLoadingFields({
           </label>
         </div>
         <p className="field-help">
-          Placeholders keep sizes set by the site. Streams fetched as data may need a Fetch and XHR
-          rule.
+          Placeholders preserve sizes set by the site. To limit a block to one site, use Request
+          rules below. Streams fetched as data may need a Fetch and XHR rule.
         </p>
         <div className="loading-rule-header">
           <h4>Request rules</h4>

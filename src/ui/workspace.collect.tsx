@@ -19,7 +19,7 @@ export function CollectPanel({
   selection: Selection;
 }) {
   const { session, live, page, human } = selection;
-  const { execute, notify, pendingTarget } = useClient();
+  const { execute, pendingTarget } = useClient();
   const busy = pendingTarget({ sessionId: session?.id });
   const [collectSelector, setCollectSelector] = useState(collectionSelectors.articles);
   const [collectName, setCollectName] = useState("");
@@ -80,7 +80,6 @@ export function CollectPanel({
         duplicates: result.data.duplicates ?? 0,
         key: captureKey,
       });
-      notify(`${result.data.collection.recordCount} records in “${result.data.collection.name}”.`);
     }
   }
   useEffect(() => {
@@ -97,8 +96,8 @@ export function CollectPanel({
       <form className="inspector-section tool-form" onSubmit={(event) => void collect(event)}>
         <h3>Collect from this page</h3>
         <p className="muted">
-          Save visible text and a link per match from the active page, with its source and capture
-          time.
+          Save visible matches, links and capture times to Collections. Reading rows with an agent
+          alone does not save them.
         </p>
         {!canCollect && (
           <p className="inline-notice">
@@ -131,16 +130,19 @@ export function CollectPanel({
           {preset?.help ??
             "Custom CSS matches become records. Check a small sample before increasing the limit."}
         </p>
-        <label className="field">
-          CSS selector
-          <input
-            value={collectSelector}
-            onChange={(event) => setCollectSelector(event.target.value)}
-            disabled={busy || !canCollect}
-            spellCheck={false}
-            placeholder="Empty uses Auto; or article, .result"
-          />
-        </label>
+        <details className="collection-custom">
+          <summary>{preset ? "Custom selector" : "Custom selector in use"}</summary>
+          <label className="field">
+            CSS selector
+            <input
+              value={collectSelector}
+              onChange={(event) => setCollectSelector(event.target.value)}
+              disabled={busy || !canCollect}
+              spellCheck={false}
+              placeholder="Leave blank for Auto"
+            />
+          </label>
+        </details>
         <label className="field">
           Save to
           <select
@@ -218,7 +220,6 @@ export function CollectPanel({
         <div ref={resultPanel} className="inspector-section collection-result">
           <div className="section-heading">
             <h3>{lastCollection.name}</h3>
-            <span className="badge warning">{lastCollection.completeness}</span>
           </div>
           <strong>
             {lastCollection.recordCount} saved{" "}
@@ -227,6 +228,13 @@ export function CollectPanel({
           <p role="status">
             {lastCapture?.added} added · {lastCapture?.duplicates} duplicates skipped in this
             capture.
+          </p>
+          <p className="muted">
+            This capture reads visible matches on this page only.
+            {lastCollection.expectedCount !== null &&
+              (lastCollection.expectedCount === lastCollection.recordCount
+                ? " The saved count matches your estimate."
+                : ` You expected ${lastCollection.expectedCount} records in this collection.`)}
           </p>
           {lastCollection.textClipped && (
             <p className="inline-notice">

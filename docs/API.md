@@ -6,6 +6,8 @@ Use the [complete command reference](reference/commands.md) for exact fields, de
 
 ## HTTP
 
+Read-only commands such as `task.list` and `run.records` accept `omitState: true` when only their result is needed. If a caller cancels a workspace read, a response that still reaches the caller can report HTTP 408 with `STATE_INTERRUPTED`. Request the current view again. A canceled write may already have taken effect. Check its outcome before retrying.
+
 The trusted Windows view can use [local speech](windows.md#local-speech). `POST /api/voice/transcribe` accepts one `language` query parameter (English by default), such as `zh`, `es-MX` or `auto`. Optional `translate=true` requests local translation to English. Send `Content-Type: audio/wav`, a 44-byte RIFF/WAVE PCM header and up to 20 seconds of mono 16 kHz signed 16-bit little-endian audio. It returns `{"text":"..."}`. The controller accepts this request only with a human UI session. A busy recognizer returns 409. A configured `APERTURE_VOICE_LARGE_MODEL` handles original-language recognition for additional languages and automatic detection. The primary model handles English, Mandarin and local translation. Unsupported input, missing configuration and recognizer errors are surfaced separately. Transcription never performs a browser action.
 
 Use an [expected target](reference/commands.md#guard-a-delayed-action-or-collection) on `session.act`, `session.rows` or `session.extract` to reject changed sessions, active tabs and document revisions.
@@ -21,7 +23,7 @@ Use an [expected target](reference/commands.md#guard-a-delayed-action-or-collect
 | `GET /api/state` | Profiles, engines, sessions, collection summaries, proposals, bounded operation history, artifacts, checkpoints and settings |
 | `GET /api/events` | Server-Sent Events stream for committed workspace changes (`Last-Event-ID`, bounded queue, 15s heartbeat, up to 8 streams/credential; `read` scope) |
 | `POST /api/command` | One typed workspace command returning `data` and an optional `state` summary. |
-| `GET /api/sessions/:id/preview.jpg?overview=1` | Human-only live image with `X-Aperture-Page-Id` and `X-Aperture-Page-Revision`. Check both against current session state before showing the image. Overview images have no coordinate-picking receipt. |
+| `GET /api/sessions/:id/preview.jpg?overview=1` | Human-only live image with `X-Aperture-Page-Id` and `X-Aperture-Page-Revision`. Check both against current session state. The desktop viewer also supplies `page`, `rev` and `generation` together to reject a stale target before displaying the image. Overview images have no coordinate-picking receipt. |
 | `GET /api/sessions/:id/preview.jpg` | Current page image. Read the response MIME type. Requires `read` authority, like observation |
 | `GET /api/sessions/:id/screencast` | WebSocket interactive screencast for human-controlled worker sessions (`human` UI cookie only; admin tokens rejected; single viewer; serialized fenced input) |
 | `GET /api/artifacts/:id/file` | Stored kind determines authority: ordinary outputs read, checkpoint/cookie/archive payloads admin, unknown kinds rejected; supports byte ranges for video seeking |
@@ -51,6 +53,8 @@ Use saved profiles for persistent identities, Quick sessions for disposable work
 Retention settings, preview, and pruning (`retention.update`, `retention.preview`, `retention.prune`) require `admin` authority, leave scheduled daily pruning disabled by default, protect replay-prevention tombstones, unresolved items, accepted baselines, and transitive bindings/evidence, and require explicit preview confirmation before pruning. Automatic CAPTCHA providers remain backlog-only.
 
 ## Session flow
+
+An active page’s `revision` changes on a navigation or a same-document route update. Its `documentRevision` identifies the last document replacement for that page. Use the page ID and the current `revision` for targeting. The human overview endpoint accepts the optional query parameters `page` (page ID), `rev` (current revision) and `generation` (session generation) together. Missing parts of a supplied target return 400. A mismatched target returns 409. Refresh the workspace before requesting a new frame.
 
 1. Send `{"type":"profile.create","input":{"name":"Research","engine":"chromium","startUrl":"https://example.com"}}`.
 2. Send `{"type":"session.start","profileId":"…"}`. For a delayed launch, include [the reviewed profile guard](reference/commands.md#guard-a-delayed-action-or-collection). Agent principals default to headless. Choose `display: "window"` or `"background"` explicitly when supported by the engine. Agent starts return a private lease containing session ID, token, generation and owner.

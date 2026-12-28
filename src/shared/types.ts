@@ -129,6 +129,7 @@ export interface Profile {
 }
 
 export interface PageInfo {
+  documentRevision?: number;
   revision?: number;
   id: string;
   url: string;

@@ -29,7 +29,7 @@ export function ProfileLink({
   execute,
   pending,
 }: {
-  profileId: string;
+  profileId: string | null;
   url: string;
   execute: Execute;
   pending: boolean;
@@ -48,6 +48,7 @@ export function ProfileLink({
   const starting = state.kind === "starting";
   const busy = starting || state.kind === "opening" || pending;
   async function open() {
+    if (!profileId) return;
     setState({ kind: "opening" });
     const result = await execute(
       { type: "profile.open", profileId, url },
@@ -63,6 +64,7 @@ export function ProfileLink({
     if (result) setState({ kind: "opened", message: "Link opened in this profile." });
   }
   async function start() {
+    if (!profileId) return;
     setState({ kind: "starting" });
     const result = await execute(
       { type: "session.start", profileId },
@@ -73,18 +75,20 @@ export function ProfileLink({
   return (
     <div data-open-in-profile="true">
       <div className="button-row">
-        <button
-          className="button small secondary"
-          disabled={busy || !copyURL}
-          onClick={() => void open()}
-        >
-          <ExternalLink size={12} />
-          {starting
-            ? "Starting browser…"
-            : state.kind === "opening"
-              ? "Opening…"
-              : "Open in profile"}
-        </button>
+        {profileId && (
+          <button
+            className="button small secondary"
+            disabled={busy || !copyURL}
+            onClick={() => void open()}
+          >
+            <ExternalLink size={12} />
+            {starting
+              ? "Starting browser…"
+              : state.kind === "opening"
+                ? "Opening…"
+                : "Open in profile"}
+          </button>
+        )}
         <button
           className="button small quiet"
           disabled={!copyURL}
@@ -100,7 +104,7 @@ export function ProfileLink({
           <Copy size={12} /> Copy link
         </button>
       </div>
-      {state.kind === "stopped" && (
+      {profileId && state.kind === "stopped" && (
         <div className="inline-confirmation">
           <span>This profile is stopped.</span>
           <button className="button small primary" disabled={busy} onClick={() => void start()}>
@@ -108,7 +112,7 @@ export function ProfileLink({
           </button>
         </div>
       )}
-      {(state.kind === "error" || state.kind === "opened") && (
+      {profileId && (state.kind === "error" || state.kind === "opened") && (
         <small role="status">{state.message}</small>
       )}
       {copyStatus && <small role="status">{copyStatus}</small>}

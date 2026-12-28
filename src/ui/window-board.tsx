@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronUp,
   Columns2,
+  Eye,
+  EyeOff,
   Globe2,
   Grid2X2,
   LayoutGrid,
@@ -15,6 +17,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Square,
   SquareArrowOutUpRight,
 } from "lucide-react";
 import { useClient } from "./client";
@@ -43,7 +46,12 @@ type Props = {
 function pageAddress(url: string) {
   const parsed = URL.parse(url);
   if (!parsed || url === "about:blank") return "New tab";
-  return parsed.host + (parsed.pathname === "/" ? "" : parsed.pathname);
+  return (
+    parsed.host +
+    (parsed.pathname === "/" ? "" : parsed.pathname) +
+    (parsed.search ? "?…" : "") +
+    (parsed.hash ? "#…" : "")
+  );
 }
 
 // A list of buttons requires an explicit activation. Browsing the choices
@@ -161,6 +169,76 @@ function WindowScroll(props: NavigationProps) {
     </div>
   );
 }
+function StopWindow({ tile, blocked }: { tile: Tile; blocked: boolean }) {
+  const { state, execute, notify } = useClient();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  if (!tile.eligible || tile.session.purpose === "run") return null;
+  const profile = state?.profiles.find((profile) => profile.id === tile.session.profileId);
+  const temporary = !profile || profile.disposable;
+  return (
+    <>
+      <button
+        type="button"
+        className="window-icon window-stop"
+        aria-label={`Stop window ${tile.number}`}
+        title={`Stop window ${tile.number} · ${tile.name}`}
+        data-menu-action="Stop window…"
+        data-menu-danger=""
+        disabled={blocked}
+        onClick={() => dialog.current?.showModal()}
+      >
+        <Square size={12} /> <span>Stop</span>
+      </button>
+      <dialog ref={dialog} className="confirmation-dialog" aria-labelledby={title}>
+        <h2 id={title}>
+          Stop window {tile.number} · {tile.name}?
+        </h2>
+        <p>
+          {temporary
+            ? "Stopping this Quick session deletes its temporary browser data."
+            : "This closes the session and all its tabs. The saved profile stays on this device."}
+        </p>
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => dialog.current?.close()}
+          >
+            Keep running
+          </button>
+          <button
+            type="button"
+            className="button danger"
+            disabled={blocked}
+            onClick={async () => {
+              dialog.current?.close();
+              // The controller can revoke the grant and replace this tile before stop returns.
+              await execute(
+                { type: "session.stop", sessionId: tile.id },
+                {
+                  onError: (message) => {
+                    notify(`Window ${tile.number} · ${tile.name}. ${message}`, "error");
+                    if (document.activeElement === document.body)
+                      document
+                        .querySelector<HTMLButtonElement>(
+                          `[data-session="${CSS.escape(tile.id)}"] .window-identity`,
+                        )
+                        ?.focus();
+                  },
+                  success: `Stopped window ${tile.number} · ${tile.name}.`,
+                },
+              );
+            }}
+          >
+            Stop session
+          </button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
 function WindowNavigation({
   overview = false,
   ...props
@@ -169,6 +247,10 @@ function WindowNavigation({
   const { session, number, page } = tile;
   const { act, inputsBlocked } = useWindowAction(props);
   const [address, setAddress] = useState<string | null>(null);
+  const [revealedURL, setRevealedURL] = useState<string | null>(null);
+  const complete = revealedURL === tile.url;
+  const concealed = !!(URL.parse(tile.url)?.search || URL.parse(tile.url)?.hash);
+  const addressAction = (complete ? "Hide" : "Show") + " full address for window " + number;
   return (
     <div role="group" aria-label={"Controls for window " + number} className="window-nav">
       {overview && (
@@ -229,18 +311,24 @@ function WindowNavigation({
           autoComplete="off"
           spellCheck={false}
           aria-label={"Address for window " + number}
-          value={address ?? pageAddress(tile.url)}
-          title={page?.title || pageAddress(tile.url)}
+          value={address ?? (complete ? tile.url : pageAddress(tile.url))}
+          title={
+            concealed && !complete
+              ? "Focus to see the complete address"
+              : page?.title || pageAddress(tile.url)
+          }
           onChange={(e) => {
             e.target.setCustomValidity("");
             setAddress(e.target.value);
           }}
           onFocus={(e) => {
             select();
-            setAddress(tile.url === "about:blank" ? "" : tile.url);
+            const full = tile.url === "about:blank" ? "" : tile.url;
+            setAddress(full);
             const el = e.currentTarget;
+            el.select();
             requestAnimationFrame(() => {
-              if (document.activeElement === el) el.select();
+              if (document.activeElement === el && el.value === full) el.select();
             });
           }}
           onBlur={(e) => {
@@ -253,6 +341,17 @@ function WindowNavigation({
             }
           }}
         />
+        {concealed && tile.eligible && (
+          <button
+            type="button"
+            className="window-icon window-reveal"
+            aria-label={addressAction}
+            title={addressAction}
+            onClick={() => setRevealedURL(complete ? null : tile.url)}
+          >
+            {complete ? <EyeOff size={14} /> : <Eye size={14} />}
+          </button>
+        )}
       </form>
       {session.pages.length > 1 && (
         <WindowMenu
@@ -274,6 +373,7 @@ function WindowNavigation({
         />
       )}
       {overview && <WindowScroll {...props} />}
+      <StopWindow tile={tile} blocked={inputsBlocked} />
     </div>
   );
 }
@@ -306,7 +406,9 @@ function WindowCard({
   const previewNote = connectionError
     ? "Reconnect to see this window"
     : session.cleanupPending
-      ? "Waiting for cleanup"
+      ? session.status === "crashed"
+        ? "Cleanup incomplete · retry Stop in Browser"
+        : "Waiting for cleanup"
       : session.status === "starting"
         ? "Starting browser…"
         : session.control === "external" || session.external

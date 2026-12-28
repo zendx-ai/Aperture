@@ -1,9 +1,11 @@
 # Documentation Image Provenance
 
-The 19 workspace screenshots were captured on 27 and 28 December 2026 (Singapore time). The profile, file, loading, practice, task and settings views include the changes based on `c706eb6`. The unchanged Windows and voice views come from the earlier capture based on `57bf132`. Each shows the production frontend in an isolated workspace using synthetic local data. The three brand renders are unchanged. No user accounts, production credentials or external websites appear.
+These 23 workspace screenshots use isolated workspaces, synthetic data and temporary local ports. Fourteen screenshots were captured for the 28 December 2026 desktop study. Nine earlier screenshots from 27–28 December retain their original scope. The three brand renders are unchanged. No user accounts, production credentials or external websites appear.
 
 | Image | Source | What it shows |
 | --- | --- | --- |
+| [profile-switcher.jpg](profile-switcher.jpg) | Real UI capture | Keyboard search for three synthetic profiles with the same name, including two in the same group. |
+| [profile-filters.jpg](profile-filters.jpg) | Real UI capture | One visible profile out of 1,000. The warning identifies a different checked profile hidden by the filter. |
 | [profile-menu.jpg](profile-menu.jpg) | Real UI capture | Right-click actions on a stopped saved profile, including Move to Trash. |
 | [viewer-menu.jpg](viewer-menu.jpg) | Real UI capture | Live preview actions, including Pause preview and Capture screenshot. |
 | [trash-menu.jpg](trash-menu.jpg) | Real UI capture | Profile recovery and the separate permanent deletion action. |
@@ -18,10 +20,12 @@ The 19 workspace screenshots were captured on 27 and 28 December 2026 (Singapore
 | [voice-plan.jpg](voice-plan.jpg) | Real UI capture | Review of an ordered collection plan across four live profiles. |
 | [workspace-voice.jpg](workspace-voice.jpg) | Real UI capture | Speech source, command language, status announcements, local planning and preview frequency. |
 | [practice-session.jpg](practice-session.jpg) | Real UI capture | Browser desk with two saved profiles, live native Chromium session on `/lab`, human control, input pacing, and browser identity details. |
-| [practice-collection.jpg](practice-collection.jpg) | Real UI capture | Collections view with five synthetic records (including Unicode/Chinese), `Partial` coverage notice, source URLs, and **Open in profile**. |
+| [practice-collection.jpg](practice-collection.jpg) | Real UI capture | CSV save confirmation, limited coverage, multilingual records and separate source and item destinations. |
 | [practice-confirmed.jpg](practice-confirmed.jpg) | Real UI capture | Activity view showing a declared write proposal marked **Confirmed** after observing its receipt page, alongside operation history. |
 | [practice-checkpoint.jpg](practice-checkpoint.jpg) | Real UI capture | Checkpoints view for a stopped profile with explicit coverage, exclusions, SHA-256 integrity prefix, and **Restore as new profile**. |
-| [workspace-tasks.jpg](workspace-tasks.jpg) | Real UI capture | Tasks view with the **New collection task** editor and **Set up practice task** entry point. |
+| [workspace-tasks.jpg](workspace-tasks.jpg) | Real UI capture | Practice task draft with an open page ready to preview. |
+| [task-sample.jpg](task-sample.jpg) | Real UI capture | Two sample records from the open catalog page before saving a task. |
+| [catalog-comparison.jpg](catalog-comparison.jpg) | Real UI capture | A repeat Run compared with an accepted baseline. Five products were unchanged. |
 | [workspace-settings.jpg](workspace-settings.jpg) | Real UI capture | Settings view showing session defaults, **Enable all enhanced defaults**, hardware/behavior modes, proxy timezone/locale matching, and local capacity. |
 | [readme-hero-light.png](readme-hero-light.png) | Brand render | Light-theme README hero banner (2560 × 720, `@2x`). |
 | [readme-hero-dark.png](readme-hero-dark.png) | Brand render | Dark-theme README hero banner (2560 × 720, `@2x`). |
@@ -29,10 +33,14 @@ The 19 workspace screenshots were captured on 27 and 28 December 2026 (Singapore
 
 ## Capture Environment
 
-The desktop viewport was 1440 × 940 CSS pixels, with animations disabled and JPEG quality 92. The service launched native Chrome 159.0.8154.113 headlessly on Intel macOS. Use the addresses printed by your own local service when following the guide.
+The desktop viewport was 1440 × 940 CSS pixels, with animations disabled and JPEG quality 92. Native Chromium used Chrome 159.0.8154.113 headlessly on Intel macOS. Use the addresses printed by your own local service when following the guides.
 
-- The practice, task and settings captures used the built-in practice site at 2× scale. They show five saved articles, a synthetic note verified from its receipt and a checkpoint taken after the browser stopped.
-- The Windows, connection review and speech captures used four synthetic research pages on port 56105 at 2× scale. The test connection was reviewed without contacting a provider.
-- The Quick session, profile and viewer menus, Trash, Page files, Page loading and Page overrides captures used the [local demo](../../scripts/loading-demo.py) at 1× scale. The source comparison used the demo's public script and an in-memory file selected in the editor.
+The 28 December study used production UI builds based on `8860419` with local changes. New stills use a 1× capture scale. These SHA-256 prefixes identify the generated index files, which reference content-hashed bundles.
+
+- `8dfeb402f72a` covers the profile, viewer and Trash menus, page loading, page files, practice session, Collect inspector, saved collection and four-window grid. They use the local practice pages and the [reading room demo](../../scripts/loading-demo.py).
+- `f1852a120746` covers the Task editor, preview and baseline comparison. They use the built-in catalog.
+- `8976e9612108` covers the bulk selection warning at 1,000 profiles. Two local CSV imports supplied the synthetic inventory. No session was launched.
+- `e9bfee1cdaae` covers the keyboard search results for repeated names. The ID fragments belong to an isolated local example.
+- Earlier confirmation, checkpoint, Settings, Quick session and response override images were captured from the work based on `c706eb6`. Earlier speech and connection review stills use `57bf132` with local examples. These older stills can show the original navigation shortcut.
 
 To refresh the images, follow [Documentation maintenance](../DOCUMENTATION.md#capture-an-illustration). Inspect the results before publishing and update this record.

@@ -103,6 +103,7 @@ type runtimeErrorPolicy struct {
 
 var runtimeErrorPolicies = map[string]runtimeErrorPolicy{
 	"stale_target":   {409, true},
+	"stale_preview":  {409, true},
 	"session_closed": {409, true}, "page_closed": {409, true}, "stale_observation": {409, false},
 	"target_not_found": {409, true}, "target_ambiguous": {409, true}, "invalid_action": {400, true},
 	"action_cancelled": {409, true}, "validation_error": {400, true}, "lease_required": {403, true},
@@ -994,8 +995,13 @@ func (w *Workspace) PreviewWithMeta(ctx context.Context, sessionID string, p dom
 	if err := w.rejectExternalCommand(domain.Command{Type: "session.screenshot", SessionID: sessionID}); err != nil {
 		return empty, err
 	}
-	if _, err := w.running(sessionID); err != nil {
+	session, err := w.running(sessionID)
+	if err != nil {
 		return empty, err
+	}
+	target, bound := domain.ExpectedTargetFromContext(ctx)
+	if bound && session.Generation != target.Generation {
+		return empty, fail("stale_target", "The browser controller changed. Refresh the preview.", 409)
 	}
 	runtimeCtx := ctx
 	if p.Kind == "human" {
@@ -1003,7 +1009,7 @@ func (w *Workspace) PreviewWithMeta(ctx context.Context, sessionID string, p dom
 	}
 	var frame domain.PreviewFrame
 	frame, err = w.runtime.PreviewWithMeta(runtimeCtx, sessionID, use)
-	if errors.Is(err, domain.ErrNotImplemented) {
+	if !bound && errors.Is(err, domain.ErrNotImplemented) {
 		var data []byte
 		data, err = w.runtime.Preview(runtimeCtx, sessionID)
 		if err == nil {
@@ -1018,6 +1024,17 @@ func (w *Workspace) PreviewWithMeta(ctx context.Context, sessionID string, p dom
 			return empty, scopeErr
 		}
 		return empty, asError(err)
+	}
+	if bound {
+		// The browser checks for navigation during capture. Also reject a poll
+		// arriving after the UI's last known document or owner has changed.
+		current, err := w.running(sessionID)
+		if err != nil {
+			return empty, err
+		}
+		if current.Generation != target.Generation || frame.PageID != target.PageID || frame.Revision != target.Revision || len(frame.Data) == 0 {
+			return empty, fail("stale_target", "The page or controller changed. Refresh the preview.", 409)
+		}
 	}
 	return frame, nil
 }

@@ -28,7 +28,8 @@ export function DetailsPanel({
   onSelectProfile: (id: string) => void;
 }) {
   const { profile, session, engine, live, engineVersion, reserved } = selection;
-  const { execute, pendingTarget, state } = useClient();
+  const { execute, pendingTarget, state, profileLabels } = useClient();
+  const profileLabel = profile ? (profileLabels.get(profile.id)?.title ?? profile.name) : undefined;
   const inventory = useProxyInventory(
     proxies,
     state?.proxyCount ?? proxies.length,
@@ -90,6 +91,12 @@ export function DetailsPanel({
           <>
             <dl className="detail-list">
               <Row label="Engine">{engine?.name ?? session?.engine}</Row>
+              <Row label="Status">
+                <span className={`badge ${live ? "positive" : "neutral"}`}>
+                  {session?.cleanupPending ? "Cleanup pending" : (session?.status ?? "Not started")}
+                </span>
+              </Row>
+              {session?.failureReason && <Row label="Failure">{session.failureReason}</Row>}
               {session?.engineFamily && <Row label="Engine family">{session.engineFamily}</Row>}
               {session?.qualification && (
                 <Row label="Qualification">{qualificationName(session.qualification)}</Row>
@@ -154,12 +161,6 @@ export function DetailsPanel({
                   )}
                 </>
               )}
-              <Row label="Status">
-                <span className={`badge ${live ? "positive" : "neutral"}`}>
-                  {session?.cleanupPending ? "Cleanup pending" : (session?.status ?? "Not started")}
-                </span>
-              </Row>
-              {session?.failureReason && <Row label="Failure">{session.failureReason}</Row>}
               {profile && (
                 <>
                   <Row label="Storage">
@@ -287,7 +288,7 @@ export function DetailsPanel({
       </div>
       {session && (
         <div className="inspector-section">
-          <h3>Session resources</h3>
+          <h3>{reserved ? "Session resources" : "Last session resources"}</h3>
           <dl className="detail-list">
             <Row label="Memory">
               {session.metrics.memoryMb === null
@@ -296,7 +297,10 @@ export function DetailsPanel({
               <small>{session.metrics.memorySource}</small>
             </Row>
             <Row label="Response traffic">{bytes(session.metrics.responseBytes)}</Row>
-            <Row label="Requests">{session.metrics.requests.toLocaleString()}</Row>
+            <Row label="Requests">
+              {session.metrics.requests.toLocaleString()}
+              <small>Entire session, across pages and tabs.</small>
+            </Row>
             {!!session.metrics.blockedRequests && (
               <Row label="Blocked by rules">{session.metrics.blockedRequests.toLocaleString()}</Row>
             )}
@@ -326,7 +330,14 @@ export function DetailsPanel({
       {profile && (
         <div className="inspector-section">
           <h3>Profile actions</h3>
-          <div className="stacked-actions">
+          <p className="profile-actions-title">
+            For <strong>{profileLabel}</strong>
+          </p>
+          <div
+            className="stacked-actions"
+            role="group"
+            aria-label={`Profile actions for ${profileLabel}`}
+          >
             <button
               className="button secondary"
               disabled={busy || reserved}
@@ -375,9 +386,13 @@ export function DetailsPanel({
               className="button quiet destructive-text"
               disabled={busy || reserved}
               onClick={() => onDelete(profile)}
+              aria-description={profileLabel}
             >
               <Trash2 size={14} />
               Move to Trash
+              <span className="profile-action-target" aria-hidden="true" title={profileLabel}>
+                · {profileLabel}
+              </span>
             </button>
           </div>
           {reserved && (

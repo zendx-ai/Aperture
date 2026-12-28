@@ -43,7 +43,7 @@ func (r *Runtime) readPageInfo(ctx context.Context, id, pageID string) (domain.P
 		}
 		return domain.PageInfo{}, err
 	}
-	revision := p.rev()
+	revision, documentRevision := p.revisions()
 	info, err := s.verifyScopeAndTarget(ctx, p)
 	if err != nil {
 		return domain.PageInfo{}, err
@@ -51,7 +51,7 @@ func (r *Runtime) readPageInfo(ctx context.Context, id, pageID string) (domain.P
 	if revision != p.rev() {
 		return domain.PageInfo{}, failure("stale_observation", "The page navigated. Inspect again.")
 	}
-	return domain.PageInfo{ID: p.id, Revision: revision, URL: domain.PublicURL(info.URL), Title: domain.TruncateText(info.Title, observationTitleLimit)}, nil
+	return domain.PageInfo{ID: p.id, Revision: revision, DocumentRevision: documentRevision, URL: domain.PublicURL(info.URL), Title: domain.TruncateText(info.Title, observationTitleLimit)}, nil
 }
 
 func (r *Runtime) Observe(ctx context.Context, id, pageID string, options ...domain.ObserveOptions) (domain.Observation, error) {

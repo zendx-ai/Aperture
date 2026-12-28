@@ -598,9 +598,6 @@ time {
   font-size: 12px;
   gap: 8px;
 }
-.practice-nav > svg:last-child {
-  margin-left: auto;
-}
 .rail-status {
   display: flex;
   align-items: center;
@@ -624,7 +621,7 @@ time {
   font-size: 10px;
   padding-left: 13px;
 }
-@media (min-width: 901px) and (max-height: 760px) {
+@media (min-width: 901px) and (max-height: 870px) {
   .app-rail {
     padding-block: 15px;
   }
@@ -632,7 +629,7 @@ time {
     margin-bottom: 16px;
   }
   .main-nav {
-    gap: 12px;
+    gap: 9px;
   }
   .nav-item {
     min-height: 33px;
@@ -836,6 +833,36 @@ time {
   flex-wrap: wrap;
   padding-top: 0;
 }
+.filter-warning {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.filter-warning .text-button {
+  color: inherit;
+  text-decoration: underline;
+}
+.profile-actions-title {
+  overflow-wrap: anywhere;
+  margin: -6px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.tag-list .badge {
+  text-transform: none;
+}
+.toast .text-button {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
 .profile-filter select {
   flex: 1;
   background: var(--surface);
@@ -868,6 +895,26 @@ time {
 .profile-pane .profile-copy strong {
   font-size: 13px;
   line-height: 1.4;
+}
+.profile-pane .profile-select:focus-visible {
+  outline-offset: -2px;
+}
+.profile-pane .profile-copy :is(strong, .profile-tags) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.profile-action-target {
+  display: none;
+}
+.browser-workspace:has(.filter-warning, .bulk-panel) .profile-action-target {
+  display: inline-block;
+  max-width: 110px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .profile-copy > span {
   min-height: 15px;
@@ -1112,7 +1159,11 @@ time {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 6px 9px;
+}
+.pacing-toolbar .pacing-about {
+  width: 24px;
+  height: 26px;
 }
 .pacing-choice {
   display: flex;
@@ -1145,6 +1196,14 @@ time {
   font-size: 11px;
   color: var(--muted);
   margin-top: 4px;
+}
+@media (min-width: 901px) and (max-height: 820px) {
+  .input-pacing {
+    padding-block: 5px;
+  }
+  .preview-container.has-control {
+    padding-block: 10px;
+  }
 }
 .current-website-rule {
   padding-top: 12px;
@@ -1831,13 +1890,18 @@ time {
 .collection-result {
   overflow-wrap: anywhere;
 }
+.collection-custom,
 .collection-result details {
   margin: 8px 0 12px;
   font-size: 12px;
 }
+.collection-custom summary,
 .collection-result summary {
   color: var(--muted);
   cursor: pointer;
+}
+.collection-custom[open] summary {
+  margin-bottom: 8px;
 }
 .collection-result > strong {
   display: block;
@@ -2007,6 +2071,7 @@ dialog::backdrop {
 .confirmation-dialog h2 {
   font-size: 18px;
   margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }
 .confirmation-dialog p {
   font-size: 12px;
@@ -3337,8 +3402,23 @@ td:last-child {
     font-size: 8px;
     padding: 0 4px;
   }
-  .practice-nav > svg:last-child {
-    display: none;
+  @media (min-width: 621px) and (max-height: 689px) {
+    .app-rail {
+      padding-block: 10px;
+    }
+    .app-rail .brand {
+      margin-bottom: 10px;
+    }
+    .main-nav {
+      gap: 6px;
+    }
+    .app-rail .nav-item {
+      padding: 6px;
+      min-height: 34px;
+    }
+    .rail-bottom {
+      padding-top: 6px;
+    }
   }
   .browser-workspace {
     grid-template-columns: 210px minmax(0, 1fr);
@@ -3790,6 +3870,14 @@ td:last-child {
 .picker-dialog {
   width: min(1040px, 94vw);
   max-height: 90vh;
+  padding: 0;
+  margin: auto;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.picker-dialog[open] {
   display: flex;
   flex-direction: column;
 }
@@ -3806,6 +3894,24 @@ td:last-child {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.picker-surface {
+  background: var(--surface);
+  padding: 0;
+  width: 100%;
+  position: relative;
+}
+.picker-pointer {
+  display: none;
+  position: absolute;
+  pointer-events: none;
+  color: var(--primary);
+  background: var(--surface);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.picker-surface:focus-visible .picker-pointer {
+  display: block;
 }
 .picker-preview-img {
   width: 100%;

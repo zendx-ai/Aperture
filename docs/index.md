@@ -50,6 +50,8 @@ The interactive page opens directly in a browser from this checkout. In a source
 
 ## Understand scope and decisions
 
+- [Desktop workflow study, 28 December 2026](research/desktop-workflows-2026-12-28.md) compares 53 tools, records six desktop scenarios and prioritizes the next usability experiments.
+
 - [Product purpose](../PRODUCT.md), [commercial blueprint](BLUEPRINT.md) and [expansion backlog](BACKLOG.md).
 - [Current feature inventory](FEATURES.md) and [agent-first decision](adr/0005-agent-first-scope.md).
 - [Commercial optimization summary](BLUEPRINT.md) and [October 23 verification record](documentation-validation.md#23-october-2026-feature-coverage-and-product-optimization); detailed research and consultation records under `.scratch/product-optimization-2026-10-23/` remain local-only.

@@ -3,11 +3,13 @@ import {
   useContext,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import type { CommandResult, WorkspaceState } from "../shared/types";
+import { duplicateProfileLabels } from "./profile-labels";
 import { errorMessage, usePoll } from "./common";
 import { ApiError, requestJson } from "./request";
 import { createCommandSender, type CommandDraft } from "./command-request";
@@ -223,6 +225,10 @@ function compactWindowAction(command: CommandDraft) {
 export function useWorkspaceClient(notify: Notify) {
   useEffect(initializeBootstrap, []);
   const [state, setState] = useState<WorkspaceState | null>(null);
+  const profileLabels = useMemo(
+    () => duplicateProfileLabels(state?.profiles ?? [], state?.groups ?? []),
+    [state?.profiles, state?.groups],
+  );
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [streamReady, setStreamReady] = useState(false);
   const [streamHealthy, setStreamHealthy] = useState(false);
@@ -513,6 +519,7 @@ export function useWorkspaceClient(notify: Notify) {
     );
   return {
     state,
+    profileLabels,
     connectionError,
     refresh,
     streamHealthy,

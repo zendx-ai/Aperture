@@ -37,6 +37,28 @@
 .access-scope-help {
   grid-column: 1 / -1;
 }
+.client-setup-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 0;
+}
+.settings-controls .access-scope-guide {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 4px;
+  margin: 0;
+}
+.access-scope-guide > div {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+}
+.access-scope-guide dt {
+  font-weight: 600;
+  color: var(--ink-secondary);
+  text-transform: capitalize;
+}
+.access-scope-guide dd {
+  margin: 0;
+}
 .access-confirmation,
 .access-fresh {
   padding: 16px;

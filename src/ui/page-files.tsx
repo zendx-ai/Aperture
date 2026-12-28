@@ -394,8 +394,8 @@ function FilesDialog({
                 </div>
               ) : (
                 <div>
-                  Transfer includes headers. Body shows decoded bytes. A dash in a size column means
-                  unknown. URLs omit queries.
+                  This page load only. Session resources cover all pages and tabs. Transfer includes
+                  headers. Body shows decoded bytes. A dash means unknown. URLs omit queries.
                 </div>
               )}
               <button type="button" className="button secondary" onClick={close}>

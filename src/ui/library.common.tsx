@@ -1,4 +1,5 @@
 import { ArrowRight, Layers3 } from "lucide-react";
+import type { ReactNode } from "react";
 import type { WorkspaceState } from "../shared/types";
 
 // A table refresh formats hundreds of dates in the same locale.
@@ -35,7 +36,7 @@ export function Empty({
 }: {
   icon: typeof Layers3;
   title: string;
-  children: string;
+  children: ReactNode;
   onBrowse: () => void;
 }) {
   return (

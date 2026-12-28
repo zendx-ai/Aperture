@@ -1,0 +1,67 @@
+.collection-catalogue .collection-tasks {
+  margin: 12px 16px;
+  align-self: flex-start;
+}
+
+.collection-filter-notice,
+.collection-export-feedback {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.collection-export-feedback:has(> p:empty) {
+  margin-bottom: 0;
+}
+
+.collection-export-feedback strong,
+.collection-coverage strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.collection-detail .collection-boundary {
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.6;
+}
+
+.collection-coverage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+
+.collection-detail .records-table th:first-child {
+  width: 52%;
+}
+
+.collection-detail .records-table th:nth-child(2) {
+  width: 31%;
+}
+
+.record-address + .record-address {
+  margin-top: 10px;
+}
+
+.record-address-label,
+.record-url {
+  display: block;
+  margin-bottom: 3px;
+}
+
+.record-address-label {
+  font-weight: 600;
+}
+
+.record-url {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

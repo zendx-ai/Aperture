@@ -1,12 +1,19 @@
 import { PendingLabel } from "./pending-label";
-import { memo, useEffect, useState } from "react";
-import { ChevronDown, Download, Layers3, Search, Trash2 } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+import { ChevronDown, Download, Layers3, ListChecks, Search, Trash2 } from "lucide-react";
 import type { CollectionRecord, CollectionSummary, WorkspaceState } from "../shared/types";
 import { usePagedCommand } from "./use-paged-command";
 import { query, useClient, type Execute } from "./client";
 import { ProfileLink } from "./open-in-profile";
-import { download, pageLabel } from "./common";
+import { download } from "./common";
 import { color, date, Empty, profileName, safeUrl } from "./library.common";
+import "./collections.css";
+
+const coverageLabels = {
+  partial: "Limited coverage",
+  complete: "Complete",
+  unknown: "Coverage unknown",
+};
 
 const recordSegments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 function recordPreview(text: string) {
@@ -23,13 +30,18 @@ export function CollectionsPage({
   initialId = null,
   state,
   onBrowse,
+  onArtifacts,
+  onTasks,
 }: {
   initialId?: string | null;
   state: WorkspaceState;
   onBrowse: () => void;
+  onArtifacts: () => void;
+  onTasks: () => void;
 }) {
   const { refresh } = useClient();
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(initialId);
   const collections = state.collections
     .filter((item) => `${item.name} ${item.query}`.toLowerCase().includes(search.toLowerCase()))
@@ -46,10 +58,17 @@ export function CollectionsPage({
   const selectedCollection = selectedCollectionId
     ? state.collections.find((item) => item.id === selectedCollectionId)
     : implicitCollection;
+  const selectionHidden =
+    selectedCollection && !collections.some((item) => item.id === selectedCollection.id);
   if (!state.collections.length && !selectedCollectionId) {
     return (
       <Empty icon={Layers3} title="No collections yet" onBrowse={onBrowse}>
-        Start a session and open Collect in the browser inspector to save records from a page.
+        Start a browser session and choose Collect to save records from one page. For repeated
+        collections and run results,{" "}
+        <button type="button" className="text-button" onClick={onTasks}>
+          open Tasks
+        </button>
+        .
       </Empty>
     );
   }
@@ -64,6 +83,7 @@ export function CollectionsPage({
         <label className="search-field">
           <Search size={15} />
           <input
+            ref={searchInput}
             aria-label="Search collections"
             placeholder="Search collections"
             value={search}
@@ -75,6 +95,7 @@ export function CollectionsPage({
             <button
               key={item.id}
               className={`collection-select ${selectedCollection?.id === item.id ? "selected" : ""}`}
+              aria-current={selectedCollection?.id === item.id ? "true" : undefined}
               onClick={() => setSelectedCollectionId(item.id)}
               data-menu-scope={item.name}
               data-menu-action="Open collection"
@@ -84,9 +105,12 @@ export function CollectionsPage({
               <span>
                 <strong>{item.name}</strong>
                 <small>
-                  {item.recordCount} records · {date(item.updatedAt)}
+                  {item.recordCount} {item.recordCount === 1 ? "record" : "records"} ·{" "}
+                  {date(item.updatedAt)}
                 </small>
-                <span className={`badge ${color(item.completeness)}`}>{item.completeness}</span>
+                <span className={`badge ${color(item.completeness)}`}>
+                  {coverageLabels[item.completeness]}
+                </span>
               </span>
             </button>
           ))}
@@ -102,8 +126,26 @@ export function CollectionsPage({
             </div>
           )}
         </div>
+        <button className="text-button collection-tasks" type="button" onClick={onTasks}>
+          <ListChecks size={14} /> View task runs
+        </button>
       </section>
       <section className="collection-detail" aria-label="Collection records">
+        {selectionHidden && (
+          <div className="collection-filter-notice">
+            <p role="status">The open collection is hidden by this search.</p>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setSearch("");
+                searchInput.current?.focus();
+              }}
+            >
+              Clear search
+            </button>
+          </div>
+        )}
         {!selectedCollection && selectedCollectionId ? (
           <div className="center-state" role="status">
             <p>This collection hasn’t appeared in the list yet. It may have been removed.</p>
@@ -125,6 +167,7 @@ export function CollectionsPage({
               const owner = state.profiles.find((p) => p.id === selectedCollection.profileId);
               return !owner ? "deleted" : owner.trashedAt ? "trashed" : null;
             })()}
+            onArtifacts={onArtifacts}
             onDeleted={() => setSelectedCollectionId(null)}
           />
         )}
@@ -137,11 +180,13 @@ function CollectionDetail({
   profileName,
   profileStatus,
   onDeleted,
+  onArtifacts,
 }: {
   collection: CollectionSummary;
   profileName: string;
   profileStatus: "trashed" | "deleted" | null;
   onDeleted: () => void;
+  onArtifacts: () => void;
 }) {
   const { execute, pendingTarget } = useClient();
   const busy = pendingTarget({ collectionId: collection.id });
@@ -167,22 +212,38 @@ function CollectionDetail({
     "Records could not be loaded. Retry loading.",
   );
   const [deleteCollection, setDeleteCollection] = useState(false);
-  async function exportCollection(
-    collection: CollectionSummary,
-    format: "json" | "csv" | "markdown",
-  ) {
-    const result = await execute({
-      type: "collection.export",
-      collectionId: collection.id,
-      format,
-    });
-    if (result?.data.artifact) {
-      download(
-        `/api/artifacts/${encodeURIComponent(result.data.artifact.id)}/file`,
-        result.data.artifact.name,
-        true,
-      );
+  const exportMenu = useRef<HTMLDetailsElement>(null);
+  const exportTrigger = useRef<HTMLElement>(null);
+  const [exportFeedback, setExportFeedback] = useState<
+    { error: string } | { name: string; downloadRequested: boolean; csv: boolean } | null
+  >(null);
+
+  async function exportCollection(format: "json" | "csv" | "markdown") {
+    if (busy) return;
+    setExportFeedback(null);
+    const result = await execute(
+      { type: "collection.export", collectionId: collection.id, format },
+      { onError: (message) => setExportFeedback({ error: message }) },
+    );
+    if (!result) return;
+    const artifact = result.data.artifact;
+    if (!artifact?.id || !artifact.name) {
+      setExportFeedback({ error: "The service did not confirm a saved export." });
+      return;
     }
+    const menu = exportMenu.current;
+    if (menu?.open) {
+      if (menu.contains(document.activeElement)) exportTrigger.current?.focus();
+      menu.open = false;
+    }
+    let downloadRequested = false;
+    try {
+      download(`/api/artifacts/${encodeURIComponent(artifact.id)}/file`, artifact.name, true);
+      downloadRequested = true;
+    } catch {
+      // The saved artifact remains available if requesting the download fails.
+    }
+    setExportFeedback({ name: artifact.name, downloadRequested, csv: format === "csv" });
   }
 
   return (
@@ -195,17 +256,31 @@ function CollectionDetail({
         <div>
           <h2>{collection.name}</h2>
           <p>
-            {profileName}{" "}
-            {profileStatus === "trashed" && <span className="status-chip warning">In Trash</span>}
-            {profileStatus === "deleted" && (
-              <span className="status-chip">Deleted profile</span>
+            {profileStatus === "deleted" ? (
+              <span className="status-chip">Original profile unavailable</span>
+            ) : (
+              profileName
             )}{" "}
+            {profileStatus === "trashed" && <span className="status-chip warning">In Trash</span>}{" "}
             <span className="subtle-divider">·</span> Updated {date(collection.updatedAt)}
           </p>
         </div>
         <div className="button-row">
-          <details className="export-menu">
-            <summary data-menu-action="Export collection" className="button secondary">
+          <details
+            ref={exportMenu}
+            className="export-menu"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !event.currentTarget.open) return;
+              event.preventDefault();
+              event.currentTarget.open = false;
+              exportTrigger.current?.focus();
+            }}
+          >
+            <summary
+              ref={exportTrigger}
+              data-menu-action="Export collection"
+              className="button secondary"
+            >
               <Download size={14} />
               Export
               <ChevronDown size={13} />
@@ -214,8 +289,9 @@ function CollectionDetail({
               {(["json", "csv", "markdown"] as const).map((format) => (
                 <button
                   key={format}
-                  disabled={busy}
-                  onClick={() => void exportCollection(collection, format)}
+                  type="button"
+                  aria-disabled={busy}
+                  onClick={() => void exportCollection(format)}
                 >
                   <PendingLabel type="collection.export" target={{ collectionId: collection.id }}>
                     {format === "markdown" ? "Markdown" : format.toUpperCase()}
@@ -237,6 +313,28 @@ function CollectionDetail({
             <Trash2 size={16} />
           </button>
         </div>
+      </div>
+      <div className="collection-export-feedback">
+        <p role="status">
+          {exportFeedback &&
+            ("error" in exportFeedback ? (
+              exportFeedback.error
+            ) : (
+              <>
+                <strong>{exportFeedback.name}</strong> saved in Artifacts.{" "}
+                {exportFeedback.downloadRequested
+                  ? "Browser download requested."
+                  : "Browser download could not be requested."}
+                {exportFeedback.csv &&
+                  " The UTF-8 CSV includes text, links, sources and capture times."}
+              </>
+            ))}
+        </p>
+        {exportFeedback && (
+          <button type="button" className="text-button" onClick={onArtifacts}>
+            View Artifacts
+          </button>
+        )}
       </div>
       {deleteCollection && (
         <div className="inline-confirmation">
@@ -266,17 +364,20 @@ function CollectionDetail({
         </div>
       )}
       <div className="collection-boundary">
-        <span className={`badge ${color(collection.completeness)}`}>{collection.completeness}</span>
+        <div className="collection-coverage">
+          <strong>
+            {collection.recordCount} saved {collection.recordCount === 1 ? "record" : "records"}
+          </strong>
+          {collection.expectedCount !== null && <span>{collection.expectedCount} estimated</span>}
+          <span className={`badge ${color(collection.completeness)}`}>
+            {coverageLabels[collection.completeness]}
+          </span>
+        </div>
         <p>{collection.terminationReason}</p>
-        <span>
-          {collection.recordCount} records
-          {collection.expectedCount !== null ? ` · ${collection.expectedCount} expected` : ""}
-        </span>
       </div>
       {collection.query && (
         <div className="collection-query">
-          <Search size={15} />
-          <span>Initial query: {collection.query}</span>
+          <span>Initial query · {collection.query}</span>
         </div>
       )}
       {loadError && (
@@ -304,7 +405,7 @@ function CollectionDetail({
                     key={record.id}
                     {...record}
                     index={index}
-                    profileId={collection.profileId}
+                    profileId={profileStatus ? null : collection.profileId}
                     execute={execute}
                     profilePending={profilePending}
                   />
@@ -354,10 +455,14 @@ const CollectionRow = memo(function CollectionRow({
   ...record
 }: CollectionRecord & {
   index: number;
-  profileId: string;
+  profileId: string | null;
   execute: Execute;
   profilePending: boolean;
 }) {
+  const source = safeUrl(record.sourceUrl);
+  const item = safeUrl(record.href);
+  const sameLink = source !== null && source === item;
+  const sourceLabel = sameLink ? "Source page and item link" : "Source page";
   return (
     <tr>
       <td>
@@ -385,26 +490,42 @@ const CollectionRow = memo(function CollectionRow({
         </div>
       </td>
       <td>
-        <span className="source-link" title={record.sourceUrl}>
-          {pageLabel(record.sourceUrl)}
-        </span>
-        {safeUrl(record.sourceUrl) && (
-          <ProfileLink
-            profileId={profileId}
-            execute={execute}
-            pending={profilePending}
-            url={record.sourceUrl}
-          />
-        )}
-        {safeUrl(record.href) && record.href && (
-          <div className="record-item-link">
-            <small>Item link</small>
+        <div
+          className="record-address"
+          role="group"
+          aria-label={`${sourceLabel} for record ${index + 1}`}
+        >
+          <span className="record-address-label">{sourceLabel}</span>
+          <span className="record-url" title={record.sourceUrl}>
+            {record.sourceUrl}
+          </span>
+          {source && (
             <ProfileLink
               profileId={profileId}
               execute={execute}
               pending={profilePending}
-              url={record.href}
+              url={record.sourceUrl}
             />
+          )}
+        </div>
+        {record.href && !sameLink && (
+          <div
+            className="record-address"
+            role="group"
+            aria-label={`Item link for record ${index + 1}`}
+          >
+            <span className="record-address-label">Item link</span>
+            <span className="record-url" title={record.href}>
+              {record.href}
+            </span>
+            {item && (
+              <ProfileLink
+                profileId={profileId}
+                execute={execute}
+                pending={profilePending}
+                url={record.href}
+              />
+            )}
           </div>
         )}
       </td>

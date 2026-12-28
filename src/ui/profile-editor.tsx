@@ -77,6 +77,8 @@ export function ProfileEditor({
   const client = useContext(ClientContext);
   const groups = client?.state?.groups ?? [];
   const dialog = useRef<HTMLDialogElement>(null);
+  const [activeSection, setActiveSection] = useState("profile-basics-heading");
+  const nameInput = useRef<HTMLInputElement>(null);
   const ipField = useRef<HTMLInputElement>(null);
   const [ipError, setIpError] = useState("");
   const [failedCheck, setFailedCheck] = useState<{
@@ -87,6 +89,9 @@ export function ProfileEditor({
   const [notes, setNotes] = useState(profile?.notes ?? "");
   const [tags, setTags] = useState(profile?.tags.join(", ") ?? "");
   const [groupId, setGroupId] = useState<string>(profile?.groupId ?? "");
+  const [addingGroup, setAddingGroup] = useState(false);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const groupChoice = useRef<HTMLSelectElement>(null);
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
   const [templateName, setTemplateName] = useState(profile ? `${profile.name} template` : "");
   const [savingTemplate, setSavingTemplate] = useState(false);
@@ -238,11 +243,14 @@ export function ProfileEditor({
   }
 
   useEffect(() => {
-    dialog.current?.showModal();
+    const node = dialog.current!;
+    node.showModal();
+    nameInput.current?.focus();
   }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (addingGroup) return;
     if (creationBlocked) {
       setValidation(unavailableNotice);
       return;
@@ -477,6 +485,7 @@ export function ProfileEditor({
               key={id}
               type="button"
               aria-controls={id}
+              aria-current={activeSection === id ? "location" : undefined}
               onClick={() => {
                 const el = document.getElementById(id);
                 if (!el) return;
@@ -490,7 +499,15 @@ export function ProfileEditor({
             </button>
           ))}
         </nav>
-        <div className="dialog-body">
+        <div
+          className="dialog-body"
+          onFocusCapture={(event) => {
+            const section = event.target.closest("details[id],section[aria-labelledby]");
+            const id = section?.id || section?.getAttribute("aria-labelledby");
+            if (id)
+              setActiveSection(id === "profile-input-heading" ? "profile-browser-heading" : id);
+          }}
+        >
           <section className="profile-editor-section" aria-labelledby="profile-basics-heading">
             <h3 id="profile-basics-heading" tabIndex={-1}>
               Profile details
@@ -498,7 +515,7 @@ export function ProfileEditor({
             <label className="field">
               Profile name
               <input
-                autoFocus
+                ref={nameInput}
                 required
                 maxLength={PROFILE_NAME_MAX_LENGTH}
                 value={name}
@@ -538,9 +555,15 @@ export function ProfileEditor({
               <label className="field">
                 Group
                 <select
+                  ref={groupChoice}
                   aria-label="Group"
-                  value={groupId}
-                  onChange={(event) => setGroupId(event.target.value)}
+                  value={addingGroup ? "new" : groupId}
+                  disabled={busy || creatingGroup}
+                  onChange={(event) => {
+                    const choice = event.target.value;
+                    setAddingGroup(choice === "new");
+                    if (choice !== "new") setGroupId(choice);
+                  }}
                 >
                   <option value="">Ungrouped</option>
                   {groups.map((g) => (
@@ -548,9 +571,34 @@ export function ProfileEditor({
                       {g.name}
                     </option>
                   ))}
+                  {client && <option value="new">New group…</option>}
                 </select>
               </label>
             </div>
+            {addingGroup && client && (
+              <NewGroup
+                busy={creatingGroup}
+                onCancel={() => {
+                  setAddingGroup(false);
+                  groupChoice.current?.focus();
+                }}
+                onCreate={async (name, onError) => {
+                  if (creatingGroup) return;
+                  setCreatingGroup(true);
+                  const saved = await client.execute(
+                    { type: "group.create", input: { name } },
+                    { onError },
+                  );
+                  setCreatingGroup(false);
+                  if (saved?.data.group) {
+                    setGroupId(saved.data.group.id);
+                    setAddingGroup(false);
+                    requestAnimationFrame(() => groupChoice.current?.focus());
+                  } else if (saved)
+                    onError("No group was returned. Check the group list before retrying.");
+                }}
+              />
+            )}
           </section>
           <section className="profile-editor-section" aria-labelledby="profile-browser-heading">
             <h3 id="profile-browser-heading" tabIndex={-1}>
@@ -1315,7 +1363,12 @@ export function ProfileEditor({
               type="submit"
               className="button primary"
               disabled={
-                busy || creationBlocked || proxyUnresolved || proxyChanged || staleSuggestion
+                busy ||
+                addingGroup ||
+                creationBlocked ||
+                proxyUnresolved ||
+                proxyChanged ||
+                staleSuggestion
               }
             >
               <PendingLabel
@@ -1329,5 +1382,63 @@ export function ProfileEditor({
         </footer>
       </form>
     </dialog>
+  );
+}
+
+function NewGroup({
+  busy,
+  onCancel,
+  onCreate,
+}: {
+  busy: boolean;
+  onCancel: () => void;
+  onCreate: (name: string, onError: (message: string) => void) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  function create() {
+    if (busy || !name.trim()) return;
+    setError("");
+    void onCreate(name.trim(), setError);
+  }
+  return (
+    <div className="profile-new-group">
+      <label className="field">
+        New group name
+        <input
+          autoFocus
+          aria-label="New group name"
+          maxLength={60}
+          disabled={busy}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              create();
+            }
+          }}
+        />
+      </label>
+      <div className="button-row">
+        <button
+          type="button"
+          className="button secondary small"
+          disabled={busy || !name.trim()}
+          onClick={create}
+        >
+          {busy ? "Creating…" : "Create group"}
+        </button>
+        <button type="button" className="button quiet small" disabled={busy} onClick={onCancel}>
+          Cancel group
+        </button>
+      </div>
+      <p className="field-help">Creating a group saves it to this workspace immediately.</p>
+      {error && (
+        <p className="inline-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

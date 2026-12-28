@@ -56,10 +56,28 @@ test("element picker selects row container from preview without clicking target 
     await page.getByRole("textbox", { name: "Start URL" }).fill(baseUrl);
     await page.getByRole("textbox", { name: /Allowed origins/i }).fill(origin);
 
-    await page.getByRole("button", { name: "Pick element" }).click();
+    const pickRows = page.getByRole("button", { name: "Pick element" });
+    await pickRows.click();
     const modal = page.getByRole("dialog", { name: "Element picker" });
-    await expect(modal).toBeVisible();
+    await expect(modal).toBeInViewport({ ratio: 1 });
+    await expect(modal.locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(modal).toHaveCount(0);
+    await expect(pickRows).toBeFocused();
+    await pickRows.click();
     const previewImg = modal.getByAltText("Element picker preview");
+    await expect(previewImg).toBeVisible({ timeout: 15_000 });
+    const keyboardPicker = modal.getByRole("button", { name: "Inspect a point in the preview" });
+    await keyboardPicker.focus();
+    // The first card spans approximately 3–10% of this fixture's height.
+    for (let i = 0; i < 9; i++) await keyboardPicker.press("ArrowUp");
+    for (let i = 0; i < 8; i++) await keyboardPicker.press("ArrowLeft");
+    await keyboardPicker.press("Enter");
+    await expect(modal.getByText("4 rows")).toBeVisible();
+    expect(targetClicks).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect(pickRows).toBeFocused();
+    await pickRows.click();
     await expect(previewImg).toBeVisible({ timeout: 15_000 });
     const box = await previewImg.boundingBox();
     if (!box) throw new Error("Preview image has no bounding box");

@@ -1,6 +1,6 @@
 # Plan browser work by voice
 
-Use **Windows** for a request you want to watch. For repeated collection across many pages, save a [Task](tasks.md) first. You can start it by name from the same command box. To find this page in the app, search for “voice” in **Find a page** or choose **Settings → Windows and voice → Open Windows**.
+Use **Windows** for a request you want to watch. For repeated collection across many pages, save a [Task](tasks.md) first. You can start it by name from the same command box. To find this page in the app, search for “voice” in **Pages & profiles** or choose **Settings → Windows and voice → Open Windows**.
 
 ## First workflow
 

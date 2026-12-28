@@ -290,7 +290,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			// A client can leave while a read-only transaction is in flight.
 			// database/sql may report a closed row or transaction after rollback.
 			if r.Context().Err() != nil {
-				writeError(w, http.StatusRequestTimeout, "STATE_INTERRUPTED", "The workspace read was interrupted. Reconnect to refresh.", "")
+				writeInterruptedRead(w)
 				return
 			}
 			writeWorkspaceError(w, err)
@@ -337,6 +337,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		}
 		result, err := s.workspace.Execute(r.Context(), command, principal)
 		if err != nil {
+			// A newer refresh can cancel a pending list read. Match only the
+			// request's own cancellation so a distinct service failure stays visible.
+			if authority == domain.AuthorityRead && err == r.Context().Err() {
+				writeInterruptedRead(w)
+				return
+			}
 			writeWorkspaceError(w, err)
 			return
 		}
@@ -367,11 +373,23 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		}
 		var frame domain.PreviewFrame
 		var err error
-		if r.URL.Query().Get("overview") == "1" {
+		query := r.URL.Query()
+		if query.Get("overview") == "1" {
 			if !requireAuthority(w, r, principal, domain.AuthorityHuman) {
 				return
 			}
-			frame, err = s.workspace.PreviewWithMeta(r.Context(), id, principal, domain.PreviewForOverview)
+			ctx := r.Context()
+			if query.Has("page") || query.Has("rev") || query.Has("generation") {
+				revision, revErr := strconv.Atoi(query.Get("rev"))
+				generation, genErr := strconv.Atoi(query.Get("generation"))
+				page := query.Get("page")
+				if revErr != nil || revision < 0 || genErr != nil || generation < 1 || !validPathID(page) {
+					writeError(w, 400, "validation_error", "Provide the page, revision and session generation together.", "")
+					return
+				}
+				ctx = domain.WithExpectedTarget(ctx, domain.ExpectedTarget{PageID: page, Revision: revision, Generation: generation})
+			}
+			frame, err = s.workspace.PreviewWithMeta(ctx, id, principal, domain.PreviewForOverview)
 		} else if r.URL.Query().Get("pick") == "1" && principal.Kind == "human" {
 			frame, err = s.workspace.PreviewWithMeta(r.Context(), id, principal, domain.PreviewForPicker)
 			if errors.Is(err, domain.ErrNotImplemented) {
@@ -734,6 +752,10 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.ServeFile(w, r, index)
+}
+
+func writeInterruptedRead(w http.ResponseWriter) {
+	writeError(w, http.StatusRequestTimeout, "STATE_INTERRUPTED", "The workspace read was interrupted. Reconnect to refresh.", "")
 }
 
 func writeWorkspaceError(w http.ResponseWriter, err error) {

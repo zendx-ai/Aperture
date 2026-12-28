@@ -38,13 +38,17 @@ export function ArtifactsPage({
   const [selectedArtifact, setSelectedArtifact] = useState<Artifact | null>(null);
   const [artifactFilter, setArtifactFilter] = useState("all");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const runNames = new Map(state.runs.map((run) => [run.id, run.name]));
+  const taskName = (item: Artifact) =>
+    item.owner?.kind === "run" ? runNames.get(item.owner.id) : undefined;
+  const query = search.trim().toLowerCase();
   const artifacts = state.artifacts
     .filter(
       (item) =>
         (artifactFilter === "all" ||
           item.kind === artifactFilter ||
           artifactFormat(item) === artifactFilter) &&
-        item.name.toLowerCase().includes(search.toLowerCase()),
+        (item.name.toLowerCase().includes(query) || taskName(item)?.toLowerCase().includes(query)),
     )
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
   return (
@@ -54,7 +58,7 @@ export function ArtifactsPage({
           <Search size={15} />
           <input
             aria-label="Search artifacts"
-            placeholder="Search files"
+            placeholder="Search files or recent runs"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
@@ -121,6 +125,7 @@ export function ArtifactsPage({
                       )}
                       <span>
                         <strong>{artifact.name}</strong>
+                        {taskName(artifact) && <small>{taskName(artifact)}</small>}
                         <small>
                           {artifactLabel(artifact)}
                           {artifact.kind === "recording" &&

@@ -3,6 +3,29 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+test("client setup explains every access level before connecting", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Connections", exact: true }).click();
+
+  const setup = page.getByRole("region", { name: "Connect a client", exact: true });
+  const scope = setup.getByRole("combobox", { name: "Client access level", exact: true });
+  await expect(scope).toHaveValue("run");
+  await expect(scope).toHaveAccessibleDescription(
+    /Read.*View workspace state.*Run.*control browser sessions.*Admin.*manage profiles/i,
+  );
+  await expect(setup.getByText("View workspace state, observations and results.")).toBeVisible();
+  await expect(setup.getByText(/Control browser sessions and execute saved Tasks/)).toBeVisible();
+  await expect(
+    setup.getByText(/Manage profiles, Task definitions and workspace data/),
+  ).toBeVisible();
+  await expect(setup.getByText(/keeps the token in a private file/)).toBeVisible();
+  await expect(setup.getByText(/Copy and merge the configuration/)).toBeVisible();
+  await expect(setup.getByText("aperture_workspace", { exact: true })).toBeVisible();
+  await expect(setup.getByText(/Last used.*under Agent access/)).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Copy client configuration" })).toHaveCount(0);
+});
+
 test("connecting Claude Code shows a run-scoped configuration without its secret", async ({
   page,
 }) => {

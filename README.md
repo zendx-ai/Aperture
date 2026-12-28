@@ -92,7 +92,7 @@ On a participating test site, compare the original HTML or JavaScript with a loc
       <p align="center"><strong>Durable Tasks &amp; Runs</strong> — Versioned collection schemas, exact bindings, pagination recovery, baseline comparison, and exports.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/practice-collection.jpg" alt="Aperture Collections view with five synthetic records including Unicode and Partial coverage badge" width="100%" />
+      <img src="docs/assets/practice-collection.jpg" alt="CSV saved to Artifacts with five synthetic records, Unicode text, source links and a limited coverage notice" width="100%" />
       <p align="center"><strong>Source-Backed Collections</strong> — Visible-record capture with URL provenance, query context, Unicode/Chinese support, and <em>Open in profile</em>.</p>
     </td>
   </tr>

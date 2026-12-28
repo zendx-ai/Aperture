@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckSquare, Layers, Play, RefreshCw, Square, Tag, Trash2, Users, X } from "lucide-react";
+import { CheckSquare, Layers, Play, RefreshCw, Square, Trash2, X } from "lucide-react";
 import type { BulkActionKind, BulkOperation, WorkspaceState } from "../shared/types";
 import type { UploadResult } from "../shared/connection.types";
 import { query, useClient } from "./client";
@@ -7,18 +7,34 @@ import { errorMessage } from "./common";
 import { profileName } from "./library.common";
 import { requestJson } from "./request";
 
+const actionLabels: Record<BulkActionKind, string> = {
+  addTags: "Add tags",
+  removeTags: "Remove tags",
+  setGroup: "Set group",
+  assignProxies: "Assign proxies",
+  start: "Start sessions",
+  stop: "Stop sessions",
+  cookieExport: "Export cookies",
+  cookieImport: "Import cookies",
+  trash: "Move to Trash",
+};
+
 export function BulkToolbar({
   state,
   selectedIds,
+  hiddenIds,
+  onKeepVisible,
   onClearSelection,
   onSelectProfileIds,
 }: {
   state: WorkspaceState;
   selectedIds: string[];
+  hiddenIds: string[];
+  onKeepVisible: () => void;
   onClearSelection: () => void;
   onSelectProfileIds: (ids: string[]) => void;
 }) {
-  const { execute, refresh, notify } = useClient();
+  const { execute, refresh, notify, profileLabels } = useClient();
   const [action, setAction] = useState<BulkActionKind>("addTags");
   const [tagsText, setTagsText] = useState("");
   const [groupId, setGroupId] = useState<string>("");
@@ -27,7 +43,13 @@ export function BulkToolbar({
   const [cookieFormat, setCookieFormat] = useState<"json" | "netscape">("json");
   const [cookieMode, setCookieMode] = useState<"merge" | "replace">("merge");
   const [cookieFile, setCookieFile] = useState<File | null>(null);
-  const [confirmTrash, setConfirmTrash] = useState(false);
+  const [trashTargets, setTrashTargets] = useState<string[] | null>(null);
+  const confirmTrash =
+    trashTargets?.length === selectedIds.length &&
+    trashTargets.every((id, index) => selectedIds[index] === id);
+  useEffect(() => {
+    if (trashTargets && !confirmTrash) setTrashTargets(null);
+  }, [trashTargets, confirmTrash]);
   const [submitting, setSubmitting] = useState(false);
   const [activeOp, setActiveOp] = useState<BulkOperation | null>(null);
 
@@ -78,7 +100,7 @@ export function BulkToolbar({
     if (!targetIds.length || submitting) return;
 
     setSubmitting(true);
-    setConfirmTrash(false);
+    setTrashTargets(null);
     try {
       let params: Record<string, unknown> = {};
       if (targetAction === "addTags" || targetAction === "removeTags") {
@@ -110,7 +132,9 @@ export function BulkToolbar({
           type: "profile.bulk",
           input: { action: targetAction, profileIds: targetIds, params },
         },
-        { success: `Started bulk ${targetAction} on ${targetIds.length} profiles.` },
+        {
+          success: `${actionLabels[targetAction]} started for ${targetIds.length} ${targetIds.length === 1 ? "profile" : "profiles"}.`,
+        },
       );
       if (result?.data.bulk) {
         setActiveOp(result.data.bulk);
@@ -148,6 +172,29 @@ export function BulkToolbar({
         </button>
       </div>
 
+      {hiddenIds.length > 0 && (
+        <div className="filter-warning" role="status">
+          <span>
+            {hiddenIds.length} hidden by filters.{" "}
+            {hiddenIds.length === 1 ? (
+              <>
+                Actions include{" "}
+                <strong>
+                  <bdi>
+                    {profileLabels.get(hiddenIds[0])?.title ?? profileName(state, hiddenIds[0])}
+                  </bdi>
+                </strong>
+                .
+              </>
+            ) : (
+              <>Actions include all {selectedIds.length} selected profiles.</>
+            )}
+          </span>{" "}
+          <button type="button" className="text-button" onClick={onKeepVisible}>
+            Deselect hidden
+          </button>
+        </div>
+      )}
       <div className="bulk-controls">
         <label className="field compact-field">
           Bulk action
@@ -156,24 +203,20 @@ export function BulkToolbar({
             value={action}
             onChange={(e) => {
               setAction(e.target.value as BulkActionKind);
-              setConfirmTrash(false);
+              setTrashTargets(null);
             }}
           >
-            <option value="addTags">Add tags</option>
-            <option value="removeTags">Remove tags</option>
-            <option value="setGroup">Set group</option>
-            <option value="assignProxies">Assign proxies</option>
-            <option value="start">Start sessions</option>
-            <option value="stop">Stop sessions</option>
-            <option value="cookieExport">Export cookies</option>
-            <option value="cookieImport">Import cookies</option>
-            <option value="trash">Move to Trash</option>
+            {Object.entries(actionLabels).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
           </select>
         </label>
 
         {(action === "addTags" || action === "removeTags") && (
           <label className="field compact-field">
-            <Tag size={12} /> Tags (comma-separated)
+            Tags (comma-separated)
             <input
               aria-label="Bulk tags"
               placeholder="e.g. us-east, warmup"
@@ -185,7 +228,7 @@ export function BulkToolbar({
 
         {action === "setGroup" && (
           <label className="field compact-field">
-            <Users size={12} /> Group
+            Group
             <select
               aria-label="Bulk group"
               value={groupId}
@@ -289,7 +332,7 @@ export function BulkToolbar({
                 <button
                   type="button"
                   className="button small secondary"
-                  onClick={() => setConfirmTrash(false)}
+                  onClick={() => setTrashTargets(null)}
                 >
                   Keep active
                 </button>
@@ -307,7 +350,7 @@ export function BulkToolbar({
                 type="button"
                 className="button small danger"
                 disabled={submitting || !selectedIds.length}
-                onClick={() => setConfirmTrash(true)}
+                onClick={() => setTrashTargets(selectedIds)}
               >
                 <Trash2 size={13} /> Move selected to Trash
               </button>
@@ -343,7 +386,7 @@ export function BulkToolbar({
         <div className="bulk-status-card" role="status">
           <div className="bulk-status-line">
             <span>
-              <strong>{displayedOp.action}</strong> · {displayedOp.status}
+              <strong>{actionLabels[displayedOp.action]}</strong> · {displayedOp.status}
             </span>
             <span className="tabular">
               {displayedOp.counts.succeeded}/{displayedOp.counts.total} ok

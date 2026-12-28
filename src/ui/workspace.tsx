@@ -84,7 +84,16 @@ export function Workspace({
   }, [onPreview]);
   async function act(action: BrowserAction) {
     if (!session || !human || busy) return;
-    const result = await execute({ type: "session.act", sessionId: session.id, action });
+    const expectedTarget =
+      page && (action.type === "pointer" || action.type === "type" || action.type === "press")
+        ? { generation: session.generation, pageId: page.id, revision: page.revision ?? 0 }
+        : undefined;
+    const result = await execute({
+      type: "session.act",
+      sessionId: session.id,
+      expectedTarget,
+      action,
+    });
     if (result) onAction();
     return result;
   }
@@ -136,7 +145,14 @@ export function Workspace({
           collect={
             <CollectPanel state={state} selection={selection} openCollection={openCollection} />
           }
-          write={<WritePanel state={state} selection={selection} onPreview={onPreview} />}
+          write={
+            <WritePanel
+              key={session?.id}
+              state={state}
+              selection={selection}
+              onPreview={onPreview}
+            />
+          }
         />
       )}
     </div>

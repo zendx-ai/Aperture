@@ -5,7 +5,7 @@ import { CodeBlock, errorMessage } from "./common";
 import { postJson, requestJson } from "./request";
 import type { ClientSetup, SetupClient, TokenScope } from "../shared/connection.types";
 import { copyConnectionText, useConnectionInfo } from "./connection";
-import { AccessTokens } from "./access";
+import { AccessScopeGuide, AccessTokens } from "./access";
 import { SectionJump } from "./section-jump";
 
 const connectionDestinations = [
@@ -220,12 +220,18 @@ function ClientConnection({ onConnected }: { onConnected: () => void }) {
           Connect a client
         </h3>
         <p>
-          Choose your client and access level. Aperture keeps its token in a private file and copies
-          the configuration for you to install. Reconnecting reuses that token.
+          Choose the lowest access level your client needs. Connect client generates an MCP
+          configuration and keeps the token in a private file. Reconnect with the same access level
+          to reuse an active token.
+        </p>
+        <p>
+          Copy and merge the configuration into the file shown, then reload your client. Start with
+          the read-only <code>aperture_workspace</code> tool. Reopen Connections and check{" "}
+          <strong>Last used</strong> for the client under Agent access.
         </p>
       </div>
       <div className="settings-controls">
-        <form className="access-create" onSubmit={(event) => void connect(event)}>
+        <form className="access-create client-setup-form" onSubmit={(event) => void connect(event)}>
           <label className="field">
             Agent client
             <select
@@ -247,6 +253,7 @@ function ClientConnection({ onConnected }: { onConnected: () => void }) {
           <label className="field">
             Client access level
             <select
+              aria-describedby="client-access-scopes"
               value={scope}
               disabled={pending}
               onChange={(event) => {
@@ -260,6 +267,7 @@ function ClientConnection({ onConnected }: { onConnected: () => void }) {
               <option value="admin">Admin</option>
             </select>
           </label>
+          <AccessScopeGuide id="client-access-scopes" />
           {client !== "claude-desktop" && (
             <label className="field">
               Project folder{needsProject ? "" : " (optional)"}

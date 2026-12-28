@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CircleHelp } from "lucide-react";
 import type { InputMode, InputRule, Session } from "../shared/types";
 import type { Execute } from "./client";
 import { pacingLabel, saveWebsiteRule, WebsiteRuleEditor } from "./website-rules";
@@ -20,6 +21,7 @@ export function InputPacing({ session, rules, execute, busy, onManageRules }: Pr
   const [editing, setEditing] = useState<RuleEditing | null>(null);
   const [error, setError] = useState("");
   const rememberButton = useRef<HTMLButtonElement>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const restoreFocus = useRef(false);
   const human = session.control === "human";
   const { pacing } = session;
@@ -61,7 +63,7 @@ export function InputPacing({ session, rules, execute, busy, onManageRules }: Pr
     <section className="input-pacing" aria-label="Input pacing controls">
       <div className="pacing-toolbar">
         <label className="pacing-choice">
-          Input pacing
+          Pacing
           <select
             value={session.inputMode}
             aria-label="Input pacing"
@@ -90,6 +92,17 @@ export function InputPacing({ session, rules, execute, busy, onManageRules }: Pr
           <span> · {source}</span>
         </output>
         <button
+          type="button"
+          className="icon-button pacing-about"
+          aria-label="About input pacing"
+          title="About input pacing"
+          aria-controls="pacing-help"
+          aria-expanded={helpOpen}
+          onClick={() => setHelpOpen(!helpOpen)}
+        >
+          <CircleHelp size={14} />
+        </button>
+        <button
           ref={rememberButton}
           className="text-button pacing-remember"
           disabled={busy || !hostname}
@@ -115,7 +128,7 @@ export function InputPacing({ session, rules, execute, busy, onManageRules }: Pr
           {existingRule ? "Edit website rule" : "Remember for this site"}
         </button>
       </div>
-      <p id="pacing-help" className="pacing-help">
+      <p id="pacing-help" className="pacing-help" hidden={!helpOpen}>
         {!human ? "Take control to change pacing. " : ""}
         {session.inputMode === "rules"
           ? "Fast skips added delays. Natural varies mouse and keyboard timing."

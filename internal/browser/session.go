@@ -116,16 +116,17 @@ func (s *running) addPage(p *rod.Page) *pageState {
 	}
 	s.nextTab++
 	state := &pageState{
-		opened:      s.nextTab,
-		id:          uuid.NewString(),
-		page:        p,
-		owner:       s,
-		revision:    1,
-		documents:   map[proto.PageFrameID]frameDocument{},
-		pageEnabled: map[proto.TargetSessionID]bool{},
-		nodes:       map[string]nodeReference{},
-		nodeRefs:    map[nodeKey]string{},
-		baselines:   map[string]observationBaseline{},
+		opened:           s.nextTab,
+		id:               uuid.NewString(),
+		page:             p,
+		owner:            s,
+		revision:         1,
+		documentRevision: 1,
+		documents:        map[proto.PageFrameID]frameDocument{},
+		pageEnabled:      map[proto.TargetSessionID]bool{},
+		nodes:            map[string]nodeReference{},
+		nodeRefs:         map[nodeKey]string{},
+		baselines:        map[string]observationBaseline{},
 	}
 
 	s.pages[state.id] = state
@@ -289,7 +290,7 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 	for _, p := range list {
 		// A concurrent navigation may invalidate this read. Never stamp an
 		// old address with the revision of a newer route.
-		revision := p.rev()
+		revision, documentRevision := p.revisions()
 		info := listed[p.page.TargetID]
 		if previous, ok := revisions[p]; !ok || previous != revision || info == nil {
 			var err error
@@ -298,7 +299,7 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 				continue
 			}
 		}
-		pages = append(pages, domain.PageInfo{ID: p.id, Revision: revision, URL: domain.PublicURL(info.URL), Title: info.Title})
+		pages = append(pages, domain.PageInfo{ID: p.id, Revision: revision, DocumentRevision: documentRevision, URL: domain.PublicURL(info.URL), Title: info.Title})
 	}
 	if sample {
 		if s.worker() {

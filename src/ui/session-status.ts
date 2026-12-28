@@ -5,7 +5,7 @@ export function controlLabel(session: Session, place: "profile" | "desk" = "prof
   if (session.control === "human") return place === "profile" ? "Your control" : "You have control";
   if (session.control === "attention") return "Needs attention";
   if (session.owner) return place === "profile" ? session.owner : `${session.owner} has control`;
-  return place === "profile" ? "Agent ready" : "Available to agents";
+  return "Available to agents";
 }
 
 export function sessionTime(value: string) {

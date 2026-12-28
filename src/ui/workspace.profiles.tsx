@@ -85,7 +85,7 @@ export function ProfilePane({
   onCreate: () => void;
   onStart: (profile: Profile) => Promise<void>;
 }) {
-  const { execute, pendingTarget, pendingFor, stillWorkingTarget } = useClient();
+  const { execute, pendingTarget, pendingFor, stillWorkingTarget, profileLabels } = useClient();
   const storageKey = prefsStorageKey(state);
   const [search, setSearch] = useState("");
   const [prefs, setPrefs] = useState<ProfileViewPrefs>(() => loadViewPrefs(storageKey));
@@ -118,6 +118,9 @@ export function ProfilePane({
     () => selectedIds.filter((id) => activeIdSet.has(id)),
     [selectedIds, activeIdSet],
   );
+  useEffect(() => {
+    if (validSelectedIds.length !== selectedIds.length) setSelectedIds(validSelectedIds);
+  }, [selectedIds, validSelectedIds]);
 
   const allTags = useMemo(() => {
     const tags = new Set<string>();
@@ -177,6 +180,12 @@ export function ProfilePane({
     });
   }, [activeProfiles, state.sessions, search, prefs]);
 
+  const visible = new Set(filteredProfiles.map((profile) => profile.id));
+  const hiddenSelection = validSelectedIds.filter((id) => !visible.has(id));
+  const hiddenProfile =
+    hasFilters && selectedProfileId && !visible.has(selectedProfileId)
+      ? activeProfiles.find((profile) => profile.id === selectedProfileId)
+      : undefined;
   const orphanSessions = state.sessions.filter(
     (item) =>
       occupied(item) && !state.profiles.some((candidate) => candidate.id === item.profileId),
@@ -291,6 +300,7 @@ export function ProfilePane({
           >
             <input
               aria-label="New group name"
+              autoFocus
               placeholder="New group…"
               maxLength={60}
               value={newGroupName}
@@ -471,6 +481,14 @@ export function ProfilePane({
               <button type="button" className="text-button" onClick={clearFilters}>
                 Clear filters
               </button>
+              {hiddenProfile && (
+                <span role="status" className="filter-warning">
+                  <strong>
+                    {profileLabels.get(hiddenProfile.id)?.title ?? hiddenProfile.name}
+                  </strong>{" "}
+                  is open but hidden by filters.
+                </span>
+              )}
             </div>
           )}
           {filteredProfiles.length > 0 && (
@@ -498,9 +516,6 @@ export function ProfilePane({
                   ? "Deselect visible"
                   : "Select visible"}
               </button>
-              {validSelectedIds.length > 0 && (
-                <span className="muted tabular">{validSelectedIds.length} selected</span>
-              )}
             </div>
           )}
 
@@ -508,6 +523,8 @@ export function ProfilePane({
             <BulkToolbar
               state={state}
               selectedIds={validSelectedIds}
+              hiddenIds={hiddenSelection}
+              onKeepVisible={() => setSelectedIds(validSelectedIds.filter((id) => visible.has(id)))}
               onClearSelection={() => setSelectedIds([])}
               onSelectProfileIds={(ids) => setSelectedIds(ids)}
             />
@@ -519,13 +536,16 @@ export function ProfilePane({
               const settledSession = state.sessions
                 .filter((current) => current.profileId === item.id)
                 .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
-              const group = item.groupId
-                ? state.groups.find((g) => g.id === item.groupId)
-                : undefined;
+              const duplicateLabel = profileLabels.get(item.id);
+              const group =
+                item.groupId && !duplicateLabel
+                  ? state.groups.find((g) => g.id === item.groupId)
+                  : undefined;
               const proxy = item.proxyId
                 ? state.proxies.find((p) => p.id === item.proxyId)
                 : undefined;
               const isChecked = validSelectedIds.includes(item.id);
+              const label = duplicateLabel?.title ?? item.name;
               return (
                 <div
                   key={item.id}
@@ -535,7 +555,7 @@ export function ProfilePane({
                   <input
                     type="checkbox"
                     className="profile-check"
-                    aria-label={`Select ${item.name}`}
+                    aria-label={`Select ${label}`}
                     checked={isChecked}
                     onChange={() => toggleSelect(item.id)}
                   />
@@ -548,7 +568,12 @@ export function ProfilePane({
                       <Globe2 size={18} />
                     </span>
                     <span className="profile-copy">
-                      <strong title={item.name}>{item.name}</strong>
+                      <strong title={label}>{item.name}</strong>
+                      {duplicateLabel && (
+                        <span className="profile-tags" title={duplicateLabel.detail}>
+                          {duplicateLabel.detail}
+                        </span>
+                      )}
                       <span>
                         {runningSession ? (
                           <>
@@ -566,7 +591,10 @@ export function ProfilePane({
                         <small className="empty-error">{settledSession.failureReason}</small>
                       )}
                       {(group || item.tags.length > 0 || prefs.showColumns) && (
-                        <span className="profile-tags">
+                        <span
+                          className="profile-tags"
+                          title={[group?.name, ...item.tags].filter(Boolean).join(" · ")}
+                        >
                           {group ? `${group.name} · ` : ""}
                           {item.tags.slice(0, 2).join(" · ")}
                           {item.tags.length > 2 ? ` +${item.tags.length - 2}` : ""}
@@ -582,16 +610,16 @@ export function ProfilePane({
                     className="icon-button profile-launch"
                     aria-label={
                       stillWorkingTarget({ profileId: item.id }, "session.start")
-                        ? `Still working on ${item.name}`
+                        ? `Still working on ${label}`
                         : starting(item.id)
                           ? "Starting browser…"
                           : runningSession
-                            ? `View ${item.name}`
-                            : `Start ${item.name}`
+                            ? `View ${label}`
+                            : `Start ${label}`
                     }
                     title={
                       stillWorkingTarget({ profileId: item.id }, "session.start")
-                        ? `Still working on ${item.name}`
+                        ? `Still working on ${label}`
                         : starting(item.id)
                           ? "Starting browser…"
                           : runningSession
@@ -617,7 +645,7 @@ export function ProfilePane({
                       <Play size={14} />
                     )}
                   </button>
-                  <ProfileMenuTrigger name={item.name} />
+                  <ProfileMenuTrigger name={label} />
                 </div>
               );
             })}

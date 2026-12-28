@@ -1,6 +1,6 @@
 import { useClient, useCommand, query as taskQuery } from "./client";
-import { PageButtons, errorMessage } from "./common";
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { PageButtons, errorMessage, occupied } from "./common";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { Archive, ListChecks, ChevronLeft, Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
 import type { Page, RunSummary, TaskSummary, TaskDefaults } from "../shared/task.types";
@@ -39,6 +39,10 @@ export function Tasks({
   const [query, setQuery] = useState("");
   const [taskCursor, setTaskCursor] = useState<string | undefined>();
   const selectedId = selected?.id;
+  const detailPane = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    detailPane.current?.scrollTo(0, 0);
+  }, [selectedId, detail.kind]);
   const {
     run: runCommand,
     busy,
@@ -77,18 +81,20 @@ export function Tasks({
     [active, refresh, selectedId, subscribeEvent],
   );
   useEffect(() => {
-    if (!active || (defaults && reload === 0)) return;
+    // Progress events refresh runs. The preset limits are fixed for this service.
+    if (!active || defaults) return;
     const controller = new AbortController();
-    void taskQuery({ type: "task.defaults" }, controller.signal)
+    void taskQuery({ type: "task.defaults", omitState: true }, controller.signal)
       .then((result) => {
-        if (result.data.taskDefaults) setDefaults(result.data.taskDefaults);
+        if (!controller.signal.aborted && result.data.taskDefaults)
+          setDefaults(result.data.taskDefaults);
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted)
           setError(errorMessage(reason, "Task defaults could not be loaded."));
       });
     return () => controller.abort();
-  }, [reload, active]);
+  }, [reload, active, defaults]);
   // The page stays mounted to keep its selection, so each visit rereads the list.
   useEffect(() => {
     if (!active) return;
@@ -96,11 +102,11 @@ export function Tasks({
     const timer = setTimeout(
       () => {
         void taskQuery(
-          { type: "task.list", input: { query, cursor: taskCursor } },
+          { type: "task.list", input: { query, cursor: taskCursor }, omitState: true },
           controller.signal,
         )
           .then((result) => {
-            if (result.data.tasks) setTasks(result.data.tasks);
+            if (!controller.signal.aborted && result.data.tasks) setTasks(result.data.tasks);
           })
           .catch((reason: unknown) => {
             if (!controller.signal.aborted)
@@ -118,7 +124,7 @@ export function Tasks({
     if (!active || !selectedId) return;
     const controller = new AbortController();
     void taskQuery(
-      { type: "run.list", input: { taskId: selectedId, cursor: runCursor } },
+      { type: "run.list", input: { taskId: selectedId, cursor: runCursor }, omitState: true },
       controller.signal,
     )
       .then((result) => {
@@ -163,7 +169,7 @@ export function Tasks({
     setError("");
     setRunLoadError("");
     try {
-      const result = await taskQuery({ type: "task.get", taskId: task.id });
+      const result = await taskQuery({ type: "task.get", taskId: task.id, omitState: true });
       if (result.data.task) {
         dispatch({ type: "loaded", task: result.data.task, selection });
         if (focusRun) dispatch({ type: "run", runId: focusRun, selection });
@@ -194,13 +200,17 @@ export function Tasks({
   }
   async function practice() {
     if (!defaults) return;
+    const names = new Set(state.profiles.map((profile) => profile.name));
+    const title = "Collection practice";
+    let name = title;
+    for (let suffix = 2; names.has(name); suffix++) name = `${title} ${suffix}`;
     setError("");
     dispatch({ type: "clearError" });
     const result = await runCommand(
       {
         type: "profile.create",
         input: {
-          name: "Collection practice",
+          name,
           engine: "chromium",
           tags: ["practice"],
           startUrl: `${location.origin}/lab/tasks`,
@@ -333,7 +343,7 @@ export function Tasks({
           </small>
         </div>
       </aside>
-      <div className="task-detail">
+      <div className="task-detail" ref={detailPane}>
         {requestedRun && editing && (
           <p className="inline-notice" role="status">
             Save or close this draft to open the requested run.{" "}
@@ -427,10 +437,15 @@ export function Tasks({
                   "Deleted profile"}{" "}
                 <ProfileStatusBadge state={state} profileId={selected.config.profileId} />
               </span>
-              <span>{selected.config.collection.fields.length} fields</span>
               <span>
-                Up to {selected.config.limits.maxPages} pages / {selected.config.limits.maxRecords}{" "}
-                records
+                {selected.config.collection.fields.length}{" "}
+                {selected.config.collection.fields.length === 1 ? "field" : "fields"}
+              </span>
+              <span>
+                Up to {selected.config.limits.maxPages}{" "}
+                {selected.config.limits.maxPages === 1 ? "page" : "pages"} /{" "}
+                {selected.config.limits.maxRecords}{" "}
+                {selected.config.limits.maxRecords === 1 ? "record" : "records"}
               </span>
               <button
                 className="button quiet"
@@ -488,6 +503,16 @@ export function Tasks({
                 </button>
               )}
             </div>
+            {!selected.archived &&
+              !runId &&
+              state.sessions.some(
+                (item) => item.profileId === selected.config.profileId && occupied(item),
+              ) && (
+                <p className="task-notice">
+                  This profile is in use. If you start a run, it will queue until the session
+                  closes.
+                </p>
+              )}
             <div className="task-run-picker">
               <label>
                 Run history
@@ -505,7 +530,9 @@ export function Tasks({
                   {runs?.items.map((run) => (
                     <option key={run.id} value={run.id}>
                       {new Date(run.createdAt).toLocaleString()} · {statusLabel(run.status)} ·{" "}
-                      {run.progress.records} records
+                      {run.progress.records} {run.progress.records === 1 ? "record" : "records"}
+                      {run.result.completeness === "partial" ? " · Partial" : ""}
+                      {run.id === selected.acceptedRunId ? " · Baseline" : ""}
                     </option>
                   ))}
                 </select>

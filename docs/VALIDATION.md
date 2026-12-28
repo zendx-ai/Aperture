@@ -1,5 +1,39 @@
 # Validation record
 
+## Desktop workflow study · 2026-12-28
+
+The [desktop study](research/desktop-workflows-2026-12-28.md) compares the packaged `8860419` interface with local changes on Intel macOS. Four models attempted six jobs in independent workspaces, then fresh assignments repeated the jobs. The UI was served from a production build to Playwright with local Chrome 159.0.8154.113 as the controlled browser. The [image record](assets/README.md) identifies the builds used for the stills. No external sites or accounts were used for the desktop trials.
+
+The first catalog preview failed before the service returned. Holding a successful two-record response exposed an editor reading its selected session during pending-command evaluation, before initialization. Resolving the session first corrected that ordering. Both the full and empty practice searches now render a visible results container, with separate checks for a verified empty state. The [task regression](../tests/e2e/task-preview.spec.ts) covers preview, the queue behind a running browser, review and a three-page run.
+
+The [navigation cases](../tests/e2e/profile-navigation.spec.ts) exercise focus, recovery, group creation, name-first search and hidden bulk selection. A long-list reproduction lost the profile menu in 12 of 12 opens when a delayed scroll arrived after the target was already stationary. The same check lost zero menus after comparing the anchor position. The [context menu test](../tests/e2e/context-menus.spec.ts) also covers changing session ownership and dismissal.
+
+The [viewer checks](../tests/e2e/browser-feedback.spec.ts) distinguish a route update from a document replacement. They hold back the next image, request an old preview after navigation and preserve drafts through a same-document filter. The [window tests](../tests/e2e/window-board.spec.ts) cover stopping a single window, interrupted cleanup feedback and the compact grid. [Capture and export](../tests/e2e/collection-presets.spec.ts) and [opening a saved link](../tests/e2e/open-in-profile.spec.ts) cover artifact confirmation and missing or trashed source profiles.
+
+The earlier viewer stayed unavailable after a second preview conflict. When a page changed filters during a pending click, a buffered 350-unit scroll combined with a new 101-unit scroll. The revised viewer requested fresh state on each failed image, displayed the next valid frame and delivered only 101 units to the new view. The [workspace tests](../internal/workspace/preview_target_test.go) also verify that a page change during capture returns HTTP 409 and an expired picker frame retains its own recovery instructions.
+
+A separate task exercise identified 11 canceled background reads during progress events. Each was a read of task settings, lists or run data. The records and accepted baseline survived. The client now omits the unused workspace summary and reuses loaded presets. The [API checks](../internal/api/cancelled_state_test.go) distinguish direct read cancellation from an unrelated failure or interrupted mutation. A focused batch passed after an initial preset failure, a three-page comparison and a failed run-list read followed by a retry. The server log for that batch contained no workspace errors.
+
+One combined run passed 108 of 109 checks. The service refused to move a just-stopped profile to Trash because it could not confirm that the profile was idle. The same workflow passed four isolated repeats before the timing correction and three after it. A [controlled test](../internal/browser/ownership_close_test.go) reproduced a slow second inspection returning stale evidence. The runtime now makes a fresh check when that inspection began during the grace period. Deletion still requires proof that no matching process remains. We could not establish that the delayed inspection caused the original refusal.
+
+The [profile checks](../tests/e2e/profile-navigation.spec.ts) cover repeated 100-character names, visibility of the separate ID and group, the intended selection, dialog dismissal and unchanged stored names. Separate CSV exercises imported 100 and then 900 synthetic profiles, verified the hidden target by name and returned to the intended row without launching a session. The 1,000-profile inventory and four live windows were separate tests.
+
+The full-suite build used Git trees `a36deb78c11c` for `src`, `3ce357857366` for `internal` and `907748d2c3e1` for `tests/e2e`. The production index had SHA-256 prefix `e9bfee1cdaae` in both the desktop bundle and the Playwright suite. Reproduce the integrated checks in a disposable working directory. Set `APERTURE_TEST_NATIVE_CANVAS_EXPORT` to the local macOS Intel export (150.0.7871.186) with its receipt for installed-engine coverage. Without that export, the optional case skips.
+
+```sh
+export GOMAXPROCS=4 APERTURE_TEST_DISPLAY=headless
+node_modules/.bin/vp build
+node_modules/.bin/playwright test --workers=1 --reporter=list --trace=off
+go test -count=1 -json -p 1 -timeout=60m ./cmd/... ./desktop/... ./internal/... ./engine/...
+go vet -p 2 ./cmd/... ./desktop/... ./internal/... ./engine/...
+go run ./cmd/aperture-package --output "$PWD/release/desktop-study/Aperture.app"
+go run ./cmd/aperture-desktop-smoke --app "$PWD/release/desktop-study/Aperture.app"
+```
+
+The desktop suite passed all 110 checks, including installed and uninstalled engine cases. A separate Playwright WebKit 26.6 pass showed two focus problems. The page switcher now waits for its native close event before moving focus. The task picker gives a pointer-clicked opener focus before showing its dialog. The corrected UI (`src` tree `b13d1d7b04eb`, index SHA-256 prefix `49127f1e0d1f`) passed the same 14 focused checks in both Chromium and WebKit. The Go suite passed 849 top-level tests and skipped 25, including optional integrations and subprocess helpers. Focused race checks passed in the browser, API and workspace packages. All 36 UI unit tests, type checks, theme and lint checks, documentation checks and Go vet passed.
+
+The packaged macOS check exercised the Wails window, second launch, startup error display, WebKit navigation boundary, local API, CLI, 30-tool MCP inventory, a sample MCP call and clean shutdown. The native build produced a duplicate Objective-C library linker warning. These exercises used private temporary directories. They do not qualify a signed distribution, a live third-party agent client or general website compatibility.
+
 ## Follow-up checks for menus and file reports · 2026-12-28
 
 A desktop regression test selected a session, stopped it and opened the same profile again through the API. The heading menu closed when that second session stopped. A third session stayed open until test cleanup. A diagnostic test filled both the loading slots and the event queue while two image requests were waiting. The unacknowledged placeholder showed **Unconfirmed** with unknown sizes. The allowed image kept its transfer and body measurements.

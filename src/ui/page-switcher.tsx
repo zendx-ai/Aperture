@@ -1,13 +1,16 @@
-import { Check, type Monitor, Search, X } from "lucide-react";
+import { Check, Globe2, type Monitor, Search, X } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { View } from "./client";
+import { useClient, type View } from "./client";
+import type { Profile } from "../shared/types";
 import "./page-switcher.css";
 
 type PageSwitcherProps = {
   pages: readonly { id: View; label: string; icon: typeof Monitor }[];
   view: View;
   onSelect: (id: View) => void;
+  profiles: readonly Profile[];
+  onProfile: (id: string) => void;
 };
 
 const searchHints: Record<View, string> = {
@@ -30,29 +33,69 @@ const openDialog = 'dialog[open], [role="dialog"][aria-modal="true"]:not([hidden
 const editingControl =
   'input, textarea, select, [role="textbox"], [role="searchbox"], [role="combobox"]';
 
-export function PageSwitcher({ pages, view, onSelect }: PageSwitcherProps) {
+type Destination =
+  | PageSwitcherProps["pages"][number]
+  | { id: string; label: string; icon: typeof Globe2; profile: Profile };
+
+function destinations(
+  pages: PageSwitcherProps["pages"],
+  profiles: readonly Profile[],
+  query: string,
+  limit: number,
+) {
+  const text = query.trim().toLowerCase();
+  if (!text) return { results: pages as readonly Destination[], remaining: 0 };
+  const terms = text.split(/\s+/);
+  const direct: Destination[] = [];
+  const related: Destination[] = [];
+  for (const page of pages) {
+    const label = page.label.toLowerCase();
+    if (terms.every((term) => label.includes(term))) direct.push(page);
+    else if (
+      terms.every(
+        (term) =>
+          label.includes(term) ||
+          page.id.includes(term) ||
+          (term.length >= 2 &&
+            searchHints[page.id].split(" ").some((word) => word.startsWith(term))),
+      )
+    )
+      related.push(page);
+  }
+  const matches: Destination[] = [];
+  let remaining = 0;
+  for (const profile of profiles) {
+    const name = profile.name.toLowerCase();
+    if (profile.trashedAt || profile.disposable || !terms.every((term) => name.includes(term)))
+      continue;
+    const choice = { id: "profile-" + profile.id, label: profile.name, profile, icon: Globe2 };
+    if (name === text) direct.push(choice);
+    else if (matches.length < limit) matches.push(choice);
+    else remaining++;
+  }
+  return { results: [...direct, ...matches, ...related], remaining };
+}
+const pageSize = 12;
+
+export function PageSwitcher({ pages, view, onSelect, profiles, onProfile }: PageSwitcherProps) {
+  const { profileLabels } = useClient();
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const pendingChoice = useRef<Destination | null>(null);
   const id = useId();
   const [query, setQuery] = useState("");
-  const [highlighted, setHighlighted] = useState<View | null>(null);
+  const [limit, setLimit] = useState(pageSize);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
-  const terms = query.toLowerCase().trim().split(/\s+/);
-  const results = pages.filter(({ label, id }) =>
-    terms.every(
-      (term) =>
-        label.toLowerCase().includes(term) ||
-        id.includes(term) ||
-        (term.length >= 2 && searchHints[id].split(" ").some((word) => word.startsWith(term))),
-    ),
-  );
+  const { results, remaining } = destinations(pages, profiles, query, limit);
   const preferred = highlighted ?? (query.trim() ? null : view);
   const active = results.find((page) => page.id === preferred) ?? results[0];
   const activeId = active && `${id}-${active.id}`;
 
   const show = useCallback(() => {
-    if (!dialog.current || document.querySelector(openDialog)) return;
+    if (!dialog.current || pendingChoice.current || document.querySelector(openDialog)) return;
     setQuery("");
+    setLimit(pageSize);
     setHighlighted(null);
     dialog.current.showModal();
     search.current?.focus();
@@ -102,9 +145,23 @@ export function PageSwitcher({ pages, view, onSelect }: PageSwitcherProps) {
     }
   }, [activeId, query]);
 
-  function select(page: View) {
-    dialog.current?.close();
-    onSelect(page);
+  function select(choice: Destination) {
+    if (!dialog.current?.open) return;
+    pendingChoice.current = choice;
+    dialog.current.close();
+  }
+
+  function finishClose() {
+    if (dialog.current?.open) return;
+    setQuery("");
+    setHighlighted(null);
+    // WebKit can keep the old dialog modal until it delivers the close event.
+    // Only then can the destination heading or selected row accept focus.
+    const choice = pendingChoice.current;
+    pendingChoice.current = null;
+    if (!choice) return;
+    if ("profile" in choice) onProfile(choice.profile.id);
+    else onSelect(choice.id);
   }
 
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -112,7 +169,7 @@ export function PageSwitcher({ pages, view, onSelect }: PageSwitcherProps) {
 
     if (event.key === "Enter") {
       event.preventDefault();
-      select(active.id);
+      select(active);
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const direction = event.key === "ArrowDown" ? 1 : -1;
@@ -129,14 +186,21 @@ export function PageSwitcher({ pages, view, onSelect }: PageSwitcherProps) {
         aria-haspopup="dialog"
         aria-controls={id}
         aria-keyshortcuts="Meta+K Control+K"
+        title="Find a page or saved profile"
         onClick={show}
       >
         <Search size={15} aria-hidden="true" />
-        <span>Find a page</span>
+        <span>Pages &amp; profiles</span>
         <kbd aria-hidden="true">{apple ? "⌘ K" : "Ctrl K"}</kbd>
       </button>
       {createPortal(
-        <dialog ref={dialog} id={id} className="page-switcher" aria-label="Find a page">
+        <dialog
+          ref={dialog}
+          id={id}
+          className="page-switcher"
+          aria-label="Pages and profiles"
+          onClose={finishClose}
+        >
           <div className="page-switcher-search">
             <Search size={18} aria-hidden="true" />
             <input
@@ -148,10 +212,11 @@ export function PageSwitcher({ pages, view, onSelect }: PageSwitcherProps) {
               aria-controls={`${id}-results`}
               aria-activedescendant={activeId}
               autoComplete="off"
-              placeholder="Search pages or actions, like voice or export…"
+              placeholder="Search pages, saved profiles or actions…"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
+                setLimit(pageSize);
                 setHighlighted(null);
               }}
               onKeyDown={onSearchKeyDown}
@@ -168,31 +233,51 @@ export function PageSwitcher({ pages, view, onSelect }: PageSwitcherProps) {
             id={`${id}-results`}
             className="page-switcher-results"
             role="listbox"
-            aria-label="Pages"
+            aria-label="Pages and profiles"
           >
-            {results.map(({ id: page, label, icon: Icon }) => (
-              <li
-                key={page}
-                id={`${id}-${page}`}
-                role="option"
-                aria-selected={page === active?.id}
-                aria-current={page === view ? "page" : undefined}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => select(page)}
-              >
-                <Icon size={16} aria-hidden="true" />
-                <span>{label}</span>
-                {page === view && (
-                  <span className="page-switcher-current">
-                    <Check size={14} aria-hidden="true" /> Current
+            {results.map((choice) => {
+              const { id: page, label, icon: Icon } = choice;
+              return (
+                <li
+                  key={page}
+                  id={`${id}-${page}`}
+                  role="option"
+                  aria-selected={page === active?.id}
+                  aria-current={page === view ? "page" : undefined}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => select(choice)}
+                >
+                  <Icon size={16} aria-hidden="true" />
+                  <span className="page-switcher-label">
+                    {"profile" in choice
+                      ? (profileLabels.get(choice.profile.id)?.title ?? label)
+                      : label}
                   </span>
-                )}
-              </li>
-            ))}
+                  {"profile" in choice && <span className="page-switcher-current">Profile</span>}
+                  {page === view && (
+                    <span className="page-switcher-current">
+                      <Check size={14} aria-hidden="true" /> Current
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
+          {remaining > 0 && (
+            <button
+              className="text-button page-switcher-more"
+              type="button"
+              onClick={() => {
+                setLimit((n) => n + pageSize);
+                search.current?.focus();
+              }}
+            >
+              Show more profiles ({remaining} remaining)
+            </button>
+          )}
           {!results.length && (
             <p className="page-switcher-empty" role="status">
-              No pages match your search.
+              No pages match. Try a shorter page or profile name.
             </p>
           )}
           <div className="page-switcher-keys">

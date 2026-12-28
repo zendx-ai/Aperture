@@ -51,6 +51,82 @@ async function launchPair(page: Page) {
     throw err;
   }
 }
+test("stop from the window board identifies the exact window and leaves its neighbour running", async ({
+  page,
+}) => {
+  await windows(page);
+  const { ids, cards, numbers, state, cleanup } = await launchPair(page);
+  try {
+    const target = cards[1];
+    const address = target.getByRole("textbox", { name: "Address for window " + numbers[1] });
+    const url = new URL("/lab/tasks?q=lamp", page.url());
+    await address.focus();
+    await expect(address).toHaveValue(new URL("/lab/tasks", page.url()).href);
+    await address.fill(url.href);
+    await address.press("Enter");
+    await expect(address).toHaveValue(url.host + "/lab/tasks?…", { timeout: 20_000 });
+    await address.focus();
+    await expect(address).toHaveValue(url.href);
+    await address.press("Escape");
+    await target
+      .getByRole("button", { name: "Show full address for window " + numbers[1] })
+      .click();
+    await cards[0].locator(".window-identity").click();
+    await expect(address).toHaveValue(url.href);
+    await target
+      .getByRole("button", { name: "Hide full address for window " + numbers[1] })
+      .click();
+    await expect(address).toHaveValue(url.host + "/lab/tasks?…");
+    const stop = target.getByRole("button", { name: "Stop window " + numbers[1], exact: true });
+    await stop.click();
+    const confirm = page.getByRole("dialog", { name: new RegExp("Stop window " + numbers[1]) });
+    await expect(confirm).toContainText("Quick session");
+    await expect(confirm.getByRole("button", { name: "Keep running" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(stop).toBeFocused();
+    await stop.click();
+    await confirm.getByRole("button", { name: "Stop session", exact: true }).click();
+    await expect(target).toHaveCount(0, { timeout: 25_000 });
+    await expect(cards[0]).toBeVisible();
+    expect((await state()).sessions.find((s) => s.id === ids[0])?.status).toBe("running");
+  } finally {
+    await cleanup();
+  }
+});
+test("a stop failure remains visible after the window's control changes", async ({ page }) => {
+  await windows(page);
+  const pair = await launchPair(page);
+  const [id] = pair.ids;
+  const message = "Cleanup did not complete. Retry Stop before reopening this profile.";
+  try {
+    await page.route("**/api/command", async (route) => {
+      const request = route.request().postDataJSON();
+      if (request.type !== "session.stop" || request.sessionId !== id) return route.continue();
+      // Revocation replaces the active controls before the stop response reaches the UI.
+      await pair.command({ type: "session.release", sessionId: id });
+      await expect(pair.cards[0].getByText("Available to agents")).toBeVisible();
+      await route.fulfill({
+        status: 502,
+        json: { error: { code: "browser_stop_failed", message } },
+      });
+    });
+    await pair.cards[0]
+      .getByRole("button", { name: "Stop window " + pair.numbers[0], exact: true })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Stop session", exact: true })
+      .click();
+    await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(pair.cards[1]).toBeVisible();
+  } finally {
+    await page.unroute("**/api/command");
+    await pair.cleanup();
+  }
+});
+
 test("window board routes typed commands to the displayed target and reviews multi-window collection", async ({
   page,
 }) => {
@@ -506,6 +582,7 @@ test("four live windows fit on desktop with a bounded preview queue and touch na
       for (const size of [
         { width: 1440, height: 900 },
         { width: 1040, height: 768 },
+        { width: 860, height: 620 },
         { width: 390, height: 844 },
       ]) {
         await page.setViewportSize(size);
@@ -525,6 +602,12 @@ test("four live windows fit on desktop with a bounded preview queue and touch na
           )
           .toBe(true);
         await expect(page.getByRole("group", { name: "Controls for window 4" })).toBeVisible();
+        if (size.width === 860) {
+          await expect(
+            page.getByRole("button", { name: "Stop window 4", exact: true }).getByText("Stop"),
+          ).toBeInViewport({ ratio: 1 });
+          await expect(page.getByTitle("Settings", { exact: true })).toBeInViewport({ ratio: 1 });
+        }
       }
       await all[1].locator(".window-identity").click();
       await expect(page.getByRole("group", { name: "Controls for window 2" })).toBeVisible();
@@ -536,7 +619,11 @@ test("four live windows fit on desktop with a bounded preview queue and touch na
         sessionId: sessions.ids[1],
         reason: "Check the review queue",
       });
-      for (const [i, label] of ["Agent ready", "Needs attention", "Your control"].entries()) {
+      for (const [i, label] of [
+        "Available to agents",
+        "Needs attention",
+        "Your control",
+      ].entries()) {
         const status = all[i].locator(".window-control");
         await expect(status).toContainText(label);
         await expect(status).toBeVisible();
@@ -990,11 +1077,13 @@ test("a first-time operator can find voice by goal, try a plan, and collect with
     route.fulfill({ json: { available: false, planner: { available: false } } }),
   );
   await page.goto("/");
-  await page.getByRole("button", { name: "Find a page", exact: true }).click();
+  await page.getByRole("button", { name: "Pages & profiles", exact: true }).click();
   const search = page.getByRole("combobox", { name: "Search pages" });
   await search.fill("voice");
   await expect(
-    page.getByRole("dialog", { name: "Find a page" }).getByRole("option", { selected: true }),
+    page
+      .getByRole("dialog", { name: "Pages and profiles" })
+      .getByRole("option", { selected: true }),
   ).toContainText("Windows");
   await search.press("Enter");
   const assistant = page.getByRole("button", { name: "Planning assistant" });

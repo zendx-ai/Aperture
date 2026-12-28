@@ -1,6 +1,6 @@
 import { useCommand } from "./client";
 import { download, errorMessage } from "./common";
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Crosshair, Plus, Trash2, X } from "lucide-react";
 import type { Profile, Session } from "../shared/types";
 import type {
@@ -70,19 +70,13 @@ export function TaskEditor({
   );
   const [advanced, setAdvanced] = useState<string | null>(null);
 
-  const {
-    run: runCommand,
-    busy,
-    stillWorking,
-    error,
-    setError,
-  } = useCommand(
-    (command) =>
-      (command.type === "task.save" &&
-        (command.input.id ? command.input.id === task?.id : !task)) ||
-      (command.type === "task.preview" && command.sessionId === previewSessionId),
-  );
-  const [preview, setPreview] = useState<PageCapture | null>(null);
+  const previewPane = useRef<HTMLFieldSetElement>(null);
+  const [sample, setSample] = useState<{
+    capture: PageCapture;
+    draft: TaskConfig;
+    advanced: string | null;
+    sessionId: string;
+  } | null>(null);
   const [previewSessionId, setPreviewSessionId] = useState("");
   type PickTarget =
     | { kind: "rows" }
@@ -106,18 +100,47 @@ export function TaskEditor({
   );
   const selectedPreviewSession =
     openSessions.find((session) => session.id === previewSessionId) ?? openSessions[0];
+  const selectedPage = selectedPreviewSession?.pages.find(
+    (page) => page.id === selectedPreviewSession.activePageId,
+  );
+  const preview =
+    sample &&
+    sample.draft === config &&
+    sample.advanced === advanced &&
+    selectedPreviewSession?.id === sample.sessionId &&
+    selectedPage?.id === sample.capture.pageId &&
+    (selectedPage.revision === undefined || selectedPage.revision === sample.capture.revision)
+      ? sample.capture
+      : null;
+  useLayoutEffect(() => {
+    if (preview) previewPane.current?.scrollIntoView({ block: "start" });
+  }, [preview]);
+  const {
+    run: runCommand,
+    busy,
+    stillWorking,
+    error,
+    setError,
+  } = useCommand(
+    (command) =>
+      (command.type === "task.save" &&
+        (command.input.id ? command.input.id === task?.id : !task)) ||
+      (command.type === "task.preview" && command.sessionId === selectedPreviewSession?.id),
+  );
   const humanPickSession =
     selectedPreviewSession?.control === "human"
       ? selectedPreviewSession
       : openSessions.find((session) => session.control === "human");
 
-  function openPicker(target: PickTarget) {
+  function openPicker(target: PickTarget, opener: HTMLButtonElement) {
     if (!humanPickSession) return;
     if (target.kind === "field" && !rowSelector(config.collection.rows).trim()) {
       setError("Pick or enter the Row selector first before picking a field within rows.");
       return;
     }
     setError("");
+    // A pointer click in WebKit does not focus the button. Give the dialog a return target.
+    opener.focus({ preventScroll: true });
     setPickTarget(target);
   }
 
@@ -277,14 +300,16 @@ export function TaskEditor({
   async function inspect() {
     const value = applyJSON();
     const sessionId = selectedPreviewSession?.id;
-    if (!value || !sessionId) return;
+    if (!value || !sessionId || busy) return;
     setError("");
-    setPreview(null);
+    setSample(null);
     const result = await runCommand(
       { type: "task.preview", sessionId, input: { config: value } },
       { onError: setError },
     );
-    if (result?.data.preview) setPreview(result.data.preview);
+    if (result?.data.preview) {
+      setSample({ capture: result.data.preview, draft: config, advanced, sessionId });
+    }
   }
   return (
     <form className="task-editor" onSubmit={(event) => void save(event)}>
@@ -405,7 +430,7 @@ export function TaskEditor({
                     <button
                       type="button"
                       className="button small secondary"
-                      onClick={() => openPicker({ kind: "ready" })}
+                      onClick={(event) => openPicker({ kind: "ready" }, event.currentTarget)}
                     >
                       <Crosshair size={13} /> Pick
                     </button>
@@ -433,7 +458,9 @@ export function TaskEditor({
                     <button
                       type="button"
                       className="button small secondary"
-                      onClick={() => openPicker({ kind: "authAttention" })}
+                      onClick={(event) =>
+                        openPicker({ kind: "authAttention" }, event.currentTarget)
+                      }
                     >
                       <Crosshair size={13} /> Pick
                     </button>
@@ -472,7 +499,7 @@ export function TaskEditor({
                       ? "Pick row container from preview"
                       : "Open a human-controlled session for this profile to pick elements"
                   }
-                  onClick={() => openPicker({ kind: "rows" })}
+                  onClick={(event) => openPicker({ kind: "rows" }, event.currentTarget)}
                 >
                   <Crosshair size={13} /> Pick element
                 </button>
@@ -520,7 +547,9 @@ export function TaskEditor({
                             type="button"
                             className="button small secondary"
                             aria-label={`Pick field ${index + 1}`}
-                            onClick={() => openPicker({ kind: "field", index })}
+                            onClick={(event) =>
+                              openPicker({ kind: "field", index }, event.currentTarget)
+                            }
                           >
                             <Crosshair size={13} /> Pick
                           </button>
@@ -670,7 +699,7 @@ export function TaskEditor({
                   <button
                     type="button"
                     className="button small secondary"
-                    onClick={() => openPicker({ kind: "empty" })}
+                    onClick={(event) => openPicker({ kind: "empty" }, event.currentTarget)}
                   >
                     <Crosshair size={13} /> Pick
                   </button>
@@ -727,7 +756,7 @@ export function TaskEditor({
                       <button
                         type="button"
                         className="button small secondary"
-                        onClick={() => openPicker({ kind: "next" })}
+                        onClick={(event) => openPicker({ kind: "next" }, event.currentTarget)}
                       >
                         <Crosshair size={13} /> Pick
                       </button>
@@ -814,7 +843,7 @@ export function TaskEditor({
           Export configuration
         </button>
       </div>
-      <fieldset>
+      <fieldset ref={previewPane} className="task-sample">
         <legend>Preview the open page</legend>
         <p className="task-hint">
           Preview reads the current page. It does not navigate, apply filters or type values. Open
@@ -825,6 +854,7 @@ export function TaskEditor({
             <label>
               Open session
               <select
+                disabled={busy}
                 value={selectedPreviewSession?.id ?? ""}
                 onChange={(e) => setPreviewSessionId(e.target.value)}
               >
@@ -836,46 +866,36 @@ export function TaskEditor({
                 ))}
               </select>
             </label>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={busy}
-              onClick={() => void inspect()}
-            >
-              {stillWorking ? "Still working" : "Preview open page"}
-            </button>
           </div>
         ) : (
           <p className="task-notice">
             No running session for this profile. Open it from Browser, then return to preview.
           </p>
         )}
-        {preview && (
-          <div className="task-preview" role="status">
-            <strong>{preview.records.length} records captured</strong>
-            <p>{preview.url}</p>
-            <p>
-              {preview.schemaMatched ? "Field schema matched." : "Field schema did not match."}{" "}
-              {preview.emptyVerified ? "Empty state verified." : ""}{" "}
-              {preview.truncated ? "Preview reached its limit." : ""}
+        {preview ? (
+          <TaskSample capture={preview} />
+        ) : (
+          sample && (
+            <p role="status" className="task-notice">
+              The page or task changed. Preview again to check the current fields.
             </p>
-            {preview.issues.map((issue) => (
-              <p key={issue}>{issue}</p>
-            ))}
-            <pre>
-              {JSON.stringify(
-                preview.records.slice(0, 3).map((record) => record.fields),
-                null,
-                2,
-              )}
-            </pre>
-          </div>
+          )
         )}
       </fieldset>
       <div className="task-actions task-editor-footer">
         <button className="button primary" disabled={busy || !profiles.length}>
           {stillWorking ? "Still working" : busy ? "Working…" : "Save task"}
         </button>
+        {selectedPreviewSession && (
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy}
+            onClick={() => void inspect()}
+          >
+            Preview open page
+          </button>
+        )}
         <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
           Cancel
         </button>
@@ -894,6 +914,79 @@ export function TaskEditor({
         />
       )}
     </form>
+  );
+}
+
+function TaskSample({ capture }: { capture: PageCapture }) {
+  const rows = capture.records.slice(0, 3);
+  const fields = Object.keys(rows[0]?.fields ?? {});
+  return (
+    <div className="task-preview">
+      <p role="status">
+        <strong>
+          {capture.records.length} {capture.records.length === 1 ? "record" : "records"} on this
+          page
+        </strong>
+        {" · "}
+        {capture.schemaMatched ? "Fields matched" : "Check the field selectors"}
+        {capture.truncated && " · Preview limit reached"}
+      </p>
+      <p className="task-hint">{capture.url}</p>
+      {capture.emptyVerified && <p>The source reported no matches.</p>}
+      {capture.issues.map((issue) => (
+        <p key={issue}>{issue.replaceAll("_", " ")}</p>
+      ))}
+      {rows.length > 0 && (
+        <>
+          <div className="run-table-scroll" tabIndex={0} role="region" aria-label="Sample records">
+            <table className="run-table">
+              <thead>
+                <tr>
+                  {fields.map((field) => (
+                    <th scope="col" key={field}>
+                      {field}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id}>
+                    {fields.map((key) => {
+                      const field = row.fields[key];
+                      return (
+                        <td key={key}>
+                          {field?.value == null ? (
+                            <span className="missing-value">
+                              Missing · {field?.missingReason || "not captured"}
+                            </span>
+                          ) : (
+                            <span className="exact-value">{field.value}</span>
+                          )}
+                          {field?.truncated && <small>Truncated at capture limit</small>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <details>
+            <summary>
+              Inspect sample JSON ({rows.length} of {capture.records.length})
+            </summary>
+            <pre>
+              {JSON.stringify(
+                rows.map((record) => record.fields),
+                null,
+                2,
+              )}
+            </pre>
+          </details>
+        </>
+      )}
+    </div>
   );
 }
 

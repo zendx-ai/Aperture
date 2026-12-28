@@ -8,7 +8,7 @@ Use **Page loading** when you need text and links without large downloads. Apply
 
 ![Quick session menu offering Save bandwidth and describing the resources it skips](assets/quick-saving.jpg)
 
-**For recurring work**, save the rules on a profile.
+**For recurring work**, save the rules on a profile. **Save bandwidth**, **Images** and **Skip video and audio** set defaults for all websites in that profile. To block a particular resource for one website, use **Request rules** and fill in the website field. Blocking an image can leave a broken image or change the layout. The placeholder option belongs to the profile-wide image setting.
 
 1. In **Browser**, create a profile or edit a stopped one. Choose **Page loading**.
 2. Select **Save bandwidth**. This returns an image placeholder and blocks video and audio requests. The individual controls let you keep images or block them entirely.
@@ -21,6 +21,8 @@ Use **Page loading** when you need text and links without large downloads. Apply
 A placeholder keeps the original image element, its alternate text and sizing supplied by the page. It has a small, generic intrinsic size. The original dimensions are unknowable without the image or metadata. The browser keeps the video element, but no playable data is supplied. A blocked resource can trigger a site error handler. Sites using streaming manifests or JavaScript to request media can require a **Fetch and XHR** rule.
 
 ## Block a file on one website
+
+**Page files** describes the active page load. **Session resources** covers the whole session, so its request count can be larger. A blocked request can also appear in the failure count. Use the individual file result to see whether a rule applied.
 
 Suppose two sites use the same `https://assets.example.org/optional.js`. You can skip that script on `https://news.example.org` while keeping it on the other site.
 

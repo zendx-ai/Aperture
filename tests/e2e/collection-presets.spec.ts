@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { api } from "./api";
 import type { CommandResult } from "../../src/shared/types";
 
@@ -37,6 +38,9 @@ test("collection presets preserve bounds, profile destinations and current-page 
       .click();
     await page.getByRole("tab", { name: "Collect", exact: true }).click();
     const panel = page.getByRole("tabpanel", { name: "Collect", exact: true });
+    await expect(panel.getByLabel("CSS selector", { exact: true })).toBeHidden();
+    await panel.getByText("Custom selector", { exact: true }).click();
+    await expect(panel.getByLabel("CSS selector", { exact: true })).toBeVisible();
     await expect(panel.getByLabel("CSS selector", { exact: true })).toHaveValue("article");
     await expect(panel.getByLabel("Save to", { exact: true }).locator("option")).toHaveCount(1);
     await panel.getByRole("button", { name: "List rows", exact: true }).click();
@@ -47,7 +51,9 @@ test("collection presets preserve bounds, profile destinations and current-page 
     await expect(panel.getByLabel("CSS selector", { exact: true })).toHaveValue("a[href]");
     await panel.getByRole("button", { name: "Articles", exact: true }).click();
     await panel.getByLabel("Collection name", { exact: true }).fill(label);
+    await panel.getByLabel("Query or research note", { exact: true }).fill("Practice reading list");
     await panel.getByLabel("Record limit", { exact: true }).fill("2");
+    await panel.getByLabel("Expected count", { exact: true }).fill("2");
     const captured = page.waitForResponse(
       (response) =>
         response.url().endsWith("/api/command") &&
@@ -59,10 +65,15 @@ test("collection presets preserve bounds, profile destinations and current-page 
     await expect(panel.getByRole("status")).toHaveText(
       "2 added · 0 duplicates skipped in this capture.",
     );
-    await command({
+    await expect(
+      panel.getByText(/This capture reads visible matches on this page only/),
+    ).toBeVisible();
+    await panel.getByText("Capture limits", { exact: true }).click();
+    await expect(panel.getByText(/additional matching content may remain/)).toBeVisible();
+    const newer = await command({
       type: "session.extract",
       sessionId: session.id,
-      input: { name: "More recent collection", selector: "article", limit: 1 },
+      input: { name: `${label} newer`, selector: "header a[href]", limit: 1 },
     });
     await panel.getByRole("button", { name: "Open collection", exact: true }).click();
     await expect(
@@ -70,6 +81,93 @@ test("collection presets preserve bounds, profile destinations and current-page 
         .getByRole("region", { name: "Collection records" })
         .getByRole("heading", { name: label, exact: true }),
     ).toBeVisible();
+    const records = page.getByRole("region", { name: "Collection records" });
+    await expect(records.getByText("2 saved records")).toBeVisible();
+    await expect(records.getByText("2 estimated")).toBeVisible();
+    await expect(
+      records.getByText(/pagination and hidden records were not traversed/i),
+    ).toBeVisible();
+    const row = records.locator("tbody tr").first();
+    const source = row.getByRole("group", { name: "Source page for record 1" });
+    const item = row.getByRole("group", { name: "Item link for record 1" });
+    await expect(source.getByText(fixture, { exact: true })).toBeVisible();
+    const itemAddress = item.getByText(`${fixture}/article/`, { exact: false });
+    await expect(itemAddress).toBeVisible();
+    await expect(
+      source.getByRole("button", { name: "Open in profile", exact: true }),
+    ).toBeVisible();
+    await expect(item.getByRole("button", { name: "Open in profile", exact: true })).toBeVisible();
+    await expect(row.getByText("Query: Practice reading list")).toBeVisible();
+    await expect(row.locator("time")).toHaveAttribute("datetime", /\d{4}-\d{2}-\d{2}T/);
+    const itemUrl = await itemAddress.getAttribute("title");
+    const capturedAt = await row.locator("time").getAttribute("datetime");
+
+    const search = page.getByLabel("Search collections", { exact: true });
+    await search.fill(newer.collection!.name);
+    await expect(page.locator(".collection-select")).toHaveCount(1);
+    await expect(records.getByRole("heading", { name: label, exact: true })).toBeVisible();
+    await expect(records.getByText("The open collection is hidden by this search.")).toBeVisible();
+    await records.getByRole("button", { name: "Clear search", exact: true }).click();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await page.locator(".collection-select").filter({ hasText: newer.collection!.name }).click();
+    const sharedLink = records.getByRole("group", {
+      name: "Source page and item link for record 1",
+    });
+    await expect(sharedLink.getByText(fixture, { exact: true })).toBeVisible();
+    await expect(sharedLink.getByRole("button", { name: "Copy link", exact: true })).toHaveCount(1);
+    await page
+      .locator(".collection-select")
+      .filter({ has: page.getByText(label, { exact: true }) })
+      .click();
+
+    const exportTrigger = records.getByText("Export", { exact: true });
+    const csvOption = records.getByRole("button", { name: "CSV", exact: true });
+    await exportTrigger.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    const jsonOption = records.getByRole("button", { name: "JSON", exact: true });
+    await expect(jsonOption).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(csvOption).toBeHidden();
+    await expect(exportTrigger).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    const feedback = records.locator(".collection-export-feedback");
+    const noReceipt = async (route: Route) => {
+      if (route.request().postDataJSON()?.type !== "collection.export") return route.fallback();
+      return route.fulfill({ json: { data: {} } });
+    };
+    await page.route("**/api/command", noReceipt);
+    try {
+      await page.keyboard.press("Enter");
+      await expect(feedback.getByRole("status")).toHaveText(
+        "The service did not confirm a saved export.",
+      );
+      await expect(csvOption).toBeVisible();
+    } finally {
+      await page.unroute("**/api/command", noReceipt);
+    }
+    await page.keyboard.press("Tab");
+    await expect(csvOption).toBeFocused();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.keyboard.press("Enter"),
+    ]);
+    expect(await download.failure()).toBeNull();
+    expect(download.suggestedFilename()).toMatch(/\.csv$/);
+    const csv = await readFile((await download.path())!, "utf-8");
+    expect(csv).toContain('"sourceUrl","capturedAt","parentId","query","queryRecorded"');
+    expect(csv).toContain(`"${itemUrl}","${fixture}","${capturedAt}"`);
+    expect(csv.match(/"Practice reading list","true","partial"/g)).toHaveLength(2);
+    await expect(csvOption).toBeHidden();
+    await expect(exportTrigger).toBeFocused();
+    await expect(feedback.getByRole("status")).toContainText("Browser download requested.");
+    await expect(feedback.getByRole("status")).toContainText(download.suggestedFilename());
+    await feedback.getByRole("button", { name: "View Artifacts", exact: true }).click();
+    await expect(page.getByLabel("Search artifacts", { exact: true })).toBeVisible();
+    await expect(page.getByText(download.suggestedFilename(), { exact: true })).toBeVisible();
+
     await page.getByRole("button", { name: "Browser", exact: true }).click();
     await page.getByRole("tab", { name: "Collect", exact: true }).click();
     await panel.getByLabel("Record limit", { exact: true }).fill("2");
@@ -78,6 +176,7 @@ test("collection presets preserve bounds, profile destinations and current-page 
     await expect(panel.getByRole("status")).toHaveText(
       "0 added · 2 duplicates skipped in this capture.",
     );
+    await panel.getByText("Custom selector", { exact: true }).click();
     await panel.getByLabel("CSS selector", { exact: true }).fill("#no-fixture-match");
     await panel.getByRole("button", { name: "Append records", exact: true }).click();
     await expect(panel.getByText(/No visible matches were collected/)).toBeVisible();

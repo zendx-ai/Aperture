@@ -8,11 +8,24 @@ import "./access.css";
 
 const scopeDescriptions: Record<TokenScope, string> = {
   read: "View workspace state, observations and results.",
-  run: "Control browser sessions and execute saved tasks.",
+  run: "Includes Read. Control browser sessions and execute saved Tasks.",
   admin:
-    "Manage profiles, task definitions and workspace data. Human-only decisions stay in the app.",
+    "Includes Run. Manage profiles, Task definitions and workspace data. Human-only decisions stay in the app.",
 };
 const dateLabel = (value?: string) => (value ? new Date(value).toLocaleString() : "Not used yet");
+
+export function AccessScopeGuide({ id }: { id: string }) {
+  return (
+    <dl id={id} className="field-help access-scope-guide">
+      {Object.entries(scopeDescriptions).map(([scope, description]) => (
+        <div key={scope}>
+          <dt>{scope}</dt>
+          <dd>{description}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export function AccessTokens({
   notify,
@@ -226,13 +239,19 @@ export function AccessTokens({
           </label>
           <label className="field">
             Access level
-            <select value={scope} onChange={(event) => setScope(event.target.value as TokenScope)}>
+            <select
+              aria-describedby="agent-access-scope"
+              value={scope}
+              onChange={(event) => setScope(event.target.value as TokenScope)}
+            >
               <option value="read">Read</option>
               <option value="run">Run</option>
               <option value="admin">Admin</option>
             </select>
           </label>
-          <p className="field-help access-scope-help">{scopeDescriptions[scope]}</p>
+          <p id="agent-access-scope" className="field-help access-scope-help">
+            {scopeDescriptions[scope]}
+          </p>
           <button className="button secondary" disabled={pending.has("create") || !name.trim()}>
             <KeyRound size={14} /> {pending.has("create") ? "Creating…" : "Create token"}
           </button>

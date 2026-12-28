@@ -1,6 +1,6 @@
 import { ClientContext, useWorkspaceClient } from "./client";
 import type { CommandDraft } from "./client";
-import type { Notify, View } from "./client";
+import type { View } from "./client";
 import { occupied } from "./common";
 import {
   Component,
@@ -17,8 +17,6 @@ import {
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
-  ArrowUpRight,
-  Check,
   CircleHelp,
   Clock3,
   FolderOpen,
@@ -35,7 +33,6 @@ import {
   Plus,
   Settings2,
   Trash2,
-  X,
   AlertCircle,
   RotateCw,
   Zap,
@@ -48,6 +45,7 @@ import { AppContextMenu } from "./context-menu";
 import { ProfileEditor } from "./profile-editor";
 import { useSettingsDraft } from "./settings-draft";
 import { AttentionPage } from "./attention";
+import { ToastNotice, useToasts } from "./toasts";
 import "./styles.css";
 
 const ProxiesPage = lazy(() => import("./proxies").then((m) => ({ default: m.ProxiesPage })));
@@ -167,7 +165,13 @@ const navigation: Record<
     icon: Layers3,
     description: "Review saved records, sources and exports.",
     render: (app) => (
-      <CollectionsPage initialId={app.collectionId} state={app.state} onBrowse={app.onBrowse} />
+      <CollectionsPage
+        initialId={app.collectionId}
+        state={app.state}
+        onBrowse={app.onBrowse}
+        onArtifacts={() => app.onOpenView("artifacts")}
+        onTasks={() => app.onOpenView("tasks")}
+      />
     ),
   },
   operations: {
@@ -317,24 +321,11 @@ function App() {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [profileEditor, setProfileEditor] = useState<Profile | "new" | null>(null);
   const [deleteProfile, setDeleteProfile] = useState<Profile | null>(null);
-  const [toasts, setToasts] = useState<
-    { id: number; message: string; kind: "success" | "error" }[]
-  >([]);
-  const toastId = useRef(0);
-  const toastTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const { toasts, dismiss, notify } = useToasts();
+  const [focusTarget, setFocusTarget] = useState<"profile" | "page" | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const editorGeneration = useRef(0);
   const deleteDialog = useRef<HTMLDialogElement>(null);
-
-  const notify = useCallback<Notify>((message, kind = "success") => {
-    const id = ++toastId.current;
-    setToasts((current) => [...current.slice(-2), { id, message, kind }]);
-    toastTimers.current.push(
-      setTimeout(
-        () => setToasts((current) => current.filter((toast) => toast.id !== id)),
-        kind === "error" ? 12000 : 6000,
-      ),
-    );
-  }, []);
 
   useEffect(() => {
     // The desktop shell reports failed link handoffs here; WebView alerts are invisible.
@@ -366,7 +357,6 @@ function App() {
   const practiceStarting = practiceActive || pendingFor(practiceMatch);
   const practiceStillWorking = stillWorkingFor(practiceMatch);
   const quickStillWorking = stillWorkingFor((command) => command.type === "session.quick");
-  useEffect(() => () => toastTimers.current.forEach(clearTimeout), []);
 
   useEffect(() => {
     if (!state) return;
@@ -404,6 +394,7 @@ function App() {
     setSelectedProfileId(id);
     setSelectedSessionId(null);
     setView("browser");
+    setFocusTarget("profile");
   }
   function selectSession(id: string, profileId: string) {
     setSelectedProfileId(profileId);
@@ -474,6 +465,15 @@ function App() {
   const viewTitle = navigation[view].label;
   const content = useRef<HTMLElement>(null);
   useEffect(() => {
+    if (!focusTarget) return;
+    const target =
+      focusTarget === "profile"
+        ? content.current?.querySelector<HTMLButtonElement>('.profile-select[aria-pressed="true"]')
+        : null;
+    (target ?? heading.current)?.focus();
+    setFocusTarget(null);
+  }, [focusTarget]);
+  useEffect(() => {
     content.current?.scrollTo(0, 0);
     if (window.matchMedia("(max-width: 620px)").matches) window.scrollTo(0, 0);
   }, [view]);
@@ -507,7 +507,16 @@ function App() {
             <Aperture size={28} />
             <span>Aperture</span>
           </button>
-          <PageSwitcher pages={pages} view={view} onSelect={setView} />
+          <PageSwitcher
+            pages={pages}
+            view={view}
+            profiles={activeProfiles}
+            onProfile={selectProfile}
+            onSelect={(id) => {
+              setView(id);
+              setFocusTarget("page");
+            }}
+          />
           <label className="mobile-navigation">
             <select
               aria-label="Go to page"
@@ -571,7 +580,6 @@ function App() {
                     ? "Starting practice…"
                     : "Practice workspace"}
               </span>
-              <ArrowUpRight size={14} />
             </button>
             <div className="rail-status">
               <span className={`status-dot ${connectionError ? "error" : state ? "live" : ""}`} />
@@ -589,7 +597,9 @@ function App() {
         <div className="app-main">
           <header className="app-header">
             <div>
-              <h1>{viewTitle}</h1>
+              <h1 ref={heading} tabIndex={-1}>
+                {viewTitle}
+              </h1>
               <p>{navigation[view].description}</p>
             </div>
             <div className="header-actions">
@@ -684,22 +694,12 @@ function App() {
           </header>
           <div className="toast-stack" aria-live="polite">
             {toasts.map((toast) => (
-              <div
+              <ToastNotice
                 key={toast.id}
-                className={`toast ${toast.kind}`}
-                role={toast.kind === "error" ? "alert" : "status"}
-              >
-                {toast.kind === "success" ? <Check size={17} /> : <AlertCircle size={17} />}
-                <span>{toast.message}</span>
-                <button
-                  aria-label="Dismiss notification"
-                  onClick={() =>
-                    setToasts((current) => current.filter((item) => item.id !== toast.id))
-                  }
-                >
-                  <X size={15} />
-                </button>
-              </div>
+                toast={toast}
+                dismiss={dismiss}
+                selectProfile={selectProfile}
+              />
             ))}
           </div>
           {connectionError && state && (
@@ -735,7 +735,7 @@ function App() {
             ) : (
               <>
                 {(openedTasks || view === "tasks") && (
-                  <div hidden={view !== "tasks"}>
+                  <div className="task-host" hidden={view !== "tasks"}>
                     <Suspense
                       fallback={
                         <div className="center-state" role="status">
@@ -840,11 +840,13 @@ function App() {
           onCancel={() => setDeleteProfile(null)}
           onClose={() => setDeleteProfile(null)}
         >
-          <h2 id="delete-profile-title">Move {deleteProfile?.name} to Trash?</h2>
-          <p>
-            Moves this profile to Trash so it can be restored or deleted permanently. Stop any
-            running session first.
-          </p>
+          <h2 id="delete-profile-title">
+            Move{" "}
+            {deleteProfile &&
+              (client.profileLabels.get(deleteProfile.id)?.title ?? deleteProfile.name)}{" "}
+            to Trash?
+          </h2>
+          <p>You can restore this profile from Trash. Restoring it leaves unattended writes off.</p>
           <div className="dialog-actions">
             <button className="button secondary" onClick={() => setDeleteProfile(null)}>
               Keep profile
@@ -853,14 +855,20 @@ function App() {
               className="button danger"
               disabled={pendingTarget({ profileId: deleteProfile?.id })}
               onClick={async () => {
-                if (
-                  deleteProfile &&
-                  (await execute(
-                    { type: "profile.delete", profileId: deleteProfile.id },
-                    { success: "Profile moved to Trash." },
-                  ))
-                )
-                  setDeleteProfile(null);
+                if (!deleteProfile) return;
+                const result = await execute({
+                  type: "profile.delete",
+                  profileId: deleteProfile.id,
+                });
+                if (!result) return;
+                const moved = result.data.profile;
+                notify(
+                  `${client.profileLabels.get(deleteProfile.id)?.title ?? deleteProfile.name} moved to Trash.`,
+                  "success",
+                  moved ? { id: moved.id, trashedAt: moved.trashedAt } : undefined,
+                );
+                setDeleteProfile(null);
+                setFocusTarget("page");
               }}
             >
               Move to Trash

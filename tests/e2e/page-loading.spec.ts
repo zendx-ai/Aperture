@@ -80,6 +80,10 @@ test("page loading previews ordered rules and saves only the intended profile", 
   const editor = page.getByRole("dialog", { name: "New profile" });
   await editor.getByLabel("Profile name", { exact: true }).fill(name);
   await editor.getByRole("button", { name: "Page loading", exact: true }).click();
+  await expect(editor.getByRole("button", { name: "Page loading", exact: true })).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
   await expect(editor.getByRole("heading", { name: "New profile", exact: true })).toBeInViewport({
     ratio: 1,
   });

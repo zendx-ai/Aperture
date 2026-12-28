@@ -43,6 +43,10 @@
   min-width: 0;
   color: var(--ink);
 }
+.profile-new-group {
+  display: grid;
+  gap: 8px;
+}
 
 .profile-editor .field > :is(input, select, textarea),
 .profile-editor .button-row > :is(input, select) {
@@ -205,8 +209,12 @@
   border-radius: 6px;
   font-weight: 550;
 }
-.profile-section-links button:is(:hover, :focus-visible) {
+.profile-section-links button:is(:hover, :focus-visible, [aria-current]) {
   background: var(--accent-soft);
+}
+.profile-section-links button[aria-current] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .profile-editor .dialog-body :is(h3[tabindex], summary) {
   scroll-margin-top: 18px;

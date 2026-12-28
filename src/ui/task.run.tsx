@@ -1,6 +1,6 @@
 import { OpenInProfile } from "./open-in-profile";
 import { useClient, useCommand, query } from "./client";
-import { download, PageButtons, moveTab, errorMessage } from "./common";
+import { download, PageButtons, moveTab, errorMessage, occupied } from "./common";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowUpRight, Download, Pause, Play, RefreshCw, Square, Trash2 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
@@ -10,6 +10,7 @@ import type {
   Page,
   RecordPage,
   Run,
+  RunChange,
   RunComparison,
   RunEvent,
   TaskCommand,
@@ -107,7 +108,7 @@ export function TaskRun({
     const { signal } = controller;
     void (async () => {
       try {
-        const next = await query({ type: "run.get", runId }, signal);
+        const next = await query({ type: "run.get", runId, omitState: true }, signal);
         if (!next.data.run) throw new Error("The service returned no run.");
         if (signal.aborted) return;
         setRun(next.data.run);
@@ -117,7 +118,7 @@ export function TaskRun({
             : tab === "events"
               ? { type: "run.events", runId, input: { cursor: eventCursor } }
               : { type: "run.compare", runId, input: { cursor: compareCursor } };
-        const page = await query(command, signal);
+        const page = await query({ ...command, omitState: true }, signal);
         if (signal.aborted) return;
         if (page.data.records) setRecords(page.data.records);
         if (page.data.events) setEvents(page.data.events);
@@ -153,6 +154,20 @@ export function TaskRun({
     return result;
   }
   const session = state.sessions.find((item) => item.id === run?.sessionId);
+  const queued = run?.status === "queued";
+  const blockedBy = queued
+    ? state.sessions.find(
+        (item) =>
+          item.id !== run.sessionId && item.profileId === run.config.profileId && occupied(item),
+      )
+    : undefined;
+  const verifiedEmpty =
+    run?.status === "completed" &&
+    run.progress.pages > 0 &&
+    run.progress.records === 0 &&
+    !!run.config.collection.empty &&
+    run.result.stopReason === "source_exhausted" &&
+    run.result.completeness === "complete-within-scope";
   const live = !!run && runPhase[run.status] === "active";
   const canResume = run?.status === "waiting-human" || run?.status === "paused";
   const terminal = !!run && runPhase[run.status] === "terminal";
@@ -198,12 +213,45 @@ export function TaskRun({
             <span>
               <strong>{run.progress.missing}</strong> missing values
             </span>
-            <span>{run.progress.stage || "Waiting to start"}</span>
+            {run.progress.stage && run.progress.stage !== run.status && (
+              <span>{statusLabel(run.progress.stage)}</span>
+            )}
           </div>
+          {queued && (
+            <div className="task-notice" role="status">
+              {blockedBy ? (
+                <>
+                  <span>
+                    This profile is open in another session. The run will wait until the profile is
+                    free.
+                  </span>
+                  {blockedBy.status === "running" && !blockedBy.cleanupPending && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => onOpenSession(blockedBy.id, blockedBy.profileId)}
+                    >
+                      Review session
+                    </button>
+                  )}
+                </>
+              ) : state.sessions.filter(occupied).length >= state.settings.maxSessions ? (
+                "All browser slots are in use. This run is waiting for an available slot."
+              ) : (
+                "Waiting for a browser session. You can leave this page while the run is queued."
+              )}
+            </div>
+          )}
           <p className="task-hint">
-            {statusLabel(run.result.completeness)}
-            {run.result.stopReason ? ` · ${statusLabel(run.result.stopReason)}` : ""}. Active{" "}
-            {(run.clocks.activeMs / 1000).toFixed(1)}s · Human wait{" "}
+            {run.result.completeness !== "unknown" && (
+              <strong
+                className={run.result.completeness === "partial" ? "badge warning" : undefined}
+              >
+                {statusLabel(run.result.completeness)}
+                {run.result.stopReason ? ` · ${statusLabel(run.result.stopReason)}` : ""}
+              </strong>
+            )}{" "}
+            Active {(run.clocks.activeMs / 1000).toFixed(1)}s · Human wait{" "}
             {(run.clocks.humanWaitMs / 1000).toFixed(1)}s.
           </p>
           {run.lastError && run.lastError !== run.attention?.message && (
@@ -336,21 +384,35 @@ export function TaskRun({
           <div id="run-output" role="tabpanel" aria-labelledby={`run-tab-${tab}`}>
             {tab === "records" && (
               <>
-                <p className="task-hint">
-                  {records
-                    ? `${records.total} saved records · showing ${records.items.length}`
-                    : "Loading records…"}
-                  . Values preserve source text; missing values are explicit.
-                </p>
-                {records && (
-                  <RecordTable
-                    profileId={run.identity.profileId}
-                    records={records.items}
-                    fields={fields.map((field) => ({
-                      name: field.name,
-                      label: field.label ?? field.name,
-                    }))}
-                  />
+                {records?.total ? (
+                  <p className="task-hint">
+                    {records.total} saved {records.total === 1 ? "record" : "records"} · showing{" "}
+                    {records.items.length}. Values retain their source text.
+                  </p>
+                ) : (
+                  !records && (
+                    <p role="status" className="task-hint">
+                      Loading records…
+                    </p>
+                  )
+                )}
+                {verifiedEmpty && records?.total === 0 ? (
+                  <p className="task-empty">The source reported no matches.</p>
+                ) : queued && records?.total === 0 ? (
+                  <p className="task-empty">
+                    Records will appear here when the run starts collecting.
+                  </p>
+                ) : (
+                  records && (
+                    <RecordTable
+                      profileId={run.identity.profileId}
+                      records={records.items}
+                      fields={fields.map((field) => ({
+                        name: field.name,
+                        label: field.label ?? field.name,
+                      }))}
+                    />
+                  )
                 )}
                 <PageButtons
                   hasPrevious={!!recordCursor}
@@ -398,22 +460,25 @@ export function TaskRun({
               (comparison ? (
                 <>
                   <p className={comparison.compatible ? "task-hint" : "task-notice"}>
-                    {comparison.reason || `Compared with accepted run ${comparison.baselineRunId}.`}
+                    {comparison.reason || "Compared with the accepted baseline."}
                   </p>
-                  <div className="run-progress">
-                    {Object.entries(comparison.counts).map(([kind, count]) => (
-                      <span key={kind}>
-                        <strong>{count}</strong> {statusLabel(kind)}
-                      </span>
-                    ))}
-                  </div>
+                  {comparison.compatible && (
+                    <div className="run-progress">
+                      {Object.entries(comparison.counts).map(([kind, count]) => (
+                        <span key={kind}>
+                          <strong>{count}</strong> {statusLabel(kind)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <ul className="run-changes">
                     {comparison.changes.map((change, index) => (
                       <li key={`${change.key}-${index}`}>
                         <strong>{statusLabel(change.kind)}</strong>
-                        <code>{change.key}</code>
+                        <ChangeSummary change={change} />
                         <details>
                           <summary>Inspect values</summary>
+                          <code>Record key · {change.key}</code>
                           <pre>
                             {JSON.stringify(
                               { before: change.before?.fields, after: change.after?.fields },
@@ -594,6 +659,37 @@ export function TaskRun({
         </>
       )}
     </section>
+  );
+}
+
+function ChangeSummary({ change }: { change: RunChange }) {
+  const { before, after } = change;
+  const fields = Object.keys(after?.fields ?? before?.fields ?? {});
+  if (!fields.length) return <code>{change.key}</code>;
+  const changed = fields.filter(
+    (name) => before?.fields[name]?.value !== after?.fields[name]?.value,
+  );
+  const shown = Array.from(new Set([...changed, ...fields])).slice(0, 4);
+  return (
+    <dl className="comparison-values">
+      {shown.map((name) => {
+        const previous = before?.fields[name]?.value;
+        const current = after?.fields[name]?.value;
+        return (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>
+              {before && after && previous !== current && (
+                <>
+                  <span className="muted">{previous ?? "Missing"}</span> →{" "}
+                </>
+              )}
+              {(after ? current : previous) ?? "Missing"}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
   );
 }
 

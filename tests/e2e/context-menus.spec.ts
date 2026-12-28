@@ -60,6 +60,8 @@ test("profile context menus bind to the clicked row and keep deletion reversible
   await first.click();
   await other.click({ button: "right" });
   await expect(menu).toBeVisible();
+  // The list may report its earlier scroll-into-view after the menu has opened.
+  await page.locator(".profile-list").evaluate((list) => list.dispatchEvent(new Event("scroll")));
   await expect(menu).toContainText(names[1]);
   await expect(first).toHaveAttribute("aria-pressed", "true");
   await entry("Edit profile").click();

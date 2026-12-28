@@ -3,7 +3,7 @@ import { controlLabel } from "./session-status";
 import { useClient, controlPendingFor } from "./client";
 import { occupied, pageLabel } from "./common";
 import { profileMenuTarget } from "./context-menu";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -60,7 +60,9 @@ export function BrowserDesk({
   onSelectSession: (id: string, profileId: string) => void;
 }) {
   const { profile, session, live, reserved, human, page, engine } = selection;
-  const { execute, notify, pendingTarget, pendingFor, connectionError } = useClient();
+  const { execute, notify, pendingTarget, pendingFor, connectionError, refresh, profileLabels } =
+    useClient();
+  const profileLabel = profile ? (profileLabels.get(profile.id)?.title ?? profile.name) : undefined;
   const atCapacity = state.sessions.filter(occupied).length >= state.settings.maxSessions;
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
@@ -72,9 +74,16 @@ export function BrowserDesk({
   const [address, setAddress] = useState("");
   const [previewTick, setPreviewTick] = useState(0);
   const [previewPaused, setPreviewPaused] = useState(false);
-  const [previewReady, setPreviewReady] = useState(false);
+  const [imageRevision, setImageRevision] = useState<number | null>(null);
+  const previewReady = imageRevision !== null && imageRevision === (page?.revision ?? 0);
   const [previewError, setPreviewError] = useState(false);
   const [manualText, setManualText] = useState("");
+  const documentKey = JSON.stringify([
+    session?.id,
+    session?.generation,
+    page?.id,
+    page?.documentRevision,
+  ]);
   const [reopening, setReopening] = useState(false);
   const [reopenDisplay, setReopenDisplay] = useState<"window" | "background">("window");
   const runControlsSession = state.runs.some(
@@ -84,12 +93,15 @@ export function BrowserDesk({
   );
   const preview = useRef<HTMLDivElement>(null);
   const addressDraft = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     addressDraft.current = false;
-  }, [page?.id, profile?.id]);
-  useEffect(() => {
+    setManualText("");
+    setImageRevision(null);
+    setPreviewError(false);
+  }, [documentKey, profile?.id]);
+  useLayoutEffect(() => {
     if (!addressDraft.current) setAddress(page?.url ?? profile?.startUrl ?? "");
-  }, [page?.url, page?.id, profile?.startUrl, profile?.id]);
+  }, [documentKey, page?.url, profile?.startUrl, profile?.id]);
   const useScreencast = live && session?.engine === "fingerprint" && human;
   useEffect(() => {
     if (!live || previewPaused || session?.control === "external" || useScreencast) return;
@@ -106,11 +118,26 @@ export function BrowserDesk({
   onActionRef.current = onAction;
   useEffect(() => {
     const node = preview.current;
-    if (!node || !session || !human || previewPaused) return;
+    if (
+      !node ||
+      !session ||
+      !page ||
+      !human ||
+      !previewReady ||
+      previewPaused ||
+      previewError ||
+      useScreencast
+    )
+      return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let x = 0;
     let y = 0;
     const sessionId = session.id;
+    const expectedTarget = {
+      generation: session.generation,
+      pageId: page.id,
+      revision: page.revision ?? 0,
+    };
     function flush() {
       timer = undefined;
       if (busyRef.current || (Math.round(x) === 0 && Math.round(y) === 0)) {
@@ -127,6 +154,7 @@ export function BrowserDesk({
         .current({
           type: "session.act",
           sessionId,
+          expectedTarget,
           action: { type: "scroll", x: dx, y: dy },
         })
         .then((result) => {
@@ -148,9 +176,17 @@ export function BrowserDesk({
       node.removeEventListener("wheel", wheel);
       if (timer) clearTimeout(timer);
     };
-  }, [session?.id, human, previewPaused]);
+  }, [
+    documentKey,
+    page?.revision,
+    previewReady,
+    human,
+    previewPaused,
+    previewError,
+    useScreencast,
+  ]);
   function clickPreview(event: MouseEvent<HTMLImageElement>, button: "left" | "right" = "left") {
-    if (!human || busy) return;
+    if (!human || busy || !previewReady || previewError || !page) return;
     event.preventDefault();
     const image = event.currentTarget;
     const bounds = image.getBoundingClientRect();
@@ -166,12 +202,10 @@ export function BrowserDesk({
   }
   useEffect(() => {
     setPreviewPaused(false);
-    setPreviewReady(false);
-    setPreviewError(false);
     setReopening(false);
   }, [session?.id, session?.generation]);
   function togglePreview() {
-    setPreviewReady(false);
+    setImageRevision(null);
     setPreviewError(false);
     setPreviewPaused(!previewPaused);
     if (previewPaused) setPreviewTick((tick) => tick + 1);
@@ -196,7 +230,9 @@ export function BrowserDesk({
               <Globe2 size={19} />
             </span>
             <div>
-              <h2>{profile?.name ?? (session ? "Quick session" : "Browser workspace")}</h2>
+              <h2 title={profileLabel}>
+                {profileLabel ?? (session ? "Quick session" : "Browser workspace")}
+              </h2>
               <span>
                 {engine?.name ?? "Choose an identity to begin"}
                 {profile && (
@@ -249,6 +285,7 @@ export function BrowserDesk({
               <button
                 className="button small secondary"
                 onClick={() => void execute({ type: "session.stop", sessionId: session.id })}
+                aria-description={profileLabel}
                 title={
                   profile?.disposable
                     ? "Stopping deletes this Quick session’s browser data."
@@ -280,6 +317,7 @@ export function BrowserDesk({
                 <button
                   className="button small primary"
                   onClick={() => void onStart(profile)}
+                  aria-description={profileLabel}
                   disabled={
                     busy || reserved || !engine?.available || atCapacity || !!connectionError
                   }
@@ -372,6 +410,11 @@ export function BrowserDesk({
               )) && (
               <button
                 className={`button small ${human ? "quiet" : "takeover"}`}
+                title={
+                  human
+                    ? "Make this session available to agents"
+                    : "Return control to you and stop agent input"
+                }
                 onClick={() => {
                   void execute({
                     type: human ? "session.release" : "session.takeover",
@@ -394,7 +437,7 @@ export function BrowserDesk({
                   type={human ? "session.release" : "session.takeover"}
                   target={{ sessionId: session.id }}
                 >
-                  {human ? "Release control" : "Take control"}
+                  {human ? "Release to agents" : "Take control"}
                 </PendingLabel>
                 {!human && <ArrowUpRight size={13} />}
               </button>
@@ -554,7 +597,7 @@ export function BrowserDesk({
                     </button>
                   </div>
                 ) : useScreencast && session ? (
-                  <ScreencastViewer session={session} onNotify={notify} />
+                  <ScreencastViewer key={documentKey} session={session} onNotify={notify} />
                 ) : (
                   <div
                     className="preview-frame"
@@ -563,8 +606,17 @@ export function BrowserDesk({
                     }}
                   >
                     <img
-                      className={previewError ? "preview-image is-unavailable" : "preview-image"}
-                      src={`/api/sessions/${encodeURIComponent(session.id)}/preview.jpg?t=${previewTick}`}
+                      key={documentKey}
+                      className={
+                        !previewReady || previewError
+                          ? "preview-image is-unavailable"
+                          : "preview-image"
+                      }
+                      src={
+                        page
+                          ? `/api/sessions/${encodeURIComponent(session.id)}/preview.jpg?overview=1&t=${previewTick}&page=${encodeURIComponent(page.id)}&rev=${page.revision ?? 0}&generation=${session.generation}`
+                          : undefined
+                      }
                       alt={
                         human
                           ? `Interactive preview of ${page?.title || "browser page"}. Click to interact; use the keyboard controls below to enter text.`
@@ -572,10 +624,13 @@ export function BrowserDesk({
                       }
                       draggable={false}
                       onLoad={() => {
-                        setPreviewReady(true);
+                        setImageRevision(page?.revision ?? 0);
                         setPreviewError(false);
                       }}
-                      onError={() => setPreviewError(true)}
+                      onError={() => {
+                        setPreviewError(true);
+                        void refresh();
+                      }}
                       onClick={(event) => clickPreview(event)}
                       onContextMenu={(event) => clickPreview(event, "right")}
                     />
@@ -585,7 +640,9 @@ export function BrowserDesk({
                         <strong>
                           {previewError
                             ? "Preview is temporarily unavailable"
-                            : "Opening live preview…"}
+                            : imageRevision === null
+                              ? "Opening live preview…"
+                              : "Updating preview…"}
                         </strong>
                         <span>
                           {previewError
@@ -757,7 +814,8 @@ function DeskEmpty({
   "state" | "selection" | "onStart" | "onCreate" | "onPractice" | "practiceStarting"
 >) {
   const { profile, session, reserved, engine } = selection;
-  const { execute, pendingTarget, pendingFor, connectionError } = useClient();
+  const { execute, pendingTarget, pendingFor, connectionError, profileLabels } = useClient();
+  const profileLabel = profile ? (profileLabels.get(profile.id)?.title ?? profile.name) : undefined;
   const atCapacity = state.sessions.filter(occupied).length >= state.settings.maxSessions;
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
@@ -799,8 +857,8 @@ function DeskEmpty({
           : session?.status === "crashed"
             ? "Review Activity for details, then start a new session with this profile."
             : profile
-              ? `Start ${profile.name} to open its browser and resume work.`
-              : "A profile keeps your sign-ins and browser settings on this device. For a temporary browser, use Quick session."}
+              ? `Start ${profileLabel} to open its browser and resume work.`
+              : "A profile keeps sign-ins and settings on this device. Try collecting five sample articles in the local practice workspace."}
       </p>
       {session?.failureReason && <p className="empty-error">{session.failureReason}</p>}
       <div className="button-row centered">
@@ -827,6 +885,9 @@ function DeskEmpty({
             >
               {starting(profile.id) ? "Starting…" : "Start session"}
             </PendingLabel>
+            <span className="profile-action-target" aria-hidden="true" title={profileLabel}>
+              · {profileLabel}
+            </span>
           </button>
         ) : (
           <button className="button primary" onClick={onCreate}>
@@ -845,8 +906,7 @@ function DeskEmpty({
             !state.engines.some((item) => item.id === "chromium" && item.available)
           }
         >
-          {practiceStarting ? "Starting practice…" : "Try the practice workspace"}{" "}
-          <ArrowUpRight size={14} />
+          {practiceStarting ? "Starting practice…" : "Try the practice workspace"}
         </button>
       </div>
       {profile && !engine?.available && (

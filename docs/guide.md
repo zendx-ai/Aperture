@@ -8,7 +8,9 @@ Before collecting from a media-heavy site, open the arrow beside **Quick session
 
 ## Find the workspace tools
 
-Select **Find a page** in the sidebar or press **⌘K** on Mac or **Ctrl+K** elsewhere. Type part of a page name, use the arrow keys to select it, then press **Enter**. Press **Esc** to close the list. The shortcut leaves typing and open dialogs alone.
+Select **Pages & profiles** or press **⌘K** on Mac or **Ctrl+K** elsewhere. Type a page or saved profile name. Use the arrow keys and press **Enter**. Choose **Show more profiles** for additional matches. Opening a profile here selects it in Browser without starting a session. **Esc** closes search. The shortcut leaves text fields and open dialogs alone.
+
+If several saved profiles have the same name, [compare the ID and group in search](assets/profile-switcher.jpg). The Browser heading, row menu and Move to Trash confirmation show the same label. The extra text stays out of the saved name.
 
 On a narrow screen, open the page selector beside **Aperture** to switch views. On **Settings** and **Connections**, choose a **Jump to** button to reach a section without leaving the page. Unsaved changes to session defaults, capacity and proxy checks stay in memory while switching pages. Choose **Save changes** or **Discard** before reloading.
 
@@ -36,9 +38,11 @@ Choose **Windows → Open practice pair** with two free slots. Type `Window 2, s
 
 ## Manage saved identities
 
-In **Browser**, choose **New profile** or **Create your first profile**. Set the name, start page, tags and group in **Profile details**. Choose the browser engine, expand **Engine capabilities** for supported features, then select the default input pacing. Expand **Identity & display** for locale, timezone, viewport, and the engine's seed. Regular Chromium retains the host's rendering identity. Native Canvas privacy varies Canvas text while retaining native device traits. The Linux worker has separate capabilities and qualifications. Read the engine's availability and qualification before saving.
+In **Browser**, choose **New profile** or **Create your first profile**. Enter the name, start page and tags in **Profile details**. To organize your first profile, choose **Group → New group…**. Selecting **Create group** saves the group immediately. Your profile stays a draft until you save it. Choose the browser engine, expand **Engine capabilities** for supported features, then select the default input pacing. Expand **Identity & display** for locale, timezone, viewport, and the engine's seed. Regular Chromium retains the host's rendering identity. Native Canvas privacy varies Canvas text while retaining native device traits. The Linux worker has separate capabilities and qualifications. Read the engine's availability and qualification before saving.
 
-If a profile seems to be missing, choose **Clear filters** above the profile list. This clears your search and filters while keeping your sort order and column preferences.
+Selecting a row opens one profile. Checkboxes choose the targets of a bulk action. Searching or filtering leaves your open profile in place, even when it is hidden. Check the name in the viewer and above **Profile actions**. The bulk panel names a single hidden target and counts multiple hidden targets. Choose **Deselect hidden** to exclude those rows or **Clear filters** to reveal the full list. Sorting and column preferences stay intact.
+
+![Desk 1000 is open. The warning names Desk 0001 as a hidden target and offers Deselect hidden.](assets/profile-filters.jpg)
 
 For a profile that requires one address, use [a fixed exit IP](proxy-pools.md). Edit the stopped profile, open **Proxy connection**, choose its saved proxy and enable **Require a fixed exit IP**. Enter the assigned address under **Expected exit IP**. Each launch and reopen checks it. The provider controls subsequent routing.
 
@@ -98,11 +102,13 @@ In **Browser**, right-click a profile name or select its **⋯** button. The men
 
 **To remove a saved profile**, choose **Move to Trash**, check the name in the confirmation and confirm. **Details → Profile actions** offers the same option. If the browser is still stopping, wait for cleanup. A temporary Quick session is discarded on stop unless you save it first.
 
-**To undo or finish deletion**, open **Trash** in the sidebar. Right-click the profile and choose **Restore** to return it to Browser. Choose **Delete permanently** only if you intend to erase the stored profile. Checkpoints, artifacts and other work linked to the profile can prevent permanent deletion. Review the listed dependencies and the confirmation before proceeding.
+After moving one profile, choose **Restore** in the notice to bring it back. The notice stays visible while you hover over it or focus its controls. Restoring leaves unattended writes off.
+
+**To recover it later or finish deletion**, open **Trash** in the sidebar. Right-click the profile and choose **Restore** to return it to Browser. Choose **Delete permanently** only if you intend to erase the stored profile. Checkpoints, artifacts and other work linked to the profile can prevent permanent deletion. Review the listed dependencies and the confirmation before proceeding.
 
 ![The Trash menu with Restore and Delete permanently in separate groups](assets/trash-menu.jpg)
 
-Across the workspace, right-click a window, task, connection or result for its available actions. Right-click an empty area for page commands and **Find a page**. Text fields offer editing actions. Right-clicking inside the live website stays with that website. To use a keyboard, focus the item, press **Shift+F10** or the menu key, use the arrows, then press **Enter**. **Esc** dismisses the menu.
+Across the workspace, right-click a window, task, connection or result for its available actions. Right-click an empty area for page commands and **Pages and profiles**. Text fields offer editing actions. Right-clicking inside the live website stays with that website. To use a keyboard, focus the item, press **Shift+F10** or the menu key, use the arrows, then press **Enter**. **Esc** dismisses the menu.
 
 ### Browse with a saved profile
 
@@ -114,7 +120,7 @@ Commands disable controls for the affected identity while they run. You can edit
 
 If a session fails, its saved failure reason appears on the profile and in the browser desk. Deleting the selected profile or stopping an unsaved Quick session selects the next retained profile, or shows the normal empty workspace.
 
-To see what loaded, select the live tab, then open **Details → Page files**. Sort by **Transfer** to find costly requests or by **Body** to find large decoded resources. See [how to block a file on one website](page-loading.md#block-a-file-on-one-website).
+To see what loaded, select the live tab, then open **Details → Page files**. Sort by **Transfer** to find costly requests or by **Body** to find large decoded resources. Page files covers the current page load. **Session resources** includes other pages and tabs. After you stop a browser, **Last session resources** shows the retained measurements. See [how to block a file on one website](page-loading.md#block-a-file-on-one-website).
 
 ![A saved practice profile running in native Chromium, with human control and identity details](assets/practice-session.jpg)
 
@@ -136,25 +142,27 @@ Activity and Collections refresh their loaded pages when their summaries change,
 
 ## 2. Transfer control deliberately
 
-Choose **Release control**. The session becomes **Available to agents**. An agent may now acquire a Lease. Choose **Take control** to return control to yourself.
+Choose **Release to agents**. The session becomes **Available to agents**. An agent may now acquire a Lease. Choose **Take control** to return control to yourself.
 
 A takeover revokes the old agent grant and cancels mediated input. The agent must acquire a fresh grant after you release control again. Observations and collections remain readable without an input grant. [Control diagrams](diagrams/control-and-recovery.md#controller-and-lease-lifetime) explain the transitions.
 
-The current session also offers **Input pacing**: Fast, Natural or Use website rules. A temporary choice belongs to the current control grant and resets when control changes. Follow [Input pacing](NATURAL_INPUT.md) for saved website rules and precedence. Older saved profiles, including those in these captures, can retain Natural even though a fresh workspace now starts with Fast.
+The **Pacing** menu offers Fast, Natural and Use website rules. The help button explains the current setting. A temporary choice resets when control changes. See [Input pacing](NATURAL_INPUT.md) for saved website rules and precedence.
 
 ## 3. Collect and export the five records
 
-Open the **Collect** inspector tab. Choose **Articles** for the five practice records. **Auto** skips nested matches, **List rows** reads marked rows and list items, and **Links** collects visible anchors. You can also enter a CSS selector. Choose an existing collection only to append from the same profile. A changed tab or document resets the destination. Set **Collection name** to `Practice research` and **Query or research note** to `Local documentation walkthrough`. Choose **Collect records**.
+Open the **Collect** inspector tab. Choose **Articles** for the five practice records. **Auto** skips nested matches, **List rows** reads marked rows and list items, and **Links** collects visible anchors. For a specific pattern, expand **Custom selector** and enter CSS. Choose an existing collection only to append from the same profile. A changed tab or document resets the destination. Set **Collection name** to `Reading list`, enter `Weekly review` as the research note and set **Expected count** to `5`. Choose **Collect records**.
 
-Expect **5 saved records** and a **Partial** boundary. This means the collector captured visible matching content; it did not traverse pagination or prove complete website coverage. The query and source remain beside each saved record.
+Expect **5 saved records**. The count matches your estimate. **Limited coverage** in Collections means each capture reads visible matches on the current page. It does not follow pagination or establish that every record on a site was found. The API reports this scope as `partial`.
 
 ![Collect inspector with Articles selected, five saved records and the Open collection action](assets/practice-inspector.jpg)
 
-Choose **Open collection** below the capture summary, then **Export → JSON**. The export downloads and also appears in **Artifacts**. CSV and Markdown are available from the same menu. Stopping the browser does not delete the collection or its saved exports. Collections loads 100 records at a time. Choose **Load more** to continue; the count states how many of the saved records are shown. Newly captured records update the count and become available through Load more. Search matches collection names and their initial query; each loaded record still shows its first-capture query.
+Choose **Open collection → Export → CSV**. The menu closes after a confirmed save. The notice names the file in **Artifacts** and tells you whether the browser was asked to download it. Choose **View Artifacts** to retrieve the saved copy, even after stopping the browser. JSON and Markdown are also available.
 
-Choose **Open in profile** beside a record's source or item link to open a new tab in the identity that collected it. If the profile is stopped, choose **Start** in that row; Aperture starts it and rechecks control before opening the link. A session controlled by another agent, busy in a Run, in attention or under external control shows its reason. Choose **Copy link** to retain the address. The same controls appear on Run records and in the desktop app; they never open the OS browser automatically.
+Collections loads 100 records at a time. Choose **Load more** to continue. Search matches collection names and the initial query. Each record keeps its own first-capture query. **View task runs** opens Tasks, where repeatable jobs keep their results.
 
-![Five saved practice records with their source, query and partial-coverage explanation](assets/practice-collection.jpg)
+**Source page** identifies the page you collected from. **Item link** identifies a record’s destination. If both point to the same address, there is one set of controls. Choose **Open in profile** to open a new tab in the collecting profile. A stopped profile offers **Start** first, then checks control again. If the original profile is in Trash or unavailable, you can still use **Copy link**. Aperture never opens the operating system’s default browser automatically.
+
+![Saved CSV receipt and limited coverage for five practice records, with separate source and item links](assets/practice-collection.jpg)
 
 ## 4. Fill a synthetic note
 

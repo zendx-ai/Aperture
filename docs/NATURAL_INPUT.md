@@ -4,7 +4,7 @@ Fast input skips added pacing delays. Natural input varies mouse and keyboard ti
 
 ## Choose pacing for the task
 
-In a running session, take control and use **Input pacing** to select **Fast**, **Natural** or **Use website rules**. The adjacent effective-pacing label explains whether the current choice comes from a temporary override, website rule or profile default. The interface applies changes between actions, after any current action settles.
+In a running session, take control and use **Pacing** to select **Fast**, **Natural** or **Use website rules**. The adjacent effective-pacing label explains whether the current choice comes from a temporary override, website rule or profile default. The interface applies changes between actions, after any current action settles.
 
 An explicit Fast/Natural choice belongs to the current control grant. Takeover, release, attention, stop and restart reset that override. To finish a task, return to **Use website rules** or release control. A new controller can choose its own mode. Saved profile choices and website rules survive these transfers.
 

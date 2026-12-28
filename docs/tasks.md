@@ -6,9 +6,13 @@ A Task saves a source, profile, field schema and collection limits. A Run execut
 
 1. Open **Tasks → Set up practice task**. Aperture creates a separate persistent profile and opens an editable configuration for local sample pages.
 2. Enter a Task name and choose **Save task**. The configured source has five synthetic products across three pages. Its IDs and prices deliberately include leading and trailing zeroes.
-3. Choose **Run task**. Inspect the status, pages, records and limitations. `queued` means waiting for execution, not success.
+3. Choose **Run task**. Review the pages, records and limitations. If a session holds the profile, the run queues. Choose **Review session** to inspect that browser. Stop it when your work there is saved. The queued run starts when the profile and a slot are available.
 4. Review the records and choose **Accept as baseline**. If a Run is partial, read its limitations and explicitly acknowledge them first.
 5. Choose **Repeat original configuration**, then **Compare with baseline**. Identical records should be unchanged. Export JSON or CSV to inspect the saved values outside Aperture.
+
+**Run history** marks the accepted baseline and partial runs. In **Compare with baseline**, check the field values, then expand **Inspect values** for the record key and before-and-after data. **Artifacts** can find an export by its filename or a run name still present in the workspace summary.
+
+![A second catalog run with five unchanged products, including Chinese and emoji, matching the accepted baseline](assets/catalog-comparison.jpg)
 
 This proves the local collection path only. It does not qualify a third-party website, account or detector.
 
@@ -29,9 +33,13 @@ Create a persistent profile first. Sign in using its browser when the source req
 | Pagination | One page, next link, next button or load more. A missing or broken control must not silently become full-site completeness. |
 | Limits | Time, pages, records, detail pages and bytes. The interface obtains defaults and maximums from the controller. Reaching a bound is reported. |
 
-**Pick element** opens a trusted screenshot overlay from a human-controlled Session for this Profile so the target page never receives clicks. Click any element on the preview image to view ranked CSS candidates (test attributes first, non-generated IDs, labels/attributes, structural paths, auto-generated IDs last), match counts, and repeating `Row container` suggestions with relative field proposals. Choosing a candidate only updates the editor draft until you save the Task; candidates with non-unique counts (`0` or multiple on a single-target field) require confirmation, and invalid multi-match iframe steps cannot be confirmed.
+**Pick element** opens a trusted screenshot overlay from a human-controlled Session for this Profile so the target page never receives clicks. Click an element on the image, or Tab to the preview and use the arrow keys to position the crosshair. Hold Shift for fine adjustments. Press Enter to view ranked CSS candidates (test attributes first, non-generated IDs, labels/attributes, structural paths, auto-generated IDs last), match counts, and repeating `Row container` suggestions with relative field proposals. Choosing a candidate only updates the editor draft until you save the Task; candidates with non-unique counts (`0` or multiple on a single-target field) require confirmation, and invalid multi-match iframe steps cannot be confirmed.
 
-**Preview open page** reads a running Session for this Profile. It does not navigate to the source or apply filters. Open and prepare the page from Browser before using Preview. Agents need the Session's current control grant.
+To try **Preview open page**, open the saved task's profile in **Browser**, prepare the source and return to the editor. You can switch views without closing the draft. Preview reads the open page, without navigating, applying filters or saving a Run. It shows the count and up to three examples. New settings or a different document require a fresh preview. An agent needs the Session’s current control grant.
+
+![Two catalog rows in the task preview with original product IDs, names and prices](assets/task-sample.jpg)
+
+Try a search for a nonexistent product on the practice site. A visible empty-state marker produces **The source reported no matches**. A missing or changed selector cannot establish that the catalog is empty.
 
 A Run rechecks the bound values after all edits and again after moving the pointer to Apply. It checks that the press location still belongs to the intended control. A changed field or displaced target stops the click. These reads are sequential, so a page can still change after the checks.
 

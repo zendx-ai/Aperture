@@ -240,10 +240,12 @@ type ProfileInput struct {
 	AllowUnattendedWrites *bool               `json:"allowUnattendedWrites,omitempty"`
 }
 type PageInfo struct {
-	Revision int    `json:"revision,omitempty"`
-	ID       string `json:"id"`
-	URL      string `json:"url"`
-	Title    string `json:"title"`
+	// A history entry changes Revision without replacing the current document.
+	DocumentRevision int    `json:"documentRevision,omitempty"`
+	Revision         int    `json:"revision,omitempty"`
+	ID               string `json:"id"`
+	URL              string `json:"url"`
+	Title            string `json:"title"`
 }
 type SessionMetrics struct {
 	ActiveOverrides   int      `json:"activeOverrides,omitempty"`

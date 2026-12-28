@@ -47,3 +47,37 @@ func TestCancelledStateReadIsNotAnInternalError(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedReadCommandOnlyClassifiesItsOwnCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		abort      bool
+		err        error
+		status     int
+	}{
+		{"abandoned list", `{"type":"task.list","omitState":true}`, true, context.Canceled, 408},
+		{"live caller", `{"type":"task.list"}`, false, context.Canceled, 500},
+		{"independent failure", `{"type":"task.list"}`, true, sql.ErrConnDone, 500},
+		{"mutation", `{"type":"session.quick"}`, true, context.Canceled, 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := New(&statusWorkspace{err: tc.err}, Options{DataDir: privateTempDir(t)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1/api/command", strings.NewReader(tc.body))
+			req.AddCookie(&http.Cookie{Name: "aperture_ui", Value: s.uiToken})
+			if tc.abort {
+				cancel()
+			}
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, req)
+			if rec.Code != tc.status || strings.Contains(rec.Body.String(), "STATE_INTERRUPTED") != (tc.status == 408) {
+				t.Fatalf("wanted status %d, got %d %s", tc.status, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

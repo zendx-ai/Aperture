@@ -250,7 +250,8 @@ function editing(popup: Popup, notify: (message: string) => void): MenuItem[] {
 }
 
 export function AppContextMenu(props: Props) {
-  const { state, refresh, execute, notify, connectionError, pendingTarget } = useClient();
+  const { state, refresh, execute, notify, connectionError, pendingTarget, profileLabels } =
+    useClient();
   const [popup, setPopup] = useState<Popup>();
   const menu = useRef<HTMLDivElement>(null);
   function close(restore = false) {
@@ -310,9 +311,15 @@ export function AppContextMenu(props: Props) {
     const panel = menu.current;
     const layer = panel?.parentElement;
     if (!popup || !panel || !layer) return;
+    const anchorAtOpen = popup.anchor.getBoundingClientRect();
     const dismiss = () => setPopup(undefined);
     const outside = (e: Event) => {
       if (!(e.target instanceof Node) || panel.contains(e.target)) return;
+      // A scroll that revealed the target can be delivered after the menu opens.
+      if (e.type === "scroll" && bound(popup)) {
+        const current = popup.anchor.getBoundingClientRect();
+        if (current.top === anchorAtOpen.top && current.left === anchorAtOpen.left) return;
+      }
       // Keep the backdrop in place through pointerup. Dismissing a menu
       // over a browser preview must never send input into the website.
       if (e.target === layer) {
@@ -383,7 +390,7 @@ export function AppContextMenu(props: Props) {
     title = "Edit text";
     groups.push(edit);
   } else if (profile && state) {
-    title = profile.name;
+    title = profileLabels.get(profile.id)?.title ?? profile.name;
     const { session: live } = profileMenuTarget(state, profile.id);
     const busy = !!connectionError || pendingTarget({ profileId: profile.id, sessionId: live?.id });
     const unavailable = busy || !!live;
@@ -508,7 +515,7 @@ export function AppContextMenu(props: Props) {
         ]);
       groups.push([
         {
-          label: "Find a page",
+          label: "Pages and profiles",
           icon: Search,
           run: () => document.querySelector<HTMLButtonElement>(".page-switcher-trigger")?.click(),
         },

@@ -95,6 +95,24 @@
   padding: 28px;
   min-width: 0;
 }
+@media (min-width: 621px) {
+  .task-host,
+  .tasks-workspace {
+    height: 100%;
+    min-height: 0;
+  }
+  .tasks-workspace {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .task-list,
+  .task-detail {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .task-detail {
+    scroll-padding-bottom: 78px;
+  }
+}
 .task-heading h2 {
   overflow-wrap: anywhere;
   margin: 0 0 8px;
@@ -288,10 +306,14 @@
 .task-editor-footer {
   position: sticky;
   bottom: 0;
+  margin-bottom: 0;
   padding: 16px 0;
   background: var(--surface);
   border-top: 1px solid var(--line);
   z-index: 1;
+}
+.tasks-workspace.has-selection .task-detail:has(.task-editor) {
+  padding-bottom: 0;
 }
 .task-notice,
 .run-attention {
@@ -308,11 +330,19 @@
   margin: 0;
   font-size: 14px;
 }
+.task-sample {
+  scroll-margin-block-start: 16px;
+}
 .task-preview {
-  border: 1px solid var(--line);
-  padding: 16px;
-  border-radius: var(--radius);
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+.task-preview .run-table-scroll {
+  max-height: 260px;
+  margin-block: 10px;
+}
+.task-preview details {
+  font-size: 12px;
 }
 .task-json,
 .task-preview pre,
@@ -418,6 +448,45 @@
 }
 .run-changes code {
   overflow-wrap: anywhere;
+}
+.comparison-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 12px 24px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.run-changes details {
+  min-width: 0;
+}
+.run-changes summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+@media (min-width: 1150px) {
+  .run-changes li {
+    grid-template-columns: 110px minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .run-changes li > strong {
+    text-transform: capitalize;
+  }
+  .run-changes details[open] {
+    grid-column: 2/-1;
+  }
+}
+.comparison-values dt {
+  color: var(--muted);
+}
+.comparison-values dd {
+  margin: 3px 0 0;
+  max-width: 42ch;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  font-variant-numeric: tabular-nums;
+}
+.task-notice > .text-button {
+  margin-inline-start: 10px;
 }
 .run-delivery,
 .run-identity {

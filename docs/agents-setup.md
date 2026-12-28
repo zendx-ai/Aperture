@@ -2,7 +2,9 @@
 
 Open **Connections → Connect a client**. Choose Claude Code, Claude Desktop, Cursor, Codex or VS Code and the access level. `run` is the default. Claude Code and VS Code require an absolute project folder. Cursor and Codex can use a project folder or a user configuration.
 
-Press **Connect client**, then copy and merge the generated entry into the displayed file. Preserve its existing entries. Aperture never writes another application's configuration. Restart or reload that client and check its MCP tool list.
+Read the scope descriptions beside **Client access level** before connecting. Use **Read** for workspace state and existing results. Use **Run** to drive a released browser or run a saved Task. **Admin** adds management capabilities. A client still needs control of the session for live actions.
+
+Press **Connect client**, then copy and merge the generated entry into the displayed file. Preserve its existing entries. Aperture never writes another application's configuration. Restart or reload that client, run the read-only `aperture_workspace` tool and check **Connections → Agent access → Last used**. In Browser, **Release to agents** makes the session available. A named owner appears after acquisition. **Take control** returns it to you.
 
 Every configuration uses an absolute executable, `args: ["mcp"]`, and `APERTURE_URL`, absolute `APERTURE_DATA_DIR`, `APERTURE_TOKEN_FILE` and stable `APERTURE_CLIENT`. The secret stays at `<dataDir>/clients/<hex-encoded-client-id>.token`, mode 0600 in a directory with mode 0700. Project identifiers use a hash of the canonical project folder. A live reconnect reuses the credential and file with the original scope. After revocation, reconnect creates a fresh credential at the requested scope. **Agent access → Replace** explicitly rotates it, interrupts its control and atomically replaces the token file. Revoke removes only that credential's files. Neither action erases effects already dispatched to websites.
 

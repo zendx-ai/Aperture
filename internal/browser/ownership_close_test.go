@@ -161,9 +161,9 @@ func TestRuntimeCloseRetainsStateWhenProcessInspectionFails(t *testing.T) {
 	}
 }
 
-// The process list can be captured just before Chrome exits, then delivered
-// after a slow system inspection. A single stale list is not a final check.
-func TestRuntimeConfirmsExitAfterSlowFirstInspection(t *testing.T) {
+// Both the initial inspection and its follow-up can return an old snapshot.
+// The follow-up starts inside the grace period but finishes after it.
+func TestRuntimeConfirmsExitAfterSlowInspections(t *testing.T) {
 	for _, scope := range []string{"workspace", "profile"} {
 		t.Run(scope, func(t *testing.T) {
 			root := t.TempDir()
@@ -173,7 +173,7 @@ func TestRuntimeConfirmsExitAfterSlowFirstInspection(t *testing.T) {
 			calls := 0
 			r.processInspector = func(ctx context.Context) ([]processCommand, error) {
 				calls++
-				if calls == 1 {
+				if calls <= 2 {
 					time.Sleep(2500 * time.Millisecond)
 					return []processCommand{{pid: 42, command: "browser --user-data-dir=" + profile}}, nil
 				}
@@ -186,7 +186,7 @@ func TestRuntimeConfirmsExitAfterSlowFirstInspection(t *testing.T) {
 				} else {
 					err = r.confirmProfileProcessesAbsent(nil)
 				}
-				if err != nil || calls != 2 {
+				if err != nil || calls != 3 {
 					t.Fatalf("failed to recheck after slow inspection (%d calls): %v", calls, err)
 				}
 			})

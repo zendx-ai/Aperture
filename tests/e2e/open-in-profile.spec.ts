@@ -43,6 +43,11 @@ test("a collection link offers Start and opens in its saved profile", async ({ p
     await page.getByRole("button", { name: "Collections", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(collection.name) }).click();
     const row = page.locator(".records-table tbody tr").first();
+    await service.command({ type: "profile.delete", profileId: profile.id });
+    await expect(page.locator(".collection-detail").getByText("In Trash")).toBeVisible();
+    await expect(row.getByRole("button", { name: "Open in profile" })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Copy link" }).first()).toBeVisible();
+    await service.command({ type: "profile.restore", profileId: profile.id });
     await row.getByRole("button", { name: "Open in profile", exact: true }).first().click();
     await expect(row.getByText("This profile is stopped.")).toBeVisible();
     await expect(row.getByRole("button", { name: "Copy link", exact: true }).first()).toBeVisible();
@@ -74,5 +79,44 @@ test("a collection link offers Start and opens in its saved profile", async ({ p
         await service.command({ type: "session.stop", sessionId: item.id });
     await service.command({ type: "collection.delete", collectionId: collection.id });
     await service.command({ type: "profile.delete", profileId: profile.id });
+  }
+});
+
+test("a Quick session collection keeps its links after the temporary profile is gone", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const service = api(page.request);
+  const session = (
+    await service.command({
+      type: "session.quick",
+      engine: "chromium",
+      display: "headless",
+      url: new URL("/lab", page.url()).href,
+    })
+  ).session!;
+  const name = "Quick notes " + Date.now();
+  const capture = await service.command({
+    type: "session.extract",
+    sessionId: session.id,
+    input: { name, selector: "article" },
+  });
+  try {
+    await service.command({ type: "session.stop", sessionId: session.id });
+    await page.reload();
+    await page.getByRole("button", { name: "Collections", exact: true }).click();
+    await page.getByRole("button", { name: new RegExp(name) }).click();
+    const detail = page.getByRole("region", { name: "Collection records" });
+    await expect(detail.getByText("Original profile unavailable")).toBeVisible();
+    await expect(detail.getByRole("button", { name: "Copy link" }).first()).toBeVisible();
+    await expect(detail.getByRole("button", { name: "Open in profile" })).toHaveCount(0);
+  } finally {
+    if (
+      (await service.state()).sessions.some(
+        (item) => item.id === session.id && item.status === "running",
+      )
+    )
+      await service.command({ type: "session.stop", sessionId: session.id });
+    await service.command({ type: "collection.delete", collectionId: capture.collection!.id });
   }
 });

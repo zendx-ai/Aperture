@@ -534,15 +534,16 @@ func (r *Runtime) confirmProfileProcessesAbsent(profiles map[string]bool) error 
 	}, "A browser using an owned profile remains; preserve the workspace and retry cleanup.")
 }
 
-// An inspection can take longer than the exit grace period. Start that
-// period at the first positive result, not before requesting a snapshot.
-// A successful empty list is still required before releasing the profile.
+// Start the grace period on the first positive result. A snapshot started
+// during that period can arrive late, so confirm a remaining process with
+// a fresh inspection. Only a successful empty result releases the profile.
 func (r *Runtime) waitForProfileExit(ctx context.Context, matches func(string) bool, remaining string) error {
 	var deadline time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		started := time.Now()
 		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		procs, err := r.listProcesses(checkCtx)
 		cancel()
@@ -564,7 +565,7 @@ func (r *Runtime) waitForProfileExit(ctx context.Context, matches func(string) b
 		}
 		if deadline.IsZero() {
 			deadline = time.Now().Add(2 * time.Second)
-		} else if !time.Now().Before(deadline) {
+		} else if !started.Before(deadline) {
 			return failure("CLEANUP_UNCONFIRMED", remaining)
 		}
 		select {
