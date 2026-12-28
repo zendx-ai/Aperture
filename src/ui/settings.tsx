@@ -471,9 +471,10 @@ export function SettingsPage({
       <section className="settings-note">
         <LockKeyhole size={17} />
         <p>
-          The built-in capability-based challenge solver runs locally on recognized visible
-          verification surfaces. External CAPTCHA providers are not enabled; manual attention and
-          takeover remain available.
+          You can take over the browser for manual verification. If the optional vision service is
+          enabled, Aperture may send the provider a screenshot of the visible page, page and frame
+          text, the verification type and recent action labels. These can include private
+          information.
         </p>
       </section>
     </div>
