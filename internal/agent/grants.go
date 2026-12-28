@@ -337,17 +337,18 @@ func (c *Client) ownGrantsLocked(ctx context.Context) error {
 	}
 	leases, err := s.load()
 	if err == nil {
-		running := map[string]bool{}
+		keepGrant := map[string]bool{}
 		for _, session := range state.Sessions {
-			running[session.ID] = session.Status == "running"
+			// Stop can still validate the original lease against its cleanup grant.
+			keepGrant[session.ID] = session.Status == "running" || (session.Status == "crashed" && session.CleanupPending)
 		}
 		for id := range leases {
-			if !running[id] {
+			if !keepGrant[id] {
 				delete(leases, id)
 			}
 		}
 		for id := range s.generations {
-			if !running[id] {
+			if !keepGrant[id] {
 				delete(s.generations, id)
 			}
 		}

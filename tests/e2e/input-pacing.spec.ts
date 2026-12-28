@@ -1,3 +1,4 @@
+import { testOrigin, alternateOrigin } from "./endpoint";
 import { api } from "./api";
 import { expect, test } from "@playwright/test";
 
@@ -21,7 +22,7 @@ test("pacing is temporary, website preferences persist, and control changes rest
     await page.reload();
     await page.getByRole("button", { name: "New profile", exact: true }).click();
     await page.getByLabel("Profile name", { exact: true }).fill(name);
-    await page.getByLabel("Start page", { exact: true }).fill("http://127.0.0.1:4320/lab");
+    await page.getByLabel("Start page", { exact: true }).fill(`${testOrigin}/lab`);
     await expect(page.getByLabel("Default input pacing", { exact: true })).toHaveValue("instant");
     await page
       .getByRole("dialog")
@@ -53,10 +54,10 @@ test("pacing is temporary, website preferences persist, and control changes rest
     await command({
       type: "session.act",
       sessionId,
-      action: { type: "navigate", url: "http://localhost:4320/lab" },
+      action: { type: "navigate", url: `${alternateOrigin}/lab` },
     });
     await expect(page.getByLabel("Browser address", { exact: true })).toHaveValue(
-      "http://localhost:4320/lab",
+      `${alternateOrigin}/lab`,
     );
     await expect(ruleEditor.getByText("127.0.0.1", { exact: true })).toBeVisible();
     await ruleEditor.getByRole("button", { name: "Save website rule", exact: true }).click();
@@ -65,7 +66,7 @@ test("pacing is temporary, website preferences persist, and control changes rest
     await command({
       type: "session.act",
       sessionId,
-      action: { type: "navigate", url: "http://127.0.0.1:4320/lab" },
+      action: { type: "navigate", url: `${testOrigin}/lab` },
     });
     await choice.selectOption("rules");
     await expect(effective).toHaveText(/Natural.*website rule/);
@@ -75,7 +76,7 @@ test("pacing is temporary, website preferences persist, and control changes rest
     await command({
       type: "session.act",
       sessionId,
-      action: { type: "navigate", url: "http://localhost:4320/lab" },
+      action: { type: "navigate", url: `${alternateOrigin}/lab` },
     });
     await expect(effective).toHaveText(/Fast.*temporary override/);
     await choice.selectOption("rules");
@@ -83,7 +84,7 @@ test("pacing is temporary, website preferences persist, and control changes rest
     await command({
       type: "session.act",
       sessionId,
-      action: { type: "navigate", url: "http://127.0.0.1:4320/lab" },
+      action: { type: "navigate", url: `${testOrigin}/lab` },
     });
     await expect(effective).toHaveText(/Natural.*website rule/);
 

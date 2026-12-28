@@ -14,6 +14,8 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 
 [Find a saved profile by website account](guide.md#website-accounts) from the desktop or use [the agent lookup](agents-setup.md#find-a-profile-by-website-account).
 
+[Coordinate independent agents](agents-setup.md#separate-windows-or-a-shared-session) or [export public response evidence](response-evidence.md) for offline lookup.
+
 [Manage page loading](page-loading.md) to limit downloads and review changes on a test site.
 
 1. [Install and launch](../README.md#quick-start).

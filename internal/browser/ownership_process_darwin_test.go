@@ -33,8 +33,6 @@ func TestDarwinCommandLineConsumesOnlyCompleteArguments(t *testing.T) {
 }
 
 func TestDarwinProcessEnumerationSurvivesExitingProcesses(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
@@ -56,7 +54,12 @@ func TestDarwinProcessEnumerationSurvivesExitingProcesses(t *testing.T) {
 		wg.Wait()
 	}()
 	for i := 0; i < 20; i++ {
-		if _, err := enumerateProcessCommands(ctx); err != nil {
+		// Cleanup bounds each complete scan. Earlier scans on a busy Mac
+		// must not consume the deadline for the next one.
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		_, err := enumerateProcessCommands(ctx)
+		cancel()
+		if err != nil {
 			t.Fatalf("iteration %d failed on transient exiting child: %v", i, err)
 		}
 	}

@@ -46,6 +46,7 @@ type Client struct {
 }
 
 var ownerName = regexp.MustCompile(`^[\w .:@-]{1,100}$`)
+var blockerField = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
 var errDiagnosticTools = errors.New("the diagnostic server does not run tools; connect a normal Aperture MCP server")
 
 type requestError struct {
@@ -94,6 +95,14 @@ func (e *requestError) Error() string {
 	}
 	if len(e.blockers) > 0 {
 		message += fmt.Sprintf(" (%d blockers)", len(e.blockers))
+		if e.code == "purge_blocked" {
+			for _, b := range e.blockers[:min(5, len(e.blockers))] {
+				if blockerField.MatchString(b.Kind) && blockerField.MatchString(b.ID) && blockerField.MatchString(b.Reason) {
+					message += fmt.Sprintf(" %s %s (%s).", b.Kind, b.ID, b.Reason)
+				}
+			}
+			message += " Run cleanup-plan <profile-id> for all blockers and next steps."
+		}
 	}
 	return message
 }
@@ -110,7 +119,7 @@ func NewClient(dataDir, owner string, persistLeases bool) (*Client, error) {
 	if owner == "" {
 		owner = "cli"
 	}
-	if !ownerName.MatchString(owner) {
+	if !validClientName(owner) {
 		return nil, errors.New("use a simple client name of up to 100 characters")
 	}
 	dataDir, err = filepath.Abs(dataDir)
@@ -484,7 +493,7 @@ func CompactState(state domain.WorkspaceState) any {
 		copy.Items = copy.Items[:min(len(copy.Items), 10)]
 		attention = &copy
 	}
-	return map[string]any{"attention": attention, "reconciliationCount": state.ReconciliationCount, "version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "operationCount": state.OperationCount, "operationsOmitted": state.OperationCount - len(operations), "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints, "taskCount": state.TaskCount, "runCount": state.RunCount, "tasksOmitted": state.TasksOmitted, "runsOmitted": state.RunsOmitted, "unresolvedRunCount": state.UnresolvedRunCount}
+	return map[string]any{"capacity": state.Capacity, "attention": attention, "reconciliationCount": state.ReconciliationCount, "version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "operationCount": state.OperationCount, "operationsOmitted": state.OperationCount - len(operations), "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints, "taskCount": state.TaskCount, "runCount": state.RunCount, "tasksOmitted": state.TasksOmitted, "runsOmitted": state.RunsOmitted, "unresolvedRunCount": state.UnresolvedRunCount}
 }
 
 type publicControl struct {

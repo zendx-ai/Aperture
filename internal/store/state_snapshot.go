@@ -16,6 +16,32 @@ type StateSnapshot struct {
 	HasSettings bool
 }
 
+// ReadAdmission uses one snapshot for the session limit and reservations. A
+// polling client need not load profiles, task history or collection summaries.
+func (s *Store) ReadAdmission(ctx context.Context, defaults domain.WorkspaceSettings) (domain.WorkspaceSettings, []domain.Session, error) {
+	tx, err := s.reads.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return defaults, nil, err
+	}
+	defer tx.Rollback()
+	var settings []byte
+	if err = tx.QueryRowContext(ctx, "SELECT (SELECT data FROM documents WHERE kind='settings' AND id='default')").Scan(&settings); err != nil {
+		return defaults, nil, err
+	}
+	if settings != nil {
+		var stored domain.WorkspaceSettings
+		if err = json.Unmarshal(settings, &stored); err != nil {
+			return defaults, nil, err
+		}
+		defaults = stored
+	}
+	var sessions []domain.Session
+	if err = readSessions(tx, &sessions); err != nil {
+		return defaults, nil, err
+	}
+	return defaults, sessions, tx.Commit()
+}
+
 // RunningSessionIDs selects the browsers to inspect before reading state.
 // Avoid decoding every historical session twice during each window refresh.
 func (s *Store) RunningSessionIDs(ctx context.Context) ([]string, error) {

@@ -39,12 +39,16 @@ type CommandSpec struct {
 }
 
 var commandSpecs = map[string]CommandSpec{
+	"session.capture.stats":  {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
+	"session.capture.export": {Fields: []string{"sessionId", "lease", "requestId"}, Required: []string{"sessionId", "requestId"}, Authority: AuthorityAdmin},
+	"capture.lookup":         {Fields: []string{"artifactId", "input"}, Required: []string{"artifactId", "input"}, Authority: AuthorityAdmin},
+
 	"collection.records":   {Fields: []string{"collectionId", "input"}, Required: []string{"collectionId"}, Authority: AuthorityRead},
 	"operation.list":       {Fields: []string{"input"}, Authority: AuthorityRead},
 	"session.bind":         {Fields: []string{"sessionId", "lease", "input", "requestId"}, Required: []string{"sessionId", "input", "requestId"}, Authority: AuthorityRun},
-	"session.start":        {Fields: []string{"profileId", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture", "expectedProfile"}, Required: []string{"profileId"}, Authority: AuthorityRun},
+	"session.start":        {Fields: []string{"capture", "profileId", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture", "expectedProfile"}, Required: []string{"profileId"}, Authority: AuthorityRun},
 	"pageLoading.preview":  {Fields: []string{"input"}, Required: []string{"input"}, Authority: AuthorityRead},
-	"session.quick":        {Fields: []string{"url", "engine", "pageLoading", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture"}, Authority: AuthorityRun},
+	"session.quick":        {Fields: []string{"capture", "url", "engine", "pageLoading", "display", "headless", "inputMode", "allowedOrigins", "dialogs", "consoleCapture"}, Authority: AuthorityRun},
 	"session.show":         {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityHuman},
 	"session.reopen":       {Fields: []string{"sessionId", "display"}, Required: []string{"sessionId", "display"}, Authority: AuthorityHuman},
 	"session.stop":         {Fields: []string{"sessionId", "lease"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
@@ -105,7 +109,7 @@ var commandSpecs = map[string]CommandSpec{
 	"session.evaluate":     {Fields: []string{"sessionId", "pageId", "frame", "expression", "world", "timeoutMs", "requestId", "lease"}, Required: []string{"sessionId", "expression", "requestId"}, Authority: AuthorityRun},
 	"session.console":      {Fields: []string{"sessionId", "pageId", "cursor", "limit"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
 	"session.network":      {Fields: []string{"sessionId", "pageId", "cursor", "limit"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
-	"session.files":        {Fields: []string{"sessionId", "pageId", "find", "limit"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
+	"session.files":        {Fields: []string{"sessionId", "pageId", "find", "limit", "timeoutMs"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
 	"session.attach":       {Fields: []string{"sessionId", "requestId"}, Required: []string{"sessionId", "requestId"}, Authority: AuthorityAdmin},
 	"session.detach":       {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityAdmin},
 	"profile.open":         {Fields: []string{"profileId", "url", "requestId", "lease"}, Required: []string{"profileId", "url", "requestId"}, Authority: AuthorityRun},
@@ -130,6 +134,7 @@ var commandSpecs = map[string]CommandSpec{
 	"template.instantiate": {Fields: []string{"templateId", "input", "requestId"}, Required: []string{"templateId", "input", "requestId"}, Authority: AuthorityAdmin},
 	"profile.trash":        {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
 	"profile.restore":      {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
+	"profile.cleanupPlan":  {Fields: []string{"profileId"}, Required: []string{"profileId"}, Authority: AuthorityAdmin},
 	"profile.purge":        {Fields: []string{"profileId", "requestId"}, Required: []string{"profileId", "requestId"}, Authority: AuthorityAdmin},
 	"task.delete":          {Fields: []string{"taskId"}, Required: []string{"taskId"}, Authority: AuthorityAdmin},
 	"run.delete":           {Fields: []string{"runId"}, Required: []string{"runId"}, Authority: AuthorityAdmin},
@@ -171,7 +176,7 @@ func ArtifactAuthority(kind string) Authority {
 	switch kind {
 	case "screenshot", "recording", "json", "csv", "markdown", "run-result", "download", "observation":
 		return AuthorityRead
-	case "checkpoint", "cookie-export", "cookie-rollback", "portable-archive":
+	case "checkpoint", "cookie-export", "cookie-rollback", "portable-archive", CaptureArtifactKind:
 		return AuthorityAdmin
 	default:
 		return ""
@@ -258,6 +263,11 @@ func (c *Command) UnmarshalJSON(data []byte) error {
 	if isAccountCommand(value.Type) {
 		if _, err := DecodeAccountCommandInput(Command(value)); err != nil {
 			return err
+		}
+	}
+	if policy, present := fields["capture"]; present {
+		if err := checkRequiredConfigFields(policy, value.Capture); err != nil {
+			return fmt.Errorf("invalid capture settings: %w", err)
 		}
 	}
 	if policy, present := fields["pageLoading"]; present {
@@ -442,6 +452,9 @@ func CommandAuthorityFor(c Command) Authority {
 	}
 	if c.Type == "session.observe" && c.ToFile != nil && *c.ToFile {
 		return AuthorityRun
+	}
+	if c.Capture != nil && (c.Type == "session.start" || c.Type == "session.quick") {
+		return AuthorityAdmin
 	}
 	return CommandAuthority(c.Type)
 }

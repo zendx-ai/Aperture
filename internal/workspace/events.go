@@ -432,7 +432,7 @@ func (w *Workspace) publishCommandCommitted(c domain.Command, data domain.Comman
 	}
 	// Live rows require control, but leave no record to refresh. Invalidate
 	// subscribers only when a separate event actually changes the workspace.
-	if c.Type == "session.rows" || c.Type == "session.overrides" || domain.IsAccountLookup(c.Type) {
+	if c.Type == "session.rows" || c.Type == "session.overrides" || c.Type == "profile.cleanupPlan" || c.Type == "capture.lookup" || domain.IsAccountLookup(c.Type) {
 		return
 	}
 	if domain.CommandAuthorityFor(c) == domain.AuthorityRead {

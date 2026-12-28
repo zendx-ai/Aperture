@@ -48,25 +48,30 @@ func applyLiveSession(s *domain.Session, info domain.RuntimeSessionInfo) {
 }
 
 func (w *Workspace) refreshLiveSession(ctx context.Context, s *domain.Session) error {
-	if s == nil || s.Status != "running" || s.CleanupPending {
+	if s == nil {
 		return nil
 	}
-	info, err := w.runtime.Info(ctx, s.ID)
-	if err == nil {
-		applyLiveSession(s, info)
-		return nil
+	if s.Status == "running" && !s.CleanupPending {
+		info, err := w.runtime.Info(ctx, s.ID)
+		if err == nil {
+			applyLiveSession(s, info)
+			if domain.IsHumanInput(ctx) {
+				return nil
+			}
+		} else {
+			switch asError(err).Code {
+			case "session_closed", "session_not_found":
+				if err := w.lostSession(ctx, s.ID); err != nil {
+					hideExcludedPageSnapshot(s)
+					return err
+				}
+				if updated, err := w.session(s.ID); err == nil {
+					*s = updated
+				}
+			}
+		}
 	}
-	code := asError(err).Code
-	if code != "session_closed" && code != "session_not_found" {
-		return nil
-	}
-	if err := w.lostSession(ctx, s.ID); err != nil {
-		return err
-	}
-	updated, err := w.session(s.ID)
-	if err == nil {
-		*s = updated
-	}
+	hideExcludedPageSnapshot(s)
 	return nil
 }
 
@@ -133,12 +138,22 @@ func (w *Workspace) state(ctx context.Context, principal domain.Principal, inspe
 	}
 	state := snapshot.Data
 	state.WorkspaceID = w.workspaceID
+	if snapshot.HasSettings {
+		state.Settings = normalizeWorkspaceSettings(state.Settings)
+	} else {
+		state.Settings = defaults()
+	}
 	sessions := state.Sessions
+	state.Capacity = workspaceCapacity(state.Settings.MaxSessions, sessions, principal)
 	for i := range sessions {
 		s := &sessions[i]
 		if info, ok := live[s.ID]; ok && s.Status == "running" && !s.CleanupPending {
 			applyLiveSession(s, info)
+			if principal.Kind == "human" && principal.ID != "" {
+				continue
+			}
 		}
+		hideExcludedPageSnapshot(s)
 	}
 	state.BulkOperations = limitSettled(state.BulkOperations, 50, func(b domain.BulkOperation) bool {
 		return b.Status == "running" || b.Status == "pending"
@@ -163,11 +178,6 @@ func (w *Workspace) state(ctx context.Context, principal domain.Principal, inspe
 	state.ProfileEngines, err = w.runtime.ProfileEngines(ctx, canvasProfiles)
 	if err != nil {
 		return domain.WorkspaceState{}, asError(err)
-	}
-	if snapshot.HasSettings {
-		state.Settings = normalizeWorkspaceSettings(state.Settings)
-	} else {
-		state.Settings = defaults()
 	}
 	state.TaskCount = len(state.Tasks)
 	if len(state.Tasks) > 100 {
@@ -233,6 +243,7 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 		return err
 	}
 	w.retainCleanupGrant(s)
+	s.LaunchFailed = s.Status == "starting"
 	s.Status = "crashed"
 	s.Dialog = nil
 	s.FailureReason = new("The browser closed outside the workspace. Inspect saved state before continuing.")

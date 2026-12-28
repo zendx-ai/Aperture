@@ -243,6 +243,9 @@ type DiagnosticEntry struct {
 	Bytes      int64        `json:"bytes,omitempty"`
 	StartedAt  string       `json:"startedAt,omitempty"`
 	FinishedAt string       `json:"finishedAt,omitempty"`
+
+	// ExcludedDocument marks a top-level request outside the session's scope.
+	ExcludedDocument bool `json:"-"`
 }
 type DiagnosticQuery struct {
 	PageID string `json:"pageId,omitempty"`

@@ -274,7 +274,7 @@ func TestReviewBRealStartupRedirectAndHumanPreview(t *testing.T) {
 		origin, _ := domain.CanonicalOrigin(in.Profile.StartURL)
 		in.AllowedOrigins = []string{origin}
 		in.Controller = "agent"
-		in.OnScopeViolation = func() error { violations <- struct{}{}; return nil }
+		in.OnScopeViolation = func(domain.ScopeDiagnostic) error { violations <- struct{}{}; return nil }
 	})
 	select {
 	case <-violations:

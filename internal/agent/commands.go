@@ -24,8 +24,13 @@ func startCommand(input startInput) (domain.Command, error) {
 		}
 		input.Display = legacy
 	}
+	if input.Capture != nil {
+		if err := validateCaptureStart(input.Capture, input.AllowedOrigins); err != nil {
+			return domain.Command{}, err
+		}
+	}
 	if input.ProfileID != "" || input.savedProfile {
-		return domain.Command{Type: "session.start", ExpectedProfile: input.ExpectedProfile, ConsoleCapture: input.ConsoleCapture, ProfileID: input.ProfileID, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
+		return domain.Command{Type: "session.start", Capture: input.Capture, ExpectedProfile: input.ExpectedProfile, ConsoleCapture: input.ConsoleCapture, ProfileID: input.ProfileID, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
 	}
 	if input.ExpectedProfile != nil {
 		return domain.Command{}, fmt.Errorf("expectedProfile requires a saved profileId")
@@ -34,7 +39,7 @@ func startCommand(input startInput) (domain.Command, error) {
 	if input.lowBandwidth {
 		loading = &domain.PageLoading{Images: "placeholder", BlockMedia: true}
 	}
-	return domain.Command{Type: "session.quick", PageLoading: loading, ConsoleCapture: input.ConsoleCapture, URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
+	return domain.Command{Type: "session.quick", Capture: input.Capture, PageLoading: loading, ConsoleCapture: input.ConsoleCapture, URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
 }
 
 func controlCommand(owner string) func(controlInput) (domain.Command, error) {

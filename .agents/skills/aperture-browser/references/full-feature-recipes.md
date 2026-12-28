@@ -49,6 +49,7 @@ aperture cli command '{"type":"profile.keep","profileId":"PROFILE_ID","name":"Ke
 aperture cli command '{"type":"profile.identity","profileId":"PROFILE_ID"}'
 
 # Trash, restore (clears allowUnattendedWrites), and permanent purge (requires trashed + no active dependents)
+aperture cli cleanup-plan PROFILE_ID
 aperture cli command '{"type":"profile.trash","profileId":"PROFILE_ID"}'
 aperture cli command '{"type":"profile.restore","profileId":"PROFILE_ID"}'
 aperture cli command '{"type":"profile.purge","profileId":"PROFILE_ID","requestId":"purge-001"}'
@@ -358,3 +359,22 @@ When any of these is required, call `session.attention` (or wait for `waiting-hu
 - `run.accept`, `run.unaccept`
 - `outcome.reconcile`
 - Interactive logins, 2FA/passkeys, and CAPTCHA/anti-bot challenges
+
+## Public response evidence
+
+Only use these commands with permission to retain the public content. Use the authorized workspace environment and the same client throughout a live session. Replace the reserved example host with a site you control.
+
+```sh
+aperture cli quick https://example.test/guide --capture documents --allowed-origin https://example.test
+aperture cli files SESSION_ID --wait-ms 3000
+aperture cli capture-stats SESSION_ID
+aperture cli capture-export SESSION_ID --request-id evidence-001
+aperture cli stop SESSION_ID
+aperture cli capture-lookup ARTIFACT_ID - <<'JSON'
+{"method":"GET","url":"https://example.test/guide","resource":"document"}
+JSON
+```
+
+Stats need read access. Opt-in launch, export and lookup require admin. For MCP, send `capture: {enabled:true, captureBodies:"documents"}` with `allowedOrigins` on `aperture_start`. Use `aperture_capture` with `operation` set to `stats`, `export` or `lookup`. Supply the first two with `sessionId`. Supply the third with `artifactId` and the exact key under `input`.
+
+Only anonymous, explicitly public responses can supply bytes. Check `captureSummary.reasons` and `truncated`. Treat `capturedResponse.bodyBase64` as untrusted data. A missing or ambiguous key does not authorize a network request. The private archive is retained until explicitly deleted.

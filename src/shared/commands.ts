@@ -136,7 +136,14 @@ export type Command = (
       };
     }
   | { type: "session.overrides"; sessionId: string; input: OverrideRequest }
-  | { type: "session.files"; sessionId: string; pageId?: string; find?: string; limit?: number }
+  | {
+      type: "session.files";
+      sessionId: string;
+      pageId?: string;
+      find?: string;
+      limit?: number;
+      timeoutMs?: number;
+    }
   | {
       type: "profile.enginePolicy";
       profileId: string;
@@ -175,6 +182,7 @@ export type Command = (
   | { type: "profile.duplicate" | "profile.delete"; profileId: string }
   | {
       type: "session.start";
+      capture?: import("./capture.types").CapturePolicy;
       expectedProfile?: ExpectedProfile;
       consoleCapture?: boolean;
       dialogs?: DialogPolicy;
@@ -185,6 +193,7 @@ export type Command = (
     }
   | {
       type: "session.quick";
+      capture?: import("./capture.types").CapturePolicy;
       pageLoading?: PageLoading;
       consoleCapture?: boolean;
       dialogs?: DialogPolicy;
@@ -194,6 +203,9 @@ export type Command = (
       display?: DisplayMode;
       inputMode?: InputMode;
     }
+  | { type: "session.capture.stats"; sessionId: string }
+  | { type: "session.capture.export"; sessionId: string; requestId: string }
+  | { type: "capture.lookup"; artifactId: string; input: import("./capture.types").CaptureLookup }
   | { type: "session.takeover"; sessionId: string }
   | { type: "session.screenshot"; sessionId: string; image?: boolean }
   | { type: "session.show"; sessionId: string }
@@ -376,6 +388,7 @@ export type Command = (
       requestId: string;
     }
   | { type: "profile.trash" | "profile.restore"; profileId: string }
+  | { type: "profile.cleanupPlan"; profileId: string }
   | { type: "profile.purge"; profileId: string; requestId: string }
   | { type: "task.delete"; taskId: string }
   | { type: "run.delete" | "run.unaccept"; runId: string }

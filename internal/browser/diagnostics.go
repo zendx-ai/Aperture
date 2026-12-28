@@ -120,6 +120,10 @@ type sessionDiagnostics struct {
 	next                           int64
 	bytes                          int
 	consoleDropped, networkDropped int64
+	captureEarly                   map[captureRequestKey]domain.FileCaptureExtra
+	captureUncertain               bool
+	captureRedactionEpoch          uint64
+	captureReadPending             bool
 }
 
 func (s *running) diagnosticsLocked() *sessionDiagnostics {
@@ -139,6 +143,14 @@ func (s *running) diagnosticRedactor() *domain.DiagnosticRedactor {
 }
 func (r *Runtime) RememberDiagnosticSecrets(id string, values ...string) {
 	if s, err := r.get(id); err == nil {
+		if s.input.Capture != nil {
+			s.diagnosticMu.Lock()
+			defer s.diagnosticMu.Unlock()
+			d := s.diagnosticsLocked()
+			d.redactor.Add(values...)
+			d.captureRedactionEpoch++
+			return
+		}
 		s.diagnosticRedactor().Add(values...)
 	}
 }
@@ -171,18 +183,60 @@ func (s *running) diagnosticLocation(session proto.TargetSessionID) (location di
 	}
 	return location
 }
+
+// The diagnostics queue can lose context events. For a scoped session, the
+// queued context and the coordinator's current context must still identify
+// the same document. A script's source URL alone cannot identify its caller.
+func (s *running) consoleInScope(key executionKey, source string) bool {
+	s.mu.Lock()
+	origins := s.runOrigins
+	s.mu.Unlock()
+	if len(origins) == 0 {
+		// Refuse content during startup before the requested scope is installed.
+		return len(s.input.AllowedOrigins) == 0
+	}
+	queued := s.diagnostics.contexts[key]
+	if queued == nil || queued.UniqueID == "" {
+		return false
+	}
+	s.executionMu.Lock()
+	live := s.executionContexts[key]
+	current := live != nil && live.UniqueID == queued.UniqueID
+	s.executionMu.Unlock()
+	if !current {
+		return false
+	}
+	origin, err := domain.CanonicalOrigin(queued.Origin)
+	if err != nil || !origins[origin] {
+		return false
+	}
+	if source == "" {
+		return true
+	}
+	scriptOrigin, err := domain.CanonicalOrigin(source)
+	return err == nil && origins[scriptOrigin]
+}
+
 func (s *running) diagnosticEvent(event queuedDiagnostic) {
 	message, page, docKey := event.message, event.page, event.docKey
 	s.diagnosticMu.Lock()
 	defer s.diagnosticMu.Unlock()
 	d := s.diagnosticsLocked()
 	s.diagnosticDropsLocked(d)
+	if event.captureExtra != nil {
+		d.captureExtra(page, event.captureExtra.key, event.captureExtra.proof)
+		return
+	}
 	if event.decision.Action != "" {
 		// The acknowledgement can arrive after Network.loadingFailed.
 		if entry := d.fileEntry(page, event.requestID); entry != nil {
 			entry.File.Decision = event.decision
 		}
 		return
+	}
+	var captureTarget proto.TargetSessionID
+	if s.captureRequested() {
+		captureTarget = message.SessionID
 	}
 	switch message.Method {
 	case "Runtime.executionContextCreated":
@@ -205,6 +259,11 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 	case "Target.detachedFromTarget":
 		var detached proto.TargetDetachedFromTarget
 		if message.Load(&detached) {
+			for key := range d.captureEarly {
+				if key.target == detached.SessionID {
+					delete(d.captureEarly, key)
+				}
+			}
 			for key := range d.contexts {
 				if key.session == detached.SessionID {
 					delete(d.contexts, key)
@@ -217,7 +276,19 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 			return
 		}
 		entry := domain.DiagnosticEntry{PageID: page, Level: string(e.Type), At: protocolTime(e.Timestamp / 1000)}
-		if context := d.contexts[executionKey{message.SessionID, e.ExecutionContextID}]; context != nil {
+		key := executionKey{message.SessionID, e.ExecutionContextID}
+		var source string
+		if e.StackTrace != nil && len(e.StackTrace.CallFrames) > 0 && e.StackTrace.CallFrames[0] != nil {
+			source = e.StackTrace.CallFrames[0].URL
+			entry.Line = e.StackTrace.CallFrames[0].LineNumber
+		}
+		if !s.consoleInScope(key, source) {
+			entry.Line = 0
+			entry.Text = "[redacted console message]"
+			d.append(entry, false)
+			return
+		}
+		if context := d.contexts[key]; context != nil {
 			frame := proto.PageFrameID(context.AuxData["frameId"].Str())
 			entry.Frame = string(frame)
 			entry.DocKey = docKey
@@ -233,11 +304,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 			remaining -= len(part) + 1
 		}
 		entry.Text = d.redactor.Text(strings.Join(parts, " "))
-		if e.StackTrace != nil && len(e.StackTrace.CallFrames) > 0 {
-			frame := e.StackTrace.CallFrames[0]
-			entry.URL = d.redactor.URL(frame.URL)
-			entry.Line = frame.LineNumber
-		}
+		entry.URL = d.redactor.URL(source)
 		d.append(entry, false)
 	case "Runtime.exceptionThrown":
 		var e proto.RuntimeExceptionThrown
@@ -245,9 +312,14 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 			return
 		}
 		detail := e.ExceptionDetails
+		key := executionKey{message.SessionID, detail.ExecutionContextID}
+		if !s.consoleInScope(key, detail.URL) {
+			d.append(domain.DiagnosticEntry{PageID: page, Level: "exception", At: protocolTime(float64(e.Timestamp) / 1000), Text: "[redacted exception]"}, false)
+			return
+		}
 		entry := domain.DiagnosticEntry{PageID: page, Level: "exception", At: protocolTime(float64(e.Timestamp) / 1000), URL: d.redactor.URL(detail.URL), Line: detail.LineNumber}
 		entry.Text = d.redactor.Text(domain.DiagnosticTextLimit(detail.Text, d.redactor.PreviewLimit()) + " " + diagnosticPreview(detail.Exception, d.redactor.PreviewLimit()))
-		if context := d.contexts[executionKey{message.SessionID, detail.ExecutionContextID}]; context != nil {
+		if context := d.contexts[key]; context != nil {
 			frame := proto.PageFrameID(context.AuxData["frameId"].Str())
 			entry.Frame = string(frame)
 			entry.DocKey = docKey
@@ -270,7 +342,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 			docKey = fmt.Sprintf("%s:%d", message.SessionID, epoch+1)
 		}
 		if e.RedirectResponse != nil {
-			d.updateRequest(page, string(e.RequestID), func(entry *domain.DiagnosticEntry) {
+			d.updateRequest(page, string(e.RequestID), captureTarget, func(entry *domain.DiagnosticEntry) {
 				entry.Status = e.RedirectResponse.Status
 				entry.FinishedAt = now()
 				entry.File.Redirect = true
@@ -288,35 +360,41 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 		}
 		address := e.Request.URL
 		isHTTP := strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://")
+		file := domain.FileEvidence{Loader: string(loader), HTTP: isHTTP, ChunkLossAtStart: event.lostChunks, DecisionEpoch: event.decisionEpoch}
+		if captureTarget != "" {
+			file.Capture = d.captureStart(page, captureTarget, e)
+		}
 		d.append(domain.DiagnosticEntry{
 			RequestID: string(e.RequestID), PageID: page, Frame: string(e.FrameID), DocKey: docKey,
 			Method: e.Request.Method, URL: domain.PublicURL(d.redactor.URL(address)), Type: string(e.Type),
-			StartedAt: protocolTime(float64(e.WallTime)),
-			File:      domain.FileEvidence{Loader: string(loader), HTTP: isHTTP, ChunkLossAtStart: event.lostChunks, DecisionEpoch: event.decisionEpoch},
+			ExcludedDocument: e.Type == proto.NetworkResourceTypeDocument && e.FrameID == event.root && s.allowsURL(address) != nil,
+			StartedAt:        protocolTime(float64(e.WallTime)),
+			File:             file,
 		}, true)
 	case "Network.responseReceived":
 		var e proto.NetworkResponseReceived
 		if message.Load(&e) && e.Response != nil {
-			d.updateRequest(page, string(e.RequestID), func(entry *domain.DiagnosticEntry) {
+			d.updateRequest(page, string(e.RequestID), captureTarget, func(entry *domain.DiagnosticEntry) {
 				entry.Status = e.Response.Status
 				entry.Type = string(e.Type)
 				entry.File.Cached = entry.File.Cached || e.Response.FromDiskCache || e.Response.FromPrefetchCache
 				entry.File.ServiceWorker = e.Response.FromServiceWorker
 				entry.File.Declared = declaredBodyLength(e.Response.Headers)
+				d.captureResponse(entry, e)
 				s.recoverFileDecision(entry)
 			})
 		}
 	case "Network.requestServedFromCache":
 		var e proto.NetworkRequestServedFromCache
 		if message.Load(&e) {
-			if entry := d.fileEntry(page, string(e.RequestID)); entry != nil && entry.FinishedAt == "" {
+			if entry := d.networkFileEntry(page, string(e.RequestID), captureTarget); entry != nil && (entry.FinishedAt == "" || captureTarget != "") {
 				entry.File.Cached = true
 			}
 		}
 	case "Network.dataReceived":
 		var e proto.NetworkDataReceived
 		if message.Load(&e) && e.DataLength >= 0 {
-			if entry := d.fileEntry(page, string(e.RequestID)); entry != nil && entry.FinishedAt == "" {
+			if entry := d.networkFileEntry(page, string(e.RequestID), captureTarget); entry != nil && entry.FinishedAt == "" {
 				entry.File.Delivered += int64(e.DataLength)
 				entry.File.HasBody = true
 			}
@@ -329,7 +407,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 		s.mu.Lock()
 		s.metrics.FailedRequests++
 		s.mu.Unlock()
-		d.updateRequest(page, string(e.RequestID), func(entry *domain.DiagnosticEntry) {
+		d.updateRequest(page, string(e.RequestID), captureTarget, func(entry *domain.DiagnosticEntry) {
 			entry.Failed = true
 			s.recoverFileDecision(entry)
 			entry.ErrorText = d.redactor.Text(e.ErrorText)
@@ -343,7 +421,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 		s.mu.Lock()
 		s.metrics.ResponseBytes += int64(e.EncodedDataLength)
 		s.mu.Unlock()
-		d.updateRequest(page, string(e.RequestID), func(entry *domain.DiagnosticEntry) {
+		d.updateRequest(page, string(e.RequestID), captureTarget, func(entry *domain.DiagnosticEntry) {
 			entry.Bytes = int64(e.EncodedDataLength)
 			entry.File.HasTransfer = e.EncodedDataLength >= 0
 			event.confirmBody(&entry.File)
@@ -552,7 +630,22 @@ func (d *sessionDiagnostics) trim() {
 		d.drop(oldest)
 	}
 }
-func (d *sessionDiagnostics) updateRequest(pageID, requestID string, update func(*domain.DiagnosticEntry)) {
+func (d *sessionDiagnostics) networkFileEntry(pageID, requestID string, target proto.TargetSessionID) *domain.DiagnosticEntry {
+	if target == "" {
+		return d.fileEntry(pageID, requestID)
+	}
+	if page := d.pages[pageID]; page != nil {
+		for i := len(page.network.items) - 1; i >= 0; i-- {
+			entry := &page.network.items[i]
+			if entry.RequestID == requestID && !entry.File.Redirect && entry.File.Capture != nil && entry.File.Capture.TargetSession == string(target) {
+				return entry
+			}
+		}
+	}
+	return nil
+}
+
+func (d *sessionDiagnostics) updateRequest(pageID, requestID string, target proto.TargetSessionID, update func(*domain.DiagnosticEntry)) {
 	page := d.pages[pageID]
 	if page == nil {
 		return
@@ -561,6 +654,9 @@ func (d *sessionDiagnostics) updateRequest(pageID, requestID string, update func
 	for i := len(buffer.items) - 1; i >= 0; i-- {
 		entry := &buffer.items[i]
 		if entry.RequestID != requestID {
+			continue
+		}
+		if target != "" && (entry.File.Redirect || entry.File.Capture == nil || entry.File.Capture.TargetSession != string(target)) {
 			continue
 		}
 		before := diagnosticSize(*entry)
@@ -646,6 +742,10 @@ func (r *Runtime) diagnosticsPage(ctx context.Context, id, kind string, query do
 		}
 		for _, entry := range buffer.items {
 			if entry.ID > cursor.After {
+				if entry.ExcludedDocument {
+					entry.URL = "[redacted URL]"
+					entry.ErrorText = ""
+				}
 				result.Items = append(result.Items, entry)
 			}
 		}
@@ -664,6 +764,7 @@ func (r *Runtime) diagnosticsPage(ctx context.Context, id, kind string, query do
 
 type queuedDiagnostic struct {
 	message       *rod.Message
+	captureExtra  *queuedCaptureExtra
 	page, docKey  string
 	root          proto.PageFrameID
 	topLoader     proto.NetworkLoaderID
@@ -694,6 +795,20 @@ func (s *running) queueDiagnostic(queue chan queuedDiagnostic, message *rod.Mess
 			return
 		}
 	case "Network.requestWillBeSent", "Network.responseReceived", "Network.loadingFinished", "Network.loadingFailed", "Network.requestServedFromCache", "Network.dataReceived", "Target.detachedFromTarget":
+	case "Network.requestWillBeSentExtraInfo", "Network.responseReceivedExtraInfo":
+		if !s.captureRequested() || s.input.Capture.CaptureBodies == "" || s.input.Capture.CaptureBodies == "none" {
+			return
+		}
+		if page := s.diagnosticLocation(message.SessionID).page; page != "" {
+			if proof := reduceCaptureExtra(message); proof != nil {
+				select {
+				case queue <- queuedDiagnostic{page: page, captureExtra: proof}:
+				default:
+					s.diagnosticNetworkDrops.Add(1)
+				}
+			}
+		}
+		return
 	default:
 		return
 	}
@@ -732,5 +847,11 @@ func (s *running) diagnosticDropsLocked(d *sessionDiagnostics) {
 	if count := s.diagnosticNetworkDrops.Swap(0); count > 0 {
 		d.next += count
 		d.networkDropped = d.next
+		if s.input.Capture != nil {
+			// The missing event could contain credentials, a redirect, or a cache
+			// marker. A cursor watermark cannot reconstruct its request identity.
+			d.captureUncertain = true
+			clear(d.captureEarly)
+		}
 	}
 }

@@ -89,6 +89,9 @@ func (w *Workspace) recover(ctx context.Context) error {
 				}
 			}
 		}
+		if s.Status == "starting" {
+			s.LaunchFailed = true
+		}
 		s.Status = "crashed"
 		s.Control = "attention"
 		s.External = nil

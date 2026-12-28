@@ -1,13 +1,27 @@
 package browser
 
 import (
-	"aperture/internal/domain"
 	"context"
 	"errors"
+	"strings"
 	"time"
 
+	"aperture/internal/domain"
 	"github.com/go-rod/rod/lib/proto"
 )
+
+type scopeDiagnosticError struct {
+	cause      *Error
+	diagnostic domain.ScopeDiagnostic
+}
+
+func (e *scopeDiagnosticError) Error() string                                { return e.cause.Message }
+func (e *scopeDiagnosticError) Unwrap() error                                { return e.cause }
+func (e *scopeDiagnosticError) ScopeDiagnosticValue() domain.ScopeDiagnostic { return e.diagnostic }
+
+func scopeFailure(code string, diagnostic domain.ScopeDiagnostic) error {
+	return &scopeDiagnosticError{&Error{Code: code, Message: diagnostic.MessageFor(strings.ToLower(code))}, diagnostic}
+}
 
 func canonicalOrigin(raw string) (string, error) {
 	value, err := domain.CanonicalOrigin(raw)
@@ -41,17 +55,35 @@ func (s *running) setScope(ctx context.Context, origins []string) error {
 	s.mu.Unlock()
 	return s.verifyScope(ctx)
 }
+
+type scopeURLUse int
+
+const (
+	scopeURLUnreported scopeURLUse = iota
+	scopeURLRequested
+	scopeURLReached
+)
+
 func (s *running) allowsURL(raw string) error {
+	return s.checkScopeURL(raw, scopeURLUnreported)
+}
+
+func (s *running) checkScopeURL(raw string, use scopeURLUse) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(s.runOrigins) == 0 || raw == "about:blank" {
+		s.mu.Unlock()
 		return nil
 	}
 	origin, err := canonicalOrigin(raw)
-	if err != nil || !s.runOrigins[origin] {
-		return failure("SCOPE_VIOLATION", "The page left this run's allowed origins. Inspect the session before resuming.")
+	allowed := err == nil && s.runOrigins[origin]
+	s.mu.Unlock()
+	if allowed {
+		return nil
 	}
-	return nil
+	if use != scopeURLUnreported {
+		return scopeFailure("SCOPE_VIOLATION", domain.ScopeDestinationDiagnostic(raw, use == scopeURLReached, s.diagnosticRedactor()))
+	}
+	return failure("SCOPE_VIOLATION", "The page left this run's allowed origins. Inspect the session before resuming.")
 }
 func (s *running) verifyScope(ctx context.Context) error {
 	_, err := s.verifyScopeAndTarget(ctx, nil)
@@ -93,7 +125,7 @@ func (s *running) verifyScopeAndTarget(ctx context.Context, page *pageState) (*p
 				uncommitted = true
 				continue
 			}
-			if err = s.allowsURL(target.URL); err != nil {
+			if err = s.checkScopeURL(target.URL, scopeURLReached); err != nil {
 				return nil, err
 			}
 			if page != nil && target.TargetID == page.page.TargetID {

@@ -99,6 +99,7 @@ func commandOrigins(c domain.Command) []string {
 }
 
 type sessionStartOptions struct {
+	Capture             *domain.CapturePolicy
 	ExpectedProfile     *domain.ExpectedProfile
 	ConsoleCapture      bool
 	Dialogs             domain.DialogPolicy
@@ -142,6 +143,12 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		if err != nil {
 			w.lifecycleMu.Unlock()
 			return data, err
+		}
+		if startOptions.Capture != nil {
+			if _, ok := w.runtime.(domain.CaptureRuntime); !ok {
+				w.lifecycleMu.Unlock()
+				return data, fail("capture_unavailable", "This browser runtime cannot provide response evidence.", 409)
+			}
 		}
 		if profile.Purging {
 			w.lifecycleMu.Unlock()
@@ -243,17 +250,11 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		w.lifecycleMu.Unlock()
 		return data, err
 	}
-	sessions, _ := w.sessions()
-	count := 0
-	for _, s := range sessions {
-		if reserved(s) {
-			count++
-		}
-	}
-	if count >= settings.MaxSessions {
+	sessions, err := w.sessionsForAdmission(settings)
+	if err != nil {
 		unlockProxy()
 		w.lifecycleMu.Unlock()
-		return data, fail("capacity_exceeded", "Stop a session before starting another.", 409)
+		return data, err
 	}
 	var launchRoute *domain.Route
 	var matchedTimezone, matchedLocale string
@@ -344,17 +345,11 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 			return data, asCodedWorkspaceError(accErr, "proxy_unsupported", 400)
 		}
 		settings = curSettings
-		allSessions, _ := w.sessions()
-		activeCount := 0
-		for _, s := range allSessions {
-			if reserved(s) {
-				activeCount++
-			}
-		}
-		if activeCount >= settings.MaxSessions {
+		sessions, err = w.sessionsForAdmission(settings)
+		if err != nil {
 			unlockProxy()
 			w.lifecycleMu.Unlock()
-			return data, fail("capacity_exceeded", "Stop a session before starting another.", 409)
+			return data, err
 		}
 		profile = curProfile
 		resolvedProxyEntity = &curProxy
@@ -464,6 +459,7 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		session.Dialogs = startOptions.Dialogs
 	}
 	session.AllowedOrigins = origins
+	session.Capture = startOptions.Capture
 	session.Display = display
 	session.Identity = domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}
 	lease := &domain.Lease{SessionID: session.ID, Owner: p.ID, Generation: 1, Token: leaseToken}
@@ -538,9 +534,13 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		g := *profile.Geolocation
 		geoCopy = &g
 	}
+	var startupScopeViolated bool
 	info, e := w.runtime.Launch(ctx, domain.RuntimeLaunch{ConsoleCapture: session.ConsoleCapture, DiagnosticSecrets: diagSecrets, DownloadMaxBytes: settings.DownloadMaxBytes, RegisterDownload: func(d domain.Download, a domain.RuntimeArtifact) error {
 		return w.registerDownload(sessionID, profileID, d, a)
-	}, Controller: p.Kind, Run: p.Kind == "agent" && p.CredentialID == p.ID && strings.HasPrefix(p.ID, "run:"), Purpose: startOptions.Purpose, Geolocation: geoCopy, Dialogs: session.Dialogs, OnDialog: func(d domain.Dialog) error { return w.dialogAttention(sessionID, d) }, OnDialogError: func() error { return w.dialogFailure(sessionID) }, OnScopeViolation: func() error { return w.startupScopeAttention(sessionID) }, OnDialogClosed: func(closed string, next *domain.Dialog) error { return w.dialogClosed(sessionID, closed, next) }, OnDialogEvent: func(e domain.DialogEvent) error { return w.recordDialogEvidence(sessionID, e.At, nil, &e) }, AllowedOrigins: origins, SessionID: sessionID, Profile: launchProfile, Proxy: resolvedRuntimeProxy, DataDir: filepath.Join(w.dataDir, "profiles", profileID), Display: display, ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads")})
+	}, OnScopeViolation: func(diagnostic domain.ScopeDiagnostic) error {
+		startupScopeViolated = true
+		return w.startupScopeAttention(sessionID, diagnostic)
+	}, Controller: p.Kind, Run: p.Kind == "agent" && p.CredentialID == p.ID && strings.HasPrefix(p.ID, "run:"), Purpose: startOptions.Purpose, Geolocation: geoCopy, Dialogs: session.Dialogs, OnDialog: func(d domain.Dialog) error { return w.dialogAttention(sessionID, d) }, OnDialogError: func() error { return w.dialogFailure(sessionID) }, OnDialogClosed: func(closed string, next *domain.Dialog) error { return w.dialogClosed(sessionID, closed, next) }, OnDialogEvent: func(e domain.DialogEvent) error { return w.recordDialogEvidence(sessionID, e.At, nil, &e) }, AllowedOrigins: origins, Capture: session.Capture, SessionID: sessionID, Profile: launchProfile, Proxy: resolvedRuntimeProxy, DataDir: filepath.Join(w.dataDir, "profiles", profileID), Display: display, ArtifactDir: filepath.Join(w.dataDir, "artifacts"), UploadDir: filepath.Join(w.dataDir, "uploads")})
 	if e != nil {
 		if info.Identity.Coverage != "" || info.Version != "" {
 			if _, err = w.updateSession(session.ID, nil, func(s *domain.Session) {
@@ -573,6 +573,14 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		s.KeychainMode = info.KeychainMode
 		s.Pages = info.Pages
 		s.ActivePageID = info.ActivePageID
+		if startupScopeViolated {
+			// The human inspection may already have stripped URL userinfo.
+			// Honor the denial based on the original browser address.
+			s.Pages = []domain.PageInfo{}
+			s.ActivePageID = nil
+		} else {
+			hideExcludedPageSnapshot(s)
+		}
 		s.Metrics = info.Metrics
 		s.Recording = info.Recording
 		if info.Identity.Coverage != "" {
@@ -620,6 +628,7 @@ func (w *Workspace) launchFailure(ctx context.Context, id string, launched bool,
 		_, cleanupErr = w.runtime.Stop(context.Background(), id)
 	}
 	_, err = w.updateSession(id, new(""), func(s *domain.Session) {
+		s.LaunchFailed = true
 		s.Status = "crashed"
 		s.Control = "attention"
 		s.Owner = nil
@@ -847,7 +856,7 @@ func (w *Workspace) reopen(ctx context.Context, c domain.Command, p domain.Princ
 	if err != nil {
 		release()
 		release = nil
-		_ = w.deleteProfile(s.ProfileID, true)
+		err = w.rollbackQuickStart(s.ProfileID, err)
 	}
 	return data, err
 }

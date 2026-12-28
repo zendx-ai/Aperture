@@ -10,7 +10,7 @@ Qualification is separate. A feature is qualified only for the dated candidate, 
 
 ## Current capabilities
 
-The guide covers all thirteen main pages. Use the [command reference](reference/commands.md) for the 105 registered commands and 30 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
+The guide covers all thirteen main pages. Use the [command reference](reference/commands.md) for the 109 registered commands and 31 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
 
 Every workspace page has a [right-click menu](guide.md#right-click-menus-and-profile-deletion). The profile menu also opens from **⋯**. Pause the Browser viewer or the Windows grid when you do not need live previews. Use **Trash** to restore a profile or permanently delete it after confirmation.
 
@@ -18,6 +18,8 @@ Every workspace page has a [right-click menu](guide.md#right-click-menus-and-pro
 | --- | --- | --- |
 | Installation | Open the Windows x64 or Intel Mac desktop, run the local service or select a private workspace | [README](../README.md#quick-start), [Release](RELEASE.md); unsigned candidate and platform gates are explicit |
 | Profile lifecycle | Create, edit, search, tag, group, duplicate, move to Trash, restore or purge. Save a Quick session as a profile. | [Practice guide](guide.md), [commands](reference/commands.md). Duplication copies settings into fresh website state. |
+| Agent coordination | Choose separate controllers, hand off a session, inspect capacity and preview cleanup blockers. | [Shared service and private workspaces](agents-setup.md#separate-windows-or-a-shared-session) |
+| Response evidence | Measure retained transfers and export eligible public responses for exact offline lookup. | [Response evidence and limits](response-evidence.md) |
 | Website accounts | Add optional account labels to a saved profile. Find matching profiles from the desktop or CLI. | [Website accounts](guide.md#website-accounts), [agent lookup](agents-setup.md#find-a-profile-by-website-account). Labels cannot confirm sign-in. |
 | Engines and identity | Select native Chrome, explicit testing/legacy modes, optional native Canvas or experimental Linux worker; configure `hardwareMode` (`native` or `same-class`) and inspect capabilities | [Support](SUPPORT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md), [native engine](../engine/README.md), [worker notice](../docker/ENGINE-NOTICE.md); separate state or same-class alignment is not a universal persona |
 | Proxy connections | Save endpoints, check routes, require a specific exit IP on launch and reopen, or verify a country. Provider account management stays external. | [Provider compatibility and agent operations](proxy-pools.md) |

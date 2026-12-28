@@ -36,6 +36,20 @@ export type PageFile = {
   declaredBytes?: number;
   blockRule?: ResourceRule;
 };
+export type TransferTotals = {
+  encoded: {
+    knownBytes: number;
+    knownCount: number;
+    pendingCount: number;
+    unknownFinishedCount: number;
+    complete: boolean;
+  };
+  decoded: { measuredBytes: number; measuredCount: number; unknownCount: number };
+  blockedCount: number;
+  placeholderCount: number;
+  cacheCount: number;
+  failedCount: number;
+};
 export type PageFiles = {
   pageId: string;
   revision: number;
@@ -46,6 +60,10 @@ export type PageFiles = {
   knownTransferBytes: number;
   unknownTransfers: number;
   droppedBefore: number;
+  totals: TransferTotals;
+  byResource: Record<string, TransferTotals>;
+  truncated: boolean;
+  wait?: { settled: boolean; timedOut: boolean };
   redaction?: "degraded";
   items: PageFile[];
 };

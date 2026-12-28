@@ -1,3 +1,4 @@
+import { testOrigin } from "./endpoint";
 import { api } from "./api";
 import { expect, test } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
@@ -16,7 +17,7 @@ test("an operator creates a profile, collects real records, exports them and sav
   await page.screenshot({ path: ".impeccable/review/desktop-empty.png", fullPage: true });
   await page.getByRole("button", { name: "New profile", exact: true }).click();
   await page.getByLabel("Profile name", { exact: true }).fill("Research workspace");
-  await page.getByLabel("Start page", { exact: true }).fill("http://127.0.0.1:4320/lab");
+  await page.getByLabel("Start page", { exact: true }).fill(`${testOrigin}/lab`);
   await page.getByLabel("Default input pacing", { exact: true }).selectOption("instant");
   await page.getByRole("button", { name: "Create profile", exact: true }).last().click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
@@ -181,7 +182,7 @@ test("an uncertain operation can be verified through a replacement session in bo
       name: "Restart verification",
       engine: "chromium",
       interaction: "natural",
-      startUrl: "http://127.0.0.1:4320/lab",
+      startUrl: `${testOrigin}/lab`,
     },
   });
   const { session } = await command({ type: "session.start", profileId: profile!.id });
@@ -218,7 +219,7 @@ test("an uncertain operation can be verified through a replacement session in bo
   await command({
     type: "session.act",
     sessionId: restarted.session!.id,
-    action: { type: "navigate", url: "http://127.0.0.1:4320/lab/posts" },
+    action: { type: "navigate", url: `${testOrigin}/lab/posts` },
   });
   await page.reload();
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });

@@ -1,3 +1,4 @@
+import { testOrigin } from "./endpoint";
 import { api } from "./api";
 import { expect, test as base } from "@playwright/test";
 import { createServer } from "node:http";
@@ -474,7 +475,7 @@ test("browser start and stop feedback stays on the initiating controls", async (
       name,
       engine: "chromium",
       interaction: "instant",
-      startUrl: "http://127.0.0.1:4320/lab",
+      startUrl: `${testOrigin}/lab`,
     },
   });
   if (!profile) throw new Error("The lifecycle practice profile was not created");

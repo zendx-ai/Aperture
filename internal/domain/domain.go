@@ -260,6 +260,7 @@ type SessionMetrics struct {
 	Actions           int64    `json:"actions"`
 }
 type Session struct {
+	Capture              *CapturePolicy       `json:"capture,omitempty"`
 	RuntimeEnabled       bool                 `json:"runtimeEnabled"`
 	RuntimeEnabledReason RuntimeEnabledReason `json:"runtimeEnabledReason,omitempty"`
 	ConsoleCapture       bool                 `json:"consoleCapture"`
@@ -298,6 +299,7 @@ type Session struct {
 	StartedAt       string           `json:"startedAt"`
 	StoppedAt       *string          `json:"stoppedAt"`
 	CleanupPending  bool             `json:"cleanupPending,omitempty"`
+	LaunchFailed    bool             `json:"launchFailed,omitempty"`
 	FailureReason   *string          `json:"failureReason,omitempty"`
 	AttentionReason *string          `json:"attentionReason"`
 	Metrics         SessionMetrics   `json:"metrics"`
@@ -523,16 +525,17 @@ type ArtifactOwner struct {
 	ID   string `json:"id"`
 }
 type Artifact struct {
-	SkippedFrames int            `json:"skippedFrames,omitempty"`
-	SHA256        string         `json:"sha256,omitempty"`
-	ID            string         `json:"id"`
-	Name          string         `json:"name"`
-	Kind          string         `json:"kind"`
-	ProfileID     *string        `json:"profileId"`
-	Owner         *ArtifactOwner `json:"owner,omitempty"`
-	MIMEType      string         `json:"mimeType"`
-	Bytes         int64          `json:"bytes"`
-	CreatedAt     string         `json:"createdAt"`
+	CapturedBodyBytes int64          `json:"capturedBodyBytes,omitempty"`
+	SkippedFrames     int            `json:"skippedFrames,omitempty"`
+	SHA256            string         `json:"sha256,omitempty"`
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	Kind              string         `json:"kind"`
+	ProfileID         *string        `json:"profileId"`
+	Owner             *ArtifactOwner `json:"owner,omitempty"`
+	MIMEType          string         `json:"mimeType"`
+	Bytes             int64          `json:"bytes"`
+	CreatedAt         string         `json:"createdAt"`
 }
 type Checkpoint struct {
 	ID          string     `json:"id"`
@@ -576,6 +579,7 @@ type WorkspaceSettings struct {
 	Retention                 RetentionSettings `json:"retention"`
 }
 type WorkspaceState struct {
+	Capacity            WorkspaceCapacity             `json:"capacity"`
 	WorkspaceID         string                        `json:"workspaceId,omitempty"`
 	ReconciliationCount int                           `json:"reconciliationCount"`
 	Reconciliations     []Reconciliation              `json:"reconciliations"`
@@ -608,20 +612,24 @@ type WorkspaceState struct {
 	Version             string                        `json:"version"`
 }
 type CommandData struct {
-	Overrides       *PageOverrideResult `json:"overrides,omitempty"`
-	Decision        *LoadingDecision    `json:"decision,omitempty"`
-	Image           *ScreenshotImage    `json:"image,omitempty"`
-	Evaluation      *EvaluationResult   `json:"evaluation,omitempty"`
-	Console         *DiagnosticPage     `json:"console,omitempty"`
-	Network         *DiagnosticPage     `json:"network,omitempty"`
-	Files           *PageFiles          `json:"files,omitempty"`
-	Downloads       []Download          `json:"downloads,omitempty"`
-	DialogHistory   []DialogEvent       `json:"dialogHistory,omitempty"`
-	Attention       *AttentionPage      `json:"attention,omitempty"`
-	Reconciliation  *Reconciliation     `json:"reconciliation,omitempty"`
-	Attachment      *ExternalAttachment `json:"attachment,omitempty"`
-	ResumeNotes     []ResumeNote        `json:"resumeNotes,omitempty"`
-	RecoveryNotices []string            `json:"recoveryNotices,omitempty"`
+	CaptureStats     *CaptureStats       `json:"captureStats,omitempty"`
+	CaptureSummary   *CaptureSummary     `json:"captureSummary,omitempty"`
+	CapturedResponse *CapturedResponse   `json:"capturedResponse,omitempty"`
+	CleanupPlan      *ProfileCleanupPlan `json:"cleanupPlan,omitempty"`
+	Overrides        *PageOverrideResult `json:"overrides,omitempty"`
+	Decision         *LoadingDecision    `json:"decision,omitempty"`
+	Image            *ScreenshotImage    `json:"image,omitempty"`
+	Evaluation       *EvaluationResult   `json:"evaluation,omitempty"`
+	Console          *DiagnosticPage     `json:"console,omitempty"`
+	Network          *DiagnosticPage     `json:"network,omitempty"`
+	Files            *PageFiles          `json:"files,omitempty"`
+	Downloads        []Download          `json:"downloads,omitempty"`
+	DialogHistory    []DialogEvent       `json:"dialogHistory,omitempty"`
+	Attention        *AttentionPage      `json:"attention,omitempty"`
+	Reconciliation   *Reconciliation     `json:"reconciliation,omitempty"`
+	Attachment       *ExternalAttachment `json:"attachment,omitempty"`
+	ResumeNotes      []ResumeNote        `json:"resumeNotes,omitempty"`
+	RecoveryNotices  []string            `json:"recoveryNotices,omitempty"`
 
 	Rows              *RowPage              `json:"rows,omitempty"`
 	CollectionRecords *CollectionRecordPage `json:"collectionRecords,omitempty"`
@@ -685,6 +693,7 @@ type ExpectedProfile struct {
 }
 
 type Command struct {
+	Capture          *CapturePolicy        `json:"capture,omitempty"`
 	PageLoading      *PageLoading          `json:"pageLoading,omitempty"`
 	ExpectedProfile  *ExpectedProfile      `json:"expectedProfile,omitempty"`
 	ExpectedTarget   *ExpectedTarget       `json:"expectedTarget,omitempty"`
@@ -755,6 +764,7 @@ type Command struct {
 	OmitState    bool            `json:"omitState,omitempty"`
 }
 type RuntimeLaunch struct {
+	Capture           *CapturePolicy                        `json:"capture,omitempty"`
 	ConsoleCapture    bool                                  `json:"consoleCapture,omitempty"`
 	Controller        string                                `json:"-"`
 	Run               bool                                  `json:"-"`
@@ -763,7 +773,7 @@ type RuntimeLaunch struct {
 	DownloadMaxBytes  int64                                 `json:"downloadMaxBytes,omitempty"`
 	OnDialog          func(Dialog) error                    `json:"-"`
 	OnDialogError     func() error                          `json:"-"`
-	OnScopeViolation  func() error                          `json:"-"`
+	OnScopeViolation  func(ScopeDiagnostic) error           `json:"-"`
 	OnDialogClosed    func(string, *Dialog) error           `json:"-"`
 	OnDialogEvent     func(DialogEvent) error               `json:"-"`
 	RegisterDownload  func(Download, RuntimeArtifact) error `json:"-"`

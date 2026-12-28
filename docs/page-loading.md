@@ -55,6 +55,22 @@ The CLI returns `files.items` in descending transfer order, unknowns last. Check
 
 The snapshot uses bounded in-memory history, up to 500 entries per page subject to byte and session limits. Reloads and new documents start a new view. Cache hits, background workers and in-flight responses can have incomplete sizes. The list cannot determine the original size of a resource that was never downloaded or predict a proxy bill.
 
+### Check whether a page has settled
+
+```sh
+aperture cli files SESSION_ID --wait-ms 3000 --limit 20
+aperture cli capture-stats SESSION_ID
+```
+
+The optional wait takes 1–30000 ms. It checks the whole observed document, even when filtering or limiting the displayed rows. Two unchanged snapshots without pending requests give `wait.settled: true`. On timeout, a final verification can take up to another 200 ms. Inspect `wait.timedOut` or handle `wait_timeout` if verification failed. A new document or controller invalidates the observation. Future page activity is still possible.
+
+- `totals.encoded` reports `knownBytes`, `knownCount`, `pendingCount`, `unknownFinishedCount` and `complete`. A measured zero counts as known. With missing coverage, treat `knownBytes` as a lower bound on the browser measurement.
+- `totals.decoded` reports `measuredBytes`, `measuredCount` and `unknownCount`. These sizes describe delivered bodies. Compression can make them larger than the encoded transfer.
+- `byResource` uses the same totals. Both include matching rows before the display limit. `truncated` means more matched than were returned. A positive `droppedBefore` is a history watermark and invalidates the completeness claim.
+- `capture-stats` includes retained HTTP requests across tabs, with `byPage` and `byResource` groups. Neither command measures provider billing, tunnel overhead or hypothetical savings from resources that never loaded.
+
+For a mostly server-rendered page, try **Save bandwidth** first and verify the text and links. If a required field disappears, restore normal loading and test one optional rule at a time. A script or stylesheet can control which rows become visible. Saved loading changes take effect at the next launch. There is no live change to an already approved session. For eligible public content, [save response evidence](response-evidence.md) before stopping.
+
 ## Policy fields
 
 | Field | Accepted values |

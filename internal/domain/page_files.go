@@ -17,6 +17,22 @@ type FileEvidence struct {
 	ServiceWorker    bool
 	Redirect         bool
 	Declared         *int64
+	Capture          *FileCaptureEvidence
+}
+
+// FileCaptureEvidence records only correlation and public-response checks.
+type FileCaptureEvidence struct {
+	TargetSession, Loader                              string
+	Candidate, PublicRequest, RedirectChain, Ambiguous bool
+	ResponseSeen, PublicResponse, ExpectsExtra         bool
+	MIME, Encoding                                     string
+	Extra                                              FileCaptureExtra
+}
+
+// FileCaptureExtra is a reduced proof from Chromium's actual network events.
+type FileCaptureExtra struct {
+	RequestSeen, RequestPublic, ResponseSeen, ResponsePublic, Ambiguous bool
+	Mode, MIME, Encoding                                                string
 }
 
 type PageFile struct {
@@ -31,20 +47,93 @@ type PageFile struct {
 	BodyBytes     *int64        `json:"bodyBytes"`
 	DeclaredBytes *int64        `json:"declaredBytes,omitempty"`
 	BlockRule     *ResourceRule `json:"blockRule,omitempty"`
+	InFlight      bool          `json:"-"` // An unconfirmed local response can still be in flight.
+}
+
+func (f PageFile) Pending() bool {
+	return f.InFlight || f.Outcome == "pending"
+}
+
+type EncodedTransferTotals struct {
+	KnownBytes           int64 `json:"knownBytes"` // Lower bound when Complete is false.
+	KnownCount           int   `json:"knownCount"`
+	PendingCount         int   `json:"pendingCount"`
+	UnknownFinishedCount int   `json:"unknownFinishedCount"`
+	Complete             bool  `json:"complete"`
+}
+
+type DecodedTransferTotals struct {
+	MeasuredBytes int64 `json:"measuredBytes"`
+	MeasuredCount int   `json:"measuredCount"`
+	UnknownCount  int   `json:"unknownCount"`
+}
+
+type TransferTotals struct {
+	Encoded          EncodedTransferTotals `json:"encoded"`
+	Decoded          DecodedTransferTotals `json:"decoded"`
+	BlockedCount     int                   `json:"blockedCount"`
+	PlaceholderCount int                   `json:"placeholderCount"`
+	CacheCount       int                   `json:"cacheCount"`
+	FailedCount      int                   `json:"failedCount"`
+}
+
+func (t *TransferTotals) Add(row PageFile) {
+	t.Encoded.Complete = false
+	switch {
+	case row.Pending():
+		t.Encoded.PendingCount++
+	case row.TransferBytes != nil:
+		t.Encoded.KnownBytes += *row.TransferBytes
+		t.Encoded.KnownCount++
+	default:
+		t.Encoded.UnknownFinishedCount++
+	}
+	if row.BodyBytes == nil {
+		t.Decoded.UnknownCount++
+	} else {
+		t.Decoded.MeasuredBytes += *row.BodyBytes
+		t.Decoded.MeasuredCount++
+	}
+	switch row.Outcome {
+	case "blocked":
+		t.BlockedCount++
+	case "placeholder":
+		t.PlaceholderCount++
+	case "cached":
+		t.CacheCount++
+	case "failed":
+		t.FailedCount++
+	}
+}
+
+// Complete finalizes the encoded coverage after all rows have been added.
+// Dropped evidence may have matched any resource or search filter.
+func (t *TransferTotals) Complete(droppedBefore int64) {
+	t.Encoded.Complete = droppedBefore == 0 && t.Encoded.PendingCount == 0 && t.Encoded.UnknownFinishedCount == 0
+}
+
+type PageFilesWait struct {
+	Settled  bool `json:"settled"`
+	TimedOut bool `json:"timedOut"`
 }
 
 type PageFiles struct {
-	PageID             string     `json:"pageId"`
-	Revision           int        `json:"revision"`
-	URL                string     `json:"url"`
-	Site               string     `json:"site"`
-	Total              int        `json:"total"`
-	Matched            int        `json:"matched"`
-	KnownTransferBytes int64      `json:"knownTransferBytes"`
-	UnknownTransfers   int        `json:"unknownTransfers"`
-	DroppedBefore      int64      `json:"droppedBefore"`
-	Redaction          string     `json:"redaction,omitempty"`
-	Items              []PageFile `json:"items"`
+	PageID             string                    `json:"pageId"`
+	Revision           int                       `json:"revision"`
+	URL                string                    `json:"url"`
+	Site               string                    `json:"site"`
+	Total              int                       `json:"total"`
+	Matched            int                       `json:"matched"`
+	KnownTransferBytes int64                     `json:"knownTransferBytes"`
+	UnknownTransfers   int                       `json:"unknownTransfers"`
+	DroppedBefore      int64                     `json:"droppedBefore"`
+	Redaction          string                    `json:"redaction,omitempty"`
+	Totals             TransferTotals            `json:"totals"`
+	ByResource         map[string]TransferTotals `json:"byResource"`
+	Truncated          bool                      `json:"truncated"`
+	Wait               *PageFilesWait            `json:"wait,omitempty"`
+	Items              []PageFile                `json:"items"`
+	DocumentLoader     string                    `json:"-"`
 }
 
 // A suggested rule always covers one literal URL on one website. Never turn

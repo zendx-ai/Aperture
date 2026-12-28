@@ -1,5 +1,18 @@
 # Validation record
 
+## Independent agents, cleanup and public evidence · 2026-12-28
+
+Tested the scoped changes on top of v0.2.0 on macOS Intel with Go 1.27.5 and Node 26.15.1. Each service used a private test workspace. The applications already running on the machine were left in place.
+
+- Two stdio MCP processes used one service and distinct client names. Real Chromium windows opened concurrently and each returned the expected local page marker. Foreign control failed. Release and acquire transferred one window to the other process, which then operated both by session ID. A separate service had no shared sessions. The headless run also checked a third CLI controller, capacity exhaustion and a bounded wait for a released slot.
+- The synthetic proxy and Chrome checks covered a gzip document, Brotli JSON, chunked content, a 304, a private response and an image placeholder. The fixture counted one upstream request per expected path and no direct connections to its origin. After Stop, offline CLI and MCP hits and misses made no additional requests. These checks give no assurance about commercial proxy billing, all browser sockets or other engines.
+- The desktop workflow suite exercised Trash review, profile restoration, real Page files and multiple windows. The first complete Playwright run passed 116 tests. The optional case requiring an installed Native Canvas export was skipped. An additional desktop run checked deletion review at 1060 and 1440 pixels.
+- After review, scoped startup redirects were checked for safe tab listings, storage and restart, top-level network addresses, console messages and exceptions. Both Quick and saved-profile cases used the real CLI and API. Operator review remained available. The focused Go race run passed 93 top-level cases across the browser, workspace, agent, API and domain packages. A separate race test also verified workspace quota refusal, no residual staged file and space recovery after explicit deletion.
+- TypeScript, formatting, lint, the theme check, all 36 UI unit tests, Go vet, the documentation checks and the macOS CLI and desktop build passed. The Windows x64 CLI and desktop executables cross-compiled. Windows runtime, signing, installation and distribution were outside this check.
+- The full browser package exceeded Go's default ten-minute timeout during testing. The local test command now uses the same package timeout as the broad release check. The test service port is selectable so a running workspace can keep its own port.
+
+See [agent coordination](agents-setup.md#separate-windows-or-a-shared-session), [response evidence](response-evidence.md) and [the design decision](adr/0015-agent-workspaces-and-evidence.md).
+
 ## Windows desktop and release automation · 2026-12-28
 
 Version 0.1.0 shipped a Windows CLI with a local web UI. The Windows desktop uses the [same controller](../cmd/aperture/main.go) inside a new [WebView2 application](adr/0012-windows-desktop.md). Both ZIPs are tested after extraction.

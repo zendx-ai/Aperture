@@ -15,13 +15,22 @@ import (
 
 const Usage = `Aperture CLI
 
+  aperture cli [--client NAME] COMMAND
+
   state
+  sessions [--mine]
+  capacity [--wait-ms N]
+  cleanup-plan <profile-id>
   doctor [--project ABSOLUTE_FOLDER]
   create <name>
   account list <profile-id> | account find -
   account save <profile-id> - | account remove <profile-id> -
   start <profile-id> [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
   quick [url] [--save-bandwidth] [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
+  start|quick ... --capture metadata|documents|all --allowed-origin ORIGIN [--capture-variant NAME]
+  capture-stats <session-id>
+  capture-export <session-id> [--request-id ID]
+  capture-lookup <artifact-id> -
   loading preview - | loading block <profile-id> - | loading set <profile-id> - | loading reset <profile-id>
   overrides <session-id> list | source <source-id> | disable <source-id> | clear | discard
   overrides <session-id> preview-file <source-id> <file or -> | preview-replace <source-id> -
@@ -35,7 +44,7 @@ const Usage = `Aperture CLI
   observe <session-id> [--page page-id] [--find text] [--scope-ref ref|--scope-selector selector] [--interactive-only true|false] [--max-elements 1..500] [--diff] [--to-file]
   evaluate <session-id> <expression> [--page ID] [--frame SELECTOR] [--world isolated|page] [--timeout 1..30000] [--request-id ID]
   console|network <session-id> [--page ID] [--cursor CURSOR] [--limit 1..200]
-  files <session-id> [--page ID] [--find URL_TEXT] [--limit 1..500]
+  files <session-id> [--page ID] [--find URL_TEXT] [--limit 1..500] [--wait-ms 1..30000]
   act <session-id> <action-json> [--request-id ID] [--expected-target JSON]
   batch <session-id> <batch-json> [--request-id ID]
   upload <absolute-path>
@@ -60,21 +69,47 @@ const Usage = `Aperture CLI
   command -    read one JSON command from stdin (up to 2 MiB). Use for private inputs.
 
 Open the Aperture workspace first. APERTURE_URL, APERTURE_DATA_DIR and APERTURE_CLIENT select the connection. Account commands with - read private JSON from stdin. Declared submissions use proposal.create; review pending proposals in the app.
+Admins can opt in to response evidence for authorized public content. Use command - for advanced capture settings. Export and lookup require an admin connection. Export also requires the current control grant. Lookup reads a JSON key with method GET, url, resource (document, xhr or fetch) and optional variant from stdin.
 `
 
 func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) error {
+	explicit := len(args) > 0 && args[0] == "--client"
+	owner, args, err := clientArguments(args, clientOwner("cli"))
+	if err != nil {
+		return err
+	}
+	if explicit && len(args) == 0 {
+		return fmt.Errorf("provide a command after --client NAME")
+	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
 		fmt.Fprint(out, Usage)
 		return nil
 	}
 	if args[0] == "doctor" {
+		if explicit {
+			return runDoctor(ctx, dataDir, args[1:], out, owner)
+		}
 		return RunDoctor(ctx, dataDir, args[1:], out)
 	}
-	client, err := NewClient(dataDir, clientOwner("cli"), args[0] != "account")
+	client, err := NewClient(dataDir, owner, args[0] != "account")
 	if err != nil {
 		return err
 	}
 	defer client.Close()
+	if args[0] == "capacity" {
+		return runCapacity(ctx, client, args[1:], out)
+	}
+	if args[0] == "sessions" {
+		if len(args) > 2 || (len(args) == 2 && args[1] != "--mine") {
+			return fmt.Errorf("usage: sessions [--mine]")
+		}
+		list, err := client.sessions(ctx, len(args) == 2)
+		if err != nil {
+			return err
+		}
+		printJSON(out, list)
+		return nil
+	}
 	if args[0] == "state" {
 		state, err := client.State(ctx)
 		if err != nil {
@@ -102,6 +137,11 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	}
 	var command domain.Command
 	switch args[0] {
+	case "cleanup-plan":
+		if len(args) != 2 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
+			return fmt.Errorf("cleanup-plan expects a profile ID")
+		}
+		command = domain.Command{Type: "profile.cleanupPlan", ProfileID: args[1], OmitState: true}
 	case "create":
 		name := arg(1)
 		if name == "" {
@@ -163,6 +203,8 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		command, err = cliDiagnosticCommand(args[0], args[1:])
 	case "files":
 		command, err = cliFiles(args[1:])
+	case "capture-stats", "capture-export", "capture-lookup":
+		command, err = cliCapture(args[0], args[1:], os.Stdin)
 	case "act":
 		command, err = cliActCommand(args[1:])
 	case "batch":
@@ -248,16 +290,23 @@ func cliJSONCommand(args []string, stdin io.Reader) (domain.Command, error) {
 		return cmd, fmt.Errorf("command requires one JSON argument or - for stdin")
 	}
 	if args[0] != "-" {
-		err := domain.DecodeStrict(strings.NewReader(args[0]), &cmd)
-		return cmd, err
+		if err := domain.DecodeStrict(strings.NewReader(args[0]), &cmd); err != nil {
+			return cmd, err
+		}
+	} else {
+		data, err := io.ReadAll(io.LimitReader(stdin, domain.MaxCommandBytes+1))
+		if err != nil || len(data) > domain.MaxCommandBytes {
+			return cmd, fmt.Errorf("cannot read command from stdin within the 2 MiB limit")
+		}
+		if domain.DecodeStrict(bytes.NewReader(data), &cmd) != nil {
+			// Decoder errors can quote private input, including an invalid field name.
+			return domain.Command{}, fmt.Errorf("expected one valid Aperture JSON command on stdin, including requestId where required")
+		}
 	}
-	data, err := io.ReadAll(io.LimitReader(stdin, domain.MaxCommandBytes+1))
-	if err != nil || len(data) > domain.MaxCommandBytes {
-		return cmd, fmt.Errorf("cannot read command from stdin within the 2 MiB limit")
-	}
-	if domain.DecodeStrict(bytes.NewReader(data), &cmd) != nil {
-		// Decoder errors can quote private input, including an invalid field name.
-		return domain.Command{}, fmt.Errorf("expected one valid Aperture JSON command on stdin, including requestId where required")
+	if cmd.Capture != nil {
+		if err := validateCaptureStart(cmd.Capture, cmd.AllowedOrigins); err != nil {
+			return domain.Command{}, err
+		}
 	}
 	return cmd, nil
 }
@@ -265,6 +314,7 @@ func cliJSONCommand(args []string, stdin io.Reader) (domain.Command, error) {
 func cliStartInput(args []string, saved bool) (startInput, error) {
 	input := startInput{savedProfile: saved}
 	position := ""
+	variant := ""
 	seenDisplay, seenHeadless := false, false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -279,6 +329,26 @@ func cliStartInput(args []string, saved bool) (startInput, error) {
 				return input, fmt.Errorf("provide --console-capture once")
 			}
 			input.ConsoleCapture = true
+		case arg == "--capture":
+			i++
+			if i == len(args) || input.Capture != nil {
+				return input, fmt.Errorf("provide --capture once with metadata, documents or all")
+			}
+			mode := args[i]
+			switch mode {
+			case "metadata":
+				mode = "none"
+			case "documents", "all":
+			default:
+				return input, fmt.Errorf("--capture must be metadata, documents or all")
+			}
+			input.Capture = &domain.CapturePolicy{Enabled: true, CaptureBodies: mode}
+		case arg == "--capture-variant":
+			i++
+			if i == len(args) || variant != "" || strings.TrimSpace(args[i]) == "" || strings.HasPrefix(args[i], "--") {
+				return input, fmt.Errorf("provide --capture-variant once with a name")
+			}
+			variant = args[i]
 		case arg == "--dialogs":
 			i++
 			if i == len(args) || input.Dialogs != "" {
@@ -339,6 +409,14 @@ func cliStartInput(args []string, saved bool) (startInput, error) {
 			}
 			position = arg
 		}
+	}
+	if input.Capture != nil {
+		if input.AllowedOrigins == nil {
+			return input, fmt.Errorf("--capture requires --allowed-origin")
+		}
+		input.Capture.Variant = variant
+	} else if variant != "" {
+		return input, fmt.Errorf("--capture-variant requires --capture")
 	}
 	if saved {
 		input.ProfileID = position

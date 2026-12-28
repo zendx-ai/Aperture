@@ -1,3 +1,4 @@
+import { testOrigin } from "./endpoint";
 import { expect, test } from "@playwright/test";
 import { api } from "./api";
 import { newTaskConfig } from "../../src/ui/task.editor";
@@ -15,8 +16,8 @@ test("Attention lists a waiting Run and session, and resumes the Run with a note
   const defaults = (await service.command({ type: "task.defaults" })).taskDefaults;
   if (!profile || !defaults) throw new Error("Missing Task fixture defaults.");
   const config = newTaskConfig(profile.id, defaults);
-  config.source.url = "http://127.0.0.1:4320/lab/tasks";
-  config.allowedOrigins = ["http://127.0.0.1:4320"];
+  config.source.url = `${testOrigin}/lab/tasks`;
+  config.allowedOrigins = [testOrigin];
   config.source.authAttention = { selector: "body", state: "visible" };
   config.collection.rows = "article";
   config.collection.fields = [
@@ -142,7 +143,7 @@ test("reconciling linked uncertainty removes its inbox item and preserves the re
     await service.command({
       type: "session.quick",
       display: "headless",
-      url: "http://127.0.0.1:4320/lab",
+      url: `${testOrigin}/lab`,
     })
   ).session;
   if (!session) throw new Error("Missing session fixture.");
@@ -203,7 +204,7 @@ test("uncertain evaluations reconcile the displayed group snapshot", async ({ pa
     await service.command({
       type: "session.quick",
       display: "headless",
-      url: "http://127.0.0.1:4320/lab",
+      url: `${testOrigin}/lab`,
     })
   ).session;
   if (!session) throw new Error("Missing session fixture.");

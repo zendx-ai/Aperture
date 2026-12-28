@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"context"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -144,6 +146,40 @@ func (r *DiagnosticRedactor) redact(text string, recognized bool) string {
 }
 func (r *DiagnosticRedactor) Text(text string) string {
 	return r.redact(text, true)
+}
+
+// AllowsEvidence checks whether an entire public body can be kept unchanged.
+// It never allocates a list of URL replacements or consumes the diagnostic
+// preview budget. Large documents cannot disable redaction for other events.
+func (r *DiagnosticRedactor) AllowsEvidence(ctx context.Context, text string) bool {
+	if ctx.Err() != nil || r.Degraded() || !utf8.ValidString(text) {
+		return false
+	}
+	r.mu.RLock()
+	secrets := slices.Clone(r.order)
+	r.mu.RUnlock()
+	for _, secret := range secrets {
+		if ctx.Err() != nil || strings.Contains(text, secret) {
+			return false
+		}
+	}
+	// RedactText checks URL userinfo, including an apostrophe that the
+	// diagnostic preview treats as a closing quote.
+	if diagnosticHeader.MatchString(text) || diagnosticAssignment.MatchString(text) || RedactText(text) != text {
+		return false
+	}
+	for ctx.Err() == nil && !r.Degraded() {
+		match := diagnosticURL.FindStringIndex(text)
+		if match == nil {
+			return true
+		}
+		address := text[match[0]:match[1]]
+		if diagnosticSafeURL(address) != address || PublicURL(address) != address {
+			return false
+		}
+		text = text[match[1]:]
+	}
+	return false
 }
 
 // DiagnosticTextLimit preserves UTF-8 while bounding protocol previews and text.

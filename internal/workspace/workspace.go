@@ -178,6 +178,12 @@ func asError(err error) *Error {
 				if code != "engine_launch_failed" || !errors.As(err, &repair) || !repair.PreferenceRepairValue() {
 					message = safe
 				}
+				var scope interface{ ScopeDiagnosticValue() domain.ScopeDiagnostic }
+				if errors.As(err, &scope) {
+					if diagnostic := scope.ScopeDiagnosticValue().MessageFor(code); diagnostic != "" {
+						message = diagnostic
+					}
+				}
 			}
 			problem := fail(code, message, status)
 			var withBlockers interface{ BlockersValue() []domain.Blocker }

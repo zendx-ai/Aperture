@@ -46,6 +46,9 @@ type QueryCommand = Extract<
       | "proxy.list"
       | "pageLoading.preview"
       | "session.files"
+      | "session.capture.stats"
+      | "capture.lookup"
+      | "profile.cleanupPlan"
       | "profile.identity";
   }
 >;

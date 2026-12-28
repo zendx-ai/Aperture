@@ -30,6 +30,9 @@ type fakeWorkspace struct {
 func (f *fakeWorkspace) StateFor(context.Context, domain.Principal) (domain.WorkspaceState, error) {
 	return domain.WorkspaceState{Version: buildinfo.Current().Version, Profiles: []domain.Profile{}}, nil
 }
+func (f *fakeWorkspace) CapacityFor(context.Context, domain.Principal) (domain.WorkspaceCapacity, error) {
+	return domain.WorkspaceCapacity{Max: 3, Available: 3, Holders: []domain.CapacityHolder{}}, nil
+}
 func (f *fakeWorkspace) Execute(_ context.Context, c domain.Command, p domain.Principal) (domain.CommandResult, error) {
 	f.command = c
 	f.principal = p

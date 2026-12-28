@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"aperture/internal/domain"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"aperture/internal/domain"
 )
 
 func TestRealSiteRulesAndPageFiles(t *testing.T) {
@@ -187,4 +188,67 @@ func TestRealSiteRulesAndPageFiles(t *testing.T) {
 		}
 	}
 	run(domain.Command{Type: "session.stop", SessionID: sid})
+}
+
+func TestRealPageFilesWaitUsesObservedRequests(t *testing.T) {
+	requireNativeChrome(t)
+	const payload = "synthetic response for transfer accounting"
+	var hits atomic.Int32
+	arrived := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, `<!doctype html><script>fetch("/held.txt").then(r => r.text())</script>`)
+		case "/held.txt":
+			hits.Add(1)
+			select {
+			case arrived <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-release:
+			}
+			io.WriteString(w, payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+
+	ws := newHeadlessTestWorkspace(t)
+	ctx, run := testCommands(t, ws)
+	session := run(domain.Command{Type: "session.quick", URL: server.URL, Display: domain.DisplayHeadless}).Session
+	select {
+	case <-arrived:
+	case <-ctx.Done():
+		t.Fatal("the synthetic request did not start")
+	}
+	cmd := domain.Command{Type: "session.files", SessionID: session.ID, Find: "held.txt", TimeoutMS: new(120), OmitState: true}
+	awaiting := run(cmd).Files
+	if awaiting.Wait == nil || !awaiting.Wait.TimedOut || awaiting.Wait.Settled || awaiting.Totals.Encoded.PendingCount != 1 || awaiting.Totals.Encoded.Complete {
+		t.Fatalf("in-flight body reported as settled: %+v", awaiting)
+	}
+	close(release)
+	cmd.TimeoutMS = new(3000)
+	completed := run(cmd).Files
+	if completed.Wait == nil || !completed.Wait.Settled || completed.Wait.TimedOut || completed.Totals.Encoded.KnownBytes < int64(len(payload)) ||
+		!completed.Totals.Encoded.Complete || completed.ByResource["fetch"].Decoded.MeasuredBytes != int64(len(payload)) {
+		t.Fatalf("completed body accounting: %+v", completed)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("accounting fetched the resource again: %d requests", hits.Load())
+	}
+	run(domain.Command{Type: "session.stop", SessionID: session.ID})
 }

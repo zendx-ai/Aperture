@@ -21,6 +21,7 @@ function artifactFormat(artifact: Artifact) {
 }
 
 function artifactLabel(artifact: Artifact) {
+  if (artifact.kind === "response-evidence") return "Response evidence";
   if (artifact.kind === "run-result") return "Run export";
   if (artifact.kind === "json" || artifact.kind === "csv") return artifact.kind.toUpperCase();
   return artifact.kind;
@@ -71,6 +72,7 @@ export function ArtifactsPage({
           <option value="all">All files</option>
           <option value="screenshot">Screenshots</option>
           <option value="recording">Recordings</option>
+          <option value="response-evidence">Response evidence</option>
           <option value="json">JSON</option>
           <option value="csv">CSV</option>
           <option value="markdown">Markdown</option>

@@ -13,6 +13,26 @@ import (
 	"testing"
 )
 
+func TestCLIFileWaitOption(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  int
+	}{{"1", 1}, {"30000", 30000}} {
+		cmd, err := cliFiles([]string{"session", "--wait-ms", test.value})
+		if err != nil || cmd.TimeoutMS == nil || *cmd.TimeoutMS != test.want {
+			t.Fatalf("files wait option %s: %+v %v", test.value, cmd.TimeoutMS, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"session", "--wait-ms"}, {"session", "--wait-ms", "0"}, {"session", "--wait-ms", "30001"},
+		{"session", "--wait-ms", "0.5"}, {"session", "--wait-ms", "30", "--wait-ms", "60"},
+	} {
+		if _, err := cliFiles(args); err == nil {
+			t.Fatalf("accepted invalid file wait: %v", args)
+		}
+	}
+}
+
 func TestCLIPageLoadingAndPrivateOverrides(t *testing.T) {
 	calls := make(chan domain.Command, 12)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +94,10 @@ func TestCLIPageLoadingAndPrivateOverrides(t *testing.T) {
 	page := run("", "files", "session", "--page", "tab", "--limit", "500", "--find", "banner")
 	if page.Type != "session.files" || page.PageID != "tab" || page.Find != "banner" || page.Limit == nil || *page.Limit != 500 || !page.OmitState {
 		t.Fatalf("file query: %+v", page)
+	}
+	wait := run("", "files", "session", "--wait-ms", "150")
+	if wait.Type != "session.files" || wait.TimeoutMS == nil || *wait.TimeoutMS != 150 {
+		t.Fatalf("file query did not dispatch the wait: %+v", wait)
 	}
 	block := run(`{"site":"https://example.test","pattern":"https://cdn.test/banner.js","action":"block","resource":"script"}`, "loading", "block", "owner", "-")
 	var savedRule domain.ProfileInput

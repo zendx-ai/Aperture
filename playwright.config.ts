@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { testOrigin } from "./tests/e2e/endpoint";
 import { defineConfig } from "@playwright/test";
 
 // Every service the suite starts shares one launch secret. The setup project
@@ -20,7 +21,7 @@ export default defineConfig({
   workers: 1,
   timeout: 90_000,
   use: {
-    baseURL: "http://127.0.0.1:4320",
+    baseURL: testOrigin,
     viewport: { width: 1440, height: 960 },
     screenshot: "only-on-failure",
     trace: process.env.APERTURE_RELEASE_REQUIRED === "1" ? "off" : "retain-on-failure",
@@ -31,7 +32,7 @@ export default defineConfig({
   ],
   webServer: {
     command: "bash scripts/e2e-server.sh",
-    url: "http://127.0.0.1:4320/api/health",
+    url: testOrigin + "/api/health",
     // Allow a fresh pinned Go toolchain to compile the service.
     timeout: 180_000,
     gracefulShutdown: { signal: "SIGTERM", timeout: 30_000 },

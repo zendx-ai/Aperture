@@ -639,11 +639,15 @@ func (s *running) prepare(ctx context.Context) error {
 		if !errors.As(err, &coded) || !strings.EqualFold(coded.CodeValue(), "scope_violation") {
 			return err
 		}
-		if s.input.OnScopeViolation != nil {
-			if err := s.input.OnScopeViolation(); err != nil {
-				return err
-			}
-		} else {
+		if s.input.OnScopeViolation == nil {
+			return err
+		}
+		var source interface{ ScopeDiagnosticValue() domain.ScopeDiagnostic }
+		var diagnostic domain.ScopeDiagnostic
+		if errors.As(err, &source) {
+			diagnostic = source.ScopeDiagnosticValue()
+		}
+		if err := s.input.OnScopeViolation(diagnostic); err != nil {
 			return err
 		}
 	}

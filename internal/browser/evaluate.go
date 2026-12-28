@@ -62,6 +62,11 @@ func (r *Runtime) Evaluate(ctx context.Context, id string, input domain.Evaluate
 	if err = s.checkDialog(); err != nil {
 		return value, err
 	}
+	if s.hasRunOriginRestrictions() {
+		if err = p.checkBlankEvaluation(ctx); err != nil {
+			return value, err
+		}
+	}
 	p.attachLocator(s)
 	doc, err := p.topDocument(ctx)
 	if err != nil {
@@ -83,7 +88,7 @@ func (r *Runtime) Evaluate(ctx context.Context, id string, input domain.Evaluate
 		doc = next
 	}
 	if !s.evaluationOrigin(doc) {
-		return value, failure("frame_out_of_scope", "The evaluation frame has an unknown or disallowed security origin.")
+		return value, evaluationScopeError(doc, "The evaluation frame has an unknown or disallowed security origin.")
 	}
 	client, _ := p.frameClient(ctx, doc.frame, doc.session)
 	request := proto.RuntimeEvaluate{Expression: input.Expression, ObjectGroup: "aperture-evaluate-" + uuid.NewString(), AwaitPromise: true, Timeout: proto.RuntimeTimeDelta(input.TimeoutMS), ReturnByValue: false, ReplMode: false}
@@ -109,7 +114,7 @@ func (r *Runtime) Evaluate(ctx context.Context, id string, input domain.Evaluate
 		return value, err
 	}
 	if !s.evaluationOrigin(doc) {
-		return value, failure("frame_out_of_scope", "The evaluation frame is outside allowedOrigins.")
+		return value, evaluationScopeError(doc, "The evaluation frame is outside allowedOrigins.")
 	}
 	if input.BeforeDispatch != nil {
 		if err = input.BeforeDispatch(); err != nil {

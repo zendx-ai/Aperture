@@ -306,6 +306,7 @@ type taskSaveInput struct {
 	Config           domain.TaskConfig `json:"config"`
 }
 type taskRequest struct {
+	Capture         *captureReceipt             `json:"capture,omitempty"`
 	ProfileID       string                      `json:"profileId,omitempty"`
 	ProxyID         string                      `json:"proxyId,omitempty"`
 	InstantiatedIDs []string                    `json:"instantiatedIds,omitempty"`

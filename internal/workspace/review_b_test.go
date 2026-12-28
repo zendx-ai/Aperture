@@ -119,7 +119,7 @@ func (b *startupScopeRuntime) Launch(ctx context.Context, in domain.RuntimeLaunc
 		return info, err
 	}
 	if in.OnScopeViolation != nil {
-		err = in.OnScopeViolation()
+		err = in.OnScopeViolation(domain.ScopeDiagnostic{})
 	}
 	return info, err
 }

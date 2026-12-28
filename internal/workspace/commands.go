@@ -54,8 +54,8 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 	}
 	// The mutation is committed. A failed summary refresh must never invite
 	// another dispatch or discard the original operation ID or private grant.
-	if !c.OmitState {
-		inspectLiveWindows := data.Accounts == nil && data.AccountMatches == nil
+	if !c.OmitState && c.Type != "capture.lookup" {
+		inspectLiveWindows := data.CaptureStats == nil && data.CaptureSummary == nil && data.Accounts == nil && data.AccountMatches == nil && data.CleanupPlan == nil
 		state, stateErr := w.state(ctx, p, inspectLiveWindows)
 		if stateErr == nil {
 			out.State = &state
@@ -124,6 +124,13 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 			return domain.CommandData{}, err
 		}
 	}
+	if c.Capture != nil {
+		policy, err := domain.NormalizeCapture(c.Capture, commandOrigins(c))
+		if err != nil {
+			return domain.CommandData{}, fail("validation_error", err.Error(), 400)
+		}
+		c.Capture = policy
+	}
 	if err := w.rejectExternalCommand(c); err != nil {
 		return domain.CommandData{}, err
 	}
@@ -169,7 +176,7 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "profile.delete":
 		data.Profile, err = w.trashProfile(ctx, c.ProfileID)
 	case "session.start":
-		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{ExpectedProfile: c.ExpectedProfile, ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
+		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{Capture: c.Capture, ExpectedProfile: c.ExpectedProfile, ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
 	case "session.quick":
 		name, start := "Quick session", "about:blank"
 		if c.URL != "" {
@@ -182,9 +189,9 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		var profile *domain.Profile
 		profile, err = w.createProfileWithLifetime(input, p, true)
 		if err == nil {
-			data, err = w.startScoped(ctx, profile.ID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
+			data, err = w.startScoped(ctx, profile.ID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{Capture: c.Capture, ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
 			if err != nil {
-				_ = w.deleteProfile(profile.ID, true)
+				err = w.rollbackQuickStart(profile.ID, err)
 			}
 		}
 	case "session.stop":
@@ -250,6 +257,12 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		data.Console, err = w.diagnosticCommand(ctx, c)
 	case "session.network":
 		data.Network, err = w.diagnosticCommand(ctx, c)
+	case "session.capture.stats":
+		data.CaptureStats, err = w.captureStats(ctx, c.SessionID)
+	case "session.capture.export":
+		data, err = w.exportCapture(ctx, c, p)
+	case "capture.lookup":
+		data.CapturedResponse, err = w.lookupCapture(ctx, c)
 	case "session.files":
 		data.Files, err = w.pageFiles(ctx, c)
 	case "session.act":
@@ -369,6 +382,8 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		data.Profile, err = w.trashProfile(ctx, c.ProfileID)
 	case "profile.restore":
 		data.Profile, err = w.restoreProfile(c.ProfileID)
+	case "profile.cleanupPlan":
+		data.CleanupPlan, err = w.profileCleanupPlan(ctx, c.ProfileID)
 	case "profile.purge":
 		data, err = w.purgeProfile(ctx, c, p)
 	case "task.delete":

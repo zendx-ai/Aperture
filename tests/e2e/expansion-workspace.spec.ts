@@ -1,3 +1,4 @@
+import { testOrigin } from "./endpoint";
 import { expect, test, type Page } from "@playwright/test";
 import { api, clickSessionControl } from "./api";
 import { newTaskConfig } from "../../src/ui/task.editor";
@@ -133,8 +134,8 @@ test("the Browser banner resumes its owning Run with a note and Tasks retains se
   ).profile!;
   const defaults = (await service.command({ type: "task.defaults" })).taskDefaults!;
   const config = newTaskConfig(profile.id, defaults);
-  config.source.url = "http://127.0.0.1:4320/lab/tasks";
-  config.allowedOrigins = ["http://127.0.0.1:4320"];
+  config.source.url = `${testOrigin}/lab/tasks`;
+  config.allowedOrigins = [testOrigin];
   config.source.authAttention = { selector: "body", state: "visible" };
   config.collection.rows = "article";
   config.collection.fields = [

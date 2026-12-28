@@ -216,15 +216,12 @@ func TestRetentionPreviewPrunePrecedenceReplayAndProtections(t *testing.T) {
 	if err := os.MkdirAll(artDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeArt := func(id string, owner *domain.ArtifactOwner, daysOld int) {
+	writeArt := func(id, kind string, owner *domain.ArtifactOwner, daysOld int) {
 		filePath := filepath.Join(artDir, id+".txt")
 		if err := os.WriteFile(filePath, []byte(id), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		art := domain.Artifact{ID: id, Kind: "screenshot", Name: id + ".txt", ProfileID: &profileID, Owner: owner, MIMEType: "text/plain", Bytes: int64(len(id)), CreatedAt: ts(daysOld)}
-		if owner != nil && owner.Kind == "run" {
-			art.Kind = "run-result"
-		}
+		art := domain.Artifact{ID: id, Kind: kind, Name: id + ".txt", ProfileID: &profileID, Owner: owner, MIMEType: "text/plain", Bytes: int64(len(id)), CreatedAt: ts(daysOld)}
 		if err := ws.store.Set("artifact", id, art, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -285,11 +282,13 @@ func TestRetentionPreviewPrunePrecedenceReplayAndProtections(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeArt("art_e_young", &domain.ArtifactOwner{Kind: "run", ID: "run_e_prec"}, 5)
-	writeArt("art_a_bound", &domain.ArtifactOwner{Kind: "run", ID: "run_a_bound"}, 250)
-	writeArt("art_f_eligible", &domain.ArtifactOwner{Kind: "run", ID: "run_f_eligible"}, 120)
-	writeArt("art_standalone_old", &domain.ArtifactOwner{Kind: "session", ID: stoppedSessID}, 120)
-	writeArt("art_standalone_young", &domain.ArtifactOwner{Kind: "session", ID: stoppedSessID}, 10)
+	writeArt("art_e_young", "run-result", &domain.ArtifactOwner{Kind: "run", ID: "run_e_prec"}, 5)
+	writeArt("art_a_bound", "run-result", &domain.ArtifactOwner{Kind: "run", ID: "run_a_bound"}, 250)
+	writeArt("art_f_eligible", "run-result", &domain.ArtifactOwner{Kind: "run", ID: "run_f_eligible"}, 120)
+	writeArt("art_standalone_old", "screenshot", &domain.ArtifactOwner{Kind: "session", ID: stoppedSessID}, 120)
+	writeArt("art_standalone_young", "screenshot", &domain.ArtifactOwner{Kind: "session", ID: stoppedSessID}, 10)
+
+	writeArt("art_public_evidence", domain.CaptureArtifactKind, &domain.ArtifactOwner{Kind: "session", ID: stoppedSessID}, 250)
 
 	// Scheduled retention is OFF by default: runScheduledRetention must do nothing.
 	if err := ws.runScheduledRetention(context.Background(), baseNow); err != nil {
@@ -334,7 +333,7 @@ func TestRetentionPreviewPrunePrecedenceReplayAndProtections(t *testing.T) {
 	if ok, _ := ws.store.Get("run", "run_f_eligible", &domain.Run{}); ok {
 		t.Fatal("eligible run_f_eligible survived prune")
 	}
-	for _, keptArt := range []string{"art_e_young", "art_a_bound", "art_standalone_young"} {
+	for _, keptArt := range []string{"art_e_young", "art_a_bound", "art_standalone_young", "art_public_evidence"} {
 		if ok, _ := ws.store.Get("artifact", keptArt, &domain.Artifact{}); !ok {
 			t.Fatalf("protected artifact %s was pruned", keptArt)
 		}

@@ -24,8 +24,35 @@ func publicBulkOperation(b domain.BulkOperation) domain.BulkOperation {
 	b.Items = slices.Clone(b.Items)
 	return b
 }
+
+// A scoped tab listing is valid only if every tab is within scope. Startup
+// inspects tabs for human review, and older stored listings can include them.
+func hideExcludedPageSnapshot(s *domain.Session) {
+	if len(s.AllowedOrigins) == 0 {
+		return
+	}
+	for _, page := range s.Pages {
+		if page.URL == "about:blank" {
+			continue
+		}
+		origin, err := domain.CanonicalOrigin(page.URL)
+		if err == nil && slices.ContainsFunc(s.AllowedOrigins, func(raw string) bool {
+			allowed, err := domain.CanonicalOrigin(raw)
+			return err == nil && origin == allowed
+		}) {
+			continue
+		}
+		s.Pages = []domain.PageInfo{}
+		s.ActivePageID = nil
+		return
+	}
+}
+
 func publicSession(s domain.Session) domain.Session {
 	s.CredentialID = ""
+	if !captureActive(s) {
+		s.Capture = nil
+	}
 	s.LaunchExit = nil
 	s.ResumeNotes = liveResumeNotes(s.ResumeNotes, time.Now())
 	s.Pages = slices.Clone(s.Pages)

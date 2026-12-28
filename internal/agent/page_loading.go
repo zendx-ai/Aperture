@@ -38,8 +38,14 @@ func cliFiles(args []string) (domain.Command, error) {
 				return domain.Command{}, fmt.Errorf("--limit requires 1 to 500")
 			}
 			c.Limit = &n
+		case "--wait-ms":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 1 || n > 30000 {
+				return domain.Command{}, fmt.Errorf("--wait-ms requires 1 to 30000")
+			}
+			c.TimeoutMS = &n
 		default:
-			return domain.Command{}, fmt.Errorf("files accepts --page, --find and --limit")
+			return domain.Command{}, fmt.Errorf("files accepts --page, --find, --limit and --wait-ms")
 		}
 	}
 	return c, nil

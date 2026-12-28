@@ -18,7 +18,7 @@
   <img alt="Go 1.26+" src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat-square&logo=go&logoColor=white" />
   <img alt="Wails 3" src="https://img.shields.io/badge/Wails-3-184fce?style=flat-square" />
   <img alt="React 19" src="https://img.shields.io/badge/React-19-15213a?style=flat-square&logo=react&logoColor=61DAFB" />
-  <img alt="MCP Tools" src="https://img.shields.io/badge/MCP-30%20Tools-364561?style=flat-square" />
+  <img alt="MCP Tools" src="https://img.shields.io/badge/MCP-31%20Tools-364561?style=flat-square" />
   <a href="LICENSE"><img alt="License: MITNC-1.0" src="https://img.shields.io/badge/License-MITNC--1.0-52647d?style=flat-square" /></a>
 </p>
 
@@ -41,7 +41,7 @@
 
 | Isolated Identities | Built for AI Agents | Evidence Over Guesswork |
 | --- | --- | --- |
-| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (30 tools)**, **loopback HTTP (105 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
+| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (31 tools)**, **loopback HTTP (109 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
 
 ---
 
@@ -145,7 +145,7 @@ flowchart LR
   subgraph Callers["People & AI Agents"]
     UI["Windows Desktop / Mac Desktop / Web UI"]
     CLI["aperture CLI & Skills"]
-    MCP["stdio MCP (30 Tools)"]
+    MCP["stdio MCP (31 Tools)"]
     EXT["External Playwright / Puppeteer"]
   end
 
@@ -277,7 +277,7 @@ This repository ships ready-to-use Agent Skills so coding agents can operate all
 
 | Skill | Purpose |
 | --- | --- |
-| [`.agents/skills/aperture-browser/SKILL.md`](.agents/skills/aperture-browser/SKILL.md) | End-to-end guide covering `doctor`, scope tiers, display rules, observe→act→verify→stop loop, idempotency, uncertainty recovery, [full CLI/HTTP recipes](.agents/skills/aperture-browser/references/full-feature-recipes.md), and [all 30 MCP tools](.agents/skills/aperture-browser/references/mcp-tools.md). |
+| [`.agents/skills/aperture-browser/SKILL.md`](.agents/skills/aperture-browser/SKILL.md) | End-to-end guide covering `doctor`, scope tiers, display rules, observe→act→verify→stop loop, idempotency, uncertainty recovery, [full CLI/HTTP recipes](.agents/skills/aperture-browser/references/full-feature-recipes.md), and [all 31 MCP tools](.agents/skills/aperture-browser/references/mcp-tools.md). |
 | [`.agents/skills/aperture-tasks/SKILL.md`](.agents/skills/aperture-tasks/SKILL.md) | Durable multi-page Tasks & Runs (`task.defaults`/`save`/`preview`/`archive`/`delete`, `run.start`/`repeat`/`resume`/`compare`/`export`/`delete`, pagination, and `session.bind`). |
 | [`docs/agents/aperture-cli/SKILL.md`](docs/agents/aperture-cli/SKILL.md) | Compact CLI-only quick-start reference. |
 
@@ -352,7 +352,9 @@ Use **Actions → Build and publish release binaries → Run workflow** to test 
 | [API & Agent Contract](docs/API.md) | HTTP auth, CLI/MCP, leases, proposals, errors, and external CDP |
 | [Client Setup Guide](docs/agents-setup.md) | Five agent client configurations, `doctor`, and Agent Skills |
 | [Page Loading and Overrides](docs/page-loading.md) | Save bandwidth, test a resource rule or preview local HTML and JavaScript changes |
-| [Command Reference](docs/reference/commands.md) | All 105 commands, 18 browser actions, and 30 MCP tool mappings |
+| [Agent coordination](docs/agents-setup.md#separate-windows-or-a-shared-session) | Independent browser windows, session handoff and cleanup guidance |
+| [Response evidence](docs/response-evidence.md) | Transfer reports, private exports and offline lookups |
+| [Command Reference](docs/reference/commands.md) | All 109 commands, 18 browser actions, and 31 MCP tool mappings |
 | [Architecture](docs/ARCHITECTURE.md) & [ADRs](docs/adr/) | Subsystem responsibilities and accepted design decisions |
 | [Feature Coverage](docs/FEATURES.md) & [Support Matrix](docs/SUPPORT.md) | Source status, engine capabilities, and qualification limits |
 | [Privacy Boundaries](docs/privacy-boundaries.md) | What stays isolated vs what websites can still observe |

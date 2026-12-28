@@ -486,7 +486,7 @@ func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t 
 		pageEnable = c.send(proto.PageEnable{})
 	}
 	if isFrame {
-		netEnable = c.send(proto.NetworkEnable{})
+		netEnable = c.send(captureNetworkEnable(s.input))
 	}
 	timeout := targetSetupTimeout
 	if isFrame {

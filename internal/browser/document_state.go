@@ -615,6 +615,32 @@ func (p *pageState) topDocument(ctx context.Context) (frameDocument, error) {
 	return p.documentTree(ctx, tree.FrameTree.Frame.ID, "", nil, p.page.SessionID, tree)
 }
 
+// Read browser metadata before binding a document or dispatching an expression.
+func (p *pageState) checkBlankEvaluation(ctx context.Context) error {
+	tree, err := (proto.PageGetFrameTree{}).Call(p.page.Context(ctx))
+	if err != nil {
+		return err
+	}
+	if tree == nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil || tree.FrameTree.Frame.URL != "about:blank" {
+		return nil
+	}
+	origin := tree.FrameTree.Frame.SecurityOrigin
+	if canonical, err := domain.CanonicalOrigin(origin); err == nil {
+		origin = canonical
+	}
+	if p.owner.evaluationOrigin(frameDocument{origin: origin}) {
+		return nil
+	}
+	return scopeFailure("frame_out_of_scope", domain.BlankEvaluationDiagnostic())
+}
+
+func evaluationScopeError(doc frameDocument, message string) error {
+	if doc.parent == "" && doc.url == "about:blank" {
+		return scopeFailure("frame_out_of_scope", domain.BlankEvaluationDiagnostic())
+	}
+	return failure("frame_out_of_scope", message)
+}
+
 func (p *pageState) topLoader(page *rod.Page) (proto.NetworkLoaderID, error) {
 	p.mu.Lock()
 	var loader proto.NetworkLoaderID

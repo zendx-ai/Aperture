@@ -13,6 +13,7 @@ function prepareCommand(
     case "profile.keep":
     case "session.act":
     case "session.batch":
+    case "session.capture.export":
     case "session.recover":
     case "session.evaluate":
     case "session.attach":

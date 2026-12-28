@@ -237,7 +237,10 @@ func (w *Workspace) createProfileLocked(input domain.ProfileInput, fields map[st
 		return nil, err
 	}
 	at := now()
-	settings, _ := w.settings()
+	settings, err := w.settings()
+	if err != nil {
+		return nil, err
+	}
 	p := domain.Profile{
 		Disposable:   disposable,
 		ID:           newID(),
@@ -305,6 +308,13 @@ func (w *Workspace) createProfileLocked(input domain.ProfileInput, fields map[st
 	}
 	if err = validateProfile(p); err != nil {
 		return nil, err
+	}
+	// Avoid creating a disposable directory and record when the workspace is
+	// already full. Launch rechecks admission when reserving the actual slot.
+	if disposable {
+		if _, err = w.sessionsForAdmission(settings); err != nil {
+			return nil, err
+		}
 	}
 	path := filepath.Join(w.dataDir, "profiles", p.ID)
 	if err = os.Mkdir(path, 0700); err != nil {
@@ -560,6 +570,16 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 	}
 	return w.createProfileLocked(input, nil, principal, false)
 }
+func (w *Workspace) rollbackQuickStart(profileID string, startErr error) error {
+	if err := w.deleteProfile(profileID, true); err != nil && !hasErrorCode(err, "profile_not_found") {
+		// Preserve the launch error code and any operation or review metadata.
+		failure := *asError(startErr)
+		failure.Message += " Cleanup could not be confirmed for profile " + profileID + ". Check capacity and ask a person to review the session and retry Stop. An admin can inspect cleanup-plan " + profileID + "."
+		return &failure
+	}
+	return startErr
+}
+
 func (w *Workspace) deleteProfile(id string, disposableOnly bool) error {
 	w.runMu.Lock()
 	pending, err := w.store.ActiveRuns()

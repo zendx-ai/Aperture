@@ -28,6 +28,69 @@ These configuration references were fetched and checked on **2026-10-11**. They 
 
 Aperture's HTTP adapter has a 120-second timeout. Client approval and workspace-trust prompts still apply. Generated configurations contain local paths; inspect those before sharing.
 
+## Separate windows or a shared session
+
+One Aperture service can host several agents. A **session** is a browser with its own controller and tabs. A session ID stays with that browser. The numbers in **Windows** are display shortcuts and can change.
+
+| Goal | Use |
+| --- | --- |
+| Independent work in one workspace | Give each agent a stable client name, preferably its own scoped credential, and a separate Quick session or saved profile. |
+| Coordinate multiple windows through one MCP connection | The connection is one controller. Start multiple sessions and include the intended `sessionId` on every action. The agents sharing this connection have the same authority. |
+| Continue in a colleague's window | The current controller releases. The next controller acquires the same session, observes the page again and uses the new generation. |
+| Keep profiles, evidence, visibility and capacity separate | Run a [separate workspace](#separate-workspaces) with a different data directory, port and credentials. |
+
+For independent CLI workers, run these commands in their respective client environments. The explicit flag wins over `APERTURE_CLIENT`. When neither is present, the existing defaults are `cli` and `mcp`.
+
+```sh
+aperture cli --client research quick --display window
+aperture cli --client review quick --display window
+aperture cli --client research sessions --mine
+aperture cli --client review sessions --mine
+```
+
+Use a display mode supported by the selected engine. Run `aperture mcp --client research` and `aperture mcp --client review` as **two separate stdio processes** if each agent needs independent MCP control. Each configuration can instead keep `args: ["mcp"]` and set its own `APERTURE_CLIENT`. An active MCP process holds its client lock. Use its tools for browser actions until it exits.
+
+`sessions` lists the workspace reservations. `sessions --mine` and `aperture_workspace` with `{"view":"mine"}` return just the running sessions assigned to this credential and client. This filter does not grant control. An operation still needs the current private lease. A label is a routing aid. Collaborators with workspace access can still read shared state, and tabs of a session share browser storage and control.
+
+### Hand over a running browser
+
+```sh
+aperture cli --client research release SESSION_ID
+aperture cli --client review acquire SESSION_ID
+aperture cli --client review observe SESSION_ID
+```
+
+With MCP, call `aperture_control` on the owning connection with `operation: "release"`, then on the receiving connection with `operation: "acquire"`. The session remains open and counts against capacity. Coordinate the handoff because an unowned browser can be acquired by another eligible client. Discard old element references. Use [target guards](reference/commands.md#guard-a-delayed-action-or-collection) for delayed actions. Finishing an MCP process alone does not release control.
+
+### Find a free slot or a cleanup blocker
+
+```sh
+aperture cli capacity
+aperture cli capacity --wait-ms 15000
+aperture cli cleanup-plan PROFILE_ID
+```
+
+`capacity` and `aperture_workspace` with `{"view":"capacity"}` read stored reservations without polling browser windows. `max` is the workspace limit. `active` counts running sessions without pending cleanup. `reserved` includes running sessions, starts and unconfirmed cleanup. Each holder names its session, profile, status, control and reason. `available` is the number of unreserved slots, with a minimum of zero. Waiting accepts 1–60000 ms and ends with an error on timeout. The next start rechecks availability because another worker can win the slot first.
+
+Attention and external control keep their slots. Ask the responsible person or controller to finish the work. Only a person can change **Settings → Local capacity**. If Stop failed during cleanup, the original client can retry Stop with its retained cleanup grant. That grant cannot resume browsing. Avoid creating more profiles to work around a failed start. If launch itself failed before a grant was delivered, ask a person to review the reservation and retry Stop. An admin can inspect the plan. A saved profile survives launch failure. A Quick profile is removed after a clean rollback, unless someone saved it.
+
+Admin `cleanup-plan` lists blockers and actions for Trash, Restore and Purge. It never stops a browser, deletes data or certifies the browser process has exited. Quick sessions normally disappear at Stop. For saved profiles, **Trash → Delete permanently** previews dependencies first. A final confirmation still rechecks the profile and browser processes.
+
+## Separate workspaces
+
+Use a dedicated private directory and an unused loopback port. For example, in a terminal with a built Aperture executable and UI, start a new service and leave it running.
+
+```sh
+umask 077
+export APERTURE_DATA_DIR="$HOME/.aperture-research"
+export APERTURE_URL=http://127.0.0.1:4331
+aperture serve --data-dir "$APERTURE_DATA_DIR" --port 4331 --asset-dir /absolute/path/to/dist
+```
+
+Keep the printed launch URL private. Open that workspace and use **Connections** to create a scoped client. In the agent's environment, use the generated data directory, endpoint, client label and token file as a unit. Unset any old inline token. Verify the new connection with `aperture doctor`, check `aperture cli state` for available engines, and verify that `aperture cli capacity` shows the expected reservations. Engine availability is local to the new configuration. A different port alone does not isolate shared files.
+
+When finished, stop only the sessions assigned to this project and shut down its service normally. Keep the directory to preserve its profiles and artifacts. For service supervision, `--exit-on-stdin-close` requests shutdown when the parent closes the pipe.
+
 ## Check the connection
 
 Run the configured executable with the same environment:
@@ -93,6 +156,10 @@ Use `--allowed-origin https://example.test` at CLI start, repeated for each perm
 
 ## Inspect an expression or request failure
 
+A scoped browser can start at `about:blank`. Navigate to an allowed origin before evaluating. A denied frame returns `frame_out_of_scope`. A blocked navigation and an unexpected redirect both return `scope_violation`. The message distinguishes the requested and reached destinations and can include a safe origin. Inspect attention and the operation receipt before retrying. Each frame used by an expression must be in scope. After a startup redirect outside scope, the agent sees an origin-only warning when safe. Aperture withholds the excluded page listing and its top-level document address. Console messages and exceptions from excluded or unverified contexts are replaced with placeholders. A person can still review the live browser.
+
+For a retained transfer report or an approved public document, see [response evidence](response-evidence.md).
+
 Use the current session grant to evaluate an expression. The CLI and MCP adapter attach the saved lease and supply a request ID. Keep that ID when recovering a lost reply; inspect an uncertain operation before trying a different request.
 
 ```sh
@@ -115,7 +182,7 @@ Agents can use `aperture_proxy` to list and check saved connections and to manag
 
 [Page loading](page-loading.md) explains the CLI preset, URL dry run, saved policy and review commands for test-site overrides.
 
-The [command reference](reference/commands.md#cli-operation-map) lists every CLI convenience, every wire command and all 30 MCP tools. HTTP and CLI `command` can send fields omitted by a convenience form. MCP intentionally exposes a named subset rather than arbitrary dispatch. Use that reference for exact field shapes; the presence of a tool does not establish live client or engine qualification.
+The [command reference](reference/commands.md#cli-operation-map) lists every CLI convenience, every wire command and all 31 MCP tools. HTTP and CLI `command` can send fields omitted by a convenience form. MCP intentionally exposes a named subset rather than arbitrary dispatch. Use that reference for exact field shapes; the presence of a tool does not establish live client or engine qualification.
 
 For repeated collection, read `task.defaults`, inspect or save a Task, preview it in a controlled session, and start a Run. Read its status, records and events through paged commands, resolve attention in the app, and export the saved packet. Follow the [Tasks guide](tasks.md) for recipe fields, completeness and comparison. Compact workspace state omits Task/Run lists and collection rows. Follow `nextCursor` with unchanged filters for full bounded reads; restart a list without a cursor to include new arrivals.
 

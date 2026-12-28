@@ -33,6 +33,7 @@ import (
 
 type Workspace interface {
 	StateFor(context.Context, domain.Principal) (domain.WorkspaceState, error)
+	CapacityFor(context.Context, domain.Principal) (domain.WorkspaceCapacity, error)
 	Diagnostics(context.Context) (domain.WorkspaceDiagnostics, error)
 	RevokeCredential(context.Context, string) error
 	Execute(context.Context, domain.Command, domain.Principal) (domain.CommandResult, error)
@@ -285,6 +286,17 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			}
 		}
 		writeError(w, 401, "AUTH_REQUIRED", "Supply a current agent token.", "")
+	case path == "/api/state/capacity" && r.Method == http.MethodGet:
+		capacity, err := s.workspace.CapacityFor(r.Context(), principal)
+		if err != nil {
+			if err == r.Context().Err() {
+				writeInterruptedRead(w)
+				return
+			}
+			writeWorkspaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"capacity": capacity})
 	case path == "/api/state" && r.Method == http.MethodGet:
 		state, err := s.workspace.StateFor(r.Context(), principal)
 		if err != nil {
@@ -340,7 +352,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		if err != nil {
 			// A refreshed list or closed panel can cancel a read. Account lookups
 			// can require elevated access even though they change nothing.
-			if err == r.Context().Err() && (authority == domain.AuthorityRead || domain.IsAccountLookup(command.Type)) {
+			if err == r.Context().Err() && (authority == domain.AuthorityRead || domain.IsAccountLookup(command.Type) || command.Type == "profile.cleanupPlan" || command.Type == "capture.lookup") {
 				writeInterruptedRead(w)
 				return
 			}
@@ -465,7 +477,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 			writeError(w, 404, "NOT_FOUND", "No such artifact.", "")
 			return
 		}
-		w.Header().Set("Content-Disposition", "inline; filename*=UTF-8''"+url.PathEscape(name))
+		disposition := "inline"
+		if mime == "application/gzip" {
+			disposition = "attachment"
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		w.Header().Set("Content-Disposition", disposition+"; filename*=UTF-8''"+url.PathEscape(name))
 		w.Header().Set("Content-Type", mime)
 		http.ServeContent(w, r, name, info.ModTime(), file)
 	case path == "/api/uploads" && r.Method == http.MethodPost:

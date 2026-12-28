@@ -1,3 +1,4 @@
+import { testOrigin } from "./endpoint";
 import { expect, test, type Route } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { api } from "./api";
@@ -11,7 +12,7 @@ test("collection presets preserve bounds, profile destinations and current-page 
   await expect(page.getByText("Local service connected")).toBeVisible({ timeout: 30000 });
   const { command } = api(page.request);
   const label = `Collection presets ${Date.now()}`;
-  const fixture = "http://127.0.0.1:4320/lab";
+  const fixture = `${testOrigin}/lab`;
   const foreign = (
     await command({ type: "profile.create", input: { name: `${label} other`, startUrl: fixture } })
   ).profile!;

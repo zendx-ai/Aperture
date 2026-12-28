@@ -93,7 +93,10 @@ func (event queuedDiagnostic) confirmBody(file *domain.FileEvidence) {
 }
 
 func fileRow(e domain.DiagnosticEntry) domain.PageFile {
-	f := domain.PageFile{ID: e.ID, URL: e.URL, Method: e.Method, Resource: strings.ToLower(e.Type), Status: e.Status, DeclaredBytes: e.File.Declared}
+	f := domain.PageFile{
+		ID: e.ID, URL: e.URL, Method: e.Method, Resource: strings.ToLower(e.Type), Status: e.Status,
+		DeclaredBytes: e.File.Declared, InFlight: e.FinishedAt == "",
+	}
 	if e.File.HasTransfer {
 		f.TransferBytes = new(e.Bytes)
 	}
@@ -186,7 +189,9 @@ func (s *running) filesForDocument(pageID string, frame *proto.PageFrame) *domai
 	s.diagnosticMu.Lock()
 	d := s.diagnosticsLocked()
 	s.diagnosticDropsLocked(d)
-	result := &domain.PageFiles{PageID: pageID, Items: []domain.PageFile{}, DroppedBefore: d.networkDropped}
+	result := &domain.PageFiles{
+		PageID: pageID, Items: []domain.PageFile{}, DroppedBefore: d.networkDropped, DocumentLoader: string(frame.LoaderID),
+	}
 	var rows []domain.DiagnosticEntry
 	if p := d.pages[pageID]; p != nil {
 		for _, entry := range p.network.items {

@@ -320,7 +320,7 @@ func (r *Runtime) navigateHistory(ctx context.Context, s *running, p *pageState,
 	}
 	entry := hist.Entries[idx]
 	if !domain.IsHumanInput(ctx) && entry.URL != "" {
-		if err := s.allowsURL(entry.URL); err != nil {
+		if err := s.checkScopeURL(entry.URL, scopeURLRequested); err != nil {
 			return err
 		}
 	}
@@ -386,7 +386,7 @@ func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw st
 		return e
 	}
 	if !domain.IsHumanInput(ctx) {
-		if e = s.allowsURL(u); e != nil {
+		if e = s.checkScopeURL(u, scopeURLRequested); e != nil {
 			return e
 		}
 	}

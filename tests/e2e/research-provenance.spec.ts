@@ -1,3 +1,4 @@
+import { testOrigin } from "./endpoint";
 import { api } from "./api";
 import { expect, test } from "@playwright/test";
 
@@ -12,7 +13,7 @@ test("appended research keeps each query in real browser captures, exports, and 
   const appendedQuery = "Second reading: bilingual research";
   const { profile } = await command({
     type: "profile.create",
-    input: { name, startUrl: "http://127.0.0.1:4320/lab", interaction: "instant" },
+    input: { name, startUrl: `${testOrigin}/lab`, interaction: "instant" },
   });
   const { session } = await command({ type: "session.start", profileId: profile!.id });
   try {

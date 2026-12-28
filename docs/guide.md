@@ -121,7 +121,7 @@ In **Browser**, right-click a profile name or select its **⋯** button. The men
 
 After moving one profile, choose **Restore** in the notice to bring it back. The notice stays visible while you hover over it or focus its controls. Restoring leaves unattended writes off.
 
-**To recover it later or finish deletion**, open **Trash** in the sidebar. Right-click the profile and choose **Restore** to return it to Browser. Choose **Delete permanently** only if you intend to erase the stored profile. Checkpoints, artifacts and other work linked to the profile can prevent permanent deletion. Review the listed dependencies and the confirmation before proceeding.
+**To recover it later or finish deletion**, open **Trash** in the sidebar. Right-click the profile and choose **Restore** to return it to Browser. Choose **Delete permanently** only if you intend to erase the stored profile. Aperture checks dependencies before showing the final confirmation. If a checkpoint, artifact or other record blocks deletion, open the linked section and review it. Choose **Check again** or reopen the deletion review after resolving the blocker. **Keep in Trash** cancels the review. Confirm only when you intend to erase the browser files.
 
 ![The Trash menu with Restore and Delete permanently in separate groups](assets/trash-menu.jpg)
 

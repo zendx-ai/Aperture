@@ -36,6 +36,10 @@ npm run build
 npm run test:e2e
 ```
 
+`npm test` uses the release suite's 60-minute timeout per Go package. The browser package launches many real browser instances and can exceed the Go default on a busy desktop. Individual operation deadlines still apply.
+
+If another workspace uses the test port 4320, set `APERTURE_E2E_PORT` to a free loopback port for `npm run test:e2e`. Each run creates a separate private workspace.
+
 Run `npm run docs:test` when changing the interactive explanation. Runtime changes may also need `npm run test:browser`, `npm run test:fingerprint`, `npm run test:recording`, `npm run test:desktop` and Go race/vet checks. Use the [support matrix](SUPPORT.md) for prerequisites and scope. Optional checks that were not executed remain labelled as unverified for that change.
 
 ## Finish the paper trail

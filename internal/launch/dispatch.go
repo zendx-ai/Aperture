@@ -35,10 +35,7 @@ func Shared(name string, dataDir, dockerDir func() (string, error)) map[string]C
 			if len(args) == 1 && args[0] == "--diagnostic" {
 				return agent.RunDiagnosticMCP(context.Background(), dir)
 			}
-			if len(args) != 0 {
-				return fmt.Errorf("usage: %s mcp [--diagnostic]", name)
-			}
-			return agent.RunMCP(context.Background(), dir)
+			return agent.RunMCP(context.Background(), dir, args...)
 		},
 		"cli": func(args []string) error {
 			dir, err := dataDir()

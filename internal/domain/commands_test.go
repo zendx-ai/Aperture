@@ -75,17 +75,18 @@ func TestCommandContractFacts(t *testing.T) {
 	slices.Sort(leased)
 	slices.Sort(idempotent)
 	wantLeased := []string{"proposal.create", "session.act", "session.attention", "session.batch", "session.bind", "session.evaluate", "session.extract", "session.overrides", "session.rows", "session.pacing", "session.release", "session.stop", "task.preview", "profile.open"}
+	wantLeased = append(wantLeased, "session.capture.export")
 	slices.Sort(wantLeased)
 	if !slices.Equal(leased, wantLeased) {
 		t.Errorf("lease-bearing commands changed: %v", leased)
 	}
-	if len(idempotent) != 30 {
+	if len(idempotent) != 31 {
 		t.Errorf("requestId-bearing commands changed: %v", idempotent)
 	}
 	if CommandAuthority("session.files") != AuthorityRead {
 		t.Error("file inspection must stay a read operation")
 	}
-	if counts[AuthorityRead] != 21 || counts[AuthorityRun] != 27 || counts[AuthorityAdmin] != 42 || counts[AuthorityHuman] != 15 {
+	if counts[AuthorityRead] != 22 || counts[AuthorityRun] != 27 || counts[AuthorityAdmin] != 45 || counts[AuthorityHuman] != 15 {
 		t.Errorf("scope classification changed: %v", counts)
 	}
 	if CommandAuthority("not.a.command").Valid() || CommandAccepts("not.a.command", "lease") {

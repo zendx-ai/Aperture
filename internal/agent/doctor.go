@@ -26,6 +26,7 @@ import (
 
 type DoctorOptions struct {
 	DataDir, HomeDir, ProjectDir, Command string
+	Client                                string
 	Transport                             mcp.Transport
 }
 
@@ -33,6 +34,10 @@ var errDoctorNoEntry = errors.New("no aperture entry")
 var errDoctorTooLarge = errors.New("too large to inspect")
 
 func RunDoctor(ctx context.Context, dataDir string, args []string, out io.Writer) error {
+	return runDoctor(ctx, dataDir, args, out, clientOwner("doctor"))
+}
+
+func runDoctor(ctx context.Context, dataDir string, args []string, out io.Writer, owner string) error {
 	project, err := os.Getwd()
 	if err != nil {
 		return err
@@ -51,7 +56,7 @@ func RunDoctor(ctx context.Context, dataDir string, args []string, out io.Writer
 	if err != nil {
 		return err
 	}
-	return Doctor(ctx, DoctorOptions{DataDir: dataDir, HomeDir: home, ProjectDir: project, Command: command}, out)
+	return Doctor(ctx, DoctorOptions{DataDir: dataDir, HomeDir: home, ProjectDir: project, Command: command, Client: owner}, out)
 }
 
 func Doctor(ctx context.Context, options DoctorOptions, out io.Writer) error {
@@ -89,7 +94,10 @@ func Doctor(ctx context.Context, options DoctorOptions, out io.Writer) error {
 	} else {
 		report("SKIP", "private-files", "data check failed", "")
 	}
-	client, clientErr := NewClient(dir, clientOwner("doctor"), false)
+	if options.Client == "" {
+		options.Client = clientOwner("doctor")
+	}
+	client, clientErr := NewClient(dir, options.Client, false)
 	endpointOK, versionOK := false, false
 	if clientErr != nil {
 		report("FAIL", "endpoint", "invalid local service address or client label", "use a loopback APERTURE_URL without credentials, query or path, and a simple APERTURE_CLIENT")
@@ -196,7 +204,8 @@ func Doctor(ctx context.Context, options DoctorOptions, out io.Writer) error {
 				report("SKIP", "config "+config.name+" network", reason, "")
 			} else {
 				var identity domain.CredentialInfo
-				if err := doctorGET(ctx, client.Endpoint+"/api/whoami", configuredToken, entry.Env["APERTURE_CLIENT"], &identity); err != nil || identity.CredentialID == "" {
+				configuredClient, _ := doctorConfigClient(entry)
+				if err := doctorGET(ctx, client.Endpoint+"/api/whoami", configuredToken, configuredClient, &identity); err != nil || identity.CredentialID == "" {
 					report("FAIL", "config "+config.name+" network", "configured credential is rejected", "reconnect this client in Connections")
 				} else {
 					report("PASS", "config "+config.name+" network", "credential accepted by the verified workspace", "")
@@ -416,6 +425,19 @@ func doctorParseConfig(data []byte, format, project string) (doctorServerConfig,
 	return entry, nil
 }
 
+func doctorConfigClient(entry doctorServerConfig) (string, error) {
+	if len(entry.Args) > 0 && entry.Args[0] == "mcp" {
+		name, rest, err := clientArguments(entry.Args[1:], entry.Env["APERTURE_CLIENT"])
+		if err != nil {
+			return "", err
+		}
+		if len(rest) == 0 {
+			return name, nil
+		}
+	}
+	return "", errors.New("arguments must be mcp with an optional --client NAME")
+}
+
 func doctorValidateConfig(ctx context.Context, entry doctorServerConfig) error {
 	if (entry.Type != "" && entry.Type != "stdio") || entry.URL != "" {
 		return errors.New("transport must be stdio")
@@ -424,13 +446,12 @@ func doctorValidateConfig(ctx context.Context, entry doctorServerConfig) error {
 	if !filepath.IsAbs(entry.Command) || err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0) {
 		return errors.New("command must be an absolute executable path")
 	}
-	if len(entry.Args) != 1 || entry.Args[0] != "mcp" {
-		return errors.New("arguments must be [\"mcp\"]")
+	if _, err := doctorConfigClient(entry); err != nil {
+		return err
 	}
 	u := entry.Env["APERTURE_URL"]
 	dataDir := entry.Env["APERTURE_DATA_DIR"]
-	owner := entry.Env["APERTURE_CLIENT"]
-	if !validDoctorEndpoint(u) || !filepath.IsAbs(dataDir) || doctorPrivatePath(dataDir, true) != nil || !ownerName.MatchString(owner) {
+	if !validDoctorEndpoint(u) || !filepath.IsAbs(dataDir) || doctorPrivatePath(dataDir, true) != nil {
 		return errors.New("endpoint, absolute data directory or client label is invalid")
 	}
 	token := entry.Env["APERTURE_TOKEN"]

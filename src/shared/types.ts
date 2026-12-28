@@ -152,6 +152,7 @@ export interface IdentityCoverage {
   gaps: { context: string; field: string; reason: string; at: string }[];
 }
 export interface Session extends EngineIdentity {
+  capture?: import("./capture.types").CapturePolicy;
   runtimeEnabled: boolean;
   runtimeEnabledReason?: "console_capture" | "page_evaluation";
   consoleCapture: boolean;
@@ -185,6 +186,7 @@ export interface Session extends EngineIdentity {
   stoppedAt: string | null;
   /** The browser or its private quick-session data still needs acknowledged cleanup. */
   cleanupPending?: boolean;
+  launchFailed?: boolean;
   failureReason?: string | null;
   attentionReason: string | null;
   metrics: SessionMetrics;
@@ -299,6 +301,7 @@ export interface Operation {
   completedAt: string | null;
 }
 export interface Artifact {
+  capturedBodyBytes?: number;
   skippedFrames?: number;
   sha256?: string;
   id: string;
@@ -312,6 +315,7 @@ export interface Artifact {
     | "run-result"
     | "download"
     | "observation"
+    | "response-evidence"
     | "checkpoint"
     | "cookie-export"
     | "cookie-rollback"
@@ -362,7 +366,44 @@ export interface WorkspaceSettings {
   echoTimezoneField?: string;
   retention?: RetentionSettings;
 }
+export interface WorkspaceCapacity {
+  max: number;
+  active: number;
+  reserved: number;
+  available: number;
+  holders: Array<{
+    sessionId: string;
+    profileId: string;
+    status: string;
+    control: string;
+    reason: string;
+    mine: boolean;
+  }>;
+}
+
+export interface ProfileCleanupStage {
+  status:
+    | "available"
+    | "blocked"
+    | "unavailable"
+    | "already_trashed"
+    | "purge_pending"
+    | "requires_process_check";
+  blockers: Array<{ kind: string; id: string; reason: string; action: string }>;
+}
+
+export interface ProfileCleanupPlan {
+  profileId: string;
+  profileState: "active" | "stopped" | "trashed" | "purging" | "disposable";
+  browserProcessCheck: "not_checked";
+  authorizesChange: false;
+  trash: ProfileCleanupStage;
+  restore: ProfileCleanupStage;
+  purge: ProfileCleanupStage;
+}
+
 export interface WorkspaceState {
+  capacity?: WorkspaceCapacity;
   workspaceId?: string;
   reconciliationCount: number;
   reconciliations: Reconciliation[];
@@ -437,6 +478,10 @@ export interface WebsiteAccountList {
 }
 
 export interface CommandData extends TaskCommandData {
+  captureStats?: import("./capture.types").CaptureStats;
+  captureSummary?: import("./capture.types").CaptureSummary;
+  capturedResponse?: import("./capture.types").CapturedResponse;
+  cleanupPlan?: ProfileCleanupPlan;
   accounts?: WebsiteAccountList;
   accountMatches?: { items: AccountMatch[]; total: number; truncated: boolean };
   decision?: import("./loading.types").LoadingDecision;

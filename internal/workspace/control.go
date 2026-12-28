@@ -80,7 +80,7 @@ func (w *Workspace) dialogFailure(id string) error {
 	return w.saveSession(s, nil)
 }
 
-func (w *Workspace) startupScopeAttention(id string) error {
+func (w *Workspace) startupScopeAttention(id string, diagnostic domain.ScopeDiagnostic) error {
 	w.controlMu.Lock()
 	defer w.controlMu.Unlock()
 	s, err := w.session(id)
@@ -88,7 +88,11 @@ func (w *Workspace) startupScopeAttention(id string) error {
 		return err
 	}
 	if s.Control == "agent" {
-		_, err = w.revokeLocked(s, "attention", nil, "scope_violation")
+		reason := diagnostic.MessageFor("scope_violation")
+		if reason == "" {
+			reason = "scope_violation"
+		}
+		_, err = w.revokeLocked(s, "attention", nil, reason)
 	}
 	return err
 }

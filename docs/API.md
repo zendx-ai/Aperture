@@ -22,6 +22,7 @@ Use an [expected target](reference/commands.md#guard-a-delayed-action-or-collect
 | `GET /api/voice` | Human UI only. Returns recognition configuration, available local language codes and planner status. A configured planner exposes its model name and hosted flag. The optional `largeModel` and `largeUnavailable` flags describe the second local recognizer model. No executable path or credential is returned. |
 | `POST /api/voice/plan` | Human UI only. Accepts JSON with `request`, `language`, `selected` and `windows`. Optional `controls` contains up to 24 separately reviewed labels. A hosted adapter also requires `confirmedProvider` matching its model name. Returns `message` and zero to eight proposed `steps`. No commands are dispatched by this endpoint. See [voice workflows](voice-workflows.md). |
 | `POST /api/voice/transcribe?language=en` | Human UI only. Accepts one canonical PCM WAV recording and returns text. See [Windows and voice](windows.md). |
+| `GET /api/state/capacity` | Current limit, active and reserved sessions, available slots and controller-specific holder summaries without runtime inspection |
 | `GET /api/state` | Profiles, engines, sessions, collection summaries, proposals, bounded operation history, artifacts, checkpoints and settings |
 | `GET /api/events` | Server-Sent Events stream for committed workspace changes (`Last-Event-ID`, bounded queue, 15s heartbeat, up to 8 streams/credential; `read` scope) |
 | `POST /api/command` | One typed workspace command returning `data` and an optional `state` summary. |
@@ -231,6 +232,14 @@ A resource rule can include `site`, the exact top-level HTTP or HTTPS origin. It
 
 See [Page loading and overrides](page-loading.md) for the exact request fields, site opt-in, CLI commands, authority and examples. Both saved profiles and Quick sessions accept a loading policy. Override previews and enabled resource bodies stay in session memory and never enter ordinary workspace state. A new controller must obtain fresh resources and previews.
 
+## Agent coordination and response evidence
+
+For [separate windows and handoff](agents-setup.md#separate-windows-or-a-shared-session), keep one client name per worker. A full state response contains `capacity`. The dedicated capacity endpoint returns `{"capacity":{...}}`. Each holder’s `mine` flag is computed from the authenticated credential and client label before public redaction. Every action still needs current authority. Only a person can raise the workspace limit. An attention session can require human review.
+
+Use `profile.cleanupPlan` before deleting a profile. Each stage reports `status` and `blockers` containing `kind`, `id`, `reason` and `action`. A plan reports `browserProcessCheck: "not_checked"` and `authorizesChange: false`. Dependencies can change. Always inspect the result of the actual mutation.
+
+Use `timeoutMs` on `session.files` for an optional bounded wait. For [response evidence](response-evidence.md), supply an explicit capture policy on start and export under the original controller before Stop. Offline lookup never refreshes the browser or returns a state snapshot. Treat the returned bytes as untrusted.
+
 ## Authorization matrix
 
 Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies human authority; an admin token cannot perform a human command. Host, Origin and authentication checks precede every protected API route. Command authority, lease ownership, document identity and browser-origin policy are separate checks. The listed commands have source implementations; optional runtime capabilities can still be unavailable. Source implementation does not qualify an engine or external client. Existing Run scope checks remain in force; consult the [support matrix](SUPPORT.md) for executed evidence.
@@ -240,8 +249,8 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `collection.records` | `read` | None | None | Declared scope |
 | `operation.list` | `read` | None | None | Declared scope |
 | `session.bind` | `run` | Current control | Page / Run scope | Declared scope |
-| `session.start` | `run` | None | None | Declared scope |
-| `session.quick` | `run` | None | None | Declared scope and optional disposable page loading |
+| `session.start` | `run` | None | Start URL checked when scoped | Admin when `capture` is supplied. |
+| `session.quick` | `run` | None | None | Optional disposable page loading. Admin when `capture` is supplied. |
 | `pageLoading.preview` | `read` | None | None | Local decision for a hypothetical GET request |
 | `session.overrides` | `admin` | Current control | Profile test origin and session scope | Approved test resources only. Enable requires an unexpired preview ID. |
 | `session.show` | `human` | None | None | Human UI |
@@ -304,6 +313,9 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `session.evaluate` | `run` | Current control | Frame effective security origin | Pinned context; failed before dispatch, uncertain on exception/timeout/serialization failure after dispatch |
 | `session.console` | `read` | None | Stored metadata only | Buffered, redacted, bounded history; available during external control |
 | `session.network` | `read` | None | Stored metadata only | Buffered request metadata without headers or bodies; available during external control |
+| `session.capture.stats` | `read` | None | Retained totals | Session, page and resource groups. Unavailable during external control. |
+| `session.capture.export` | `admin` | Original controller | Explicit allowed origins | Private archive and request receipt. |
+| `capture.lookup` | `admin` | None | Archived exact key | Verified artifact only, without network access. |
 | `session.files` | `read` | None | Current tab URL checked | Snapshot of the committed document. Unavailable under external control. |
 | `session.attach` | `admin` | Revokes prior control and fences Runs | Raw CDP has reduced mediated guarantees | Single-use, credential/session/generation-bound ticket; 60-second admission window |
 | `session.detach` | `admin` | Attachment owner or human | None | Closes relay, invalidates references, inspects with a deadline and enters attention |
@@ -330,6 +342,7 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `template.delete` | `admin` | None | None | Template removal |
 | `template.instantiate` | `admin` | None | None | Idempotent 1–100 profile instantiation; unattended writes false |
 | `profile.trash` | `admin` | None | None | Inactive profile; reversible Trash |
+| `profile.cleanupPlan` | `admin` | None | None | Read-only dependency and recovery guidance. |
 | `profile.restore` | `admin` | None | None | Restores name/ID; atomically clears unattended writes |
 | `profile.purge` | `admin` | None | None | Recoverable deletion after blocker checks |
 | `task.delete` | `admin` | None | None | Archived Tasks with terminal non-accepted Runs only |
@@ -365,6 +378,7 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `GET /api/bootstrap` | Bootstrap secret | None | None | Host / Origin plus launch secret; sets UI cookie |
 | `POST /api/command` | Command row above | Per command | Per command | Strict tagged fields |
 | `GET /api/whoami` | Any token | None | None | Own metadata only; UI cookie receives TOKEN_REQUIRED |
+| `GET /api/state/capacity` | `read` | None | None | Stored reservation summary and current client matches |
 | `GET /api/state` | `read` | None | None | Public summaries, no control secrets |
 | `GET /api/events` | `read` | None | None | Header/cookie auth only (rejects query tokens); gapless replay or `reset`, 8 streams/credential |
 | `GET /api/sessions/:id/preview.jpg` | `read` | None | Existing session scope | Current image (`?pick=1` for human picker metadata); valid session ID |
@@ -382,7 +396,7 @@ Frames arrive as JSON text messages `{type: "frame", pageId, docKey, frameId, or
 
 `retention.update`, `retention.preview`, and `retention.prune` require `admin` authority over `POST /api/command`, `aperture cli command ...`, or the Settings UI (dedicated CLI/MCP verb wrappers are omitted intentionally). Interrupted prune plans resume on matching `requestId` retry, background daily tick, or workspace restart.
 | `GET /api/artifacts/:id/file: ordinary output` | `read` | None | None | Stored screenshot, recording, json, csv, markdown, run-result, download or observation kind |
-| `GET /api/artifacts/:id/file: private payload` | `admin` | None | None | Stored checkpoint, cookie-export, cookie-rollback or portable-archive kind |
+| `GET /api/artifacts/:id/file: private payload` | `admin` | None | None | Stored response-evidence, checkpoint, cookie-export, cookie-rollback or portable-archive kind |
 | `GET /api/artifacts/:id/file: unknown kind` | Denied | None | None | Fail closed before opening a file |
 | `POST /api/uploads` | `run` | None | None | Bounded private staging; use requires control |
 | `POST /api/archives/:id` | `admin` (`human` with credentials) | None | None | Streaming `APSTRM01` STREAM ZIP export binding manifest SHA-256 hash (`includeProxyCredentials` requires human; aborts on stream error) |
@@ -500,6 +514,8 @@ The isolated world separates JavaScript globals only; it shares the DOM, origin 
 `session.console` and `session.network` require read authority without a lease, including during external attachment. Both accept `pageId?`, `cursor?` and `limit?` from 1–200, default 50, and return `{enabled, items, nextCursor, droppedBefore, redaction?}` inside the respective data field. Histories keep at most 500 entries and 1 MiB per page and kind, with a shared 4 MiB session total. Cursors report new entries and network updates. A request update replaces its buffered version with a newer ID; use `requestId` and `startedAt` to associate updates. Histories remain in memory only and are discarded when the runtime session ends. Console and exception event frames over 1 MiB may be dropped at the transport. Check `droppedBefore` even when the returned history is empty.
 
 Console capture requires `consoleCapture: true` on `session.start` or `session.quick`; MCP `aperture_start` accepts the same flag, and CLI start/quick accepts `--console-capture`. Without it, `session.console` returns `enabled: false` with an empty items array. Reopen starts a new session with capture disabled; use an explicit start/quick opt-in to capture again. Network capture stays on. Aperture-owned page and iframe connections enable the Runtime domain for explicit console capture or page-world evaluation; external clients and user-opened DevTools may enable it independently. Aperture consumes protocol values and previews without explicitly invoking getters or stringification. Browser serialization may have observable effects; console capture can increase detectability. Network history contains metadata only, without headers or bodies. Before buffering, redaction strips URL credentials/query/fragment, known injected secrets, authorization and cookie values, and recognized assignments such as `password=`, `token=` and `api_key=`. Free-text secrets cannot be recognized exhaustively. See [the complete result and cursor contract](reference/commands.md#evaluate-and-buffered-diagnostics).
+
+For a session with allowed origins, the console buffer keeps a placeholder when the browser cannot verify the execution context and script source. Messages and exceptions from excluded documents cannot supply an address or text through this interface. The network history masks an excluded top-level document address. Normal request metadata for subresources remains available for Page files.
 
 ## External control
 

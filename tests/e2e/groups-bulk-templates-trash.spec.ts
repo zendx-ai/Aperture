@@ -95,11 +95,19 @@ test("groups, persistent profile filters, bulk actions, templates, and trash lif
   await page.getByRole("button", { name: /^Trash\b/ }).click();
   const seedTrashCard = page.locator(".checkpoint-row").filter({ hasText: seedName });
   await expect(seedTrashCard).toBeVisible();
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/command") && request.method() === "POST") {
+      requests.push(request.postDataJSON()?.type);
+    }
+  });
   await seedTrashCard.getByRole("button", { name: "Delete permanently", exact: true }).click();
-  await seedTrashCard
-    .getByRole("button", { name: "Confirm permanent delete", exact: true })
-    .click();
   await expect(seedTrashCard.getByRole("alert")).toContainText("checkpoint");
+  expect(requests).toContain("profile.cleanupPlan");
+  expect(requests).not.toContain("profile.purge");
+  await expect(seedTrashCard.getByRole("button", { name: "Confirm permanent delete" })).toHaveCount(
+    0,
+  );
 
   // Jump to Checkpoints, delete blocking checkpoint, return to Trash and finish permanent purge.
   await seedTrashCard.getByRole("button", { name: "Open Checkpoints", exact: true }).click();
@@ -117,4 +125,5 @@ test("groups, persistent profile filters, bulk actions, templates, and trash lif
     .getByRole("button", { name: "Confirm permanent delete", exact: true })
     .click();
   await expect(seedTrashCardAgain).toHaveCount(0);
+  expect(requests.filter((type) => type === "profile.purge")).toHaveLength(1);
 });
