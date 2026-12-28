@@ -1,7 +1,8 @@
+import { RunReplayDialog } from "./capture-replay";
 import { OpenInProfile } from "./open-in-profile";
 import { useClient, useCommand, query } from "./client";
-import { download, PageButtons, moveTab, errorMessage, occupied } from "./common";
-import { useCallback, useEffect, useState } from "react";
+import { bytes, download, PageButtons, moveTab, errorMessage, occupied } from "./common";
+import { useCallback, useEffect, useId, useState } from "react";
 import { ArrowUpRight, Download, Pause, Play, RefreshCw, Square, Trash2 } from "lucide-react";
 import type { WorkspaceState } from "../shared/types";
 import { ProfileStatusBadge } from "./library.common";
@@ -13,6 +14,7 @@ import type {
   RunChange,
   RunComparison,
   RunEvent,
+  RunResult,
   TaskCommand,
   RunStatus,
 } from "../shared/task.types";
@@ -32,6 +34,125 @@ const runPhase: Record<RunStatus, "active" | "waiting" | "terminal"> = {
 };
 export function statusLabel(status: string) {
   return status.replaceAll("-", " ").replaceAll("_", " ");
+}
+
+const archiveStatusLabels: Record<NonNullable<RunResult["archive"]>["status"], string> = {
+  pending: "Evidence will be saved when this run completes",
+  saved: "Response evidence saved",
+  skipped: "Response evidence skipped",
+  failed: "Response evidence could not be saved",
+};
+
+function RunArchive({ run }: { run: Run }) {
+  const headingId = useId();
+  const [reviewing, setReviewing] = useState(false);
+  const archive = run.result.archive;
+  if (!archive && !run.config.capture) return null;
+
+  let status = "Waiting for successful completion";
+  if (archive) status = archiveStatusLabels[archive.status];
+  else if (run.status === "completed") status = "No archive outcome recorded";
+  else if (runPhase[run.status] === "terminal") status = "Archiving requires a successful run";
+  const counts = archive?.reasons ? Object.entries(archive.reasons) : [];
+  return (
+    <section className="run-archive" aria-labelledby={headingId}>
+      <div className="run-archive-heading">
+        <h4 id={headingId}>Response evidence archive</h4>
+        {archive?.artifactId && archive.complete !== undefined && archive.complete > 0 && (
+          <button
+            type="button"
+            className="button small secondary"
+            onClick={() => setReviewing(true)}
+          >
+            Open offline
+          </button>
+        )}
+      </div>
+      {reviewing && archive?.artifactId && (
+        <RunReplayDialog
+          key={archive.artifactId}
+          artifactId={archive.artifactId}
+          artifactName={run.name}
+          onClose={() => setReviewing(false)}
+        />
+      )}
+      <div role="status">
+        <p className="run-archive-status">{status}</p>
+        {archive?.reason && <p className="task-hint">Reason · {statusLabel(archive.reason)}</p>}
+      </div>
+      {archive && (
+        <>
+          {archive.status === "saved" && (
+            <div className="run-archive-counts task-hint">
+              {archive.records !== undefined && (
+                <span>
+                  {archive.records} response {archive.records === 1 ? "record" : "records"}
+                </span>
+              )}
+              {archive.complete !== undefined && (
+                <span>
+                  {archive.complete} complete {archive.complete === 1 ? "body" : "bodies"}
+                </span>
+              )}
+              {archive.storedBytes !== undefined && (
+                <span>{bytes(archive.storedBytes)} stored</span>
+              )}
+              {archive.truncated && <span>Archive truncated</span>}
+            </div>
+          )}
+          {(archive.artifactId || archive.operationId || counts.length > 0) && (
+            <details>
+              <summary>Response evidence details</summary>
+              {archive.artifactId && (
+                <p className="task-hint">
+                  Artifact ID <code>{archive.artifactId}</code>
+                </p>
+              )}
+              {archive.operationId && (
+                <p className="task-hint">
+                  Operation ID <code>{archive.operationId}</code>
+                </p>
+              )}
+              {counts.length > 0 && (
+                <ul>
+                  {counts.map(([reason, count]) => (
+                    <li key={reason}>
+                      {statusLabel(reason)} · {count}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </details>
+          )}
+          {archive.status === "saved" && archive.complete === 0 && (
+            <p className="task-hint">
+              {run.config.capture?.captureBodies === "none"
+                ? "Metadata only. Download the report from Artifacts."
+                : "No complete response bodies were saved. See the evidence details before trying again."}
+            </p>
+          )}
+        </>
+      )}
+      {archive?.status === "skipped" && (
+        <p className="task-hint">
+          {archive.reason === "active_limit"
+            ? "The active time limit was reached before archiving. Allow more time for the next run."
+            : archive.reason === "control_changed"
+              ? "Collection finished, but control changed before the archive was saved."
+              : "Capture stopped when this run was interrupted. Review the saved records before starting another run."}
+        </p>
+      )}
+      {archive?.status === "failed" && (
+        <p className="task-hint">
+          {archive.reason === "archive_timeout"
+            ? "Collection finished. Increase the step or active time limit before trying to archive another run."
+            : archive.reason === "capture_quota"
+              ? "Evidence storage is full. Review saved runs and exports in Artifacts."
+              : "The saved records are still available. Check Activity before starting another run."}
+        </p>
+      )}
+    </section>
+  );
 }
 
 export function TaskRun({
@@ -171,6 +292,9 @@ export function TaskRun({
   const live = !!run && runPhase[run.status] === "active";
   const canResume = run?.status === "waiting-human" || run?.status === "paused";
   const terminal = !!run && runPhase[run.status] === "terminal";
+  const repeatLabel = run?.config.capture
+    ? "Repeat and archive evidence"
+    : "Repeat original configuration";
   const fields = run
     ? [...run.config.collection.fields, ...(run.config.collection.detail?.fields ?? [])]
     : [];
@@ -217,6 +341,7 @@ export function TaskRun({
               <span>{statusLabel(run.progress.stage)}</span>
             )}
           </div>
+          <RunArchive key={run.id} run={run} />
           {queued && (
             <div className="task-notice" role="status">
               {blockedBy ? (
@@ -311,12 +436,13 @@ export function TaskRun({
                   const result = await mutate({
                     type: "run.repeat",
                     runId,
+                    ...(run.config.capture ? { captureRevision: run.taskRevision } : {}),
                   });
                   if (result?.data.run) onRepeat(result.data.run);
                 }}
               >
                 <Play size={14} />
-                {stillWorking ? "Still working" : "Repeat original configuration"}
+                {stillWorking ? "Still working" : repeatLabel}
               </button>
             )}
           </div>
@@ -628,19 +754,21 @@ export function TaskRun({
                 </button>
               ))}
             </div>
-            {run.result.artifactIds.map((id) => {
-              const artifact = state.artifacts.find((item) => item.id === id);
-              return (
-                <a
-                  className="run-artifact"
-                  key={id}
-                  href={`/api/artifacts/${encodeURIComponent(id)}/file`}
-                  download
-                >
-                  {artifact?.name ?? "Download saved export"}
-                </a>
-              );
-            })}
+            {run.result.artifactIds
+              .filter((id) => id !== run.result.archive?.artifactId)
+              .map((id) => {
+                const artifact = state.artifacts.find((item) => item.id === id);
+                return (
+                  <a
+                    className="run-artifact"
+                    key={id}
+                    href={`/api/artifacts/${encodeURIComponent(id)}/file`}
+                    download
+                  >
+                    {artifact?.name ?? "Download saved export"}
+                  </a>
+                );
+              })}
           </div>
           <details className="run-identity">
             <summary>Run identity and configuration</summary>

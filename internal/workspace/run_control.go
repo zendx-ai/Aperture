@@ -209,7 +209,11 @@ func (w *Workspace) resumeRun(ctx context.Context, c domain.Command, p domain.Pr
 	if !time.Now().Before(expiry) {
 		return d, fail("authority_expired", "Run authority expired; repeat the task with new authorization.", 409)
 	}
-	if r.Clocks.ActiveMS >= int64(r.Config.Limits.ActiveSeconds)*1000 {
+	completed := collectionLimit(r)
+	if r.Cursor != nil && r.Cursor.CollectionStop != "" {
+		completed = r.Cursor.CollectionStop
+	}
+	if completed == "" && r.Clocks.ActiveMS >= int64(r.Config.Limits.ActiveSeconds)*1000 {
 		return d, fail("budget_exhausted", "The active execution budget is exhausted; repeat with reviewed limits.", 409)
 	}
 	if r.SessionID != "" {
@@ -222,6 +226,8 @@ func (w *Workspace) resumeRun(ctx context.Context, c domain.Command, p domain.Pr
 				return d, fail("unresolved_write", "A declared write in this session is unresolved. Verify its original outcome before continuing; it will not be replayed.", 409)
 			}
 		}
+	}
+	if completed == "" && r.SessionID != "" {
 		w.controlMu.Lock()
 		s, se := w.session(r.SessionID)
 		if se == nil && s.Status == "running" {
@@ -238,17 +244,26 @@ func (w *Workspace) resumeRun(ctx context.Context, c domain.Command, p domain.Pr
 		}
 	}
 	previousEpoch := r.Epoch
-	w.applyStopLocked(&r, runStop{To: domain.RunQueued, Fence: true})
-	if r.Cursor != nil && statefulPagination(r.Config.Collection.Next) {
+	stop := runStop{To: domain.RunQueued, Fence: true}
+	kind, message := "resumed", "Explicit resume accepted. The page will be observed again."
+	if completed != "" {
+		stop.To, stop.Reason = domain.RunCompleted, completed
+		kind, message = "completed", "The saved collection was already finished. No navigation or archive retry was needed."
+	}
+	w.applyStopLocked(&r, stop)
+	if completed == "" && r.Cursor != nil && statefulPagination(r.Config.Collection.Next) {
 		r.Cursor.RestartRequired = true
 	}
 	prepared := r
 	r, _, e = w.updateRunLocked(r.ID, atEpoch(previousEpoch, domain.RunPaused, domain.RunWaitingHuman), func(r *domain.Run) error { *r = prepared; return nil }, func(tx *store.Tx, r domain.Run) error {
-		if e := tx.AddRunEvent(runEvent(r, "resumed", "Explicit resume accepted; the page will be observed again.")); e != nil {
+		if e := tx.AddRunEvent(runEvent(r, kind, message)); e != nil {
 			return e
 		}
 		return w.saveTaskRequestLocked(tx, c, p, taskRequest{RunID: r.ID})
 	})
+	if e == nil && r.Status == domain.RunCompleted {
+		w.queueRunCleanupLocked(w.callContext, &r)
+	}
 	d.Run = &r
 	return d, e
 }
@@ -267,11 +282,25 @@ func (w *Workspace) pauseRunForSession(sessionID string, reasons ...string) erro
 		if r.SessionID != sessionID || r.Status != "running" {
 			continue
 		}
+		stop := runStop{To: domain.RunWaitingHuman, Reason: reason, Fence: true}
+		kind, message := "paused", "Session control changed; explicitly resume after inspecting the page."
+		if r.Cursor != nil && r.Cursor.CollectionStop != "" {
+			stop = runStop{To: domain.RunCompleted, Reason: r.Cursor.CollectionStop, Fence: true}
+			kind, message = "completed", "Collection finished before session control changed."
+			if archivePending(r) {
+				stop.Archive = &domain.RunArchive{Status: "skipped", Reason: "control_changed"}
+				message = "Collection completed. Session control changed before archiving."
+			}
+			if expired, ok := expiry(r, time.Now()); ok {
+				stop = expired
+				kind, message = "failed", expiryMessage(expired.Reason)
+			}
+		}
 		if _, _, e := w.updateRunLocked(r.ID, atEpoch(r.Epoch, domain.RunRunning), func(r *domain.Run) error {
-			w.applyStopLocked(r, runStop{To: domain.RunWaitingHuman, Reason: reason, Fence: true})
+			w.applyStopLocked(r, stop)
 			return nil
 		}, func(tx *store.Tx, r domain.Run) error {
-			return tx.AddRunEvent(runEvent(r, "paused", "Session control changed; explicitly resume after inspecting the page."))
+			return tx.AddRunEvent(runEvent(r, kind, message))
 		}); e != nil {
 			return e
 		}

@@ -13,6 +13,7 @@ import (
 )
 
 type runner struct {
+	archive    domain.RunCapture
 	w          *Workspace
 	r          domain.Run
 	worker     *runWorker
@@ -39,6 +40,11 @@ func (w *Workspace) executeRun(ctx context.Context, r domain.Run, worker *runWor
 	}
 	if rn.cleanup {
 		defer w.cleanupFinishedRunSession(r.ID, rn.session.ID, rn.lease)
+		defer func() {
+			if rn.archive != nil {
+				rn.archive.Close()
+			}
+		}()
 	}
 	if out == nil {
 		out = rn.openSource()
@@ -47,7 +53,11 @@ func (w *Workspace) executeRun(ctx context.Context, r domain.Run, worker *runWor
 		out = rn.collectPage()
 	}
 	if out != runYield {
-		_ = w.finishRun(r.ID, r.Epoch, out.To, out.Reason, out.Cause)
+		if out.To == domain.RunCompleted && archivePending(rn.r) {
+			rn.finishWithArchive(*out)
+			return
+		}
+		_ = w.finishRun(r.ID, r.Epoch, *out)
 	}
 }
 
@@ -143,8 +153,12 @@ func (rn *runner) attachSession() *runStop {
 		if digestVer == 0 {
 			digestVer = 1
 		}
+		opts := sessionStartOptions{DigestVersion: digestVer}
+		if archivePending(rn.r) && rn.r.Epoch == 1 && len(rn.r.SessionHistory) == 0 {
+			opts.Capture = rn.r.Config.Capture
+		}
 		var data domain.CommandData
-		data, e = rn.w.startScoped(rn.ctx, rn.r.Config.ProfileID, rn.controller, domain.DisplayWindow, rn.r.Config.InputMode, rn.r.Config.AllowedOrigins, rn.r.ProfileDigest, sessionStartOptions{DigestVersion: digestVer})
+		data, e = rn.w.startScoped(rn.ctx, rn.r.Config.ProfileID, rn.controller, domain.DisplayWindow, rn.r.Config.InputMode, rn.r.Config.AllowedOrigins, rn.r.ProfileDigest, opts)
 		rn.session, rn.lease = data.Session, data.Lease
 		if e != nil && rn.session != nil {
 			rn.w.runMu.Lock()
@@ -362,11 +376,8 @@ func (rn *runner) collectPage() *runStop {
 		return runYield
 	}
 	rn.r = current
-	if rn.r.Progress.Pages >= rn.r.Config.Limits.MaxPages {
-		return &runStop{To: domain.RunCompleted, Reason: "page_limit"}
-	}
-	if rn.r.Progress.Records >= rn.r.Config.Limits.MaxRecords {
-		return &runStop{To: domain.RunCompleted, Reason: "record_limit"}
+	if reason := collectionLimit(rn.r); reason != "" {
+		return &runStop{To: domain.RunCompleted, Reason: reason}
 	}
 	stepCtx, stop := rn.stepContext()
 	ready := rn.r.Config.Source.Ready
@@ -417,12 +428,12 @@ func (rn *runner) collectPage() *runStop {
 	if e == nil && rn.r.Cursor != nil && slices.Contains(rn.r.Cursor.PageDigests, captureDigest) {
 		e = fail("pagination_loop", "The page produced no new pagination state.", 409)
 	}
-	stopReason := ""
+	var outcome *runStop
 	if e == nil {
 		rn.w.chargeActiveLocked(&rn.r)
 		rn.r.Progress.Details += details
 		rn.r.Progress.FailedDetails += detailFailed
-		stopReason, e = rn.w.commitRunPageLocked(&rn.r, capture, captureDigest)
+		outcome, e = rn.w.commitRunPageLocked(&rn.r, capture, captureDigest)
 	}
 	rn.w.controlMu.Unlock()
 	rn.w.runMu.Unlock()
@@ -434,20 +445,8 @@ func (rn *runner) collectPage() *runStop {
 		}
 		return rn.fail(e)
 	}
-	if stopReason != "" {
-		return &runStop{To: domain.RunCompleted, Reason: stopReason}
-	}
-	if !capture.SchemaMatched {
-		return &runStop{To: domain.RunWaitingHuman, Reason: "schema_mismatch"}
-	}
-	if len(capture.Records) == 0 && !capture.EmptyVerified {
-		return &runStop{To: domain.RunWaitingHuman, Reason: "unverified_empty"}
-	}
-	if rn.r.Config.Collection.Next.Kind == "none" {
-		return &runStop{To: domain.RunCompleted, Reason: "single_page"}
-	}
-	if !capture.NextAvailable {
-		return &runStop{To: domain.RunCompleted, Reason: "source_exhausted"}
+	if outcome != nil {
+		return outcome
 	}
 	next := rn.r.Config.Collection.Next
 	if next.Kind == "next-link" {
@@ -466,6 +465,37 @@ func (rn *runner) collectPage() *runStop {
 		return rn.fail(e)
 	}
 	return nil
+}
+
+func collectionPageOutcome(r domain.Run, page domain.PageCapture, reason string) *runStop {
+	switch {
+	case reason != "":
+		return &runStop{To: domain.RunCompleted, Reason: reason}
+	case !page.SchemaMatched:
+		return &runStop{To: domain.RunWaitingHuman, Reason: "schema_mismatch"}
+	case len(page.Records) == 0 && !page.EmptyVerified:
+		return &runStop{To: domain.RunWaitingHuman, Reason: "unverified_empty"}
+	case r.Config.Collection.Next.Kind == "none":
+		reason = "single_page"
+	case !page.NextAvailable:
+		reason = "source_exhausted"
+	default:
+		reason = collectionLimit(r)
+		if reason == "" {
+			return nil
+		}
+	}
+	return &runStop{To: domain.RunCompleted, Reason: reason}
+}
+
+func collectionLimit(r domain.Run) string {
+	if r.Config.Limits.MaxPages > 0 && r.Progress.Pages >= r.Config.Limits.MaxPages {
+		return "page_limit"
+	}
+	if r.Config.Limits.MaxRecords > 0 && r.Progress.Records >= r.Config.Limits.MaxRecords {
+		return "record_limit"
+	}
+	return ""
 }
 
 func (rn *runner) enrichDetails(capture *domain.PageCapture) (int, int, error) {
@@ -520,7 +550,11 @@ func (rn *runner) enrichDetails(capture *domain.PageCapture) (int, int, error) {
 				}()
 				detailCtx, end := rn.stepContext()
 				defer end()
-				return rn.w.captureAuthorized(detailCtx, rn.session.ID, rn.lease, rn.controller, domain.PageCaptureInput{Collection: domain.CollectionSpec{Rows: "body", Fields: spec.Fields, Next: domain.PaginationSpec{Kind: "none"}}, Ready: spec.Ready, AuthAttention: rn.r.Config.Source.AuthAttention, AllowedOrigins: rn.r.Config.AllowedOrigins, Limit: 1, Detail: true})
+				page, readErr := rn.w.captureAuthorized(detailCtx, rn.session.ID, rn.lease, rn.controller, domain.PageCaptureInput{Collection: domain.CollectionSpec{Rows: "body", Fields: spec.Fields, Next: domain.PaginationSpec{Kind: "none"}}, Ready: spec.Ready, AuthAttention: rn.r.Config.Source.AuthAttention, AllowedOrigins: rn.r.Config.AllowedOrigins, Limit: 1, Detail: true})
+				if readErr == nil && page.PageID == observation.ID && page.SchemaMatched {
+					rn.retainDetailPage(detailCtx, page.PageID)
+				}
+				return page, readErr
 			}()
 			if err != nil || len(detail.Records) != 1 || !detail.SchemaMatched {
 				markDetailUnavailable(row, spec, "detail_read_failed")

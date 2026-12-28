@@ -18,6 +18,8 @@ The optional launch address is separate session evidence. It comes only from a s
 
 ## Reading What sites see
 
+Opening the report leaves the profile, window settings and session controller unchanged. If an observation is unavailable, the report can show a gap. It never reapplies a configuration to the running browser.
+
 Select a profile and open **Details → What sites see**. An inactive profile shows configuration. With a running browser, the inspector combines policy, observations and any reported gaps. These represent different kinds of evidence.
 
 | Indicator | What it establishes | What remains unknown |

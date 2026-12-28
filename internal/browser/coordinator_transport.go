@@ -27,6 +27,9 @@ type coordinatorTransport struct {
 }
 
 func (c *coordinatorTransport) Call(ctx context.Context, session, method string, params any) ([]byte, error) {
+	if err := checkIdentityRead(ctx, method, params); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	s := c.owner
 	c.mu.Unlock()

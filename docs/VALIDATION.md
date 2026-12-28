@@ -1,5 +1,17 @@
 # Validation record
 
+## Read-only inspection and public archives · 2026-12-28
+
+The verification scope is the public-response and read-only change over `891ba6d`. Checks used private source exports and isolated workspaces on Intel macOS, Go 1.27.5 and Node 26.15.1. Unrelated local browser changes were kept separate.
+
+- A regression reproduced a read of one profile refreshing two live windows. Workspace tests cover human and agent reads with and without state. Both browser dispatch paths reject settings writes in the inspection context.
+- Chromium fixtures exercised synthetic Basic-authenticated proxy traffic for HTTP and HTTPS destinations, including a loopback TLS certificate confined to the test. A separate SOCKS5 fixture covered authentication and public documents. The tests checked denied authentication, signed-in and private responses, credential reflections, duplicate bodies, body eviction and no second acquisition during export.
+- In an end-to-end MCP Run, the browser collected a list and a detail page. The CLI opened the saved index and MCP read the detail after the tab closed. Retrying the start used the same receipt. Workspace checks exercised approval, historical repeats, takeover, interruption, restart, quota exhaustion and expiry.
+- In the desktop workflow, the operator opted into document bodies and opened two pages through the Run and Artifacts. A local counter stayed unchanged during offline browsing, including a miss, following a link and Back and Forward. The archived script did not run. The editor rejected a duplicate setting.
+- The reader presents an inert view at each navigation. Ordinary browser tabs still use their normal network connection. These checks do not qualify a commercial proxy service, guarantee that a public page contains no private values or qualify a signed desktop distribution.
+
+See [response evidence](response-evidence.md) and [the design decision](adr/0016-task-evidence-and-offline-reader.md).
+
 ## Independent agents, cleanup and public evidence · 2026-12-28
 
 Tested the scoped changes on top of v0.2.0 on macOS Intel with Go 1.27.5 and Node 26.15.1. Each service used a private test workspace. The applications already running on the machine were left in place.

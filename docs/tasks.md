@@ -78,6 +78,14 @@ For example, these fragments bind the same exact search string to a URL query an
 
 This is a configuration fragment, not a complete Task or a supported-site claim. Keep passwords and session secrets in the private browser profile, not in task parameters. Record bindings include the record's content digest; file bindings include the staged file's digest and size. Readback verifies the field value, not that a website accepted a submission. Consequential writes still use the [Proposal workflow](reference/commands.md#request-ids-and-uncertain-outcomes).
 
+## Keep response evidence
+
+Use **Response evidence mode** in the Task editor if you have permission to retain public responses. It defaults to **Off**. Advanced JSON rejects duplicate object keys, including inside the capture policy. Preview never archives response bodies. Choose **Metadata only**, **Document bodies** or **All eligible public response bodies**, then save. **Run and archive evidence** approves that revision. **Repeat and archive evidence** approves the historical Run configuration.
+
+The Run shows whether an archive was saved, skipped or failed. **Open offline** lets you read saved documents without loading the website. Expand **Response evidence details** for the artifact ID and missing-body counts. A saved report can contain zero bodies. The record count, completeness, acceptance and comparison still refer to the collection.
+
+After a pause, takeover, cancellation or restart, resuming does not resume capture. The Run retains its committed records. A handoff after collection ends can skip the archive without asking you to visit the source again. If you pause while saving evidence, Resume finalizes the committed records without another navigation or export. The archive stays skipped. The next authorized attempt needs a new Run. Deleting a Run also deletes its automatic archive. See [evidence, approval and retention](response-evidence.md#save-evidence-with-a-task).
+
 ## Recover a Run
 
 When a Run waits for attention, open its browser and choose **Take control** to resolve the stated obstacle. In the Browser attention banner, add a **Run recovery note** (required) and choose **Resume run** within its response window. The banner resumes the owning Run with its current epoch and attention ID. You can also resume from the Run details with a recovery note. The Attention navigation badge counts unresolved sessions, waiting Runs, proposals, and uncertain outcomes. A waiting Run and its session count once. Use the inbox to reach the owning Run or session. Aperture releases a Run-owned browser after its 10-minute hold expires; resuming then starts a replacement browser and re-establishes the configured source before work continues. Active processing time and human waiting time are shown separately. Expired authorization requires a fresh Run.
@@ -122,6 +130,8 @@ Run details separate **Records**, **Activity**, and **Compare with baseline**. I
 Outputs are paged. Continue using the returned cursor to read more; do not interpret one page as the full result. Data remains in the private workspace until explicitly managed. There is no hidden “keep only the last N Runs” deletion policy.
 
 ## Use your agent
+
+For a Task with capture, first review the saved policy with `aperture cli task TASK_ID`. An administrator can use `aperture cli run TASK_ID --capture-revision N` or `aperture cli repeat RUN_ID --capture-revision N`. Use the Task revision for start and the original Run’s revision for repeat. The equivalent HTTP and MCP field is `captureRevision`. Omit it for ordinary Tasks.
 
 The CLI and MCP share the same controller. See [command reference](reference/commands.md) for exact shapes and [Connections](API.md) for scoped tokens.
 

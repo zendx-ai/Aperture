@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -62,6 +63,17 @@ func diagnosticSafeURL(raw string) string {
 	}
 	if u.Opaque != "" && raw != "about:blank" {
 		return u.Scheme + ":[redacted]"
+	}
+	// Check the complete decoded path, including protocol-relative links.
+	// The free-text URL matcher treats an apostrophe as a quote, but it can
+	// legally be part of a username. Reject the entire nested authority.
+	if strings.Contains(u.Path, "@") {
+		for _, part := range strings.Split(u.Path, "//")[1:] {
+			authority, _, _ := strings.Cut(strings.TrimLeft(part, "/"), "/")
+			if strings.Contains(authority, "@") {
+				return "[redacted URL]"
+			}
+		}
 	}
 	u.User = nil
 	u.RawQuery = ""
@@ -146,6 +158,24 @@ func (r *DiagnosticRedactor) redact(text string, recognized bool) string {
 }
 func (r *DiagnosticRedactor) Text(text string) string {
 	return r.redact(text, true)
+}
+
+// CaptureAddress uses the same address checks on read, capture and archive
+// verification. Decoded paths may contain ordinary Unicode. Check them for
+// credentials without treating percent encoding itself as redaction.
+func (r *DiagnosticRedactor) CaptureAddress(raw string) (address, decoded string, ok bool) {
+	address, err := CaptureURL(raw)
+	if err != nil || r.Degraded() || r.URL(raw) != raw || r.Text(raw) != raw {
+		return "", "", false
+	}
+	decoded, err = url.PathUnescape(raw)
+	if err != nil || !utf8.ValidString(decoded) || strings.ContainsFunc(decoded, unicode.IsControl) ||
+		strings.Contains(strings.ToLower(decoded), "[redacted") || strings.ContainsAny(decoded, "?#\\") ||
+		diagnosticHeader.MatchString(decoded) || diagnosticAssignment.MatchString(decoded) ||
+		RedactText(decoded) != decoded || r.known(decoded) != decoded || r.Degraded() {
+		return "", "", false
+	}
+	return address, decoded, true
 }
 
 // AllowsEvidence checks whether an entire public body can be kept unchanged.

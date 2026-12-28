@@ -15,6 +15,7 @@ import (
 // Identity observes live browser identity signals in an isolated world without
 // enabling persistent CDP Runtime discovery, enforcing session scope.
 func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.IdentityReport, error) {
+	ctx = identityInspection(ctx, "")
 	s, err := r.get(sessionID)
 	if err != nil {
 		return domain.IdentityReport{}, err
@@ -208,6 +209,7 @@ func (r *Runtime) Identity(ctx context.Context, sessionID string) (domain.Identi
 		};
 	})()`
 
+	client.ctx = identityInspection(client.ctx, probeExpr)
 	evalRes, err := (proto.RuntimeEvaluate{
 		Expression:    probeExpr,
 		ContextID:     worldID,

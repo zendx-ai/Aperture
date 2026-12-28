@@ -12,13 +12,10 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"net/url"
 	"reflect"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"aperture/internal/domain"
@@ -178,18 +175,57 @@ func writeCaptureArchive(ctx context.Context, out io.Writer, session domain.Sess
 }
 
 func lookupCaptureArchive(ctx context.Context, in io.Reader, artifact domain.Artifact, query domain.CaptureLookup) (*domain.CapturedResponse, error) {
+	query, queryErr := query.Normalize()
+	archive, err := verifyCaptureArchive(ctx, in, artifact, query)
+	if err != nil {
+		return nil, err
+	}
+	if queryErr != nil {
+		return nil, captureArchiveMiss()
+	}
+	record, err := archive.selectRecord(query)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.CapturedResponse{Record: record, BodyBase64: base64.StdEncoding.EncodeToString(archive.body)}, nil
+}
+
+type verifiedCaptureEntry struct {
+	record    domain.CaptureRecord
+	ambiguous bool
+}
+
+type verifiedCaptureArchive struct {
+	variant    string
+	entries    map[domain.CaptureLookup]verifiedCaptureEntry
+	textBodies map[string]bool
+	body       []byte
+}
+
+func (a *verifiedCaptureArchive) selectRecord(query domain.CaptureLookup) (domain.CaptureRecord, error) {
+	entry, ok := a.entries[query]
+	if !ok {
+		return domain.CaptureRecord{}, captureArchiveMiss()
+	}
+	if entry.ambiguous {
+		return domain.CaptureRecord{}, fail("cache_ambiguous", "The archive contains different complete bodies for this exact capture key.", 409)
+	}
+	return entry.record, nil
+}
+
+// verifyCaptureArchive retains complete keys and at most one requested body.
+// The results are usable only after all records, bodies and the gzip trailer pass verification.
+func verifyCaptureArchive(ctx context.Context, in io.Reader, artifact domain.Artifact, query domain.CaptureLookup) (*verifiedCaptureArchive, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if artifact.Bytes > domain.CaptureArchiveLimit {
 		return nil, captureArchiveLimit()
 	}
-	if artifact.Kind != domain.CaptureArtifactKind || artifact.Owner == nil || artifact.Owner.Kind != "session" ||
+	if artifact.Kind != domain.CaptureArtifactKind || captureSessionID(artifact) == "" ||
 		artifact.Bytes <= 0 || !validCaptureDigest(artifact.SHA256) {
 		return nil, invalidCaptureArchive()
 	}
-	query, queryErr := query.Normalize()
-
 	hash := sha256.New()
 	rawLimit := &io.LimitedReader{R: captureContextReader{ctx: ctx, in: in}, N: artifact.Bytes + 1}
 	compressed := bufio.NewReader(io.TeeReader(rawLimit, hash))
@@ -213,7 +249,7 @@ func lookupCaptureArchive(ctx context.Context, in io.Reader, artifact domain.Art
 		return nil, captureArchiveLimit()
 	}
 	if header.Type != "summary" || header.Version != captureArchiveVersion ||
-		!validCaptureStats(h.Stats) || h.Stats.SessionID != artifact.Owner.ID ||
+		!validCaptureStats(h.Stats) || h.Stats.SessionID != captureSessionID(artifact) ||
 		h.Records < 0 || h.Records > h.Stats.Requests || h.Complete < 0 || h.Complete > h.Records ||
 		h.UniqueBodies < 0 || h.UniqueBodies > h.Complete || h.StoredBytes < 0 {
 		return nil, invalidCaptureArchive()
@@ -230,8 +266,11 @@ func lookupCaptureArchive(ctx context.Context, in io.Reader, artifact domain.Art
 	}
 
 	index := newCaptureArchiveIndex()
-	var selected domain.CaptureRecord
-	ambiguous := false
+	archive := &verifiedCaptureArchive{
+		variant:    header.Variant,
+		entries:    make(map[domain.CaptureLookup]verifiedCaptureEntry, h.Complete),
+		textBodies: make(map[string]bool, h.UniqueBodies),
+	}
 	for range h.Records {
 		var line captureArchiveRecordLine
 		if err := readCaptureLine(ctx, lines, &line, captureRecordLineMax); err != nil {
@@ -244,21 +283,24 @@ func lookupCaptureArchive(ctx context.Context, in io.Reader, artifact domain.Art
 		if err := index.add(policy, r); err != nil {
 			return nil, err
 		}
-		if queryErr == nil && r.State == "complete" && query.Method == r.Method &&
-			query.URL == r.URL && query.Resource == r.Resource && query.Variant == header.Variant {
-			if selected.SHA256 == "" {
-				selected = r
-			} else if selected.SHA256 != r.SHA256 {
-				ambiguous = true
-			}
+		if r.State != "complete" {
+			continue
 		}
+		key := domain.CaptureLookup{Method: r.Method, URL: r.URL, Resource: r.Resource, Variant: header.Variant}
+		entry, exists := archive.entries[key]
+		if !exists {
+			entry.record = r
+		} else if entry.record.SHA256 != r.SHA256 {
+			entry.ambiguous = true
+		}
+		archive.entries[key] = entry
 	}
 	if h.Complete != index.summary.Complete || h.UniqueBodies != index.summary.UniqueBodies ||
 		h.StoredBytes != index.summary.StoredBytes || h.Reasons == nil || !maps.Equal(h.Reasons, index.summary.Reasons) {
 		return nil, invalidCaptureArchive()
 	}
 
-	var bodyBase64 string
+	selected := archive.entries[query]
 	for _, key := range slices.Sorted(maps.Keys(index.bodies)) {
 		var line captureArchiveBodyLine
 		if err := readCaptureLine(ctx, lines, &line, captureBodyLineMax); err != nil {
@@ -272,8 +314,9 @@ func lookupCaptureArchive(ctx context.Context, in io.Reader, artifact domain.Art
 		if err != nil || !validCaptureBody(body, key, ref) {
 			return nil, invalidCaptureArchive()
 		}
-		if selected.SHA256 == key && !ambiguous {
-			bodyBase64 = line.BodyBase64
+		archive.textBodies[key] = (ref.text || utf8.Valid(body)) && bytes.IndexByte(body, 0) < 0
+		if selected.record.SHA256 == key && !selected.ambiguous {
+			archive.body = body
 		}
 	}
 	_, plainEnd := lines.ReadByte() // Forces gzip's trailer and checksum to be read.
@@ -293,13 +336,7 @@ func lookupCaptureArchive(ctx context.Context, in io.Reader, artifact domain.Art
 	if !errors.Is(compressedEnd, io.EOF) || rawLimit.N != 1 || hex.EncodeToString(hash.Sum(nil)) != artifact.SHA256 {
 		return nil, invalidCaptureArchive()
 	}
-	if ambiguous {
-		return nil, fail("cache_ambiguous", "The archive contains different complete bodies for this exact capture key.", 409)
-	}
-	if selected.SHA256 == "" {
-		return nil, captureArchiveMiss()
-	}
-	return &domain.CapturedResponse{Record: selected, BodyBase64: bodyBase64}, nil
+	return archive, nil
 }
 
 func captureArchiveScope(input *domain.CapturePolicy, origins []string) (*domain.CapturePolicy, []string, error) {
@@ -331,18 +368,8 @@ func captureRecordInScope(policy *domain.CapturePolicy, origins []string, r doma
 	if !policy.AllowsResponse(r.Resource, r.MIMEType) {
 		return false
 	}
-	exact, err := domain.CaptureURL(r.URL)
-	if err != nil || exact != r.URL {
-		return false
-	}
-	u, err := url.Parse(exact)
-	if err != nil || !utf8.ValidString(u.Path) || strings.ContainsFunc(u.Path, unicode.IsControl) ||
-		strings.Contains(strings.ToLower(u.Path), "[redacted") {
-		return false
-	}
-	decoded := u.Scheme + "://" + u.Host + u.Path
-	redactor := domain.NewDiagnosticRedactor()
-	if domain.PublicURL(decoded) != decoded || redactor.Text(exact) != exact || redactor.Text(decoded) != decoded {
+	exact, _, ok := domain.NewDiagnosticRedactor().CaptureAddress(r.URL)
+	if !ok || exact != r.URL {
 		return false
 	}
 	origin, err := domain.CanonicalOrigin(exact)

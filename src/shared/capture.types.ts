@@ -62,3 +62,25 @@ export type CapturedResponse = {
   };
   bodyBase64: string;
 };
+
+export type CaptureReplay = {
+  artifactId: string;
+  cacheOnly: true;
+  variant?: string;
+  entries: {
+    url: string;
+    resource: CaptureResource;
+    mimeType: string;
+    bytes: number;
+    ambiguous: boolean;
+  }[];
+  document?: {
+    record: CapturedResponse["record"];
+    blocks: {
+      kind: "heading" | "paragraph" | "list" | "pre" | "link";
+      text: string;
+      target?: CaptureLookup;
+    }[];
+    truncated: boolean;
+  };
+};

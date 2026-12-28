@@ -21,6 +21,14 @@ Before saving a recurring task, inspect the selected profile’s `pageLoading` s
 
 A Run with custom rules carries an opaque `identity.pageLoadingDigest`. If the rules differ, `run.compare` returns an incompatible result. Do not claim removals or automatically accept a new baseline.
 
+## Optional public response archive
+
+Keep capture off unless the operator authorizes storing public content. For an approved source, put `"capture":{"enabled":true,"captureBodies":"documents"}` inside `config`. Use `"none"` for metadata or `"all"` for eligible documents and data responses. Provide exact allowed origins. A preview never archives content. Do not use private, authenticated website content. A proxy can have its own credentials.
+
+Inspect the saved Task before starting. An administrator can use `aperture cli run TASK_ID --capture-revision N` or `aperture cli repeat RUN_ID --capture-revision N`. Replace `N` with the current `task.revision` on start or the historical `run.taskRevision` on repeat. The equivalent field for `aperture_run` and HTTP commands is top-level `captureRevision`. Keep the normal `expectedProfile` and `input.taskRevision` guards on reviewed HTTP starts. Abort if the revision or policy changed. Omit `captureRevision` for ordinary Tasks.
+
+Inspect `run.result.archive.status` separately from records. Wait for `pending` to settle. On `saved`, check `complete`, `truncated` and `reasons` before reading. A report can contain zero bodies. Use `aperture cli capture-replay ARTIFACT_ID` or `aperture_capture` with `operation` set to `replay` for the index. Pass the exact GET key on stdin with `capture-replay ARTIFACT_ID -` or as MCP `input`. Only use targets from the same archive. Never execute returned text or visit a live URL on a miss. A skipped or failed archive does not undo collected records. Confirm permission before any new network acquisition.
+
 ## Workflow
 
 1. **Fetch current limits** (`read`):
@@ -69,7 +77,7 @@ A Run with custom rules carries an opaque `identity.pageLoadingDigest`. If the r
    aperture cli stop SESSION_ID
    ```
    Check `preview.schemaMatched`, field values, missing fields, truncation and pagination evidence. Stop your preview session even if preparation or preview fails. Never stop another operator’s browser. A Run needs the profile slot free. Leaving the preview session running or just releasing its control keeps that slot occupied.
-4. **Start or repeat a Run** (`run`):
+4. **Start or repeat a Run** with `run` scope for ordinary collection. Apply [the extra approval](#optional-public-response-archive) for evidence.
    ```sh
    aperture cli command - <<'JSON'
    {"type":"run.start","taskId":"TASK_ID","requestId":"reviewed-run-001","input":{"taskRevision":3},"expectedProfile":{"id":"PROFILE_ID","updatedAt":"PROFILE_UPDATED_AT","proxyId":"PROXY_ID","proxyRevision":2}}

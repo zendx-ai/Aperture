@@ -49,6 +49,8 @@ func captureFixture(t *testing.T, owner string) (string, string, <-chan domain.C
 				response.CaptureSummary = &domain.CaptureSummary{Records: 2}
 			case "capture.lookup":
 				response.CapturedResponse = &domain.CapturedResponse{BodyBase64: "PGh0bWw+PC9odG1sPg=="}
+			case "capture.replay":
+				response.CaptureReplay = &domain.CaptureReplay{ArtifactID: command.ArtifactID, CacheOnly: true}
 			}
 			json.NewEncoder(w).Encode(domain.CommandResult{Data: response})
 		default:
@@ -141,6 +143,17 @@ func TestCLICaptureTransport(t *testing.T) {
 	if got := captureCallReceived(t, calls, "session.capture.export"); got.RequestID == "" {
 		t.Fatal("export omitted its generated request ID")
 	}
+	t.Run("offline replay", func(t *testing.T) {
+		run(t, `"cacheOnly": true`, "capture-replay", "evidence-artifact")
+		if got := captureCallReceived(t, calls, "capture.replay"); len(got.Input) > 0 || got.ArtifactID != "evidence-artifact" {
+			t.Fatal("unexpected replay index input")
+		}
+		captureStdin(t, `{"method":"GET","url":"`+origin+`/fixture","resource":"document"}`)
+		run(t, `"cacheOnly": true`, "capture-replay", "evidence-artifact", "-")
+		if got := captureCallReceived(t, calls, "capture.replay"); len(got.Input) == 0 || got.SessionID != "" || got.Lease != nil {
+			t.Fatal("expected offline key without a browser grant")
+		}
+	})
 	t.Run("lookup", func(t *testing.T) {
 		captureStdin(t, `{"method":"GET","url":"`+origin+`/fixture","resource":"document","variant":"sample_v1"}`)
 		run(t, `"bodyBase64": "PGh0bWw+PC9odG1sPg=="`, "capture-lookup", "evidence-artifact", "-")
@@ -236,6 +249,8 @@ func TestMCPCaptureTransport(t *testing.T) {
 	}{
 		{"aperture_start", "session.quick", "control", map[string]any{"allowedOrigins": []string{origin}, "capture": map[string]any{"enabled": true, "captureBodies": "all", "includeResourceTypes": []string{"xhr", "fetch"}, "maxTotalBytes": 4096}}},
 		{"aperture_capture", "session.capture.stats", "captureStats", map[string]any{"operation": "stats", "sessionId": grant.SessionID}},
+		{"aperture_capture", "capture.replay", "captureReplay", map[string]any{"operation": "replay", "artifactId": "evidence-artifact"}},
+		{"aperture_capture", "capture.replay", "cacheOnly", map[string]any{"operation": "replay", "artifactId": "evidence-artifact", "input": map[string]any{"method": "GET", "url": origin + "/fixture", "resource": "document"}}},
 		{"aperture_capture", "session.capture.export", "captureSummary", map[string]any{"operation": "export", "sessionId": grant.SessionID, "requestId": "mcp-retry"}},
 		{"aperture_capture", "capture.lookup", "bodyBase64", map[string]any{"operation": "lookup", "artifactId": "evidence-artifact", "input": map[string]any{"method": "GET", "url": origin + "/fixture", "resource": "xhr"}}},
 	}
@@ -264,6 +279,8 @@ func TestMCPCaptureTransport(t *testing.T) {
 	}
 	for _, args := range []any{
 		map[string]any{"operation": "stats"},
+		map[string]any{"operation": "replay", "artifactId": "saved", "sessionId": grant.SessionID},
+		map[string]any{"operation": "replay", "artifactId": "saved", "input": map[string]any{"url": "https://example.test"}},
 		map[string]any{"operation": "stats", "sessionId": grant.SessionID, "requestId": ""},
 		map[string]any{"operation": "export", "sessionId": grant.SessionID, "artifactId": "artifact"},
 		map[string]any{"operation": "export", "sessionId": grant.SessionID, "lease": grant},

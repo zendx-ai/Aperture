@@ -352,7 +352,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		if err != nil {
 			// A refreshed list or closed panel can cancel a read. Account lookups
 			// can require elevated access even though they change nothing.
-			if err == r.Context().Err() && (authority == domain.AuthorityRead || domain.IsAccountLookup(command.Type) || command.Type == "profile.cleanupPlan" || command.Type == "capture.lookup") {
+			if err == r.Context().Err() && (authority == domain.AuthorityRead || domain.IsAccountLookup(command.Type) || command.Type == "profile.cleanupPlan" || domain.IsOfflineCapture(command.Type)) {
 				writeInterruptedRead(w)
 				return
 			}

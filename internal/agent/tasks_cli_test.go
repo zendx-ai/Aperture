@@ -27,13 +27,19 @@ func TestCLITaskRunAndPagedOutput(t *testing.T) {
 	t.Setenv("APERTURE_URL", server.URL)
 	t.Setenv("APERTURE_TOKEN", "cli-test-token")
 	t.Setenv("APERTURE_DATA_DIR", t.TempDir())
-	for _, args := range [][]string{{"run", "saved-task"}, {"records", "run-cli", "opaque-cursor"}, {"resume", "run-cli", "7", "Continue after pause"}} {
+	for _, args := range [][]string{{"run", "saved-task"}, {"records", "run-cli", "opaque-cursor"}, {"resume", "run-cli", "7", "Continue after pause"}, {"run", "saved-task", "--capture-revision", "7"}, {"repeat", "run-cli", "--capture-revision", "5"}} {
 		var output bytes.Buffer
 		if err := RunCLI(t.Context(), t.TempDir(), args, &output); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
 		if !strings.Contains(output.String(), "run-cli") {
 			t.Fatalf("missing public result: %s", output.String())
+		}
+	}
+	for i, rev := range []int{7, 5} {
+		cmd := received[i+3]
+		if cmd.CaptureRevision == nil || *cmd.CaptureRevision != rev || domain.CommandAuthorityFor(cmd) != domain.AuthorityAdmin || cmd.RequestID == "" {
+			t.Fatalf("unapproved archive: %#v", cmd)
 		}
 	}
 	if received[0].Type != "run.start" || received[0].TaskID != "saved-task" || received[0].RequestID == "" {
@@ -176,6 +182,24 @@ func TestRunReviewNeverConvertsAnExplicitZeroToAnOmission(t *testing.T) {
 		var out bytes.Buffer
 		if err := RunCLI(t.Context(), t.TempDir(), []string{op, "R", "--task-revision", "3"}, &out); err == nil {
 			t.Error("unexpected argument ignored")
+		}
+	}
+}
+
+func TestApprovalAppliesOnlyToReviewedRun(t *testing.T) {
+	for _, operation := range []string{"pause", "cancel", "export", "resume", "start", "repeat"} {
+		var input runToolInput
+		if err := json.Unmarshal([]byte(`{"captureRevision":3}`), &input); err != nil {
+			t.Fatal(err)
+		}
+		input.Operation = operation
+		cmd, err := runCommand(input)
+		if operation == "start" || operation == "repeat" {
+			if err != nil || cmd.CaptureRevision == nil || *cmd.CaptureRevision != 3 || domain.CommandAuthorityFor(cmd) != domain.AuthorityAdmin {
+				t.Errorf("%s lost admin approval", operation)
+			}
+		} else if err == nil {
+			t.Errorf("%s ignored approval flag", operation)
 		}
 	}
 }

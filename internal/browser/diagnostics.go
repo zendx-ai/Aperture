@@ -121,7 +121,9 @@ type sessionDiagnostics struct {
 	bytes                          int
 	consoleDropped, networkDropped int64
 	captureEarly                   map[captureRequestKey]domain.FileCaptureExtra
+	captureBufferLimited           bool
 	captureUncertain               bool
+	captureProxyCredentials        bool
 	captureRedactionEpoch          uint64
 	captureReadPending             bool
 }
@@ -129,13 +131,35 @@ type sessionDiagnostics struct {
 func (s *running) diagnosticsLocked() *sessionDiagnostics {
 	if s.diagnostics == nil {
 		values := append([]string{}, s.input.DiagnosticSecrets...)
+		captureProxyCredentials := s.captureHasProxyCredentials()
 		if s.input.Proxy != nil {
 			values = append(values, s.input.Proxy.Username, s.input.Proxy.Password)
+			if captureProxyCredentials {
+				var addresses []string
+				if relay := s.captureRelay(); relay != nil {
+					addresses = []string{relay.Addr(), strings.TrimPrefix(relay.Addr(), "http://")}
+				}
+				values = domain.AppendCaptureProxySecrets(values, s.input.Proxy, addresses...)
+			}
 		}
-		s.diagnostics = &sessionDiagnostics{redactor: domain.NewDiagnosticRedactor(values...), pages: map[string]*diagnosticPage{}, contexts: map[executionKey]*proto.RuntimeExecutionContextDescription{}}
+		s.diagnostics = &sessionDiagnostics{redactor: domain.NewDiagnosticRedactor(values...), pages: map[string]*diagnosticPage{}, contexts: map[executionKey]*proto.RuntimeExecutionContextDescription{}, captureProxyCredentials: captureProxyCredentials}
 	}
 	return s.diagnostics
 }
+
+// Use the same reflection checks for public diagnostics and saved evidence.
+// Drop the query and fragment before checking the remaining display URL.
+// A page may echo an encoded credential even when capture was never enabled.
+func (d *sessionDiagnostics) publicDiagnosticURL(raw string) string {
+	address := d.redactor.URL(raw)
+	if d.captureProxyCredentials && (strings.HasPrefix(address, "https://") || strings.HasPrefix(address, "http://")) {
+		if _, safe := captureAddress(address, d.redactor, true); !safe {
+			return "[redacted URL]"
+		}
+	}
+	return address
+}
+
 func (s *running) diagnosticRedactor() *domain.DiagnosticRedactor {
 	s.diagnosticMu.Lock()
 	defer s.diagnosticMu.Unlock()
@@ -304,7 +328,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 			remaining -= len(part) + 1
 		}
 		entry.Text = d.redactor.Text(strings.Join(parts, " "))
-		entry.URL = d.redactor.URL(source)
+		entry.URL = d.publicDiagnosticURL(source)
 		d.append(entry, false)
 	case "Runtime.exceptionThrown":
 		var e proto.RuntimeExceptionThrown
@@ -317,7 +341,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 			d.append(domain.DiagnosticEntry{PageID: page, Level: "exception", At: protocolTime(float64(e.Timestamp) / 1000), Text: "[redacted exception]"}, false)
 			return
 		}
-		entry := domain.DiagnosticEntry{PageID: page, Level: "exception", At: protocolTime(float64(e.Timestamp) / 1000), URL: d.redactor.URL(detail.URL), Line: detail.LineNumber}
+		entry := domain.DiagnosticEntry{PageID: page, Level: "exception", At: protocolTime(float64(e.Timestamp) / 1000), URL: d.publicDiagnosticURL(detail.URL), Line: detail.LineNumber}
 		entry.Text = d.redactor.Text(domain.DiagnosticTextLimit(detail.Text, d.redactor.PreviewLimit()) + " " + diagnosticPreview(detail.Exception, d.redactor.PreviewLimit()))
 		if context := d.contexts[key]; context != nil {
 			frame := proto.PageFrameID(context.AuxData["frameId"].Str())
@@ -366,7 +390,7 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 		}
 		d.append(domain.DiagnosticEntry{
 			RequestID: string(e.RequestID), PageID: page, Frame: string(e.FrameID), DocKey: docKey,
-			Method: e.Request.Method, URL: domain.PublicURL(d.redactor.URL(address)), Type: string(e.Type),
+			Method: e.Request.Method, URL: domain.PublicURL(d.publicDiagnosticURL(address)), Type: string(e.Type),
 			ExcludedDocument: e.Type == proto.NetworkResourceTypeDocument && e.FrameID == event.root && s.allowsURL(address) != nil,
 			StartedAt:        protocolTime(float64(e.WallTime)),
 			File:             file,
@@ -381,6 +405,9 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 				entry.File.ServiceWorker = e.Response.FromServiceWorker
 				entry.File.Declared = declaredBodyLength(e.Response.Headers)
 				d.captureResponse(entry, e)
+				if c := entry.File.Capture; c != nil && c.PublicResponse && s.captureHasProxyCredentials() {
+					c.PublicResponse = captureRelayPeer(s.captureRelay(), e.Response)
+				}
 				s.recoverFileDecision(entry)
 			})
 		}
@@ -745,6 +772,8 @@ func (r *Runtime) diagnosticsPage(ctx context.Context, id, kind string, query do
 				if entry.ExcludedDocument {
 					entry.URL = "[redacted URL]"
 					entry.ErrorText = ""
+				} else if d.captureProxyCredentials && entry.URL != "" {
+					entry.URL = d.publicDiagnosticURL(entry.URL)
 				}
 				result.Items = append(result.Items, entry)
 			}

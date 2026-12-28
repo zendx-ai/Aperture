@@ -205,6 +205,7 @@ export type Command = (
     }
   | { type: "session.capture.stats"; sessionId: string }
   | { type: "session.capture.export"; sessionId: string; requestId: string }
+  | { type: "capture.replay"; artifactId: string; input?: import("./capture.types").CaptureLookup }
   | { type: "capture.lookup"; artifactId: string; input: import("./capture.types").CaptureLookup }
   | { type: "session.takeover"; sessionId: string }
   | { type: "session.screenshot"; sessionId: string; image?: boolean }

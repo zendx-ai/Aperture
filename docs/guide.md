@@ -101,6 +101,12 @@ In **Inspect**, choose **Observe**, then select an element reference or enter a 
 
 Agents also have frame and open-shadow locators, filtered or differential observation, wait, hover, select, exact bindings, evaluation, and bounded console/network histories through the [command reference](reference/commands.md). These are not all inspector controls. Evaluation can have page effects and end uncertain. Page-world evaluation enables detectable Runtime discovery until Stop. Opt-in console capture also enables it. Read diagnostic loss and redaction indicators before relying on a history.
 
+## Read saved pages offline
+
+In **Tasks**, use **Response evidence mode → Document bodies** for a public source you have permission to retain. Save and choose **Run and archive evidence**. After the Run completes, check the body count and choose **Open offline**. You can also find the file under **Artifacts → Response evidence**.
+
+Search the saved documents, paste an exact archived document URL or follow a saved link. Back and Forward stay offline. Escape returns to the Run. A plain text link has no verified destination in this archive. See [response evidence](response-evidence.md) for permissions, exclusions and retention.
+
 ## Answer dialogs and retain files
 
 When a browser dialog appears in the desk, inspect its message. Enter **Prompt response** for a prompt, then choose **Accept** or **Dismiss**. Answering closes the dialog but does not resume a Run or restore agent control. Check the page and resume separately. Under mediated control, the default automatic policy accepts alert and beforeunload, dismisses confirm and prompt, and records the decision. The attention policy asks a person. Human-controlled window dialogs remain native; headless dialogs appear in the desk.

@@ -20,7 +20,7 @@ const (
 )
 
 // CapturePolicy is session-local. The permission to export ends when control
-// changes. The browser only reads eligible response bodies on explicit export.
+// changes. An approved Run may also buffer eligible detail responses before closing a tab.
 type CapturePolicy struct {
 	Enabled                 bool     `json:"enabled"`
 	CaptureBodies           string   `json:"captureBodies,omitempty"`
@@ -169,6 +169,23 @@ type ResponseEvidence struct {
 
 type CaptureRuntime interface {
 	CaptureEvidence(ctx context.Context, sessionID string, export bool) (*ResponseEvidence, error)
+}
+
+// RunCapture is an optional, worker-local buffer for approved detail tabs.
+// Only a final export under the original grant can publish its contents.
+type RunCapture interface {
+	RetainPage(ctx context.Context, pageID string)
+	Evidence(ctx context.Context) (*ResponseEvidence, error)
+	Close()
+}
+
+type RunCaptureRuntime interface {
+	NewRunCapture(sessionID string) RunCapture
+}
+
+// IsOfflineCapture identifies reads that must never refresh a live session.
+func IsOfflineCapture(kind string) bool {
+	return kind == "capture.lookup" || kind == "capture.replay"
 }
 
 type CaptureLookup struct {

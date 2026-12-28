@@ -185,6 +185,9 @@ func (w *Workspace) startReserved(ctx context.Context, profileID string, p domai
 		display = maintenanceDisplayFor(profile.Engine)
 	}
 	resolvedProxyEntity, resolvedRuntimeProxy, resolvedProxySecret, err := w.resolveRuntimeProxyWithSecret(profile)
+	if err == nil {
+		err = validateCaptureMetadata(startOptions.Capture, origins, resolvedRuntimeProxy)
+	}
 	if err != nil {
 		unlockProxy()
 		w.lifecycleMu.Unlock()

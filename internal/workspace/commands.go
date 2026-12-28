@@ -54,8 +54,9 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 	}
 	// The mutation is committed. A failed summary refresh must never invite
 	// another dispatch or discard the original operation ID or private grant.
-	if !c.OmitState && c.Type != "capture.lookup" {
-		inspectLiveWindows := data.CaptureStats == nil && data.CaptureSummary == nil && data.Accounts == nil && data.AccountMatches == nil && data.CleanupPlan == nil
+	if !c.OmitState && !domain.IsOfflineCapture(c.Type) {
+		// Live refresh can correct window geometry. A report must not trigger it.
+		inspectLiveWindows := data.Identity == nil && data.CaptureStats == nil && data.CaptureSummary == nil && data.Accounts == nil && data.AccountMatches == nil && data.CleanupPlan == nil
 		state, stateErr := w.state(ctx, p, inspectLiveWindows)
 		if stateErr == nil {
 			out.State = &state
@@ -261,6 +262,8 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 		data.CaptureStats, err = w.captureStats(ctx, c.SessionID)
 	case "session.capture.export":
 		data, err = w.exportCapture(ctx, c, p)
+	case "capture.replay":
+		data.CaptureReplay, err = w.replayCapture(ctx, c)
 	case "capture.lookup":
 		data.CapturedResponse, err = w.lookupCapture(ctx, c)
 	case "session.files":

@@ -158,7 +158,7 @@ Use `--allowed-origin https://example.test` at CLI start, repeated for each perm
 
 A scoped browser can start at `about:blank`. Navigate to an allowed origin before evaluating. A denied frame returns `frame_out_of_scope`. A blocked navigation and an unexpected redirect both return `scope_violation`. The message distinguishes the requested and reached destinations and can include a safe origin. Inspect attention and the operation receipt before retrying. Each frame used by an expression must be in scope. After a startup redirect outside scope, the agent sees an origin-only warning when safe. Aperture withholds the excluded page listing and its top-level document address. Console messages and exceptions from excluded or unverified contexts are replaced with placeholders. A person can still review the live browser.
 
-For a retained transfer report or an approved public document, see [response evidence](response-evidence.md).
+For a retained transfer report or approved public documents, see [response evidence](response-evidence.md). A Task with `config.capture` requires admin approval of the exact revision using `captureRevision` on start and repeat. After completion, check `run.result.archive`. Run `aperture cli capture-replay ARTIFACT_ID` to list archived keys. Supply `-` and the exact GET key on stdin to read one offline. An MCP connection can use `aperture_capture` with `operation` set to `replay`. Never follow a cache miss with a live visit without separate authorization.
 
 Use the current session grant to evaluate an expression. The CLI and MCP adapter attach the saved lease and supply a request ID. Keep that ID when recovering a lost reply; inspect an uncertain operation before trying a different request.
 

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -60,12 +61,17 @@ func (r *rawHTTPResponse) headerValue(name string) string {
 }
 
 type Transport struct {
-	upstream Upstream
-	dialer   net.Dialer
-	auth     authCache
-	mu       sync.Mutex
-	conns    map[net.Conn]struct{}
-	closed   bool
+	// Aggregate proof only. Never keep challenge data, target names or
+	// credentials in evidence. CONNECT is opaque after the proxy response.
+	captureTunnelVerified   atomic.Bool
+	captureTunnelUnverified atomic.Bool
+	captureOpaqueProxyAuth  atomic.Bool
+	upstream                Upstream
+	dialer                  net.Dialer
+	auth                    authCache
+	mu                      sync.Mutex
+	conns                   map[net.Conn]struct{}
+	closed                  bool
 }
 
 func NewTransport(up Upstream) *Transport {
@@ -309,6 +315,11 @@ func (t *Transport) dialSOCKS5(ctx context.Context, targetHost string, targetPor
 		return nil, &ProxyConnectError{Category: fmt.Sprintf("socks5_status_%d", hdr[1]), Status: 502, Message: fmt.Sprintf("SOCKS5 proxy rejected CONNECT with code %d.", hdr[1])}
 	}
 	_ = conn.SetDeadline(time.Time{})
+	// Authenticated SOCKS5 only offers username/password, and the method,
+	// authentication response and CONNECT reply have all been verified.
+	if chosen[1] == 0x02 {
+		t.captureTunnelVerified.Store(true)
+	}
 	return conn, nil
 }
 
@@ -355,6 +366,14 @@ func (t *Transport) dialHTTPConnect(ctx context.Context, targetAddr string) (net
 			return nil, classifyNetErr(err, "HTTP CONNECT response")
 		}
 		if resp.StatusCode == 200 {
+			if len(resp.headerValues("Proxy-Authenticate")) != 0 || len(resp.headerValues("Proxy-Authentication-Info")) != 0 {
+				t.captureOpaqueProxyAuth.Store(true)
+			}
+			if strings.HasPrefix(authHeader, "Basic ") {
+				t.captureTunnelVerified.Store(true)
+			} else {
+				t.captureTunnelUnverified.Store(true)
+			}
 			stopDeadline()
 			_ = conn.SetDeadline(time.Time{})
 			if authHeader != "" && authScheme != "" {

@@ -86,7 +86,7 @@ func TestCommandContractFacts(t *testing.T) {
 	if CommandAuthority("session.files") != AuthorityRead {
 		t.Error("file inspection must stay a read operation")
 	}
-	if counts[AuthorityRead] != 22 || counts[AuthorityRun] != 27 || counts[AuthorityAdmin] != 45 || counts[AuthorityHuman] != 15 {
+	if counts[AuthorityRead] != 22 || counts[AuthorityRun] != 27 || counts[AuthorityAdmin] != 46 || counts[AuthorityHuman] != 15 {
 		t.Errorf("scope classification changed: %v", counts)
 	}
 	if CommandAuthority("not.a.command").Valid() || CommandAccepts("not.a.command", "lease") {

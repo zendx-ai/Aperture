@@ -3,6 +3,7 @@ import type { TaskLocator } from "./wave4.types";
 import type { EngineIdentity } from "./types";
 import type { InputMode } from "./types";
 import type { ExpectedProfile, Lease } from "./commands";
+import type { CapturePolicy } from "./capture.types";
 
 export interface RunLimits {
   activeSeconds: number;
@@ -91,6 +92,7 @@ export interface TaskConfig {
   collection: CollectionSpec;
   limits: RunLimits;
   allowedOrigins: string[];
+  capture?: CapturePolicy;
   inputMode: InputMode;
   formats: ("json" | "csv" | "markdown")[];
 }
@@ -144,6 +146,7 @@ export interface RunAttention {
   note?: string;
 }
 export interface RunCursor {
+  collectionStop?: string;
   url: string;
   nextUrl?: string;
   pageSequence: number;
@@ -158,6 +161,17 @@ export interface RunResult {
   artifactIds: string[];
   acceptedAt?: string;
   issues: string[];
+  archive?: {
+    status: "pending" | "saved" | "skipped" | "failed";
+    reason?: string;
+    artifactId?: string;
+    operationId?: string;
+    records?: number;
+    complete?: number;
+    storedBytes?: number;
+    truncated?: boolean;
+    reasons?: Record<string, number>;
+  };
 }
 export interface RunIdentity extends EngineIdentity {
   pageLoadingDigest?: string;
@@ -320,10 +334,12 @@ export type TaskCommand =
       type: "run.start";
       taskId: string;
       expectedProfile?: ExpectedProfile;
+      captureRevision?: number;
       input?: { taskRevision?: number };
       requestId: string;
     }
-  | { type: "run.repeat" | "run.pause" | "run.cancel"; runId: string; requestId: string }
+  | { type: "run.repeat"; runId: string; captureRevision?: number; requestId: string }
+  | { type: "run.pause" | "run.cancel"; runId: string; requestId: string }
   | { type: "run.get"; runId: string }
   | {
       type: "run.records" | "run.events";

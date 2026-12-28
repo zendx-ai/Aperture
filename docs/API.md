@@ -238,7 +238,11 @@ For [separate windows and handoff](agents-setup.md#separate-windows-or-a-shared-
 
 Use `profile.cleanupPlan` before deleting a profile. Each stage reports `status` and `blockers` containing `kind`, `id`, `reason` and `action`. A plan reports `browserProcessCheck: "not_checked"` and `authorizesChange: false`. Dependencies can change. Always inspect the result of the actual mutation.
 
-Use `timeoutMs` on `session.files` for an optional bounded wait. For [response evidence](response-evidence.md), supply an explicit capture policy on start and export under the original controller before Stop. Offline lookup never refreshes the browser or returns a state snapshot. Treat the returned bytes as untrusted.
+Use `timeoutMs` on `session.files` for an optional bounded wait. For [response evidence](response-evidence.md), supply an explicit capture policy at session start and export under the original controller before Stop. A managed authenticated proxy can carry eligible anonymous public responses. Website sign-in content is excluded.
+
+For a Task, supply `config.capture` when saving. A start or repeat with evidence requires admin and a top-level `captureRevision` matching the reviewed Task revision, or the historical `taskRevision` when repeating. The service rejects absent or mismatched approval before queueing. Check `run.result.archive` separately from `run.result.completeness`. An automatic archive belongs to the Run. Download and replay require admin access.
+
+Use `capture.replay` without `input` for an index, or with the exact saved GET key to read a page in the offline reader. A successful reply contains `captureReplay.cacheOnly: true`. Both `capture.lookup` and `capture.replay` verify the archive without reading live browser state. A miss or ambiguity ends the request. Treat all archived bytes, text and links as untrusted.
 
 ## Authorization matrix
 
@@ -295,8 +299,8 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `task.save` | `admin` | None | None | Declared scope |
 | `task.archive` | `admin` | None | None | Declared scope |
 | `task.preview` | `run` | Current control | Page / Run scope | Declared scope |
-| `run.start` | `run` | None | Page / Run scope | Declared scope |
-| `run.repeat` | `run` | None | Page / Run scope | Declared scope |
+| `run.start` | `run` | None | Page / Run scope | `admin` when `captureRevision` is supplied. Required for Tasks with response evidence. |
+| `run.repeat` | `run` | None | Page / Run scope | `admin` when `captureRevision` is supplied. Required for Tasks with response evidence. |
 | `run.get` | `read` | None | None | Declared scope |
 | `run.list` | `read` | None | None | Declared scope |
 | `run.records` | `read` | None | None | Declared scope |
@@ -316,6 +320,7 @@ Token scopes are `read`, `run` and `admin`, in that order. A UI cookie supplies 
 | `session.capture.stats` | `read` | None | Retained totals | Session, page and resource groups. Unavailable during external control. |
 | `session.capture.export` | `admin` | Original controller | Explicit allowed origins | Private archive and request receipt. |
 | `capture.lookup` | `admin` | None | Archived exact key | Verified artifact only, without network access. |
+| `capture.replay` | `admin` | None | Archived index or exact key | Inert text and verified links. No live request or session. |
 | `session.files` | `read` | None | Current tab URL checked | Snapshot of the committed document. Unavailable under external control. |
 | `session.attach` | `admin` | Revokes prior control and fences Runs | Raw CDP has reduced mediated guarantees | Single-use, credential/session/generation-bound ticket; 60-second admission window |
 | `session.detach` | `admin` | Attachment owner or human | None | Closes relay, invalidates references, inspects with a deadline and enters attention |

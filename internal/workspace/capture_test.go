@@ -179,9 +179,8 @@ func TestCaptureBudgetSpansRetainedExports(t *testing.T) {
 	}
 }
 
-func TestCaptureWorkspaceQuotaRetainsPriorEvidence(t *testing.T) {
-	// Seed the stored byte accounting without creating a 256 MiB test file.
-	dir := t.TempDir()
+func seedCaptureQuota(t *testing.T, dir string) domain.Artifact {
+	t.Helper()
 	seed, err := workspace.New(dir, newFake())
 	if err != nil {
 		t.Fatal(err)
@@ -200,6 +199,13 @@ func TestCaptureWorkspaceQuotaRetainsPriorEvidence(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return previous
+}
+
+func TestCaptureWorkspaceQuotaRetainsPriorEvidence(t *testing.T) {
+	// Seed the stored byte accounting without creating a 256 MiB test file.
+	dir := t.TempDir()
+	previous := seedCaptureQuota(t, dir)
 	w, err := workspace.New(dir, &captureFixture{fakeBrowser: newFake()})
 	if err != nil {
 		t.Fatal(err)
@@ -220,5 +226,42 @@ func TestCaptureWorkspaceQuotaRetainsPriorEvidence(t *testing.T) {
 	run(t, w, domain.Command{Type: "artifact.delete", ArtifactID: previous.ID}, agent)
 	if result := run(t, w, export, agent); result.Data.Artifact == nil {
 		t.Fatal("explicit deletion did not free workspace quota")
+	}
+}
+
+func TestProxyCaptureRejectsPrivateManifestFields(t *testing.T) {
+	b := newArchiveBrowser()
+	w, err := workspace.New(t.TempDir(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	const user, pass = "synthetic-proxy-user", "fixture-password"
+	profile := run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Archive", "proxyLine": "http://" + user + ":" + pass + "@proxy.test:8123", "startUrl": "about:blank"})}, human).Data.Profile
+	for _, tc := range []struct{ label, origin string }{
+		{pass, "https://example.test"},
+		{base64.RawURLEncoding.EncodeToString([]byte(user + ":" + pass)), "https://example.test"},
+		{"public", "https://" + user + ".example.test"},
+		{"public", "http://proxy.test:8123"},
+	} {
+		policy := &domain.CapturePolicy{Enabled: true, Variant: tc.label}
+		origins := []string{"https://example.test"}
+		if tc.origin != origins[0] {
+			origins = append(origins, tc.origin)
+		}
+		config := taskConfig(profile.ID)
+		config.Capture, config.AllowedOrigins = policy, origins
+		for _, cmd := range []domain.Command{
+			{Type: "task.save", RequestID: "test", Input: raw(map[string]any{"name": "Archive", "config": config})},
+			{Type: "session.start", ProfileID: profile.ID, Capture: policy, AllowedOrigins: &origins},
+		} {
+			_, err = w.Execute(t.Context(), cmd, human)
+			if code(err) != "validation_error" || strings.Contains(err.Error(), user) || strings.Contains(err.Error(), pass) {
+				t.Errorf("%s allowed private metadata or returned a sensitive error, code %q", cmd.Type, code(err))
+			}
+		}
+	}
+	if len(b.launches) != 0 {
+		t.Fatal("private metadata reached a launch")
 	}
 }

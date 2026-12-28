@@ -221,6 +221,16 @@ function recipeDetails(config: TaskConfig) {
       limits.maxPages +
       " pages.",
   ];
+  if (config.capture) {
+    const mode = config.capture.captureBodies ?? "none";
+    const scope =
+      mode === "none"
+        ? "metadata only"
+        : mode === "documents"
+          ? "eligible public documents"
+          : "eligible public documents and data responses";
+    info.push("Archive " + scope + " in Artifacts on completion.");
+  }
   if (collection.detail)
     info.push(
       "Open up to " +
@@ -408,13 +418,14 @@ export async function reviewManagement(
       title: "Run “" + task.name + "”",
       details,
       identifiers,
-      button: "Queue run",
+      button: detail.config.capture ? "Queue run and archive evidence" : "Queue run",
       completion: "Run queued. Follow its progress in Tasks.",
       command: {
         type: "run.start",
         taskId: task.id,
         expectedProfile,
         input: { taskRevision: task.revision },
+        ...(detail.config.capture ? { captureRevision: task.revision } : {}),
       },
     };
   }

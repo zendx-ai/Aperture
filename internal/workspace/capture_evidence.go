@@ -5,11 +5,32 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"aperture/internal/domain"
 	"aperture/internal/privatefs"
 	"aperture/internal/store"
 )
+
+// The non-secret label and scope are also included in the archive manifest.
+// Reject collisions with known transport credentials before storing either.
+func validateCaptureMetadata(policy *domain.CapturePolicy, origins []string, proxy *domain.RuntimeProxy) error {
+	if policy == nil || proxy == nil {
+		return nil
+	}
+	for _, secret := range domain.AppendCaptureProxySecrets(nil, proxy) {
+		if policy.Variant == secret || (len(secret) >= 4 && strings.Contains(policy.Variant, secret)) {
+			return fail("validation_error", "Choose a public capture variant unrelated to the proxy connection.", 400)
+		}
+		for _, origin := range origins {
+			_, host, _ := strings.Cut(origin, "://")
+			if strings.EqualFold(host, secret) || (len(secret) >= 4 && strings.Contains(strings.ToLower(origin), strings.ToLower(secret))) {
+				return fail("validation_error", "Choose capture origins unrelated to the proxy connection.", 400)
+			}
+		}
+	}
+	return nil
+}
 
 // The launch controller is generation one. A takeover, handoff or recovery
 // ends consent to export the buffer, even if a former owner later returns.
@@ -114,39 +135,16 @@ func (w *Workspace) exportCapture(ctx context.Context, c domain.Command, p domai
 	if replay != nil {
 		return *replay, nil
 	}
-	rt, ok := w.runtime.(domain.CaptureRuntime)
-	if !ok {
-		return data, fail("capture_unavailable", "This browser runtime cannot provide response evidence.", 409)
-	}
 	requestCtx, cancel, err := w.beginInput(ctx, s.ID, p, s.Generation, c.Lease)
 	if err != nil {
 		return data, err
 	}
 	defer cancel()
-	snapshot, err := rt.CaptureEvidence(requestCtx, s.ID, true)
-	if err != nil {
-		return data, asError(err)
-	}
-	if err = requestCtx.Err(); err != nil {
-		return data, asError(err)
-	}
-	var summary *domain.CaptureSummary
-	artifact, err := w.stageArtifact(requestCtx, domain.CaptureArchiveLimit, func(out io.Writer) error {
-		var writeErr error
-		summary, writeErr = writeCaptureArchive(requestCtx, out, s, snapshot)
-		return writeErr
-	})
+	artifact, summary, err := w.stageCapture(requestCtx, s, nil)
 	if err != nil {
 		return data, err
 	}
 	defer artifact.discard()
-	artifact.Kind = domain.CaptureArtifactKind
-	artifact.CapturedBodyBytes = summary.StoredBytes
-	artifact.Name = "capture-" + s.ID + ".jsonl.gz"
-	artifact.Owner = &domain.ArtifactOwner{Kind: "session", ID: s.ID}
-	artifact.ProfileID = new(s.ProfileID)
-	artifact.MIMEType = "application/gzip"
-	artifact.CreatedAt = now()
 	op := w.operation("", s, p, c.Type, "Exported response evidence", "succeeded")
 	op.CompletedAt = new(artifact.CreatedAt)
 	receipt := taskRequest{ArtifactID: artifact.ID, Capture: &captureReceipt{OperationID: op.ID, Summary: *summary}}
@@ -156,6 +154,64 @@ func (w *Workspace) exportCapture(ctx context.Context, c domain.Command, p domai
 	artifact.committed = true
 	w.publishOperation(op)
 	return domain.CommandData{Artifact: &artifact.Artifact, CaptureSummary: summary, OperationID: op.ID}, nil
+}
+
+func (w *Workspace) stageCapture(requestCtx context.Context, s domain.Session, run domain.RunCapture) (*stagedArtifact, *domain.CaptureSummary, error) {
+	rt, ok := w.runtime.(domain.CaptureRuntime)
+	if !ok {
+		return nil, nil, fail("capture_unavailable", "This browser runtime cannot provide response evidence.", 409)
+	}
+	var snapshot *domain.ResponseEvidence
+	var err error
+	if run != nil {
+		snapshot, err = run.Evidence(requestCtx)
+	} else {
+		snapshot, err = rt.CaptureEvidence(requestCtx, s.ID, true)
+	}
+	if err != nil {
+		if requestCtx.Err() != nil {
+			return nil, nil, asError(requestCtx.Err())
+		}
+		// A raw browser error may contain response data or an upstream URL.
+		return nil, nil, fail("capture_unavailable", "The browser could not provide response evidence.", 409)
+	}
+	if err = requestCtx.Err(); err != nil {
+		return nil, nil, asError(err)
+	}
+	var summary *domain.CaptureSummary
+	artifact, err := w.stageArtifact(requestCtx, domain.CaptureArchiveLimit, func(out io.Writer) error {
+		var writeErr error
+		summary, writeErr = writeCaptureArchive(requestCtx, out, s, snapshot)
+		return writeErr
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	artifact.Kind = domain.CaptureArtifactKind
+	artifact.CapturedBodyBytes = summary.StoredBytes
+	artifact.Name = "capture-" + s.ID + ".jsonl.gz"
+	artifact.Owner = &domain.ArtifactOwner{Kind: "session", ID: s.ID}
+	artifact.ProfileID = new(s.ProfileID)
+	artifact.MIMEType = "application/gzip"
+	artifact.CreatedAt = now()
+	return artifact, summary, nil
+}
+
+// Manual exports belong to a Session. Automatic evidence is deleted with
+// its Run, but still needs the original Session ID for scope and quota checks.
+func captureSessionID(a domain.Artifact) string {
+	if a.Owner == nil || a.Owner.ID == "" {
+		return ""
+	}
+	switch a.Owner.Kind {
+	case "session":
+		if a.CaptureSessionID == "" {
+			return a.Owner.ID
+		}
+	case "run":
+		return a.CaptureSessionID
+	}
+	return ""
 }
 
 // Publication shares the revocation fence and one transaction for capacity,
@@ -174,49 +230,56 @@ func (w *Workspace) commitCapture(ctx context.Context, c domain.Command, p domai
 		return fail("request_conflict", "Check the existing capture receipt before requesting another export.", 409)
 	}
 	return w.store.Transaction(func(tx *store.Tx) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var artifacts []domain.Artifact
-		if err := tx.List("artifact", &artifacts); err != nil {
-			return err
-		}
-		available := int64(domain.CaptureWorkspaceLimit)
-		remaining := session.Capture.MaxTotalBytes
-		for _, prior := range artifacts {
-			if prior.Kind != domain.CaptureArtifactKind {
-				continue
-			}
-			if prior.Bytes < 0 || prior.Bytes > available {
-				available = 0
-				break
-			}
-			available -= prior.Bytes
-			if prior.Owner != nil && prior.Owner.Kind == "session" && prior.Owner.ID == session.ID {
-				if prior.CapturedBodyBytes < 0 || prior.CapturedBodyBytes > remaining {
-					remaining = -1
-					break
-				}
-				remaining -= prior.CapturedBodyBytes
-			}
-		}
-		if artifact.CapturedBodyBytes > remaining {
-			return fail("capture_quota", "This export exceeds the remaining session budget. Reuse a saved export or review earlier evidence before deleting any.", 409)
-		}
-		if artifact.Bytes > available {
-			return fail("capture_quota", "The workspace evidence quota is full. Review saved exports before deleting any.", 409)
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := artifact.commit(tx); err != nil {
-			return err
-		}
-		if err := tx.Set("operation", op.ID, op, nil); err != nil {
+		if err := commitCaptureArtifact(ctx, tx, session, artifact, op); err != nil {
 			return err
 		}
 		return w.saveTaskRequestLocked(tx, c, p, receipt)
 	})
+}
+
+func commitCaptureArtifact(ctx context.Context, tx *store.Tx, session domain.Session, artifact *stagedArtifact, op domain.Operation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var artifacts []domain.Artifact
+	if err := tx.List("artifact", &artifacts); err != nil {
+		return err
+	}
+	available := int64(domain.CaptureWorkspaceLimit)
+	remaining := session.Capture.MaxTotalBytes
+	for _, prior := range artifacts {
+		if prior.Kind != domain.CaptureArtifactKind {
+			continue
+		}
+		if prior.Bytes < 0 || prior.Bytes > available {
+			available = 0
+			break
+		}
+		available -= prior.Bytes
+		if captureSessionID(prior) == session.ID {
+			if prior.CapturedBodyBytes < 0 || prior.CapturedBodyBytes > remaining {
+				remaining = -1
+				break
+			}
+			remaining -= prior.CapturedBodyBytes
+		}
+	}
+	if artifact.CapturedBodyBytes > remaining {
+		return fail("capture_quota", "This export exceeds the remaining session budget. Reuse a saved export or review earlier evidence before deleting any.", 409)
+	}
+	if artifact.Bytes > available {
+		return fail("capture_quota", "The workspace evidence quota is full. Review saved exports before deleting any.", 409)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := artifact.commit(tx); err != nil {
+		return err
+	}
+	if err := tx.Set("operation", op.ID, op, nil); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // Lookup reads a private artifact by ID only. There is no live session, page
@@ -230,19 +293,27 @@ func (w *Workspace) lookupCapture(ctx context.Context, c domain.Command) (*domai
 	if err != nil {
 		return nil, fail("validation_error", err.Error(), 400)
 	}
-	a, err := get[domain.Artifact](w.store, "artifact", c.ArtifactID, "Artifact not found.")
+	a, raw, err := w.readCaptureArchive(ctx, c.ArtifactID)
 	if err != nil {
 		return nil, err
 	}
-	if a.Kind != domain.CaptureArtifactKind || a.ID != c.ArtifactID || !filepath.IsLocal(a.ID) || filepath.Base(a.ID) != a.ID {
-		return nil, fail("artifact_not_found", "Capture artifact not found.", 404)
+	return lookupCaptureArchive(ctx, bytes.NewReader(raw), a, query)
+}
+
+func (w *Workspace) readCaptureArchive(ctx context.Context, id string) (domain.Artifact, []byte, error) {
+	a, err := get[domain.Artifact](w.store, "artifact", id, "Artifact not found.")
+	if err != nil {
+		return domain.Artifact{}, nil, err
+	}
+	if a.Kind != domain.CaptureArtifactKind || a.ID != id || !filepath.IsLocal(a.ID) || filepath.Base(a.ID) != a.ID {
+		return domain.Artifact{}, nil, fail("artifact_not_found", "Capture artifact not found.", 404)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return domain.Artifact{}, nil, err
 	}
 	raw, err := privatefs.ReadFile(filepath.Join(w.dataDir, "artifacts", a.ID), domain.CaptureArchiveLimit, true)
 	if err != nil {
-		return nil, fail("capture_unavailable", "The private capture file is unavailable or outside its limits.", 409)
+		return domain.Artifact{}, nil, fail("capture_unavailable", "The private capture file is unavailable or outside its limits.", 409)
 	}
-	return lookupCaptureArchive(ctx, bytes.NewReader(raw), a, query)
+	return a, raw, nil
 }

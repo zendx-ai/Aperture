@@ -126,7 +126,9 @@ For text collection, `aperture cli quick https://example.org --save-bandwidth --
 
 Use `files SESSION_ID --wait-ms 3000` for a document and `capture-stats SESSION_ID` for observed transfers across tabs. Check pending, unknown and dropped counts. Never claim exact proxy billing. For scoped `about:blank`, navigate to an allowed origin before evaluating. Review any destination error without automatically widening scope.
 
-Only with explicit permission to retain public content, start as admin with `--capture documents --allowed-origin ORIGIN`. Export under the original controller before release or Stop with `capture-export SESSION_ID --request-id REQUEST_ID`. Check `captureSummary` for unavailable bodies. For offline reuse, pass the exact JSON key to `capture-lookup ARTIFACT_ID -` on stdin. A miss ends the lookup. Never substitute a live visit. See [evidence recipes](references/full-feature-recipes.md#public-response-evidence).
+Only with permission to keep public responses, start as admin with `--capture documents --allowed-origin ORIGIN`. Export under the original controller before release or Stop with `capture-export SESSION_ID --request-id REQUEST_ID`. Check `captureSummary`. A proxy login never grants permission to save signed-in site data. For automatic archives, review `task.config.capture` and approve the exact Task revision with `captureRevision` on start or repeat.
+
+Use `capture-replay ARTIFACT_ID` for the offline index. Read one key on stdin with `capture-replay ARTIFACT_ID -` for inert text or `capture-lookup ARTIFACT_ID -` for bytes. MCP `aperture_capture` offers `replay` and `lookup`. A miss ends this lookup. Never substitute a live visit. See [evidence recipes](references/full-feature-recipes.md#public-response-evidence).
 
 ### Handoff to a person
 

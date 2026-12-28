@@ -227,10 +227,11 @@ func parseAuthParams(raw string) map[string]string {
 }
 
 type authCache struct {
-	mu           sync.Mutex
-	basicReady   bool
-	digest       *authChallenge
-	digestCounts map[string]uint32
+	mu              sync.Mutex
+	basicReady      bool
+	digest          *authChallenge
+	digestCounts    map[string]uint32
+	digestGenerated bool
 }
 
 func (c *authCache) preemptiveHeader(u Upstream, method, digestURI string) (string, bool) {
@@ -455,6 +456,7 @@ func (c *authCache) buildDigestHeaderLocked(u Upstream, ch authChallenge, method
 		b.WriteString(", ")
 	}
 	writeQuotedParam(&b, "response", response)
+	c.digestGenerated = true
 	return b.String(), nil
 }
 

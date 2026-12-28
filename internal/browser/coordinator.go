@@ -38,6 +38,9 @@ func (c targetSession) GetContext() context.Context         { return c.ctx }
 
 // send writes req now when the ordered socket is available and returns the wait for its reply.
 func (c targetSession) send(req proto.Request) func(context.Context) error {
+	if err := checkIdentityRead(c.ctx, req.ProtoReq(), req); err != nil {
+		return func(context.Context) error { return err }
+	}
 	if c.browser == nil || c.browser.sendCDP == nil {
 		return func(ctx context.Context) error {
 			if c.browser == nil || c.browser.browser == nil {
@@ -394,6 +397,9 @@ func (s *running) configureTarget(parent context.Context, t *coordinatedTarget) 
 		t.err = err
 		s.terminateForIdentityFailure()
 		return
+	}
+	if t.included && (t.info.Type == "page" || t.info.Type == "iframe") && s.captureRequested() {
+		s.configureCaptureDurability(parent, t.session)
 	}
 	if collect != nil {
 		collecting, stop := context.WithTimeout(parent, 2*time.Second)

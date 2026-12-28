@@ -84,6 +84,7 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 	commands[domain.AuthorityAdmin] = append(commands[domain.AuthorityAdmin],
 		`{"type":"session.capture.export","sessionId":"missing","requestId":"export"}`,
 		`{"type":"capture.lookup","artifactId":"missing","input":{"method":"GET","url":"https://example.test/record","resource":"document"}}`,
+		`{"type":"capture.replay","artifactId":"missing"}`,
 		`{"type":"account.list","profileId":"missing","omitState":true}`,
 		`{"type":"account.save","profileId":"missing","input":{"platform":"Fixture Portal","username":"Tester"},"omitState":true}`,
 		`{"type":"account.remove","profileId":"missing","input":{"id":"missing","expectedRevision":1},"omitState":true}`,
@@ -113,6 +114,8 @@ func TestHTTPAuthorityMatrix(t *testing.T) {
 		}
 	}
 	cases = append(cases,
+		matrixCase{"archive Task", "POST", "/api/command", `{"type":"run.start","taskId":"missing","captureRevision":1,"requestId":"archive-start"}`, domain.AuthorityAdmin},
+		matrixCase{"archive repeat", "POST", "/api/command", `{"type":"run.repeat","runId":"missing","captureRevision":1,"requestId":"archive-repeat"}`, domain.AuthorityAdmin},
 		matrixCase{"capture start", "POST", "/api/command", `{"type":"session.start","profileId":"missing","capture":{"enabled":true},"allowedOrigins":["https://example.test"]}`, domain.AuthorityAdmin},
 		matrixCase{"capture quick", "POST", "/api/command", `{"type":"session.quick","capture":{"enabled":true}}`, domain.AuthorityAdmin},
 		matrixCase{"capacity", "GET", "/api/state/capacity", "", domain.AuthorityRead},

@@ -35,7 +35,10 @@ export function WhatSitesSeePanel({
       setLoading(true);
       setError("");
       try {
-        const res = await query({ type: "profile.identity", profileId: profile.id }, signal);
+        const res = await query(
+          { type: "profile.identity", profileId: profile.id, omitState: true },
+          signal,
+        );
         if (!signal?.aborted && res.data.identity) {
           setReport(res.data.identity);
         }

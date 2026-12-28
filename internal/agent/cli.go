@@ -31,6 +31,7 @@ const Usage = `Aperture CLI
   capture-stats <session-id>
   capture-export <session-id> [--request-id ID]
   capture-lookup <artifact-id> -
+  capture-replay <artifact-id> [-]
   loading preview - | loading block <profile-id> - | loading set <profile-id> - | loading reset <profile-id>
   overrides <session-id> list | source <source-id> | disable <source-id> | clear | discard
   overrides <session-id> preview-file <source-id> <file or -> | preview-replace <source-id> -
@@ -55,21 +56,22 @@ const Usage = `Aperture CLI
   tasks [search]
   task-defaults
   task <task-id>
-  task-save <task-input-json>
-  run <task-id>
+  task-save <task-input-json|->
+  run <task-id> [--capture-revision N]
   runs [task-id]
   run-status <run-id>
   records <run-id> [cursor]
   events <run-id> [cursor]
   compare <run-id> [baseline-run-id]
-  repeat|pause|cancel <run-id>
+  repeat <run-id> [--capture-revision N]
+  pause|cancel <run-id>
   resume <run-id> <epoch> [note]
   run-export <run-id> <json|csv|markdown>
   command <command-json>
   command -    read one JSON command from stdin (up to 2 MiB). Use for private inputs.
 
 Open the Aperture workspace first. APERTURE_URL, APERTURE_DATA_DIR and APERTURE_CLIENT select the connection. Account commands with - read private JSON from stdin. Declared submissions use proposal.create; review pending proposals in the app.
-Admins can opt in to response evidence for authorized public content. Use command - for advanced capture settings. Export and lookup require an admin connection. Export also requires the current control grant. Lookup reads a JSON key with method GET, url, resource (document, xhr or fetch) and optional variant from stdin.
+Admins can opt in to response evidence for authorized public content. Use command - for advanced capture settings. Export, lookup and offline replay require an admin connection. For a Task with response evidence, review its saved policy and pass --capture-revision N on run or repeat with admin access. Export also requires the current control grant. Lookup reads a JSON key with method GET, url, resource (document, xhr or fetch) and optional variant from stdin.
 `
 
 func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) error {
@@ -203,7 +205,7 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		command, err = cliDiagnosticCommand(args[0], args[1:])
 	case "files":
 		command, err = cliFiles(args[1:])
-	case "capture-stats", "capture-export", "capture-lookup":
+	case "capture-stats", "capture-export", "capture-lookup", "capture-replay":
 		command, err = cliCapture(args[0], args[1:], os.Stdin)
 	case "act":
 		command, err = cliActCommand(args[1:])
@@ -234,17 +236,32 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 	case "task":
 		command, err = taskCommand(taskToolInput{Operation: "get", TaskID: arg(1)})
 	case "task-save":
+		if len(args) != 2 {
+			return fmt.Errorf("task-save expects a JSON object or - for stdin")
+		}
 		command.Type = "task.save"
-		var input any
-		if err := domain.DecodeStrict(strings.NewReader(arg(1)), &input); err != nil {
-			return err
+		// Keep the original JSON so the service can reject duplicate opt-ins.
+		if arg(1) == "-" {
+			command.Input, err = privateJSONInput(os.Stdin, &json.RawMessage{})
+		} else {
+			err = domain.DecodeStrict(strings.NewReader(arg(1)), &command.Input)
 		}
-		command.Input = jsonInput(input)
-	case "run":
-		if len(args) != 2 || strings.TrimSpace(arg(1)) == "" || strings.HasPrefix(arg(1), "-") {
-			return fmt.Errorf("run expects just TASK_ID. For review guards use command - with a run.start payload")
+	case "run", "repeat":
+		if (len(args) != 2 && len(args) != 4) || strings.TrimSpace(arg(1)) == "" || strings.HasPrefix(arg(1), "-") || (len(args) == 4 && args[2] != "--capture-revision") {
+			return fmt.Errorf("%s expects an ID and optional --capture-revision N", args[0])
 		}
-		command, err = runCommand(runToolInput{Operation: "start", TaskID: arg(1)})
+		in := runToolInput{Operation: "start", TaskID: arg(1)}
+		if args[0] == "repeat" {
+			in = runToolInput{Operation: "repeat", RunID: arg(1)}
+		}
+		if len(args) == 4 {
+			v, e := strconv.Atoi(args[3])
+			if e != nil || v < 1 {
+				return fmt.Errorf("--capture-revision requires the positive revision reviewed for this Run")
+			}
+			in.CaptureRevision = &v
+		}
+		command, err = runCommand(in)
 	case "runs":
 		command, err = runOutputCommand(runOutputInput{View: "list", TaskID: arg(1)})
 	case "run-status":
@@ -253,7 +270,7 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		command, err = runOutputCommand(runOutputInput{View: args[0], RunID: arg(1), Cursor: arg(2)})
 	case "compare":
 		command, err = runOutputCommand(runOutputInput{View: "compare", RunID: arg(1), BaselineRunID: arg(2)})
-	case "repeat", "pause", "cancel":
+	case "pause", "cancel":
 		if len(args) != 2 || strings.TrimSpace(arg(1)) == "" || strings.HasPrefix(arg(1), "-") {
 			return fmt.Errorf("%s expects only RUN_ID", args[0])
 		}

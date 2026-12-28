@@ -525,6 +525,7 @@ type ArtifactOwner struct {
 	ID   string `json:"id"`
 }
 type Artifact struct {
+	CaptureSessionID  string         `json:"captureSessionId,omitempty"`
 	CapturedBodyBytes int64          `json:"capturedBodyBytes,omitempty"`
 	SkippedFrames     int            `json:"skippedFrames,omitempty"`
 	SHA256            string         `json:"sha256,omitempty"`
@@ -612,6 +613,7 @@ type WorkspaceState struct {
 	Version             string                        `json:"version"`
 }
 type CommandData struct {
+	CaptureReplay    *CaptureReplay      `json:"captureReplay,omitempty"`
 	CaptureStats     *CaptureStats       `json:"captureStats,omitempty"`
 	CaptureSummary   *CaptureSummary     `json:"captureSummary,omitempty"`
 	CapturedResponse *CapturedResponse   `json:"capturedResponse,omitempty"`
@@ -693,6 +695,7 @@ type ExpectedProfile struct {
 }
 
 type Command struct {
+	CaptureRevision  *int                  `json:"captureRevision,omitempty"`
 	Capture          *CapturePolicy        `json:"capture,omitempty"`
 	PageLoading      *PageLoading          `json:"pageLoading,omitempty"`
 	ExpectedProfile  *ExpectedProfile      `json:"expectedProfile,omitempty"`

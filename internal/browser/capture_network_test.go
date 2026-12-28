@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -71,7 +72,9 @@ func TestCaptureRequestAndResponseProofRejectAmbiguity(t *testing.T) {
 	opaque.Headers = proto.NetworkHeaders{"Sec-Fetch-Mode": gson.New("no-cors"), "Sec-Fetch-Site": gson.New("same-site")}
 	credential := anonymous
 	credential.Headers = proto.NetworkHeaders{"Sec-Fetch-Mode": gson.New("cors"), "X-API-Key": gson.New("api-fixture")}
-	for _, req := range []proto.NetworkRequestWillBeSentExtraInfo{missing, cookie, partitioned, opaque, credential} {
+	proxyAuth := anonymous
+	proxyAuth.Headers = proto.NetworkHeaders{"Sec-Fetch-Mode": gson.New("cors"), "Proxy-Authorization": gson.New("Basic synthetic-browser-proxy-header")}
+	for _, req := range []proto.NetworkRequestWillBeSentExtraInfo{missing, cookie, partitioned, opaque, credential, proxyAuth} {
 		if captureRequestExtra(req).RequestPublic {
 			t.Fatal("insufficient actual network evidence allowed a body read")
 		}
@@ -110,12 +113,25 @@ func TestCaptureBodyRepresentationAndSize(t *testing.T) {
 func TestCaptureAddressRejectsEncodedUnsafePaths(t *testing.T) {
 	redactor := domain.NewDiagnosticRedactor("sample-private-value")
 	for _, path := range []string{"/x%00y", "/%FF", "/%5Bredacted%5D", "/sample%2Dprivate-value", "/fixture?query", "/fixture#fragment"} {
-		if address, ok := captureAddress("https://public.test"+path, redactor); ok {
+		if address, ok := captureAddress("https://public.test"+path, redactor, false); ok {
 			t.Errorf("unsafe path retained: %q", address)
 		}
 	}
-	if address, ok := captureAddress("https://public.test:443/public", redactor); !ok || address != "https://public.test/public" {
+	if address, ok := captureAddress("https://public.test:443/public", redactor, false); !ok || address != "https://public.test/public" {
 		t.Fatalf("canonical approved address: %q, %v", address, ok)
+	}
+}
+
+func TestCaptureProxyAddressRejectsWrappedCredential(t *testing.T) {
+	const password = "synthetic-proxy-password"
+	redactor := domain.NewDiagnosticRedactor(domain.AppendCaptureProxySecrets(nil, &domain.RuntimeProxy{
+		Server: "http://127.0.0.1:9000", Username: "synthetic-user", Password: password,
+	})...)
+	reflected := base64.RawURLEncoding.EncodeToString([]byte("reflected " + password + " fragment"))
+	for _, path := range []string{"/nested/" + reflected, "/synthetic%252Dproxy%252Dpassword", "/%26%23x73%3Bynthetic-proxy-password"} {
+		if _, ok := captureAddress("http://127.0.0.1:8000"+path, redactor, true); ok {
+			t.Error("a reflected proxy credential made it into the capture address")
+		}
 	}
 }
 
@@ -124,7 +140,7 @@ func TestCaptureNamesProxyCredentialExclusion(t *testing.T) {
 	record := domain.CaptureRecord{Resource: "document", MIMEType: "text/html", URL: "https://public.test/"}
 	policy := &domain.CapturePolicy{Enabled: true, CaptureBodies: "all"}
 	entry := domain.DiagnosticEntry{File: domain.FileEvidence{Capture: &domain.FileCaptureEvidence{}}}
-	s.captureBody(t.Context(), policy, entry, nil, &record, nil, nil)
+	s.captureBody(t.Context(), policy, entry, nil, &record, nil)
 	if record.State != "skipped_by_policy" || record.Reason != "proxy_credentials" || record.SHA256 != "" {
 		t.Fatalf("proxy exclusion: %+v", record)
 	}
@@ -194,5 +210,46 @@ func TestCaptureCancellationBoundsStalledTransport(t *testing.T) {
 	case call := <-transport.started:
 		t.Fatalf("unexpected second CDP request: %v", call)
 	default:
+	}
+}
+
+func TestProxyDiagnosticAddressesGuardReflectedCredentials(t *testing.T) {
+	const id = "proxy-redaction"
+	const secret = "fictional-proxy-key"
+	s := &running{input: domain.RuntimeLaunch{Proxy: &domain.RuntimeProxy{Server: "http://proxy.test:8123", Username: "fictional-user", Password: secret}}}
+	runtime := &Runtime{sessions: map[string]*running{id: s}}
+	d := s.diagnosticsLocked()
+	hidden := "https://example.test/encoded/" + base64.RawURLEncoding.EncodeToString([]byte("value="+secret))
+	plain := "https://example.test/caf%C3%A9/%E8%8C%B6"
+	for _, address := range []string{hidden, plain} {
+		d.append(domain.DiagnosticEntry{PageID: "tab", URL: d.redactor.URL(address), File: domain.FileEvidence{HTTP: true, Loader: "document"}}, true)
+	}
+	network, err := runtime.Network(t.Context(), id, domain.DiagnosticQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := s.filesForDocument("tab", &proto.PageFrame{URL: hidden, LoaderID: "document"})
+	if len(network.Items) != 2 || len(page.Items) != 2 || network.Items[0].URL != "[redacted URL]" || page.Items[0].URL != "[redacted URL]" || page.URL != "[redacted URL]" || page.Items[0].BlockRule != nil {
+		t.Fatal("a wrapped proxy credential remained in a read-only output")
+	}
+	if network.Items[1].URL != plain || page.Items[1].URL != plain {
+		t.Fatal("a public address was lost")
+	}
+}
+
+func TestCaptureAddressPreservesUnicodeWithoutExposingSecrets(t *testing.T) {
+	redactor := domain.NewDiagnosticRedactor("café-secret")
+	for _, proxied := range []bool{true, false} {
+		for _, path := range []string{"caf%C3%A9", "%E8%8C%B6", "%F0%9F%8D%B5"} {
+			raw := "https://example.test/" + path
+			if got, ok := captureAddress(raw, redactor, proxied); !ok || got != raw {
+				t.Errorf("safe path lost: %s, proxied=%v", path, proxied)
+			}
+		}
+		for _, path := range []string{"caf%C3%A9-secret", "caf%C3%A9%2Dsecret", "api_key%3Dsecret", "unsafe%3Fprivate", "unsafe%23fragment", "a%20b//name:pass@host.test", "a%20b//o%27neil:private@host.test", "a/%2F%2Fa%27b:private%40host.test"} {
+			if _, ok := captureAddress("https://example.test/"+path, redactor, proxied); ok {
+				t.Errorf("private path admitted, proxied=%v", proxied)
+			}
+		}
 	}
 }

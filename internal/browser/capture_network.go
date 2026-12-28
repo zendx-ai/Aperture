@@ -1,16 +1,21 @@
 package browser
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"html"
 	"mime"
-	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"aperture/internal/domain"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 )
+
+const captureDurableMethod = "Network.configureDurableMessages"
 
 type captureRequestKey struct {
 	target proto.TargetSessionID
@@ -54,23 +59,99 @@ func captureNetworkEnable(launch domain.RuntimeLaunch) proto.NetworkEnable {
 	}
 }
 
-func captureAddress(raw string, redactor *domain.DiagnosticRedactor) (string, bool) {
-	address, err := domain.CaptureURL(raw)
-	if err != nil || redactor.Degraded() || redactor.URL(raw) != raw || redactor.Text(raw) != raw {
+// Chromium normally drops response bodies when a navigation replaces the
+// renderer. Configure its bounded, session-only buffer after target resume.
+// Waiting for a durable Network.enable on a paused target can deadlock.
+func (s *running) configureCaptureDurability(ctx context.Context, id proto.TargetSessionID) {
+	limits := captureNetworkEnable(s.input)
+	if limits.MaxTotalBufferSize == nil {
+		return
+	}
+	enable, stop := context.WithTimeout(ctx, targetSetupTimeout)
+	defer stop()
+	_, err := targetSession{s, id, enable}.Call(enable, string(id), captureDurableMethod, limits)
+	if err != nil {
+		// Older runtimes can still export the current page. Report the reduced
+		// coverage without storing response bodies in the diagnostic stream.
+		s.diagnosticMu.Lock()
+		s.diagnosticsLocked().captureBufferLimited = true
+		s.diagnosticMu.Unlock()
+	}
+}
+
+func captureAddress(raw string, redactor *domain.DiagnosticRedactor, proxyCredentials bool) (string, bool) {
+	address, decoded, ok := redactor.CaptureAddress(raw)
+	if !ok {
 		return "", false
 	}
-	decoded, err := url.PathUnescape(raw)
-	if err != nil || !utf8.ValidString(decoded) || strings.ContainsFunc(decoded, unicode.IsControl) ||
-		strings.Contains(strings.ToLower(decoded), "[redacted") || domain.PublicURL(decoded) != decoded || redactor.Text(decoded) != decoded {
-		return "", false
+	if proxyCredentials {
+		// A slash can be either a path separator or part of a base64 value.
+		// Inspect the whole address and the separate path segments.
+		for _, text := range append(strings.Split(decoded, "/"), decoded) {
+			if !captureEncodedContentSafe(context.Background(), text, redactor) {
+				return "", false
+			}
+		}
 	}
 	return address, !redactor.Degraded()
+}
+
+var captureTextEscape = regexp.MustCompile(`(?i)%[0-9a-f]{2}|\\x[0-9a-f]{2}|\\u(?:d[89ab][0-9a-f]{2}\\ud[c-f][0-9a-f]{2}|[0-9a-f]{4})`)
+var captureBase64Text = regexp.MustCompile(`[A-Za-z0-9+/_-]{4,}`)
+
+// Match common reflected text representations while retaining browser bytes
+// unchanged. If escaping is still changing at the bound, omit the evidence.
+func captureEncodedContentSafe(ctx context.Context, text string, redactor *domain.DiagnosticRedactor) bool {
+	for range 4 {
+		if !captureBase64ContentSafe(ctx, text, redactor) {
+			return false
+		}
+		decoded := html.UnescapeString(captureTextEscape.ReplaceAllStringFunc(text, func(escape string) string {
+			if escape[0] == '%' || escape[1] == 'x' || escape[1] == 'X' {
+				value, _ := strconv.ParseUint(escape[len(escape)-2:], 16, 8)
+				return string([]byte{byte(value)})
+			}
+			var decoded string
+			if json.Unmarshal([]byte(`"`+escape+`"`), &decoded) == nil {
+				return decoded
+			}
+			return escape
+		}))
+		if decoded == text {
+			return true
+		}
+		if !redactor.AllowsEvidence(ctx, decoded) {
+			return false
+		}
+		text = decoded
+	}
+	return false
+}
+
+func captureBase64ContentSafe(ctx context.Context, text string, redactor *domain.DiagnosticRedactor) bool {
+	for ctx.Err() == nil && !redactor.Degraded() {
+		match := captureBase64Text.FindStringIndex(text)
+		if match == nil {
+			return true
+		}
+		token := text[match[0]:match[1]]
+		text = text[match[1]:]
+		encoding := base64.RawStdEncoding
+		if strings.ContainsAny(token, "_-") {
+			encoding = base64.RawURLEncoding
+		}
+		decoded, err := encoding.DecodeString(token)
+		if err == nil && !redactor.AllowsEvidence(ctx, strings.ToValidUTF8(string(decoded), "\x00")) {
+			return false
+		}
+	}
+	return false
 }
 
 func (d *sessionDiagnostics) captureStart(page string, target proto.TargetSessionID, e proto.NetworkRequestWillBeSent) *domain.FileCaptureEvidence {
 	// Use the original address here. The diagnostic URL drops queries and
 	// credentials, and therefore cannot prove their absence.
-	_, safe := captureAddress(e.Request.URL, d.redactor)
+	_, safe := captureAddress(e.Request.URL, d.redactor, d.captureProxyCredentials)
 	key := captureRequestKey{target, e.RequestID}
 	extra := d.captureEarly[key]
 	delete(d.captureEarly, key)
@@ -93,8 +174,8 @@ func (d *sessionDiagnostics) captureResponse(entry *domain.DiagnosticEntry, e pr
 	if c == nil {
 		return
 	}
-	address, safe := captureAddress(e.Response.URL, d.redactor)
-	request, requestSafe := captureAddress(entry.URL, d.redactor)
+	address, safe := captureAddress(e.Response.URL, d.redactor, d.captureProxyCredentials)
+	request, requestSafe := captureAddress(entry.URL, d.redactor, d.captureProxyCredentials)
 	kind := strings.ToLower(strings.TrimSpace(e.Response.MIMEType))
 	if captureMIME(kind) {
 		c.MIME = kind

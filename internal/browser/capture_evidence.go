@@ -7,12 +7,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"aperture/internal/domain"
+	"aperture/internal/proxyrelay"
 	"github.com/go-rod/rod/lib/proto"
 )
 
@@ -25,7 +28,40 @@ func (s *running) captureRequested() bool {
 	return s.input.Capture != nil && s.input.Capture.Enabled && len(s.input.AllowedOrigins) > 0
 }
 
+func (s *running) captureHasProxyCredentials() bool {
+	proxy := s.input.Proxy
+	return proxy != nil && (proxy.Username != "" || proxy.Password != "")
+}
+
+func (s *running) captureRelay() *proxyrelay.Relay {
+	if !s.captureHasProxyCredentials() || !s.input.Profile.Engine.IsNative() {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return nil
+	}
+	return s.proxyRelay
+}
+
+func captureRelayPeer(relay *proxyrelay.Relay, response *proto.NetworkResponse) bool {
+	if relay == nil || response.RemotePort == nil || response.ConnectionID <= 0 {
+		return false
+	}
+	peer := net.JoinHostPort(response.RemoteIPAddress, strconv.Itoa(*response.RemotePort))
+	return relay.Addr() == "http://"+peer && captureRouteVerified(relay.CaptureState(), response.URL)
+}
+
+func captureRouteVerified(state proxyrelay.CaptureState, address string) bool {
+	return state.HTTP && strings.HasPrefix(address, "http://") || state.HTTPS && strings.HasPrefix(address, "https://")
+}
+
 func (r *Runtime) CaptureEvidence(ctx context.Context, sessionID string, export bool) (*domain.ResponseEvidence, error) {
+	return r.captureEvidence(ctx, sessionID, export, "", nil)
+}
+
+func (r *Runtime) captureEvidence(ctx context.Context, sessionID string, export bool, pageID string, held *runCapture) (*domain.ResponseEvidence, error) {
 	s, err := r.get(sessionID)
 	if err != nil {
 		return nil, err
@@ -37,9 +73,19 @@ func (r *Runtime) CaptureEvidence(ctx context.Context, sessionID string, export 
 	if err != nil {
 		policy = nil
 	}
-	result, entries, redactor, redactionEpoch := s.captureSnapshot(sessionID, export, policy)
+	result, entries, redactor, redactionEpoch := s.captureSnapshot(sessionID, export, policy, pageID)
 	if !export || policy == nil {
 		return result, nil
+	}
+	if s.captureHasProxyCredentials() {
+		relay := s.captureRelay()
+		if relay == nil {
+			return result, nil
+		}
+		if !relay.CaptureState().KnownAuthMaterial {
+			result.Truncated = true
+			return result, nil
+		}
 	}
 
 	origins := make(map[string]bool, len(s.input.AllowedOrigins))
@@ -50,12 +96,12 @@ func (r *Runtime) CaptureEvidence(ctx context.Context, sessionID string, export 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	deadline, cancel := context.WithTimeout(ctx, captureExportTimeout)
 	defer cancel()
-	var stored int64
+	batch := captureBatch{bodies: result.Bodies, held: held}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		address, safe := captureAddress(entry.URL, redactor)
+		address, safe := captureAddress(entry.URL, redactor, s.captureHasProxyCredentials())
 		if !safe {
 			continue
 		}
@@ -76,7 +122,7 @@ func (r *Runtime) CaptureEvidence(ctx context.Context, sessionID string, export 
 			StartedAt: entry.StartedAt, FinishedAt: entry.FinishedAt,
 			EncodedBytes: file.TransferBytes, DecodedBytes: file.BodyBytes,
 		}
-		s.captureBody(deadline, policy, entry, redactor, &record, result.Bodies, &stored)
+		s.captureBody(deadline, policy, entry, redactor, &record, &batch)
 		result.Truncated = result.Truncated || record.State == "truncated"
 		result.Records = append(result.Records, record)
 	}
@@ -84,7 +130,7 @@ func (r *Runtime) CaptureEvidence(ctx context.Context, sessionID string, export 
 	return result, ctx.Err()
 }
 
-func (s *running) captureSnapshot(sessionID string, export bool, policy *domain.CapturePolicy) (*domain.ResponseEvidence, []domain.DiagnosticEntry, *domain.DiagnosticRedactor, uint64) {
+func (s *running) captureSnapshot(sessionID string, export bool, policy *domain.CapturePolicy, onlyPage string) (*domain.ResponseEvidence, []domain.DiagnosticEntry, *domain.DiagnosticRedactor, uint64) {
 	s.diagnosticMu.Lock()
 	defer s.diagnosticMu.Unlock()
 	d := s.diagnosticsLocked()
@@ -97,9 +143,12 @@ func (s *running) captureSnapshot(sessionID string, export bool, policy *domain.
 	if export && policy != nil {
 		result.Records = []domain.CaptureRecord{}
 		result.Bodies = map[string][]byte{}
-		result.Truncated = d.networkDropped > 0 || d.captureUncertain
+		result.Truncated = d.networkDropped > 0 || d.captureUncertain || d.captureBufferLimited
 	}
 	for pageID, page := range d.pages {
+		if onlyPage != "" && pageID != onlyPage {
+			continue
+		}
 		for _, entry := range page.network.items {
 			if !entry.File.HTTP {
 				continue
@@ -131,7 +180,21 @@ func (s *running) finishCapture(result *domain.ResponseEvidence, redactionEpoch 
 	defer s.diagnosticMu.Unlock()
 	d := s.diagnosticsLocked()
 	s.diagnosticDropsLocked(d)
-	if d.captureRedactionEpoch != redactionEpoch || d.redactor.Degraded() {
+	knownAuthMaterial, verified := true, true
+	if s.captureHasProxyCredentials() {
+		var state proxyrelay.CaptureState
+		if relay := s.captureRelay(); relay != nil {
+			state = relay.CaptureState()
+		}
+		knownAuthMaterial = state.KnownAuthMaterial
+		for _, record := range result.Records {
+			if record.State == "complete" && !captureRouteVerified(state, record.URL) {
+				verified = false
+				break
+			}
+		}
+	}
+	if d.captureRedactionEpoch != redactionEpoch || d.redactor.Degraded() || !knownAuthMaterial {
 		// A newly registered secret may be in an already selected address or
 		// body. The transfer totals contain neither, so keep the totals only.
 		clear(result.Records)
@@ -140,16 +203,19 @@ func (s *running) finishCapture(result *domain.ResponseEvidence, redactionEpoch 
 		result.Truncated = true
 		return
 	}
-	if d.captureUncertain {
+	if d.captureUncertain || !verified {
 		clear(result.Bodies)
-		result.Truncated = true
 		for i := range result.Records {
 			record := &result.Records[i]
 			if record.State == "complete" {
-				record.State, record.Reason = "skipped_by_policy", "network_evidence_changed"
+				record.State, record.Reason = "skipped_by_policy", "proxy_credentials"
+				if d.captureUncertain {
+					record.Reason = "network_evidence_changed"
+				}
 				record.SHA256, record.Representation, record.StoredBytes = "", "", 0
 			}
 		}
+		result.Truncated = result.Truncated || d.captureUncertain
 	}
 }
 
@@ -159,7 +225,7 @@ func addCaptureTotal(group map[string]domain.TransferTotals, key string, file do
 	group[key] = total
 }
 
-func (s *running) captureBody(ctx context.Context, policy *domain.CapturePolicy, entry domain.DiagnosticEntry, redactor *domain.DiagnosticRedactor, record *domain.CaptureRecord, bodies map[string][]byte, stored *int64) {
+func (s *running) captureBody(ctx context.Context, policy *domain.CapturePolicy, entry domain.DiagnosticEntry, redactor *domain.DiagnosticRedactor, record *domain.CaptureRecord, batch *captureBatch) {
 	c := entry.File.Capture
 	switch {
 	case !policy.AllowsBody(record.Resource, record.MIMEType):
@@ -168,7 +234,7 @@ func (s *running) captureBody(ctx context.Context, policy *domain.CapturePolicy,
 		record.State, record.Reason = "skipped_by_policy", "redirect"
 	case entry.File.ServiceWorker || entry.File.Cached:
 		record.State, record.Reason = "skipped_by_policy", "non_network_response"
-	case s.input.Proxy != nil && (s.input.Proxy.Username != "" || s.input.Proxy.Password != ""):
+	case !s.captureProxyBodyAllowed(record.URL):
 		record.State, record.Reason = "skipped_by_policy", "proxy_credentials"
 	case s.captureLocalResponse(entry, record.URL):
 		record.State, record.Reason = "skipped_by_policy", "local_response"
@@ -183,8 +249,18 @@ func (s *running) captureBody(ctx context.Context, policy *domain.CapturePolicy,
 	case ctx.Err() != nil:
 		record.State, record.Reason = "truncated", "export_time_limit"
 	default:
-		s.readCaptureBody(ctx, policy, entry, redactor, record, bodies, stored)
+		s.readCaptureBody(ctx, policy, entry, redactor, record, batch)
 	}
+}
+
+func (s *running) captureProxyBodyAllowed(address string) bool {
+	if !s.captureHasProxyCredentials() {
+		return true
+	}
+	if relay := s.captureRelay(); relay != nil {
+		return captureRouteVerified(relay.CaptureState(), address)
+	}
+	return false
 }
 
 func publicCaptureResponse(c *domain.FileCaptureEvidence, resource string) bool {
@@ -225,7 +301,7 @@ func (s *running) captureRequestStillValid(entry domain.DiagnosticEntry) bool {
 		!actual.File.Cached && actual.File.Decision.Action == ""
 }
 
-func (s *running) readCaptureBody(ctx context.Context, policy *domain.CapturePolicy, entry domain.DiagnosticEntry, redactor *domain.DiagnosticRedactor, record *domain.CaptureRecord, bodies map[string][]byte, stored *int64) {
+func (s *running) readCaptureBody(ctx context.Context, policy *domain.CapturePolicy, entry domain.DiagnosticEntry, redactor *domain.DiagnosticRedactor, record *domain.CaptureRecord, batch *captureBatch) {
 	if s.allowsURL(record.URL) != nil {
 		record.State, record.Reason = "skipped_by_policy", "scope_evidence_changed"
 		return
@@ -234,30 +310,34 @@ func (s *running) readCaptureBody(ctx context.Context, policy *domain.CapturePol
 		record.State, record.Reason = "skipped_by_policy", "network_evidence_changed"
 		return
 	}
-	if s.browser == nil {
-		record.State, record.Reason = "body_unavailable", "body_read_failed"
-		return
-	}
+	body, representation, ok := batch.held.find(*record)
+	if !ok {
+		if s.browser == nil {
+			record.State, record.Reason = "body_unavailable", "body_read_failed"
+			return
+		}
 
-	target := proto.TargetSessionID(entry.File.Capture.TargetSession)
-	raw, err := s.captureCDPBody(ctx, target, proto.NetworkRequestID(entry.RequestID))
-	if err != nil {
-		record.State, record.Reason = "body_unavailable", "body_read_failed"
-		return
-	}
-	if !s.captureRequestStillValid(entry) {
-		record.State, record.Reason = "skipped_by_policy", "network_evidence_changed"
-		return
-	}
+		target := proto.TargetSessionID(entry.File.Capture.TargetSession)
+		raw, err := s.captureCDPBody(ctx, target, proto.NetworkRequestID(entry.RequestID))
+		if err != nil {
+			record.State, record.Reason = "body_unavailable", "body_read_failed"
+			return
+		}
+		if !s.captureRequestStillValid(entry) {
+			record.State, record.Reason = "skipped_by_policy", "network_evidence_changed"
+			return
+		}
 
-	body, representation, state, reason := captureBytes(raw, *record.DecodedBytes, policy.MaxBodyBytesPerResponse)
-	if state != "" {
-		record.State, record.Reason = state, reason
-		return
+		var state, reason string
+		body, representation, state, reason = captureBytes(raw, *record.DecodedBytes, policy.MaxBodyBytesPerResponse)
+		if state != "" {
+			record.State, record.Reason = state, reason
+			return
+		}
 	}
 	// Keep exact browser bytes or text. Omit any body that would have to
 	// change to remove diagnostic secrets or recognized credential fields.
-	if !redactor.AllowsEvidence(ctx, string(body)) {
+	if !redactor.AllowsEvidence(ctx, string(body)) || s.captureHasProxyCredentials() && !captureEncodedContentSafe(ctx, string(body), redactor) {
 		if ctx.Err() != nil {
 			record.State, record.Reason = "truncated", "export_time_limit"
 			return
@@ -265,7 +345,7 @@ func (s *running) readCaptureBody(ctx context.Context, policy *domain.CapturePol
 		record.State, record.Reason = "skipped_by_policy", "redacted_content"
 		return
 	}
-	if _, safe := captureAddress(record.URL, redactor); !safe || s.allowsURL(record.URL) != nil {
+	if _, safe := captureAddress(record.URL, redactor, s.captureHasProxyCredentials()); !safe || s.allowsURL(record.URL) != nil {
 		record.State, record.Reason = "skipped_by_policy", "scope_evidence_changed"
 		return
 	}
@@ -275,19 +355,19 @@ func (s *running) readCaptureBody(ctx context.Context, policy *domain.CapturePol
 	}
 	digest := sha256.Sum256(body)
 	key := hex.EncodeToString(digest[:])
-	if previous, ok := bodies[key]; ok {
+	if previous, ok := batch.bodies[key]; ok {
 		if !slices.Equal(previous, body) {
 			record.State, record.Reason = "body_unavailable", "body_identity_conflict"
 			return
 		}
 	} else {
 		size := int64(len(body))
-		if size > policy.MaxTotalBytes-*stored {
+		if size > policy.MaxTotalBytes-batch.stored {
 			record.State, record.Reason = "truncated", "total_limit"
 			return
 		}
-		bodies[key] = body
-		*stored += size
+		batch.bodies[key] = body
+		batch.stored += size
 	}
 	record.State, record.Representation, record.SHA256 = "complete", representation, key
 	record.StoredBytes = int64(len(body))

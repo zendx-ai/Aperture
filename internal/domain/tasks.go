@@ -37,6 +37,7 @@ type RecipeRef struct {
 	Version int    `json:"version"`
 }
 type TaskConfig struct {
+	Capture        *CapturePolicy    `json:"capture,omitempty"`
 	Recipe         RecipeRef         `json:"recipe"`
 	ProfileID      string            `json:"profileId"`
 	Parameters     map[string]string `json:"parameters"`
@@ -309,6 +310,7 @@ type RunAttention struct {
 	Note       string `json:"note,omitempty"`
 }
 type RunCursor struct {
+	CollectionStop  string   `json:"collectionStop,omitempty"`
 	URL             string   `json:"url"`
 	NextURL         string   `json:"nextUrl,omitempty"`
 	PageSequence    int      `json:"pageSequence"`
@@ -316,13 +318,30 @@ type RunCursor struct {
 	Visited         []string `json:"visited"`
 	PageDigests     []string `json:"pageDigests"`
 }
+
+// A RunArchive records the disposition of an approved response archive.
+// Only the artifact contains response data. Counts describe the archive,
+// independently of collected rows or result exports.
+type RunArchive struct {
+	Status      string         `json:"status"`
+	Reason      string         `json:"reason,omitempty"`
+	ArtifactID  string         `json:"artifactId,omitempty"`
+	OperationID string         `json:"operationId,omitempty"`
+	Records     int            `json:"records"`
+	Complete    int            `json:"complete"`
+	StoredBytes int64          `json:"storedBytes"`
+	Truncated   bool           `json:"truncated"`
+	Reasons     map[string]int `json:"reasons,omitempty"`
+}
+
 type RunResult struct {
-	Completeness string   `json:"completeness"`
-	StopReason   string   `json:"stopReason"`
-	Revision     int      `json:"revision"`
-	ArtifactIDs  []string `json:"artifactIds"`
-	AcceptedAt   string   `json:"acceptedAt,omitempty"`
-	Issues       []string `json:"issues"`
+	Archive      *RunArchive `json:"archive,omitempty"`
+	Completeness string      `json:"completeness"`
+	StopReason   string      `json:"stopReason"`
+	Revision     int         `json:"revision"`
+	ArtifactIDs  []string    `json:"artifactIds"`
+	AcceptedAt   string      `json:"acceptedAt,omitempty"`
+	Issues       []string    `json:"issues"`
 }
 type RunIdentity struct {
 	PageLoadingDigest string     `json:"pageLoadingDigest,omitempty"`

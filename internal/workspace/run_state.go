@@ -40,11 +40,12 @@ func (w *Workspace) updateRunLocked(id string, fence func(domain.Run) bool, chan
 }
 
 type runStop struct {
-	To     domain.RunStatus
-	Reason string
-	Cause  error
-	Fence  bool
-	Stage  string
+	Archive *domain.RunArchive
+	To      domain.RunStatus
+	Reason  string
+	Cause   error
+	Fence   bool
+	Stage   string
 }
 
 func humanWait(r domain.Run, end time.Time) int64 {
@@ -71,6 +72,12 @@ func (w *Workspace) applyStopLocked(r *domain.Run, s runStop) {
 	newAttention := s.To == domain.RunWaitingHuman && (r.Attention == nil || r.Attention.ResolvedAt != "" || r.Attention.Code != s.Reason)
 	if s.To.Terminal() || newAttention {
 		r.Clocks.HumanWaitMS += humanWait(*r, at)
+	}
+	if archivePending(*r) && s.To != domain.RunQueued {
+		r.Result.Archive = s.Archive
+		if r.Result.Archive == nil {
+			r.Result.Archive = &domain.RunArchive{Status: "skipped", Reason: "run_interrupted"}
+		}
 	}
 	r.Status = s.To
 	r.Progress.Stage = string(s.To)
@@ -182,10 +189,11 @@ func (w *Workspace) runFence(id string, epoch int) error {
 // finishRun records a worker's outcome. It returns nil when a newer epoch or
 // a non-running status already owns the Run, and the error when the outcome
 // could not be read or persisted.
-func (w *Workspace) finishRun(id string, epoch int, status domain.RunStatus, reason string, cause error) error {
+func (w *Workspace) finishRun(id string, epoch int, stop runStop) error {
+	status, reason := stop.To, stop.Reason
 	w.runMu.Lock()
 	r, updated, err := w.updateRunLocked(id, atEpoch(epoch, domain.RunRunning, domain.RunQueued), func(r *domain.Run) error {
-		w.applyStopLocked(r, runStop{To: status, Reason: reason, Cause: cause})
+		w.applyStopLocked(r, stop)
 		return nil
 	}, func(tx *store.Tx, r domain.Run) error {
 		return tx.AddRunEvent(runEvent(r, string(status), attentionMessage(reason)))

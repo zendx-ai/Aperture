@@ -201,7 +201,7 @@ func (s *running) filesForDocument(pageID string, frame *proto.PageFrame) *domai
 		}
 	}
 	s.diagnosticMu.Unlock()
-	result.URL = domain.DiagnosticTextLimit(domain.PublicURL(d.redactor.URL(frame.URL)), 2048)
+	result.URL = domain.DiagnosticTextLimit(domain.PublicURL(d.publicDiagnosticURL(frame.URL)), 2048)
 	result.Site, _ = domain.CanonicalOrigin(result.URL)
 	if d.redactor.Degraded() {
 		result.Redaction = "degraded"
@@ -209,7 +209,7 @@ func (s *running) filesForDocument(pageID string, frame *proto.PageFrame) *domai
 	for _, e := range rows {
 		f := fileRow(e)
 		// Reapply redaction in case a later operation registered another value.
-		f.URL = domain.PublicURL(d.redactor.URL(f.URL))
+		f.URL = domain.PublicURL(d.publicDiagnosticURL(f.URL))
 		if _, err := domain.CanonicalOrigin(f.URL); err != nil {
 			f.URL = "[redacted URL]"
 		}

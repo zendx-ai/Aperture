@@ -1,9 +1,10 @@
 # Documentation Image Provenance
 
-These 25 workspace screenshots use isolated workspaces, synthetic data and temporary local ports. Eight images were captured for the website account update. Eight are from the desktop study and nine earlier screenshots from 27–28 December retain their original scope. The three brand renders are unchanged. No real account identifiers, production credentials or external website content appear.
+These 26 workspace screenshots use isolated workspaces, synthetic data and temporary local ports. One covers the offline reader. Eight images were captured for the website account update. Eight are from the desktop study and nine earlier screenshots from 27–28 December retain their original scope. The three brand renders are unchanged. No real account identifiers, production credentials or external website content appear.
 
 | Image | Source | What it shows |
 | --- | --- | --- |
+| [response-evidence.png](response-evidence.png) | Real UI capture | A two-page public catalogue after the Run closed. Chromium at 1440 × 960 on macOS, 2026-12-28, using the offline-reader changes over `891ba6d` with a local Playwright fixture and a disposable workspace. |
 | [website-accounts.jpg](website-accounts.jpg) | Real UI capture | The same example address on two profiles and two labels on the selected profile. |
 | [account-connection.jpg](account-connection.jpg) | Real UI capture | A required address and last checked launch from a local test connection with an example IP. |
 | [profile-switcher.jpg](profile-switcher.jpg) | Real UI capture | Keyboard search for three synthetic profiles with the same name, including two in the same group. |

@@ -14,11 +14,11 @@ import (
 )
 
 type captureToolInput struct {
-	Operation  string                `json:"operation" jsonschema:"Use stats for a session, export with its current control grant, or lookup in an exported artifact"`
+	Operation  string                `json:"operation" jsonschema:"Use stats for a session, export with its current control grant, lookup for saved bytes, or replay for offline browsing"`
 	SessionID  string                `json:"sessionId,omitempty" jsonschema:"Required for stats and export"`
 	RequestID  string                `json:"requestId,omitempty" jsonschema:"Optional idempotency key for export"`
-	ArtifactID string                `json:"artifactId,omitempty" jsonschema:"Required for lookup"`
-	Input      *domain.CaptureLookup `json:"input,omitempty" jsonschema:"Exact offline lookup key, required for lookup"`
+	ArtifactID string                `json:"artifactId,omitempty" jsonschema:"Required for lookup and replay"`
+	Input      *domain.CaptureLookup `json:"input,omitempty" jsonschema:"Exact offline lookup key, required for lookup, optional for replay"`
 }
 
 func validateCaptureStart(policy *domain.CapturePolicy, allowedOrigins *[]string) error {
@@ -58,18 +58,20 @@ func captureCommand(input captureToolInput) (domain.Command, error) {
 			}
 			command.RequestID = input.RequestID
 		}
-	case "lookup":
-		if !validCaptureID(input.ArtifactID, 120) || input.Input == nil {
+	case "lookup", "replay":
+		if !validCaptureID(input.ArtifactID, 120) || input.Input == nil && input.Operation == "lookup" {
 			return domain.Command{}, fmt.Errorf("provide an artifactId and an exact lookup input")
 		}
-		if _, err := input.Input.Normalize(); err != nil {
-			return domain.Command{}, err
-		}
-		command.Type = "capture.lookup"
+		command.Type = "capture." + input.Operation
 		command.ArtifactID = input.ArtifactID
-		command.Input = jsonInput(input.Input)
+		if input.Input != nil {
+			if _, err := input.Input.Normalize(); err != nil {
+				return domain.Command{}, err
+			}
+			command.Input = jsonInput(input.Input)
+		}
 	default:
-		return domain.Command{}, fmt.Errorf("operation must be stats, export or lookup")
+		return domain.Command{}, fmt.Errorf("operation must be stats, export, lookup or replay")
 	}
 	return command, nil
 }
@@ -98,11 +100,14 @@ func cliCapture(name string, args []string, stdin io.Reader) (domain.Command, er
 			}
 			input.RequestID = args[2]
 		}
-	case "lookup":
-		if len(args) != 2 || args[1] != "-" || !validCaptureID(args[0], 120) {
-			return domain.Command{}, fmt.Errorf("usage: capture-lookup ARTIFACT_ID -")
-		}
+	case "lookup", "replay":
 		input.ArtifactID = args[0]
+		if len(args) == 1 && operation == "replay" {
+			break
+		}
+		if len(args) != 2 || args[1] != "-" {
+			return domain.Command{}, fmt.Errorf("provide %s ARTIFACT_ID - with the exact key on stdin", name)
+		}
 		lookup, err := captureLookupStdin(stdin)
 		if err != nil {
 			return domain.Command{}, err
@@ -185,7 +190,7 @@ func captureToolSchema() *jsonschema.Schema {
 		panic(err)
 	}
 	fields := schema.Properties
-	fields["operation"].Enum = []any{"stats", "export", "lookup"}
+	fields["operation"].Enum = []any{"stats", "export", "lookup", "replay"}
 	for name, limit := range map[string]int{"sessionId": 120, "artifactId": 120, "requestId": 200} {
 		fields[name].MinLength = new(1)
 		fields[name].MaxLength = new(limit)
@@ -217,6 +222,7 @@ func captureToolSchema() *jsonschema.Schema {
 		branch("stats", []string{"sessionId"}),
 		branch("export", []string{"sessionId"}, "requestId"),
 		branch("lookup", []string{"artifactId", "input"}),
+		branch("replay", []string{"artifactId"}, "input"),
 	}
 	return schema
 }

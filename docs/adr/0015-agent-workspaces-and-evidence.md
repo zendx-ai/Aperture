@@ -1,6 +1,6 @@
 # ADR 0015 · Agent coordination and response evidence
 
-Accepted 2026-12-28.
+Accepted 2026-12-28. [ADR 0016](0016-task-evidence-and-offline-reader.md) adds approved Task archives and interactive offline reading.
 
 ## Context
 

@@ -14,10 +14,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"aperture/internal/domain"
 )
@@ -200,6 +202,97 @@ func TestUnsupportedChallengeDoesNotEnterLogs(t *testing.T) {
 		if strings.Contains(err.Error(), "fixture-private") || strings.Contains(err.MessageValue(), "fixture-private") {
 			t.Error("untrusted challenge text entered a loggable or public error")
 		}
+	}
+}
+
+func TestRelayCaptureProofIsMonotonic(t *testing.T) {
+	const user, password = "synthetic-relay-user", "synthetic-relay-password"
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
+	for _, scenario := range []struct {
+		name, unverifiedPath string
+		basicFirst, known    bool
+		status               int
+	}{
+		{"unauthenticated HTTP", "/unverified", false, true, http.StatusOK},
+		{"hidden upstream challenge", "/challenge", true, false, http.StatusOK},
+		{"dynamic CONNECT auth", "/dynamic", true, false, http.StatusBadGateway},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				auth := req.Header.Get("Proxy-Authorization")
+				if req.Method == http.MethodConnect {
+					w.Header().Set("Proxy-Authenticate", `Digest realm="synthetic", nonce="synthetic", algorithm=SHA-256, qop="auth"`)
+					w.WriteHeader(http.StatusProxyAuthRequired)
+					return
+				}
+				if req.URL.Path != "/unverified" && auth != basic {
+					w.Header().Set("Proxy-Authenticate", `Basic realm="synthetic"`)
+					w.WriteHeader(http.StatusProxyAuthRequired)
+					return
+				}
+				if req.URL.Path == "/challenge" {
+					w.Header()["Proxy-Authenticate"] = []string{""}
+				}
+				io.WriteString(w, "synthetic response")
+			}))
+			defer proxy.Close()
+			endpoint, err := domain.ParseProxyServer(proxy.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relay, err := Start(Upstream{Endpoint: endpoint, Username: user, Password: password})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer relay.Close()
+			relayAddr, err := url.Parse(relay.Addr())
+			if err != nil {
+				t.Fatal(err)
+			}
+			transport := &http.Transport{Proxy: http.ProxyURL(relayAddr), ResponseHeaderTimeout: 5 * time.Second}
+			defer transport.CloseIdleConnections()
+			request := func(path string, status int) {
+				t.Helper()
+				if path == "/dynamic" {
+					conn, err := net.DialTimeout("tcp", relayAddr.Host, 5*time.Second)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer conn.Close()
+					_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+					_, _ = io.WriteString(conn, "CONNECT 127.0.0.1:1 HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n")
+					response, err := readRawHTTPResponse(bufio.NewReader(conn))
+					if err != nil || response.StatusCode != status {
+						t.Fatalf("expected CONNECT refusal with status %d, error %v", status, err)
+					}
+					return
+				}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:1"+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := transport.RoundTrip(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _ = io.Copy(io.Discard, res.Body)
+				_ = res.Body.Close()
+				if res.StatusCode != status {
+					t.Fatalf("unexpected response status %d, want %d", res.StatusCode, status)
+				}
+			}
+			if scenario.basicFirst {
+				request("/basic", http.StatusOK)
+				if state := relay.CaptureState(); !state.KnownAuthMaterial || !state.HTTP || state.HTTPS {
+					t.Fatal("verified Basic relay should allow capture proof")
+				}
+			}
+			request(scenario.unverifiedPath, scenario.status)
+			request("/basic", http.StatusOK)
+			if state := relay.CaptureState(); state.KnownAuthMaterial != scenario.known || state.HTTP || state.HTTPS {
+				t.Fatalf("unexpected relay capture proof: known material %v, verified %v", state.KnownAuthMaterial, state.HTTP)
+			}
+		})
 	}
 }
 

@@ -308,6 +308,7 @@ func comparisonConfig(c domain.TaskConfig) string {
 	c.Limits = domain.RunLimits{}
 	c.InputMode = ""
 	c.Formats = nil
+	c.Capture = nil
 	return hash(canonicalJSON(c))
 }
 

@@ -72,6 +72,15 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 			return d, fail("task_revision_conflict", "Task revision changed; inspect the latest configuration.", 409)
 		}
 	}
+	// The API promotes an explicit revision to admin authority. Check the
+	// resolved snapshot under runMu so an unapproved start or repeat cannot
+	// enable capture, even if a Task was edited after the caller's review.
+	if task.Config.Capture != nil && c.CaptureRevision == nil {
+		return d, fail("capture_approval_required", "Review the archive settings and supply captureRevision with administrator access.", 403)
+	}
+	if c.CaptureRevision != nil && (task.Config.Capture == nil || *c.CaptureRevision != task.Revision || task.Revision < 1) {
+		return d, fail("task_revision_conflict", "Review the archive settings for this Task revision before starting or repeating the Run.", 409)
+	}
 	if e := w.validateTaskConfig(&task.Config); e != nil {
 		return d, e
 	}
@@ -141,6 +150,9 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 		return d, digestErr
 	}
 	r := domain.Run{ArchivedSource: archivedSource, ProfileDigest: profileDigest, DigestVersion: 2, ID: newID(), TaskID: task.ID, TaskRevision: task.Revision, Name: task.Name, Config: task.Config, ConfigDigest: hash(canonicalJSON(task.Config)), PrincipalID: p.ID, CredentialID: p.CredentialID, Status: "queued", Epoch: 1, CreatedAt: now(), SessionHistory: []string{}, Identity: domain.RunIdentity{ProfileID: profile.ID, ProxyID: proxyID, ProxyRevision: proxyRevision, Engine: profile.Engine, Location: "local", Locale: profile.Locale, Timezone: profile.Timezone, Viewport: profile.Viewport, Seed: profile.Seed}, Progress: domain.RunProgress{Stage: "queued"}, Clocks: domain.RunClocks{AuthorizationExpiresAt: time.Now().Add(time.Duration(task.Config.Limits.AuthorizationSeconds) * time.Second).UTC().Format(time.RFC3339Nano)}, Result: domain.RunResult{Completeness: "unknown", ArtifactIDs: []string{}, Issues: []string{}}, RepeatOfRunID: repeat}
+	if task.Config.Capture != nil {
+		r.Result.Archive = &domain.RunArchive{Status: "pending"}
+	}
 	// Legacy runs used normal loading. Keep their empty digest comparable
 	// without retaining a second copy of a profile's patterns or test origin.
 	if !profile.PageLoading.Normal() {
@@ -321,7 +333,10 @@ func (w *Workspace) orphanRunLocked(ctx context.Context, r domain.Run) bool {
 	}
 	// Retry an outcome the worker could not persist under its original epoch.
 	if _, finish, err := w.beginCall(ctx); err == nil {
-		go func() { defer finish(); _ = w.finishRun(r.ID, r.Epoch, domain.RunWaitingHuman, "worker_stopped", nil) }()
+		go func() {
+			defer finish()
+			_ = w.finishRun(r.ID, r.Epoch, runStop{To: domain.RunWaitingHuman, Reason: "worker_stopped"})
+		}()
 	}
 	return true
 }

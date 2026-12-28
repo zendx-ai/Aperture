@@ -41,6 +41,7 @@ type CommandSpec struct {
 var commandSpecs = map[string]CommandSpec{
 	"session.capture.stats":  {Fields: []string{"sessionId"}, Required: []string{"sessionId"}, Authority: AuthorityRead},
 	"session.capture.export": {Fields: []string{"sessionId", "lease", "requestId"}, Required: []string{"sessionId", "requestId"}, Authority: AuthorityAdmin},
+	"capture.replay":         {Fields: []string{"artifactId", "input"}, Required: []string{"artifactId"}, Authority: AuthorityAdmin},
 	"capture.lookup":         {Fields: []string{"artifactId", "input"}, Required: []string{"artifactId", "input"}, Authority: AuthorityAdmin},
 
 	"collection.records":   {Fields: []string{"collectionId", "input"}, Required: []string{"collectionId"}, Authority: AuthorityRead},
@@ -90,8 +91,8 @@ var commandSpecs = map[string]CommandSpec{
 	"task.save":            {Fields: []string{"input", "requestId"}, Required: []string{"input", "requestId"}, Authority: AuthorityAdmin},
 	"task.archive":         {Fields: []string{"taskId", "input", "requestId"}, Required: []string{"taskId", "input", "requestId"}, Authority: AuthorityAdmin},
 	"task.preview":         {Fields: []string{"taskId", "sessionId", "lease", "input"}, Required: []string{"sessionId"}, Authority: AuthorityRun},
-	"run.start":            {Fields: []string{"taskId", "input", "requestId", "expectedProfile"}, Required: []string{"taskId", "requestId"}, Authority: AuthorityRun},
-	"run.repeat":           {Fields: []string{"runId", "requestId"}, Required: []string{"runId", "requestId"}, Authority: AuthorityRun},
+	"run.start":            {Fields: []string{"taskId", "input", "requestId", "expectedProfile", "captureRevision"}, Required: []string{"taskId", "requestId"}, Authority: AuthorityRun},
+	"run.repeat":           {Fields: []string{"runId", "requestId", "captureRevision"}, Required: []string{"runId", "requestId"}, Authority: AuthorityRun},
 	"run.get":              {Fields: []string{"runId"}, Required: []string{"runId"}, Authority: AuthorityRead},
 	"run.list":             {Fields: []string{"input"}, Authority: AuthorityRead},
 	"run.records":          {Fields: []string{"runId", "input"}, Required: []string{"runId"}, Authority: AuthorityRead},
@@ -452,6 +453,9 @@ func CommandAuthorityFor(c Command) Authority {
 	}
 	if c.Type == "session.observe" && c.ToFile != nil && *c.ToFile {
 		return AuthorityRun
+	}
+	if c.CaptureRevision != nil && (c.Type == "run.start" || c.Type == "run.repeat") {
+		return AuthorityAdmin
 	}
 	if c.Capture != nil && (c.Type == "session.start" || c.Type == "session.quick") {
 		return AuthorityAdmin

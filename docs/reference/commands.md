@@ -94,6 +94,7 @@ Authority is checked before dispatch. `requestId` is required wherever listed wi
 | `session.capture.stats` | `sessionId` | Read. Returns `captureStats` with browser-observed totals for retained requests by page and resource. Does not read response bodies. |
 | `session.capture.export` | `sessionId`, `requestId`, `lease` for agents | Admin and original controller. Exports a [private gzip evidence archive](../response-evidence.md) and returns `artifact`, `operationId` and `captureSummary`. Retry the same request ID while still in control. |
 | `capture.lookup` | `artifactId`, `input: {method:"GET", url, resource, variant?}` | Admin. Verifies an exact archived match and returns `capturedResponse.record` and `capturedResponse.bodyBase64`. A miss returns `cache_miss`. No network fallback or live workspace refresh. |
+| `capture.replay` | `artifactId`, `input?: {method:"GET", url, resource, variant?}` | Admin. Without a key, list verified archive entries. An exact key opens an inert document. `captureReplay.cacheOnly` is true. The reader never visits a live URL. |
 | `session.files` | `sessionId`, `pageId?`, `find?`, `limit?`, `timeoutMs?` | Read. Optional wait of 1–30000 ms for stable observed activity. Totals cover all retained matches before the display limit. Current document in the specified or active tab. Case-insensitive URL substring up to 512 bytes. Limit 1–500, default 100. Largest known transfers first. Includes the tab revision and a one-based rule number for an explicit block. No lease required. Unavailable during external control. See [response fields](../page-loading.md#block-a-file-on-one-website). |
 | `session.attach` | `sessionId`, `requestId` | Admin. Human control returns `control_busy`; attach from attention preserves its reason. While a just-ended attachment's bounded inspection runs, attach waits up to five seconds, then returns `control_busy`. Fences input and active Runs with reason `external_control`, revokes the current lease and reserves exclusive external control. Returns private `attachment: {sessionId, generation, ticket, wsUrl, httpUrl, expiresAt}`. A 32-byte ticket expires after 60 seconds and admits one connection; discovery does not consume it. Identical requests replay only an unexpired, unconsumed ticket. Changed payload: `request_conflict`; ended replay: `replay_expired`. Admission creates a running `external_control` history operation. |
 | `session.detach` | `sessionId` | Admin. Attachment owner or human UI. Closes both sockets, invalidates references and baselines, attempts bounded inspection and leaves the session in attention with `external_control_ended` and any preserved reason. An admitted external-control operation becomes `uncertain`, recording `externalControl: {owner, since, until, endReason}`. It remains a separate reconcilable outcome after resume. Runs and unknown effects remain unresolved. |
@@ -213,8 +214,8 @@ The [Tasks guide](../tasks.md) explains configuration and recovery. The authorit
 | `task.save` | `input: {id?, expectedRevision?, name, description?, config}`, `requestId` | Create or revise a Task; update requires current revision. Human/admin scope. Returns `task`. |
 | `task.archive` | `taskId`, `input: {expectedRevision, archived}`, `requestId` | Archive or restore a Task definition. Human/admin scope. Returns `task`. |
 | `task.preview` | `sessionId`, `taskId?`, `input?: {config}`, `lease?` | Read the open page using saved or supplied configuration. Control required; no navigation or input. Returns `preview`. |
-| `run.start` | `taskId`, `input?: {taskRevision?}`, `expectedProfile?`, `requestId` | Snapshot the Task and queue a Run. Returns `run`; inspect its status. |
-| `run.repeat` | `runId`, `requestId` | Queue the original immutable Run configuration again under current checks. Archived Task sources return `archivedSource: true`; `run.start` still rejects them. Repeating after restoring the Task clears the marker and retains the historical configuration. Returns new `run`. |
+| `run.start` | `taskId`, `input?: {taskRevision?}`, `expectedProfile?`, `captureRevision?`, `requestId` | Snapshot the Task and queue a Run. A Task with capture requires admin and the approved revision in `captureRevision`. Inspect `run.result.archive` for the outcome. |
+| `run.repeat` | `runId`, `captureRevision?`, `requestId` | Queue the historical configuration under current checks. When archiving, supply the original Run’s `taskRevision` as `captureRevision` with admin access. Repeating an archived Task returns `archivedSource: true`. |
 | `run.get` | `runId` | Returns the durable `run`, clocks, limits and outcome. |
 | `run.list` | `input?: {taskId?, status?, cursor?, limit?}` | Returns a page of `runs`. |
 | `run.records` | `runId`, `input?: {cursor?, limit?}` | Returns `records` with snapshot and continuation cursor. |
@@ -222,7 +223,7 @@ The [Tasks guide](../tasks.md) explains configuration and recovery. The authorit
 | `run.compare` | `runId`, `input?: {baselineRunId?, cursor?, limit?}` | Uses the explicit or accepted baseline. Returns `comparison` with scope compatibility and qualified change categories. |
 | `run.pause` | `runId`, `requestId` | Fence current work and preserve progress. Returns `run`. |
 | `run.cancel` | `runId`, `requestId` | Cancel remaining work and retain saved rows. Returns `run`; cleanup may remain pending. |
-| `run.resume` | `runId`, `input: {expectedEpoch, attentionId?, note?}`, `requestId` | Resume eligible, authorized work under a fresh generation. Returns `run`. |
+| `run.resume` | `runId`, `input: {expectedEpoch, attentionId?, note?}`, `requestId` | Resume eligible, authorized work under a fresh generation. When the final page has already been collected, return a completed `run` without another navigation or archive attempt. |
 | `run.accept` | `runId`, `input: {expectedResultRevision, acknowledgePartial?}`, `requestId` | Human-only. Accept reviewed output as baseline. Partial output needs explicit acknowledgment. Returns `run`. |
 | `run.export` | `runId`, `format: "json", "csv" or "markdown"`, `requestId` | Export saved output and evidence; returns `artifact`. Download `/api/artifacts/<id>/file`. |
 | `session.bind` | `sessionId`, `input: FieldBinding`, `lease?`, `requestId` | Control required. Assign exact source text or staged file and verify readback. Returns `binding`; does not submit the form. |
@@ -230,6 +231,8 @@ The [Tasks guide](../tasks.md) explains configuration and recovery. The authorit
 Run CSV exports start with the UTF-8 byte order mark (`EF BB BF`).
 
 `TaskConfig` contains `recipe: {kind: "portal-collect", version: 1}`, `profileId`, string `parameters`, `source`, `collection`, `limits`, `allowedOrigins`, `inputMode` and export `formats`. Fields preserve source strings even for decimal/date types. Ad hoc `FieldBinding` is `{ref, value}` or `{selector, frames?, shadow?, value}`; value kinds are `parameter`, `text`, `record` or `file`. Parameters resolve from a Task's snapshot; direct `session.bind` must use a self-contained text, record or file reference.
+
+Optional `TaskConfig.capture` uses the [response evidence policy](../response-evidence.md#capture-policy) and the Task’s own origins. Saving a policy turns on evidence for separately approved Runs. A preview never archives data. Omit the top-level `captureRevision` for ordinary starts and repeats. `run.result.archive.status` is `pending`, `saved`, `skipped` or `failed`. A saved response archive has its own `artifactId` and `operationId`. Its counts are separate from collected rows and result exports.
 
 The configuration objects below define the complete field families. Read `task.defaults` and the [Tasks guide](../tasks.md) for valid values, bounds and an end-to-end example; optional fields are marked `?`.
 
@@ -475,6 +478,7 @@ Use `aperture cli …` with an installed executable, or `npm run cli -- …` fro
 | `capture-stats SESSION_ID` | Show measured and unknown transfers by page and type. |
 | `capture-export SESSION_ID [--request-id ID]` | Export eligible public responses after an opt-in start. |
 | `capture-lookup ARTIFACT_ID -` | Read one exact lookup key from stdin and return an archived response as inert data. |
+| `capture-replay ARTIFACT_ID [-]` | List the saved index. With `-`, read the exact GET key on stdin and open the verified document offline. |
 | `files SESSION_ID [--page PAGE_ID] [--find URL_TEXT] [--limit N] [--wait-ms N]` | Read `files.items` for the current document, including known byte counts and eligible file rules. |
 | `loading block PROFILE_ID -` | Admin. Prepend one exact, website-specific `blockRule` from stdin to a stopped profile. Preserve unrelated settings and check the current profile revision. |
 | `loading set PROFILE_ID -`, `loading reset PROFILE_ID` | Replace the stopped profile’s policy from stdin or explicitly remove it. |
@@ -494,11 +498,11 @@ Use `aperture cli …` with an installed executable, or `npm run cli -- …` fro
 | `rows SESSION_ID SELECTOR` | `session.rows` with optional `--limit 1..500`, `--offset N` and `--expected-target JSON`. Reads live text and links. |
 | `collect SESSION_ID [SELECTOR]` | `session.extract`, default selector `article`, default name `CLI collection`. Optional `--limit 1..500`, `--name TEXT`, `--query TEXT`, `--append COLLECTION_ID`, `--expected-count 0..10000000` and `--expected-target JSON`. |
 | `tasks [SEARCH]`; `task-defaults`; `task TASK_ID` | List/search definitions, current defaults, or one definition. |
-| `task-save TASK_INPUT_JSON` | `task.save` with the full input object; use `command` for an explicit stable request ID. |
-| `run TASK_ID`; `runs [TASK_ID]`; `run-status RUN_ID` | Start, list, inspect. Use `command` for revision/status filters and list pagination. |
+| `task-save TASK_INPUT_JSON` or `task-save -` | Save a full Task input object using an argument or stdin. Use `command -` for a stable request ID. |
+| `run TASK_ID [--capture-revision N]`, `runs [TASK_ID]`, `run-status RUN_ID` | Start, list and inspect. Supply the reviewed revision only for an archive-enabled start. Use `command -` for additional guards, filters and pagination. |
 | `records RUN_ID [CURSOR]`; `events RUN_ID [CURSOR]` | Paged Run rows/events. Use `command` for a custom limit. |
 | `compare RUN_ID [BASELINE_RUN_ID]` | Compare with explicit or accepted baseline; use `command` for further pages. |
-| `repeat RUN_ID`; `pause RUN_ID`; `cancel RUN_ID` | Run lifecycle mutations. |
+| `repeat RUN_ID [--capture-revision N]`, `pause RUN_ID`, `cancel RUN_ID` | Repeat, pause or cancel. For a repeat with capture enabled, approve the original revision again. |
 | `resume RUN_ID EPOCH [NOTE]` | For an ordinary pause. A nonempty attention ID requires human authority and cannot be used by a bearer agent. |
 | `run-export RUN_ID json|csv|markdown` | Saved result packet artifact. |
 | `command -` | Read one JSON command from stdin. Use a private pipe or file for credentials. Input and the serialized request are each limited to 2 MiB. |
@@ -513,7 +517,7 @@ Use generated Connections configuration for the executable, arguments and enviro
 | MCP tool | Input and command mapping |
 | --- | --- |
 | `aperture_open` | `profileId`, `url`, optional `requestId` → `profile.open`; uses this client’s private grant and returns public control metadata. |
-| `aperture_capture` | `operation: "stats"` with `sessionId`, `"export"` with `sessionId` and optional `requestId`, or `"lookup"` with `artifactId` and exact `input`. See [response evidence](../response-evidence.md). |
+| `aperture_capture` | Use `stats` or `export` with `sessionId`. Export accepts `requestId`. Use `lookup` with `artifactId` and the exact `input` key for bytes. Use `replay` with `artifactId` and optional `input` for the index or a document. See [response evidence](../response-evidence.md). |
 | `aperture_workspace` | `view?` defaults to `all` for compact state. `mine` lists this controller’s running sessions. `capacity` reports reservations and free slots. |
 | `aperture_proxy` | `operation` is `list` (optional `cursor` and `limit` 1–500), `check` (`proxyId`), `bind` (`profileId`, `proxyId`, `expectedProxyIp`) or `unpin` (`profileId`). Maps to `proxy.list`, `proxy.check` or an admin `profile.update` on a stopped profile. Bind and unpin also accept the optional `proxyGuard` precondition. Unpin keeps the proxy. |
 | `aperture_create_profile` | ProfileInput directly → `profile.create`. |
@@ -540,7 +544,7 @@ Use generated Connections configuration for the executable, arguments and enviro
 | `aperture_checkpoint` | `checkpointId`, optional `name` → restore; otherwise `profileId` → create. Supply one of the two IDs. |
 | `aperture_tasks` | `operation`: `defaults` (no additional fields), `list` (`query?`, `cursor?`, `limit?`), `get` (`taskId`), `preview` (`taskId`, `sessionId`), or `archive` (`taskId`, `expectedRevision`, `archived`, `requestId?`). Preview uses retained control; archive requires admin. Inline preview configuration uses HTTP or CLI `command`. |
 | `aperture_save_task` | Name, full typed config, optional ID/expectedRevision/description/requestId. Requires admin scope. |
-| `aperture_run` | `operation`: `start` (`taskId`, `taskRevision?`), `repeat`/`pause`/`cancel` (`runId`), `resume` (`runId`, `expectedEpoch`, `note?`, no human attention ID), `export` (`runId`, `format`). All accept `requestId?`. Resolving attention requires human authority; this tool cannot accept a baseline. |
+| `aperture_run` | `operation`: `start` (`taskId`, `taskRevision?`), `repeat`/`pause`/`cancel` (`runId`), `resume` (`runId`, `expectedEpoch`, `note?`, no human attention ID), `export` (`runId`, `format`). Archiving requires `captureRevision` on `start` and `repeat`. All accept `requestId?`. Resolving attention requires human authority; this tool cannot accept a baseline. |
 | `aperture_run_output` | `view`: `list` (`taskId?`, `cursor?`, `limit?`), `get` (`runId`), `records`/`events` (`runId`, `cursor?`, `limit?`), `compare` (`runId`, `baselineRunId?`, `cursor?`, `limit?`). Filter Run status through HTTP or CLI `command`; this tool has no `status` field. |
 | `aperture_bind` | Session ID, exact `binding`, optional stable request ID. Uses retained control grant. |
 

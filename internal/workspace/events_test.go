@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"aperture/internal/domain"
 )
@@ -85,15 +86,28 @@ func TestEventBusRingReplayAndOverflow(t *testing.T) {
 	defer fast.Close()
 
 	fastDone := make(chan int, 1)
+	drained := make(chan struct{})
 	go func() {
 		count := 0
 		for range fast.Events() {
 			count++
+			if count == subscriberQueueSize {
+				close(drained)
+			}
 		}
 		fastDone <- count
 	}()
 
 	for i := 0; i < subscriberQueueSize+20; i++ {
+		// Let the active reader drain a full queue before the overflow
+		// phase. Otherwise a busy host can leave both subscribers idle.
+		if i == subscriberQueueSize {
+			select {
+			case <-drained:
+			case <-time.After(5 * time.Second):
+				t.Fatal("active subscriber did not drain the queue")
+			}
+		}
 		eb.Publish("operation", map[string]any{"operationId": fmt.Sprintf("op_%d", i), "status": "running"})
 	}
 	if !slow.Overflowed() {

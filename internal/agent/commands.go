@@ -110,7 +110,10 @@ func runCommand(input runToolInput) (domain.Command, error) {
 	if input.TaskRevision != nil && *input.TaskRevision <= 0 {
 		return domain.Command{}, fmt.Errorf("taskRevision must be positive when provided")
 	}
-	command := domain.Command{Type: "run." + input.Operation, RequestID: input.RequestID}
+	if input.CaptureRevision != nil && (*input.CaptureRevision < 1 || (input.Operation != "start" && input.Operation != "repeat")) {
+		return domain.Command{}, fmt.Errorf("captureRevision must be positive and applies only to start or repeat")
+	}
+	command := domain.Command{Type: "run." + input.Operation, RequestID: input.RequestID, CaptureRevision: input.CaptureRevision}
 	switch input.Operation {
 	case "start":
 		command.TaskID = input.TaskID

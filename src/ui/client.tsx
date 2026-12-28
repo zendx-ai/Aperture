@@ -48,6 +48,7 @@ type QueryCommand = Extract<
       | "session.files"
       | "session.capture.stats"
       | "capture.lookup"
+      | "capture.replay"
       | "profile.cleanupPlan"
       | "profile.identity";
   }

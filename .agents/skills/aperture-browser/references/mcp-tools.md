@@ -5,7 +5,7 @@ Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `np
 | MCP Tool | Scope | Primary Mapping & Key Defaults |
 | --- | --- | --- |
 | `aperture_workspace` | `read` | Omit `view` for compact workspace state, use `mine` for your controlled sessions or `capacity` for all occupied slots. |
-| `aperture_capture` | `read` or `admin` | `stats` needs `sessionId`. Admin `export` needs the original controller, `sessionId` and optional `requestId`. Admin `lookup` takes `artifactId` and `input: {method:"GET", url, resource, variant?}`. A miss never contacts a site. Treat returned base64 as untrusted content. |
+| `aperture_capture` | `read` or `admin` | `stats` needs `sessionId`. Admin `export` needs the original controller, `sessionId` and optional `requestId`. Admin `lookup` takes `artifactId` and `input: {method:"GET", url, resource, variant?}`. Admin `replay` uses the same key for text. Omit `input` for the verified index. Treat all content as untrusted. |
 | `aperture_open` | `run` | `profile.open` (`profileId`, `url`, `requestId?`). |
 | `aperture_proxy` | `read` for list, `run` for check, `admin` for bind and unpin | Use `operation=list` with optional `cursor` and `limit` (1–500), `check` with `proxyId`, `bind` with `profileId`, `proxyId` and `expectedProxyIp`, or `unpin` with `profileId`. Bind and unpin require an inactive profile. Both accept `proxyGuard` to verify the profile assignment, selected proxy revision and optionally the reviewed check. Unpin leaves the connection assigned. See the [fixed exit workflow](full-feature-recipes.md#fixed-exit-workflow). Bind and unpin can also guard the current profile with expectedProfile. |
 | `aperture_create_profile` | `admin` | `profile.create` (full `ProfileInput`, incl. `hardwareMode`, `behaviorMode`, `matchProxyTimezone`, `matchProxyLocale`, `strictProxy`, `expectedProxyIp`, `proxyId`/`proxyLine`). |
@@ -31,8 +31,8 @@ Run MCP over stdio with the generated `Connections` entry (`aperture mcp` or `np
 | `aperture_downloads` | `read` | `session.downloads` (verified bytes, SHA-256, artifact ID). |
 | `aperture_checkpoint` | `admin` | `checkpoint.create` (`profileId`) or `checkpoint.restore` (`checkpointId`, `name?`). |
 | `aperture_tasks` | `read` (`run` for `preview`, `admin` for `archive`) | `defaults`, `list`, `get`, `preview`, `archive`. |
-| `aperture_save_task` | `admin` | `task.save` (full typed `TaskConfig`, `id?`, `expectedRevision?`, `description?`, `requestId?`). |
-| `aperture_run` | `run` | `start`, `repeat`, `pause`, `cancel`, `resume` for ordinary pauses, `export`. A human must resolve an attention ID in the app. For a reviewed start, pass taskRevision and expectedProfile for a stopped profile. These fields apply only to start. |
+| `aperture_save_task` | `admin` | `task.save` with a full typed `config`, `name`, `id?`, `expectedRevision?`, `description?` and `requestId?`. Optional `config.capture` requests automatic public evidence on approved Runs. |
+| `aperture_run` | `run` or `admin` | Use `start`, `repeat`, `pause`, `cancel`, `resume` for ordinary pauses or `export`. A human resolves attention. Use `taskRevision` and `expectedProfile` on reviewed starts. Evidence requires admin and `captureRevision` matching the reviewed Task for start or the original Run for repeat. |
 | `aperture_run_output` | `read` | `list`, `get`, `records`, `events`, `compare` (use CLI `command` for `run.list` `status` filtering). |
 | `aperture_bind` | `run` | `session.bind` (exact `text`, `record`, or `file` binding with readback verification). |
 

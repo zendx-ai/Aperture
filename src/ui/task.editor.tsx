@@ -1,7 +1,8 @@
 import { useCommand } from "./client";
 import { download, errorMessage } from "./common";
-import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Crosshair, Plus, Trash2, X } from "lucide-react";
+import type { CapturePolicy } from "../shared/capture.types";
 import type { Profile, Session } from "../shared/types";
 import type {
   CollectionRows,
@@ -14,6 +15,20 @@ import type {
 } from "../shared/task.types";
 import type { PickFieldSuggestion, PickRowSuggestion, TaskLocator } from "../shared/wave4.types";
 import { ElementPickerModal } from "./picker";
+import { parseTaskJSON } from "./task-json";
+
+type CaptureMode = "off" | NonNullable<CapturePolicy["captureBodies"]>;
+
+export const captureModeLabels: Record<CaptureMode, string> = {
+  off: "Off (default)",
+  none: "Metadata only",
+  documents: "Document bodies",
+  all: "All eligible public response bodies",
+};
+
+export function captureMode(policy: CapturePolicy | undefined): CaptureMode {
+  return policy ? (policy.captureBodies ?? "none") : "off";
+}
 
 function rowSelector(rows: CollectionRows): string {
   return typeof rows === "string" ? rows : rows.selector;
@@ -69,6 +84,8 @@ export function TaskEditor({
     ),
   );
   const [advanced, setAdvanced] = useState<string | null>(null);
+  const capturePolicyDraft = useRef(config.capture);
+  const captureHelpId = useId();
 
   const previewPane = useRef<HTMLFieldSetElement>(null);
   const [sample, setSample] = useState<{
@@ -90,7 +107,8 @@ export function TaskEditor({
   let previewProfileId = config.profileId;
   if (advanced !== null) {
     try {
-      previewProfileId = JSON.parse(advanced)?.profileId ?? "";
+      // Select the preview session here so Preview can report draft errors through applyJSON.
+      previewProfileId = (parseTaskJSON(advanced) as Partial<TaskConfig> | null)?.profileId ?? "";
     } catch {
       previewProfileId = "";
     }
@@ -232,6 +250,23 @@ export function TaskEditor({
   function setSource(patch: Partial<TaskConfig["source"]>, allowedOrigins = config.allowedOrigins) {
     setConfig({ ...config, source: { ...config.source, ...patch }, allowedOrigins });
   }
+  function setCaptureMode(mode: CaptureMode) {
+    if (mode === "off") {
+      capturePolicyDraft.current = config.capture;
+      const next = { ...config };
+      delete next.capture;
+      setConfig(next);
+    } else {
+      setConfig({
+        ...config,
+        capture: {
+          ...(config.capture ?? capturePolicyDraft.current),
+          enabled: true,
+          captureBodies: mode,
+        },
+      });
+    }
+  }
   function field(index: number, patch: Partial<FieldSpec>) {
     const fields = config.collection.fields.map((value, at) =>
       at === index ? { ...value, ...patch } : value,
@@ -255,9 +290,9 @@ export function TaskEditor({
     try {
       // Keep imported values out of the controls; the workspace validates the
       // full schema on save or preview.
-      const value = JSON.parse(advanced) as TaskConfig;
+      const value = parseTaskJSON(advanced) as TaskConfig | null;
       if (
-        value.recipe?.kind !== "portal-collect" ||
+        value?.recipe?.kind !== "portal-collect" ||
         value.recipe.version !== 1 ||
         typeof value.profileId !== "string" ||
         typeof value.source?.url !== "string" ||
@@ -802,6 +837,30 @@ export function TaskEditor({
               </select>
             </label>
           </fieldset>
+          <fieldset>
+            <legend>Automatic response evidence</legend>
+            <label>
+              Response evidence mode
+              <select
+                value={captureMode(config.capture)}
+                aria-describedby={captureHelpId}
+                onChange={(event) => setCaptureMode(event.target.value as CaptureMode)}
+              >
+                {Object.entries(captureModeLabels).map(([mode, label]) => (
+                  <option key={mode} value={mode}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p id={captureHelpId} className="task-hint">
+              Aperture saves evidence to private Artifacts after successful completion. Capture only
+              covers eligible public responses from the task’s Allowed origins. Enter each exact
+              HTTP or HTTPS origin with its scheme, host and port if needed. Use origins without
+              paths, queries, fragments or wildcards. Signed-in content is excluded. Archiving and
+              accessing the archive require administrator authorization.
+            </p>
+          </fieldset>
         </>
       ) : (
         <label>
@@ -846,8 +905,8 @@ export function TaskEditor({
       <fieldset ref={previewPane} className="task-sample">
         <legend>Preview the open page</legend>
         <p className="task-hint">
-          Preview reads the current page. It does not navigate, apply filters or type values. Open
-          the source in this profile first.
+          Open the source in this profile first. Preview reads the current page without navigating,
+          applying filters, typing values or saving response evidence.
         </p>
         {openSessions.length > 0 ? (
           <div className="task-actions">

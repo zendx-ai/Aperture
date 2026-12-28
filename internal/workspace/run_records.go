@@ -79,10 +79,10 @@ func recordContentDigest(fields map[string]domain.CapturedField, destination str
 	return hash(canonicalJSON([]any{values, destination}))
 }
 
-func (w *Workspace) commitRunPageLocked(r *domain.Run, c domain.PageCapture, digest string) (string, error) {
+func (w *Workspace) commitRunPageLocked(r *domain.Run, c domain.PageCapture, digest string) (*runStop, error) {
 	existing, e := w.store.AllRunRecords(r.ID)
 	if e != nil {
-		return "", e
+		return nil, e
 	}
 	byID := map[string]bool{}
 	byKey := map[string]bool{}
@@ -142,6 +142,16 @@ func (w *Workspace) commitRunPageLocked(r *domain.Run, c domain.PageCapture, dig
 			stop = "record_limit"
 		}
 	}
+	outcome := collectionPageOutcome(*r, c, stop)
+	if outcome != nil && outcome.To == domain.RunCompleted {
+		// Save the completion marker in the same transaction as the last
+		// page. A pause, restart or takeover during export cannot require
+		// another source visit to finalize the already collected results.
+		r.Cursor.CollectionStop = outcome.Reason
+		if archivePending(*r) {
+			r.Progress.Stage = "archiving"
+		}
+	}
 	prepared := *r
 	updated, applied, err := w.updateRunLocked(r.ID, atEpoch(r.Epoch, domain.RunRunning), func(r *domain.Run) error { *r = prepared; return nil }, func(tx *store.Tx, current domain.Run) error {
 		for _, row := range newRows {
@@ -160,7 +170,7 @@ func (w *Workspace) commitRunPageLocked(r *domain.Run, c domain.PageCapture, dig
 	if applied {
 		*r = updated
 	}
-	return stop, err
+	return outcome, err
 }
 
 func pageContentDigest(c domain.PageCapture) string {

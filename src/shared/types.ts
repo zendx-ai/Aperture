@@ -301,6 +301,7 @@ export interface Operation {
   completedAt: string | null;
 }
 export interface Artifact {
+  captureSessionId?: string;
   capturedBodyBytes?: number;
   skippedFrames?: number;
   sha256?: string;
@@ -480,6 +481,7 @@ export interface WebsiteAccountList {
 export interface CommandData extends TaskCommandData {
   captureStats?: import("./capture.types").CaptureStats;
   captureSummary?: import("./capture.types").CaptureSummary;
+  captureReplay?: import("./capture.types").CaptureReplay;
   capturedResponse?: import("./capture.types").CapturedResponse;
   cleanupPlan?: ProfileCleanupPlan;
   accounts?: WebsiteAccountList;

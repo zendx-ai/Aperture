@@ -127,6 +127,11 @@ func (w *Workspace) validateTaskConfig(c *domain.TaskConfig) error {
 	if len(c.AllowedOrigins) == 0 || len(c.AllowedOrigins) > 20 {
 		return bad("allowedOrigins")
 	}
+	policy, err := domain.NormalizeCapture(c.Capture, c.AllowedOrigins)
+	if err != nil {
+		return fail("validation_error", err.Error(), 400)
+	}
+	c.Capture = policy
 	allow := map[string]bool{}
 	for i, a := range c.AllowedOrigins {
 		o, e := origin(a)
@@ -617,6 +622,19 @@ func (w *Workspace) saveTaskLocked(c domain.Command, p domain.Principal) (domain
 	}
 	if e := w.validateTaskConfig(&in.Config); e != nil {
 		return d, e
+	}
+	if in.Config.Capture != nil {
+		profile, err := w.profile(in.Config.ProfileID)
+		if err != nil {
+			return d, err
+		}
+		_, proxy, err := w.resolveRuntimeProxy(profile)
+		if err != nil {
+			return d, err
+		}
+		if err = validateCaptureMetadata(in.Config.Capture, in.Config.AllowedOrigins, proxy); err != nil {
+			return d, err
+		}
 	}
 	in.Config.NormalizeForSave()
 	t := domain.Task{ID: newID(), Name: strings.TrimSpace(in.Name), Description: in.Description, Revision: 1, Config: in.Config, CreatedAt: now(), UpdatedAt: now()}

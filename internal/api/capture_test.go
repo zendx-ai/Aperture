@@ -122,6 +122,10 @@ func TestPublicCaptureFromBrowserThroughOfflineCLI(t *testing.T) {
 		t.Fatal("replayed export changed its receipt")
 	}
 	call("stop", sid)
+	index := call("capture-replay", export.Artifact.ID).CaptureReplay
+	if index == nil || !index.CacheOnly || len(index.Entries) != 3 || index.Document != nil {
+		t.Fatal("unexpected archive index")
+	}
 	lookup := func(path, kind string) string {
 		q, _ := json.Marshal(domain.CaptureLookup{Method: "GET", URL: site.URL + path, Resource: kind})
 		encoded, _ := json.Marshal(domain.Command{Type: "capture.lookup", ArtifactID: export.Artifact.ID, Input: q})
@@ -136,6 +140,12 @@ func TestPublicCaptureFromBrowserThroughOfflineCLI(t *testing.T) {
 		hash := sha256.Sum256([]byte(expect))
 		if hit == nil || hit.BodyBase64 != base64.StdEncoding.EncodeToString([]byte(expect)) || hit.Record.SHA256 != hex.EncodeToString(hash[:]) {
 			t.Errorf("incorrect decoded response for %s", path)
+		}
+	}
+	for _, path := range []string{"/br", "/chunks"} {
+		view := call("command", strings.Replace(lookup(path, "fetch"), "capture.lookup", "capture.replay", 1)).CaptureReplay
+		if view == nil || !view.CacheOnly || view.Document == nil || len(view.Document.Blocks) != 1 || view.Document.Blocks[0].Kind != "pre" {
+			t.Fatalf("no offline content for %s", path)
 		}
 	}
 	for _, path := range []string{"/missing", "/private", "/not-modified"} {

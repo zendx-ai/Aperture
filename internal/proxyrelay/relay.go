@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,10 @@ type Relay struct {
 	conns     map[net.Conn]struct{}
 	closed    bool
 	wg        sync.WaitGroup
+	// Once an HTTP GET could produce a 200 without the Basic-only proof,
+	// a browser response from this peer alone cannot distinguish that request.
+	captureHTTPUnverified atomic.Bool
+	captureHTTPVerified   atomic.Bool
 }
 
 func Start(up Upstream) (*Relay, error) {
@@ -41,6 +46,36 @@ func Start(up Upstream) (*Relay, error) {
 
 func (r *Relay) Addr() string {
 	return "http://" + r.listener.Addr().String()
+}
+
+// CaptureState is proof from the local relay, never a network probe.
+// The HTTP and CONNECT paths are independent. One unverified success
+// invalidates its path for the rest of this relay's lifetime.
+type CaptureState struct {
+	KnownAuthMaterial bool
+	HTTP              bool
+	HTTPS             bool
+}
+
+func (r *Relay) CaptureState() CaptureState {
+	r.mu.Lock()
+	live := !r.closed
+	r.mu.Unlock()
+	t := r.transport
+	t.auth.mu.Lock()
+	known := !t.auth.digestGenerated && !t.captureOpaqueProxyAuth.Load()
+	t.auth.mu.Unlock()
+	state := CaptureState{KnownAuthMaterial: known}
+	if live && known && t.upstream.Endpoint.Scheme == "socks5" && t.upstream.HasCredentials() {
+		state.HTTP = t.captureTunnelVerified.Load()
+		state.HTTPS = state.HTTP
+	}
+	if live && known && t.upstream.HasCredentials() &&
+		(t.upstream.Endpoint.Scheme == "http" || t.upstream.Endpoint.Scheme == "https") {
+		state.HTTP = r.captureHTTPVerified.Load() && !r.captureHTTPUnverified.Load()
+		state.HTTPS = t.captureTunnelVerified.Load() && !t.captureTunnelUnverified.Load()
+	}
+	return state
 }
 
 func (r *Relay) Close() error {
@@ -317,6 +352,13 @@ func (r *Relay) forwardViaHTTPProxy(client net.Conn, br *bufio.Reader, method, t
 		if authHeader != "" && authScheme != "" {
 			r.transport.auth.markSuccess(authScheme, authChal)
 		}
+		if method == "GET" && resp.StatusCode == 200 {
+			if strings.HasPrefix(authHeader, "Basic ") {
+				r.captureHTTPVerified.Store(true)
+			} else {
+				r.captureHTTPUnverified.Store(true)
+			}
+		}
 		defer upConn.Close()
 		return r.writeAndFinishResponse(client, br, upReader, upConn, resp, method, clientClose)
 	}
@@ -367,6 +409,10 @@ func (r *Relay) handleStreamingHTTP(client net.Conn, br *bufio.Reader, method, t
 		return false
 	}
 	// Large streaming uploads over HTTP/HTTPS proxy use preemptive auth when cached or fail closed.
+	if method == "GET" {
+		// Only the normal forwarding path can establish the proof.
+		r.captureHTTPUnverified.Store(true)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	upConn, err := r.transport.dialProxy(ctx)
 	cancel()
@@ -422,6 +468,11 @@ func (r *Relay) writeAndFinishResponse(client net.Conn, clientReader, upReader *
 	if resp.StatusCode == 407 {
 		writeBadGateway(client)
 		return false
+	}
+	// Unexpected proxy-auth material on a delivered response can reappear in
+	// another response or URL. Record the uncertainty without keeping its value.
+	if len(resp.headerValues("Proxy-Authenticate")) != 0 || len(resp.headerValues("Proxy-Authentication-Info")) != 0 {
+		r.transport.captureOpaqueProxyAuth.Store(true)
 	}
 	var out bytes.Buffer
 	out.WriteString(resp.StatusLine)

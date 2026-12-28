@@ -5,7 +5,7 @@ import { Archive, ListChecks, ChevronLeft, Pencil, Play, Plus, Search, Trash2 } 
 import type { WorkspaceState } from "../shared/types";
 import type { Page, RunSummary, TaskSummary, TaskDefaults } from "../shared/task.types";
 import { ProfileStatusBadge } from "./library.common";
-import { TaskEditor, newTaskConfig } from "./task.editor";
+import { TaskEditor, captureMode, captureModeLabels, newTaskConfig } from "./task.editor";
 import { TaskRun, statusLabel } from "./task.run";
 import { detailReducer, emptyDetail } from "./task.detail";
 import "./tasks.css";
@@ -27,6 +27,7 @@ export function Tasks({
   const [defaults, setDefaults] = useState<TaskDefaults | null>(null);
   const [detail, dispatch] = useReducer(detailReducer, undefined, emptyDetail);
   const selected = detail.kind === "task" || detail.kind === "editor" ? detail.task : null;
+  const startLabel = selected?.config.capture ? "Run and archive evidence" : "Run task";
   const runId =
     detail.kind === "task" || (detail.kind === "editor" && detail.task) ? detail.runId : null;
   const runCursor =
@@ -184,13 +185,15 @@ export function Tasks({
   }
   async function start() {
     if (detail.kind !== "task") return;
+    const { id, revision, config } = detail.task;
     setError("");
     dispatch({ type: "clearError" });
     const result = await runCommand(
       {
         type: "run.start",
-        taskId: detail.task.id,
-        input: { taskRevision: detail.task.revision },
+        taskId: id,
+        input: { taskRevision: revision },
+        ...(config.capture ? { captureRevision: revision } : {}),
       },
       { onError: setError },
     );
@@ -424,10 +427,10 @@ export function Tasks({
                   className="button primary"
                   disabled={busy || selected.archived}
                   onClick={() => void start()}
-                  data-menu-action="Run task"
+                  data-menu-action={startLabel}
                 >
                   <Play size={14} />
-                  {stillWorking ? "Still working" : busy ? "Starting…" : "Run task"}
+                  {stillWorking ? "Still working" : busy ? "Starting…" : startLabel}
                 </button>
               </div>
             </div>
@@ -447,6 +450,11 @@ export function Tasks({
                 {selected.config.limits.maxRecords}{" "}
                 {selected.config.limits.maxRecords === 1 ? "record" : "records"}
               </span>
+              {selected.config.capture && (
+                <span>
+                  Response evidence · {captureModeLabels[captureMode(selected.config.capture)]}
+                </span>
+              )}
               <button
                 className="button quiet"
                 disabled={busy}

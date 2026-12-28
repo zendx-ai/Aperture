@@ -336,7 +336,7 @@ func evaluateRetentionInTx(tx *store.Tx, cutoffNow time.Time, policy domain.Rete
 	artifactPaths := make(map[string]string, len(artifacts))
 	for _, a := range artifacts {
 		artifactsByID[a.ID] = a
-		if a.Kind == domain.CaptureArtifactKind {
+		if a.Kind == domain.CaptureArtifactKind && (a.Owner == nil || a.Owner.Kind != "run") {
 			keptArtifacts[a.ID] = "explicit_export"
 		}
 		var p string

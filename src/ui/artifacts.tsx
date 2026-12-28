@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Camera, Download, FileText, Film, FolderOpen, Search, Trash2, X } from "lucide-react";
 import type { Artifact, WorkspaceState } from "../shared/types";
+import { CaptureReplayPage } from "./capture-replay";
 import { useClient } from "./client";
 import { bytes } from "./common";
 import { date, Empty, profileName, ProfileStatusBadge } from "./library.common";
@@ -39,6 +40,30 @@ export function ArtifactsPage({
   const [selectedArtifact, setSelectedArtifact] = useState<Artifact | null>(null);
   const [artifactFilter, setArtifactFilter] = useState("all");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [replay, setReplay] = useState<{ artifactId: string; open: boolean }>();
+  const replayButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const replayArtifact = replay?.open
+    ? state.artifacts.find(
+        (artifact) => artifact.id === replay.artifactId && artifact.kind === "response-evidence",
+      )
+    : undefined;
+  if (replay?.open && !replayArtifact) setReplay({ ...replay, open: false });
+
+  useLayoutEffect(() => {
+    if (replay && !replay.open) (replayButton.current ?? searchInput.current)?.focus();
+  }, [replay]);
+
+  if (replayArtifact) {
+    return (
+      <CaptureReplayPage
+        key={replayArtifact.id}
+        artifactId={replayArtifact.id}
+        artifactName={replayArtifact.name}
+        onClose={() => setReplay({ artifactId: replayArtifact.id, open: false })}
+      />
+    );
+  }
   const runNames = new Map(state.runs.map((run) => [run.id, run.name]));
   const taskName = (item: Artifact) =>
     item.owner?.kind === "run" ? runNames.get(item.owner.id) : undefined;
@@ -58,6 +83,7 @@ export function ArtifactsPage({
         <label className="search-field toolbar-search">
           <Search size={15} />
           <input
+            ref={searchInput}
             aria-label="Search artifacts"
             placeholder="Search files or recent runs"
             value={search}
@@ -147,6 +173,17 @@ export function ArtifactsPage({
                   <td className="tabular">{bytes(artifact.bytes)}</td>
                   <td>
                     <div className="button-row">
+                      {artifact.kind === "response-evidence" && (
+                        <button
+                          ref={replay?.artifactId === artifact.id ? replayButton : undefined}
+                          type="button"
+                          className="button small secondary"
+                          data-menu-action="Open offline"
+                          onClick={() => setReplay({ artifactId: artifact.id, open: true })}
+                        >
+                          Open offline
+                        </button>
+                      )}
                       {(artifact.kind === "screenshot" || artifact.kind === "recording") && (
                         <button
                           data-menu-action={

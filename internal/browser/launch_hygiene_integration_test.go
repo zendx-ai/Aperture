@@ -369,7 +369,7 @@ func TestNativeRelaySOCKS5AuthPageWebSocketAndStopCleanup(t *testing.T) {
 					} else {
 						html = `<title>SOCKS5 Start</title><button id="pop" onclick="window.open('/popup')">Pop</button>`
 					}
-					_, _ = io.WriteString(sc, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: "+strconv.Itoa(len(html))+"\r\nConnection: close\r\n\r\n"+html)
+					_, _ = io.WriteString(sc, "HTTP/1.1 200 OK\r\nCache-Control: public\r\nContent-Type: text/html\r\nContent-Length: "+strconv.Itoa(len(html))+"\r\nConnection: close\r\n\r\n"+html)
 					return
 				}
 			}(conn)
@@ -381,7 +381,12 @@ func TestNativeRelaySOCKS5AuthPageWebSocketAndStopCleanup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	const id = "socks5-relay"
+	var direct atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { direct.Add(1); w.WriteHeader(403) }))
+	t.Cleanup(origin.Close)
 	r, _, err := startSession(t, root, ctx, id, domain.Profile{Engine: "chromium", Interaction: "instant", Viewport: domain.Viewport{Width: 1000, Height: 800}, StartURL: "http://socks-remote.invalid/start"}, func(in *domain.RuntimeLaunch) {
+		in.AllowedOrigins = []string{"http://socks-remote.invalid", origin.URL}
+		in.Capture = &domain.CapturePolicy{Enabled: true, CaptureBodies: "documents"}
 		in.Proxy = &domain.RuntimeProxy{Server: "socks5://" + socksLn.Addr().String(), Username: "socks-u", Password: "socks-p"}
 	})
 	if err != nil {
@@ -430,6 +435,26 @@ func TestNativeRelaySOCKS5AuthPageWebSocketAndStopCleanup(t *testing.T) {
 		t.Fatalf("SOCKS5 relay counters invalid: auth=%d ws=%d", authCount.Load(), wsEchoed.Load())
 	}
 
+	// Chromium emits the public request proof on the loopback test origin.
+	// Keep the .invalid popup and WebSocket path above as a separate route test.
+	address := origin.URL + "/popup"
+	if err := r.Act(ctx, id, domain.BrowserAction{Type: "newPage", URL: address}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCaptureDiagnostic(t, ctx, r, id, address)
+	archive, err := r.CaptureEvidence(ctx, id, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var public domain.CaptureRecord
+	for _, record := range archive.Records {
+		if record.URL == address {
+			public = record
+		}
+	}
+	if direct.Load() != 0 || public.State != "complete" || !strings.Contains(string(archive.Bodies[public.SHA256]), "Popup via SOCKS5") {
+		t.Fatalf("SOCKS5 public archive state %q reason %q, direct visits %d", public.State, public.Reason, direct.Load())
+	}
 	if _, err := r.Stop(ctx, id); err != nil {
 		t.Fatal(err)
 	}
