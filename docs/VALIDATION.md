@@ -1,5 +1,19 @@
 # Validation record
 
+## Windows desktop and release automation · 2026-12-28
+
+Version 0.1.0 shipped a Windows CLI with a local web UI. The Windows desktop uses the [same controller](../cmd/aperture/main.go) inside a new [WebView2 application](adr/0012-windows-desktop.md). Both ZIPs are tested after extraction.
+
+During the [full rehearsal](https://github.com/zendx-ai/Aperture/actions/runs/52249188324), the Windows Server 2025 runner reported Chrome `159.0.8154.59` and WebView2 `158.0.4370.61`. The .NET build had no compiler warnings. The [Windows smoke](../scripts/windows-smoke.py) opened the app from an unrelated working directory with spaces in the package and workspace paths. It waited for the connected UI, minimized the window and used a second launch to restore it. The CLI saved a synthetic profile and account label. Headless Chrome returned the same two practice rows on three launches. Closing the app with a live session released the listener. Reopening the workspace recovered the original profile and label.
+
+The first rehearsal observed a resource event for an attempted navigation to another origin despite cancellation. The [native guard](../desktop/windows/Navigation.cs) now checks resource requests and navigation separately. The revised [probe](../desktop/windows/NavigationProbe.cs) counted HTTP requests at two temporary loopback servers. It confirmed that blocked frame, popup, practice and cross-origin destinations got no unexpected HTTP requests. The original local document remained visible and a download from an in-memory blob contained the expected seven bytes.
+
+The native Go tests covered Windows file permissions, refusal of unsafe storage, escaped SQLite paths, grant locking, a missing key, version checks and downloads. A failed Chrome setup with process inspection unavailable kept the session private and the profile reserved. A subsequent stop with working inspection confirmed the browser had exited.
+
+A [Windows-only rehearsal](https://github.com/zendx-ai/Aperture/actions/runs/52250590162) repeated the packaged checks and passed 14 Windows-specific Go tests. It exercised a PowerShell command containing spaces, a dollar sign, and straight and typographic apostrophes. The WebView2 fixture also received a connection attempt at the local stream route. That check confirms routing. It does not verify delivery of a worker video stream.
+
+The Mac integration run passed 117 Playwright checks. All 36 UI unit tests, 35 focused race tests and cross-platform vet checks passed. These results cover local fixtures and hosted runner environments. Both desktop apps remain unsigned previews. The checks do not qualify Windows on ARM, third-party sign-in, physical audio devices, OS distribution signing or independent clean installation.
+
 ## Website accounts · 2026-12-28
 
 The [profile guide](guide.md#website-accounts) and [agent lookup](agents-setup.md#find-a-profile-by-website-account) cover the same optional labels. The [workspace tests](../internal/workspace/accounts_test.go) check restart, concurrent edits, duplicates, Trash, restore, purge, unreadable storage and omission of labels from ordinary state. The [HTTP](../internal/api/accounts_test.go) and [CLI](../internal/agent/accounts_test.go) checks verify exact lookup, access limits and private input handling.

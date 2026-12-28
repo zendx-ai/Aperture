@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"aperture/internal/domain"
+	"aperture/internal/privatefs"
 
 	"github.com/google/uuid"
 )
@@ -226,27 +227,7 @@ func clientToken(dataDir string) (string, string, error) {
 }
 
 func readClientToken(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 4096 {
-		return nil, errors.New("token source must be a regular 0600 file smaller than 4 KiB")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || opened.Mode().Perm() != 0600 {
-		return nil, errors.New("token source changed while opening; reconnect this client")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, 4097))
-	if len(data) > 4096 {
-		return nil, errors.New("token source exceeds 4 KiB")
-	}
-	return data, err
+	return privatefs.ReadFile(path, 4096, true)
 }
 
 func (c *Client) State(ctx context.Context) (domain.WorkspaceState, error) {

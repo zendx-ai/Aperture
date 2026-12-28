@@ -1,6 +1,8 @@
 # Third-party components and reference material
 
-Aperture builds its desktop host and controller with Go and Wails 3. The Go module files record Wails, Rod, the official Go MCP SDK, modernc SQLite and their transitive dependencies. The frontend uses React, Lucide, TypeScript and Vite+; `package-lock.json` records the build/test dependency versions. Each component retains its upstream license and notices. The packaged app contains the compiled Go host, React assets and fingerprint worker build inputs; it does not contain Electron, Node.js or the frontend build toolchain.
+Aperture uses Go for its controller and Wails 3 for the Intel Mac desktop. The Windows desktop uses .NET Framework 4.8 and the [Microsoft WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4443.33). Its ZIP includes the SDK license, notices and the [Lucide icon license](desktop/windows/Lucide-LICENSE.txt). The Evergreen Runtime is installed separately.
+
+The Go module files record Wails, Rod, the official Go MCP SDK, modernc SQLite and their transitive dependencies. The frontend uses React, Lucide, TypeScript and Vite+; `package-lock.json` records the build/test dependency versions. Each component retains its upstream license and notices. The packaged app contains the compiled Go host, React assets and fingerprint worker build inputs; it does not contain Electron, Node.js or the frontend build toolchain.
 
 The Windows view uses an original parser and session controls. Voice interaction and cancellation patterns were studied in [Freefall](https://github.com/walidboulanouar/freefall/tree/a85dec96ac00fbbd59b36a1f308a3b57c9a1c16a) (MIT). The [later reference](https://github.com/walidboulanouar/freefall/tree/a77b9499a4286cd9ce2b0c9aadf0e7e2f35309ff) informed the named language set and per-window plans. An optional Python adapter imports a separately installed Freefall text provider. No Freefall source or assets are included.
 

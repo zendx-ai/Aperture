@@ -6,15 +6,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"aperture/internal/domain"
+	"aperture/internal/privatefs"
 )
 
 type TokenMetadata struct {
@@ -48,47 +49,13 @@ type tokenManager struct {
 }
 
 func privateDirectory(path string) error {
-	if err := os.MkdirAll(path, 0700); err != nil {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 {
-		return errors.New("private data directory must be a real directory with mode 0700")
-	}
-	return nil
+	return privatefs.EnsureDir(path)
 }
+
 func privateRead(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-		return nil, errors.New("private token file must be a regular file with mode 0600")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !os.SameFile(info, opened) {
-		return nil, errors.New("private token file changed while opening")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) >= 1<<20 {
-		return nil, errors.New("private token file exceeds limit")
-	}
-	return data, nil
+	return privatefs.ReadFile(path, (1<<20)-1, true)
 }
+
 func privateWrite(path string, data []byte) error {
 	if _, err := os.Lstat(path); err == nil {
 		if _, err = privateRead(path); err != nil {
@@ -365,6 +332,12 @@ func (m *tokenManager) revokeLocked(id string, removeFiles bool) (TokenMetadata,
 	for _, cancel := range cancels {
 		cancel()
 	}
+	if removeFiles && runtime.GOOS == "windows" {
+		clients := filepath.Join(filepath.Dir(m.path), "clients")
+		if err := privatefs.CheckDir(clients, true); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return TokenMetadata{}, err
+		}
+	}
 	if removeFiles && m.clientFile(recordCopy) != "" {
 		if err := os.Remove(m.clientFile(recordCopy)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return TokenMetadata{}, err
@@ -422,14 +395,12 @@ func (m *tokenManager) reissueLocked(id string) (string, TokenMetadata, error) {
 		if err := privateDirectory(filepath.Dir(clientPath)); err != nil {
 			return "", TokenMetadata{}, err
 		}
-		info, err := os.Lstat(clientPath)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", TokenMetadata{}, err
-		}
-		if err == nil && (!info.Mode().IsRegular() || info.Mode().Perm() != 0600) {
+		if err := privatefs.CheckFile(clientPath, true); errors.Is(err, privatefs.ErrUnsafe) && runtime.GOOS != "windows" {
 			if err := os.Remove(clientPath); err != nil {
 				return "", TokenMetadata{}, err
 			}
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", TokenMetadata{}, err
 		}
 		if err := privateWrite(clientPath, []byte(secret)); err != nil {
 			return "", TokenMetadata{}, err

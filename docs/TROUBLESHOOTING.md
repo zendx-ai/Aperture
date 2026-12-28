@@ -4,11 +4,17 @@ Start with the visible error code and the affected profile/session ID. Read [Act
 
 ## Find the correct local workspace
 
-Repository `serve`, CLI and MCP commands default to `.data/` under their working directory. The packaged macOS app defaults to `~/Library/Application Support/aperture-browser/workspace`. `APERTURE_DATA_DIR` overrides either. Connections provides matching `APERTURE_DATA_DIR`, `APERTURE_URL` and executable arguments; use those values together. Starting a client against another directory can look like missing data even when the original workspace is intact.
+Repository `serve`, CLI and MCP commands default to `.data/` under their working directory. The packaged macOS app defaults to `~/Library/Application Support/aperture-browser/workspace`. The Windows desktop uses `%LOCALAPPDATA%\Aperture\workspace`. `APERTURE_DATA_DIR` overrides these defaults. Connections provides matching `APERTURE_DATA_DIR`, `APERTURE_URL` and executable arguments; use those values together. Starting a client against another directory can look like missing data even when the original workspace is intact.
 
 Private files include `workspace.sqlite`, `workspace.key`, `agent-token`, `profiles/`, `clients/`, `uploads/`, `artifacts/` and `checkpoints/`. The practice site has separate `practice.sqlite` data. Installed Chrome for Testing lives under `engines/chrome/`. Keep these beneath the private data directory. Stop the controller before backing up that entire directory, including its key and database sidecars. Public state omits managed proxy credentials and lease tokens; screenshots, recordings, website prose and arbitrary research text can still contain sensitive information.
 
-Path sources: [service CLI](../cmd/aperture/main.go), [desktop data directory](../desktop/host.go), [agent client](../internal/agent/client.go), [Workspace storage](../internal/workspace/workspace.go).
+Path sources: [service CLI](../cmd/aperture/main.go), [Mac data directory](../desktop/host.go), [Windows data directory](../desktop/windows/Program.cs), [agent client](../internal/agent/client.go), [Workspace storage](../internal/workspace/workspace.go).
+
+## Windows desktop startup
+
+Extract the entire **Windows x64 desktop** ZIP before opening **Aperture.exe**. A terminal window by itself usually means you downloaded the CLI archive. Check that the `runtime` folder, `WebView2Loader.dll` and WebView2 assemblies are beside the GUI executable. Install or repair the [WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if startup reports it missing. Browser sessions also need a separate Google Chrome installation.
+
+If the workspace is rejected, use a private directory on a local NTFS volume. Avoid network shares, junctions and shared folders. Keep the existing workspace intact. Close the desktop before starting a standalone service on the same port or pointing a second process at the same workspace.
 
 ## Diagnose an agent connection
 

@@ -33,10 +33,7 @@ func downloadDirectory(in domain.RuntimeLaunch) string {
 
 func (s *running) enableDownloads(ctx context.Context) error {
 	dir := downloadDirectory(s.input)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := prepareDownloadDirectory(dir); err != nil {
 		return err
 	}
 	path := dir
@@ -242,7 +239,7 @@ func publishDownload(d *trackedDownload, limit int64) error {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
 		return fmt.Errorf("download is not a regular file within the limit")
 	}
-	f, err := os.Open(path)
+	f, err := openDownloadForPublication(path)
 	if err != nil {
 		return err
 	}
@@ -251,7 +248,7 @@ func publishDownload(d *trackedDownload, limit int64) error {
 	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() || opened.Size() > limit {
 		return fmt.Errorf("download changed before verification")
 	}
-	if err = f.Chmod(0600); err != nil {
+	if err = checkDownloadPermissions(f); err != nil {
 		return err
 	}
 	digest := sha256.New()
@@ -265,7 +262,7 @@ func publishDownload(d *trackedDownload, limit int64) error {
 		return fmt.Errorf("download changed during verification")
 	}
 	artifactPath := filepath.Join(d.session.input.ArtifactDir, d.ID)
-	if err = os.Rename(path, artifactPath); err != nil {
+	if err = moveVerifiedDownload(f, artifactPath); err != nil {
 		return err
 	}
 	d.Status = "completed"

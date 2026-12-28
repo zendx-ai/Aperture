@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
 	"aperture/internal/domain"
+	"aperture/internal/privatefs"
 	"github.com/google/uuid"
 )
 
@@ -49,17 +51,16 @@ func credentialFingerprint(token string) string {
 }
 
 func privateGrantDir(path string) error {
+	if runtime.GOOS == "windows" {
+		if err := privatefs.CheckDir(filepath.Dir(path), true); err != nil {
+			return err
+		}
+		return privatefs.EnsureDir(path)
+	}
 	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode().Perm() != 0700 {
-		return errors.New("grant directories must be real directories with mode 0700")
-	}
-	return nil
+	return privatefs.CheckDir(path, true)
 }
 
 func (c *Client) grantStore(ctx context.Context) (*grantStore, error) {
@@ -73,12 +74,14 @@ func (c *Client) grantStore(ctx context.Context) (*grantStore, error) {
 		}
 		return c.grants, nil
 	}
+	if runtime.GOOS == "windows" {
+		if err := privatefs.CheckDir(c.DataDir, true); err != nil {
+			return nil, err
+		}
+	}
 	clients := filepath.Join(c.DataDir, "clients")
 	ownerFile := hex.EncodeToString([]byte(c.Owner)) + ".json"
-	if info, statErr := os.Lstat(clients); statErr == nil {
-		if !info.IsDir() || info.Mode().Perm() != 0700 {
-			return nil, errors.New("grant directories must be real directories with mode 0700")
-		}
+	if statErr := privatefs.CheckDir(clients, true); statErr == nil {
 		if credentialID := cachedCredentialID(clients, ownerFile, fingerprint); credentialID != "" {
 			dir := filepath.Join(clients, credentialID)
 			if err := privateGrantDir(dir); err == nil {
@@ -128,17 +131,16 @@ func cachedCredentialID(clients, ownerFile, fingerprint string) string {
 			continue
 		}
 		dir := filepath.Join(clients, entry.Name())
-		dirInfo, err := os.Lstat(dir)
-		if err != nil || !dirInfo.IsDir() || dirInfo.Mode().Perm() != 0700 {
+		if err := privatefs.CheckDir(dir, true); err != nil {
 			continue
 		}
-		if raw, err := readPrivateBounded(filepath.Join(dir, cacheName), 4096); err == nil {
+		if raw, err := privatefs.ReadFile(filepath.Join(dir, cacheName), 4096, true); err == nil {
 			var cached credentialCacheFile
 			if json.Unmarshal(raw, &cached) == nil && cached.CredentialID == entry.Name() && cached.TokenFingerprint == fingerprint {
 				return entry.Name()
 			}
 		}
-		if raw, err := readPrivateBounded(filepath.Join(dir, ownerFile), 4<<20); err == nil {
+		if raw, err := privatefs.ReadFile(filepath.Join(dir, ownerFile), 4<<20, true); err == nil {
 			var file grantFile
 			if json.Unmarshal(raw, &file) == nil && file.CredentialID == entry.Name() && file.TokenFingerprint == fingerprint {
 				return entry.Name()
@@ -146,14 +148,6 @@ func cachedCredentialID(clients, ownerFile, fingerprint string) string {
 		}
 	}
 	return ""
-}
-
-func readPrivateBounded(path string, maxSize int64) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > maxSize {
-		return nil, os.ErrInvalid
-	}
-	return os.ReadFile(path)
 }
 
 func writeCredentialCache(dir, credentialID, fingerprint string) {
@@ -234,17 +228,10 @@ func releaseGrantOwner(f *os.File) {
 func (s *grantStore) load() (map[string]domain.Lease, error) {
 	leases := map[string]domain.Lease{}
 	s.generations = map[string]int{}
-	info, err := os.Lstat(s.path)
+	data, err := privatefs.ReadFile(s.path, 4<<20, true)
 	if errors.Is(err, os.ErrNotExist) {
 		return leases, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 4<<20 {
-		return nil, errors.New("grant file must be a regular 0600 file smaller than 4 MiB")
-	}
-	data, err := os.ReadFile(s.path)
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +431,19 @@ func (c *Client) purgeRejectedGrants(ctx context.Context, fingerprint string) er
 	if err := c.purgeGrants(ctx, nil, false, fingerprint); err != nil {
 		return err
 	}
+	if runtime.GOOS == "windows" {
+		if err := privatefs.CheckDir(c.DataDir, true); errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 	clients := filepath.Join(c.DataDir, "clients")
+	if err := privatefs.CheckDir(clients, true); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(clients)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -456,25 +455,24 @@ func (c *Client) purgeRejectedGrants(ctx context.Context, fingerprint string) er
 		if !entry.IsDir() || !credentialName.MatchString(entry.Name()) {
 			continue
 		}
-		if len(fingerprint) >= 16 {
-			_ = os.Remove(filepath.Join(clients, entry.Name(), credentialCacheName(fingerprint)))
-		}
-		s := &grantStore{path: filepath.Join(clients, entry.Name(), hex.EncodeToString([]byte(c.Owner))+".json"), credentialID: entry.Name(), client: c.Owner, tokenFingerprint: fingerprint}
-		info, err := os.Lstat(s.path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+		dir := filepath.Join(clients, entry.Name())
+		if err := privatefs.CheckDir(dir, true); err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 4<<20 {
-			return errors.New("grant file permissions are unsafe; reconnect this client")
+		if len(fingerprint) >= 16 {
+			_ = os.Remove(filepath.Join(dir, credentialCacheName(fingerprint)))
+		}
+		s := &grantStore{path: filepath.Join(dir, hex.EncodeToString([]byte(c.Owner))+".json"), credentialID: entry.Name(), client: c.Owner, tokenFingerprint: fingerprint}
+		if err := privatefs.CheckFile(s.path, true); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
 		}
 		lock, err := s.lock(ctx, false, false)
 		if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(s.path)
+		data, err := privatefs.ReadFile(s.path, 4<<20, true)
 		var file grantFile
 		if err == nil {
 			err = json.Unmarshal(data, &file)
@@ -570,17 +568,10 @@ func (c *Client) purgeGrants(ctx context.Context, s *grantStore, locked bool, fi
 	if s == nil {
 		return nil
 	}
-	info, err := os.Lstat(s.path)
+	data, err := privatefs.ReadFile(s.path, 4<<20, true)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 4<<20 {
-		return errors.New("grant file permissions are unsafe; reconnect this client")
-	}
-	data, err := os.ReadFile(s.path)
 	if err != nil {
 		return err
 	}

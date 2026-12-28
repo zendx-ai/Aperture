@@ -20,6 +20,7 @@ import (
 
 	"aperture/internal/buildinfo"
 	"aperture/internal/domain"
+	"aperture/internal/privatefs"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -67,17 +68,21 @@ func Doctor(ctx context.Context, options DoctorOptions, out io.Writer) error {
 	}
 	dir, err := filepath.Abs(options.DataDir)
 	dataOK := err == nil && doctorPrivatePath(dir, true) == nil
+	privateDir, privateFiles := "mode 0700", "mode 0600"
+	if runtime.GOOS == "windows" {
+		privateDir, privateFiles = "a private NTFS ACL", "private NTFS ACLs"
+	}
 	if dataOK {
 		report("PASS", "data", dir, "")
 	} else {
-		report("FAIL", "data", "private data directory is unavailable or unsafe", "set APERTURE_DATA_DIR to the workspace's real directory with mode 0700")
+		report("FAIL", "data", "private data directory is unavailable or unsafe", "set APERTURE_DATA_DIR to the workspace's real directory with "+privateDir)
 	}
 	if dataOK {
 		err = doctorClientFiles(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			report("SKIP", "private-files", "no client or grant files", "")
 		} else if err != nil {
-			report("FAIL", "private-files", "client or grant files are unsafe", "use a real clients directory with mode 0700 and regular files with mode 0600")
+			report("FAIL", "private-files", "client or grant files are unsafe", "use a real clients directory with "+privateDir+" and regular files with "+privateFiles)
 		} else {
 			report("PASS", "private-files", "client and grant permissions", "")
 		}
@@ -123,7 +128,7 @@ func Doctor(ctx context.Context, options DoctorOptions, out io.Writer) error {
 		}
 		if source != "APERTURE_TOKEN" && doctorPrivatePath(path, false) != nil {
 			tokenOK = false
-			report("FAIL", "token", "token file permissions are unsafe", "use a regular token file with mode 0600")
+			report("FAIL", "token", "token file permissions are unsafe", "use a regular token file with "+privateFiles)
 		} else {
 			report("PASS", "token", "source "+source, "")
 		}
@@ -209,17 +214,10 @@ func Doctor(ctx context.Context, options DoctorOptions, out io.Writer) error {
 }
 
 func doctorPrivatePath(path string, directory bool) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
+	if directory {
+		return privatefs.CheckDir(path, true)
 	}
-	if directory && info.IsDir() && info.Mode().Perm() == 0700 {
-		return nil
-	}
-	if !directory && info.Mode().IsRegular() && info.Mode().Perm() == 0600 {
-		return nil
-	}
-	return errors.New("unsafe private path")
+	return privatefs.CheckFile(path, true)
 }
 
 func doctorClientFiles(dir string) error {

@@ -1,11 +1,10 @@
 package domain
 
 import (
+	"aperture/internal/privatefs"
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 )
 
 // ErrTrailingJSON reports input that continues after the first JSON value.
@@ -25,38 +24,8 @@ func DecodeStrict(r io.Reader, value any) error {
 	return nil
 }
 
-// WritePrivateFile atomically replaces path with an owner-only (0600) file
-// and syncs the directory so a crash leaves either the old or new bytes.
+// WritePrivateFile atomically replaces path with a private file whose contents
+// are synced before publication.
 func WritePrivateFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".private-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	// CreateTemp's 0600 is narrowed by the umask; private files must be exactly 0600.
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(data)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
+	return privatefs.WriteFile(path, data)
 }

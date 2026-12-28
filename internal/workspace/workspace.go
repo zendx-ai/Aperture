@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,7 @@ import (
 	"unicode/utf16"
 
 	"aperture/internal/domain"
+	"aperture/internal/privatefs"
 	"aperture/internal/store"
 	"aperture/internal/uploads"
 
@@ -346,38 +348,52 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
+	if goruntime.GOOS == "windows" {
+		if err = privatefs.EnsureDir(abs); err != nil {
+			if errors.Is(err, privatefs.ErrUnsafe) {
+				return nil, fail("unsafe_workspace_permissions", "Use a real private directory on NTFS, accessible to this Windows account.", 500)
+			}
+			return nil, err
+		}
+	}
 	if err = checkWorkspaceKeyBeforeCreate(abs); err != nil {
 		return nil, err
 	}
 	for _, dir := range []string{"", "profiles", "artifacts", "uploads", "checkpoints"} {
-		if err = os.MkdirAll(filepath.Join(abs, dir), 0700); err != nil {
-			return nil, err
+		path := filepath.Join(abs, dir)
+		if goruntime.GOOS == "windows" {
+			err = privatefs.EnsureDir(path)
+		} else {
+			err = os.MkdirAll(path, 0700)
 		}
-	}
-	os.Chmod(abs, 0700)
-	keyPath := filepath.Join(abs, "workspace.key")
-	key := make([]byte, 32)
-	if _, err = rand.Read(key); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(keyPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err == nil {
-		_, err = f.Write(key)
-		f.Close()
 		if err != nil {
 			return nil, err
 		}
-	} else if !os.IsExist(err) {
-		return nil, err
 	}
-	key, err = os.ReadFile(keyPath)
+	if goruntime.GOOS != "windows" {
+		_ = os.Chmod(abs, 0700)
+	}
+	keyPath := filepath.Join(abs, "workspace.key")
+	key, err := privatefs.ReadFile(keyPath, 32, false)
+	if errors.Is(err, os.ErrNotExist) {
+		key = make([]byte, 32)
+		if _, err = rand.Read(key); err != nil {
+			return nil, err
+		}
+		if err = privatefs.CreateFile(keyPath, key); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		key, err = privatefs.ReadFile(keyPath, 32, false)
+	}
+	if errors.Is(err, os.ErrInvalid) || errors.Is(err, privatefs.ErrUnsafe) || (err == nil && len(key) != 32) {
+		return nil, fail("invalid_workspace_key", "Workspace key is invalid; preserve the data directory and recover the original key.", 500)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if len(key) != 32 {
-		return nil, fail("invalid_workspace_key", "Workspace key is invalid; preserve the data directory and recover the original key.", 500)
+	if goruntime.GOOS != "windows" {
+		_ = os.Chmod(keyPath, 0600)
 	}
-	os.Chmod(keyPath, 0600)
 	st, err := store.Open(filepath.Join(abs, "workspace.sqlite"))
 	if err != nil {
 		if errors.Is(err, store.ErrInUse) {

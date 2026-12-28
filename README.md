@@ -23,6 +23,7 @@
 </p>
 
 <p>
+  <a href="https://github.com/zendx-ai/Aperture/releases"><strong>Download</strong></a> ·
   <a href="#why-aperture">Why Aperture</a> ·
   <a href="#product-tour">Product Tour</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -142,7 +143,7 @@ Target websites always run in separate browser processes outside the trusted des
 ```mermaid
 flowchart LR
   subgraph Callers["People & AI Agents"]
-    UI["Wails Desktop / Web UI"]
+    UI["Windows Desktop / Mac Desktop / Web UI"]
     CLI["aperture CLI & Skills"]
     MCP["stdio MCP (30 Tools)"]
     EXT["External Playwright / Puppeteer"]
@@ -178,7 +179,23 @@ flowchart LR
 
 ## Quick Start
 
+### Download the desktop app
+
+Open [GitHub Releases](https://github.com/zendx-ai/Aperture/releases) and choose the desktop ZIP for your computer. Both desktop packages are unsigned developer previews. Check the download against `SHA256SUMS.txt` on the same release.
+
+| Computer | Download and start |
+| --- | --- |
+| **Windows x64** | Extract `Aperture-…-Windows-x64-unsigned.zip`. Open **Aperture.exe** in the extracted folder. Keep the DLLs and the `runtime` folder beside it. |
+| **Intel Mac, macOS 15+** | Extract `Aperture-…-macOS-Intel-unsigned.zip` and open **Aperture.app**. The preview is unnotarized. |
+| **Apple silicon or Linux** | Use the CLI archive for your platform and architecture. It includes the local web interface. |
+
+The Windows app uses .NET Framework 4.8, the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and private workspace storage on local NTFS. Install Google Chrome for regular browser sessions. Choose **Practice workspace** to try a local example.
+
+For the command-line version, extract the whole CLI archive. In the extracted folder, run `./aperture serve` on macOS or Linux, or `.\aperture.exe serve` in Windows PowerShell. Keep the printed launch link private. The Windows CLI ZIP is a separate download from the desktop ZIP.
+
 ### Prerequisites
+
+For a source build, install the following tools.
 
 - **Go** 1.26+ (repository toolchain: `1.27.5`)
 - **Node.js** `^22.18.0 || ^24.11.0 || >=26.0.0` and **npm** `11.17.0`
@@ -220,7 +237,7 @@ The speech setup builds whisper.cpp locally and verifies a 148 MB multilingual m
 # Development server (Go API on :4318 + Vite+ UI on :4317)
 npm run dev
 
-# Native Wails 3 desktop app (stop standalone server first)
+# Native Wails 3 desktop app on macOS (stop the standalone server first)
 npm run desktop
 
 # Package unsigned local macOS app bundle
@@ -315,16 +332,11 @@ npm run test:desktop      # Packaged smoke (interactive Intel macOS 15+)
 
 ## Automated Releases
 
-Pushing a version tag matching `v*` (e.g., `v1.0.0`, `v1`, `v0.2.0-rc.1`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):
+The [release workflow](.github/workflows/release.yml) publishes a developer preview when a new version reaches `main`. Update [VERSION](internal/buildinfo/VERSION), [package.json](package.json) and both version fields in [package-lock.json](package-lock.json) in the same commit. A matching version tag can start the same pipeline. The canonical tag always contains the full version.
 
-| Platform Target | Artifact |
-| --- | --- |
-| `darwin/amd64`, `darwin/arm64` | Pure-Go CLI/server archive with bundled `dist/`, `.agents/skills/`, `README.md`, `LICENSE`, and notices |
-| `linux/amd64`, `linux/arm64` | Pure-Go CLI/server archive with bundled `dist/`, `.agents/skills/`, `README.md`, `LICENSE`, and notices |
-| `windows/amd64` | Pure-Go CLI/server zip archive with bundled `dist/`, `.agents/skills/`, `README.md`, `LICENSE`, and notices |
-| `macos-15-intel` desktop | Unsigned `Aperture.app` zip + manifest when tag matches `internal/buildinfo/VERSION` & `package.json` (raw desktop binary + `dist/` otherwise) |
+Every release includes Windows x64 and Intel macOS desktop ZIPs, five CLI archives, the Mac file manifest and SHA-256 checksums. The CLI packages include the web interface and both agent skills. The Windows job opens the packaged app, verifies the navigation guard and runs a local Chrome profile through closing and reopening.
 
-All release artifacts ship with `SHA256SUMS.txt`. Manual dry-runs are available via `workflow_dispatch`. Signed and notarized macOS distribution remains gated on [Release Guide](docs/RELEASE.md).
+Use **Actions → Build and publish release binaries → Run workflow** to test without publishing. See [release automation](docs/RELEASE.md#automatic-github-releases) for trigger details, failure handling and distribution limits.
 
 ---
 

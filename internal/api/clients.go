@@ -144,12 +144,7 @@ func clientConfig(client connectedClient, command, endpoint, dataDir string) cli
 	case "claude-code":
 		config.Path = filepath.Join(client.ProjectDir, ".mcp.json")
 		entry["type"], entry["timeout"] = "stdio", 120000
-		keys := []string{"APERTURE_URL", "APERTURE_DATA_DIR", "APERTURE_TOKEN_FILE", "APERTURE_CLIENT"}
-		config.Command = "export MCP_TOOL_TIMEOUT=120000\ncd " + shellQuote(client.ProjectDir) + "\nclaude mcp add --scope project"
-		for _, key := range keys {
-			config.Command += " --env " + shellQuote(key+"="+env[key])
-		}
-		config.Command += " --transport stdio aperture -- " + shellQuote(command) + " mcp"
+		config.Command = clientCommand(runtime.GOOS, client.ProjectDir, command, env)
 	case "claude-desktop":
 		config.Path = "~/Library/Application Support/Claude/claude_desktop_config.json"
 		if runtime.GOOS == "windows" {

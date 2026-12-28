@@ -249,7 +249,7 @@ func (r *Runtime) admitLaunch(in domain.RuntimeLaunch) (domain.RuntimeLaunch, er
 	}
 	in.DataDir = abs
 	r.mu.Lock()
-	if r.sessions[in.SessionID] != nil {
+	if r.sessions[in.SessionID] != nil || r.pendingStops[in.SessionID] != nil {
 		r.mu.Unlock()
 		return in, failure("SESSION_EXISTS", "This session is already running.")
 	}
@@ -257,6 +257,12 @@ func (r *Runtime) admitLaunch(in domain.RuntimeLaunch) (domain.RuntimeLaunch, er
 		if s.input.DataDir == in.DataDir {
 			r.mu.Unlock()
 			return in, failure("PROFILE_BUSY", "This profile has an owned browser or unresolved cleanup.")
+		}
+	}
+	for _, s := range r.pendingStops {
+		if strings.EqualFold(s.input.DataDir, in.DataDir) {
+			r.mu.Unlock()
+			return in, failure("PROFILE_BUSY", "This profile has unresolved browser cleanup. Retry stop first.")
 		}
 	}
 	r.mu.Unlock()
@@ -429,7 +435,11 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 			}
 			if l.PID() > 1 {
 				l.Kill()
-				r.noteExit(in.SessionID, l)
+				if runtime.GOOS == "windows" {
+					r.retainForStop(&running{input: in, launcher: l})
+				} else {
+					r.noteExit(in.SessionID, l)
+				}
 				break
 			}
 			select {
@@ -445,6 +455,9 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 	}
 	v, err := b.Version()
 	if err != nil {
+		if runtime.GOOS == "windows" && l != nil {
+			r.retainForStop(&running{input: in, browser: b, launcher: l})
+		}
 		return nil, failure("ENGINE_LAUNCH_FAILED", "Chromium version could not be read.")
 	}
 	s := &running{input: in, browser: b, launcher: l, version: v.Product, pages: map[string]*pageState{}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, identityReady: make(chan struct{}), bootstrapReady: make(chan struct{}), display: display, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, coverage: domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}, metrics: domain.SessionMetrics{MemorySource: "Unavailable; not sampled"}, enginePolicy: policy}
@@ -469,10 +482,22 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 	return s, nil
 }
 
-// Before session publication Stop has the ownership record but no connection.
-// Ask the verified browser to close here, even if the launch was canceled.
-// Stop must still independently confirm exit or preserve the record for retry.
+// Windows has no Unix ownership record. Retain the actual launcher for
+// Launch's deferred Stop and any retry, without exposing an unfinished session.
+func (r *Runtime) retainForStop(s *running) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pendingStops == nil {
+		r.pendingStops = make(map[string]*running)
+	}
+	r.pendingStops[s.input.SessionID] = s
+}
+
 func (s *running) closeUnpublishedBrowser() {
+	if runtime.GOOS == "windows" && s.launcher != nil {
+		s.runtime.retainForStop(s)
+		return
+	}
 	if !s.ownerSaved {
 		return
 	}

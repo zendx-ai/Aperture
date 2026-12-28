@@ -1,5 +1,7 @@
 # Connect an agent client
 
+On Windows, use PowerShell for copied setup commands. The desktop package keeps its agent executable at `runtime\aperture.exe`. If you move the application or extract an update to a different folder, update the executable path in your client configurations before removing the old folder. Keep your existing workspace, client ID and token file settings.
+
 Open **Connections → Connect a client**. Choose Claude Code, Claude Desktop, Cursor, Codex or VS Code and the access level. `run` is the default. Claude Code and VS Code require an absolute project folder. Cursor and Codex can use a project folder or a user configuration.
 
 Read the scope descriptions beside **Client access level** before connecting. Use **Read** for workspace state and existing results. Use **Run** to drive a released browser or run a saved Task. **Admin** adds management capabilities. A client still needs control of the session for live actions.

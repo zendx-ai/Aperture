@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"aperture/internal/privatefs"
 )
 
 const schemaVersion = 6
@@ -592,7 +594,7 @@ func (s *Store) migrate(path string, version int) error {
 
 func (s *Store) backup(path string, version, target int) error {
 	base := fmt.Sprintf("%s.pre-v%d", path, target)
-	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(base)+".tmp-*")
+	file, err := privatefs.CreateTemp(filepath.Dir(path), filepath.Base(base)+".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -601,7 +603,7 @@ func (s *Store) backup(path string, version, target int) error {
 	if err = file.Close(); err != nil {
 		return err
 	}
-	if _, err = s.db.Exec("VACUUM INTO ?", temp); err != nil {
+	if _, err = s.db.Exec("VACUUM INTO ?", sqliteDatabaseName(temp)); err != nil {
 		return err
 	}
 	if err = verifyBackup(temp, version); err != nil {
@@ -624,28 +626,16 @@ func (s *Store) backup(path string, version, target int) error {
 		if k > 0 {
 			backup = fmt.Sprintf("%s.%d", base, k)
 		}
-		// Link publishes only a verified, synced backup and never replaces one.
-		if err = os.Link(temp, backup); os.IsExist(err) {
+		// Publish only a verified, synced backup and never replace one.
+		if err = privatefs.PublishNew(temp, backup); os.IsExist(err) {
 			continue
 		}
-		if err != nil {
-			return err
-		}
-		dir, err := os.Open(filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		err = dir.Sync()
-		closeErr = dir.Close()
-		if err != nil {
-			return err
-		}
-		return closeErr
+		return err
 	}
 }
 
 func verifyBackup(path string, version int) error {
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteDatabaseName(path))
 	if err != nil {
 		return err
 	}

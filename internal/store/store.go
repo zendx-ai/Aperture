@@ -1,7 +1,6 @@
 package store
 
 import (
-	"aperture/internal/domain"
 	"bytes"
 	"database/sql"
 	"encoding/json"
@@ -10,7 +9,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"aperture/internal/domain"
+	"aperture/internal/privatefs"
 
 	_ "modernc.org/sqlite"
 )
@@ -23,18 +26,46 @@ type Store struct {
 	lock  *sql.DB
 }
 
+func sqliteFileURL(path string) url.URL {
+	slashPath := filepath.ToSlash(path)
+	if runtime.GOOS == "windows" && len(filepath.VolumeName(path)) == 2 && filepath.IsAbs(path) {
+		slashPath = "/" + slashPath
+	}
+	return url.URL{Scheme: "file", Path: slashPath}
+}
+
+func sqliteDatabaseName(path string) string {
+	if runtime.GOOS == "windows" && filepath.IsAbs(path) {
+		fileURL := sqliteFileURL(path)
+		return fileURL.String()
+	}
+	return path
+}
+
 // Allow up to 8 MiB of page cache on each of the four read connections.
 // This keeps the operation indexes warm without changing writer durability.
 func sqliteReadDSN(path string) string {
-	return (&url.URL{
-		Scheme:   "file",
-		Path:     filepath.ToSlash(path),
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=cache_size(-8192)",
-	}).String()
+	fileURL := sqliteFileURL(path)
+	fileURL.RawQuery = "_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=cache_size(-8192)"
+	return fileURL.String()
 }
 
 func Open(path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if runtime.GOOS == "windows" {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		path = abs
+		if err := privatefs.EnsureDir(filepath.Dir(path)); err != nil {
+			return nil, err
+		}
+		for _, suffix := range []string{"", "-journal", "-wal", "-shm", ".lock", ".lock-journal"} {
+			if err := privatefs.CheckFile(path+suffix, false); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
+	} else if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
 	_, statErr := os.Stat(path)
@@ -42,7 +73,7 @@ func Open(path string) (*Store, error) {
 	if statErr != nil && !fresh {
 		return nil, statErr
 	}
-	lock, err := sql.Open("sqlite", path+".lock")
+	lock, err := sql.Open("sqlite", sqliteDatabaseName(path+".lock"))
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +82,7 @@ func Open(path string) (*Store, error) {
 		lock.Close()
 		return nil, ErrInUse
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteDatabaseName(path))
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -71,9 +102,11 @@ func Open(path string) (*Store, error) {
 	if version > schemaVersion {
 		return nil, fmt.Errorf("workspace schema %d is newer than supported version %d", version, schemaVersion)
 	}
-	for _, file := range []string{path, path + ".lock"} {
-		if err = os.Chmod(file, 0600); err != nil {
-			return nil, err
+	if runtime.GOOS != "windows" {
+		for _, file := range []string{path, path + ".lock"} {
+			if err = os.Chmod(file, 0600); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if _, err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;"); err != nil {
@@ -100,9 +133,11 @@ func Open(path string) (*Store, error) {
 		reads.SetMaxOpenConns(4)
 		st.reads = reads
 	}
-	for _, file := range []string{path + "-wal", path + "-shm", path + ".lock-journal"} {
-		if err = os.Chmod(file, 0600); err != nil && !os.IsNotExist(err) {
-			return nil, err
+	if runtime.GOOS != "windows" {
+		for _, file := range []string{path + "-wal", path + "-shm", path + ".lock-journal"} {
+			if err = os.Chmod(file, 0600); err != nil && !os.IsNotExist(err) {
+				return nil, err
+			}
 		}
 	}
 	failed = false

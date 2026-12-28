@@ -168,6 +168,10 @@ func TestRuntimeConfirmsExitAfterSlowInspections(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			root := t.TempDir()
 			profile := filepath.Join(root, "profile")
+			command := "browser --user-data-dir=" + profile
+			if runtime.GOOS == "windows" {
+				command = `browser "--user-data-dir=` + profile + `"`
+			}
 			r := New(root)
 			defer r.runtimeCancel()
 			calls := 0
@@ -175,7 +179,7 @@ func TestRuntimeConfirmsExitAfterSlowInspections(t *testing.T) {
 				calls++
 				if calls <= 2 {
 					time.Sleep(2500 * time.Millisecond)
-					return []processCommand{{pid: 42, command: "browser --user-data-dir=" + profile}}, nil
+					return []processCommand{{pid: 42, command: command}}, nil
 				}
 				return nil, nil
 			}

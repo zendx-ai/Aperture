@@ -1,6 +1,6 @@
 # Supported scope and evidence
 
-The current implementation uses Go for the controller and Wails 3 for the desktop shell. Target websites run in separate native Chromium or Linux fingerprint Chromium processes. The desktop webview does not determine website fingerprint behavior.
+The Go controller serves a shared React UI. The Intel Mac desktop uses Wails 3. The Windows x64 desktop uses WinForms and Microsoft Edge WebView2. Target websites run in separate native Chromium or Linux fingerprint Chromium processes. The desktop webview does not determine website fingerprint behavior.
 
 The historical gate report retained locally at `release/stable/gates.json` was generated on 2026-10-03 and records `productionReady: false`. It does not qualify the current working tree. Source coverage and older passing checks below are dated evidence, not a fresh release assessment.
 
@@ -9,7 +9,8 @@ The historical gate report retained locally at `release/stable/gates.json` was g
 | Surface | Documented local evidence | Limits |
 | --- | --- | --- |
 | Local HTTP/CLI/MCP and React UI | Go migration and subsequent defect checks on Intel macOS | Loopback, one workspace owner; remote hosting and team roles are future work. |
-| Packaged Wails desktop | Historical Intel macOS 15+ migration smoke; new candidate inventory and exact-artifact gate machinery | Unsigned candidates remain developer builds. Final production candidate smoke, signing/notarization and clean-machine install evidence are separate gates. Windows, Linux desktop and Apple Silicon distribution are not qualified here. |
+| Windows x64 desktop | A [Windows runner](RELEASE.md#windows-desktop) checks the archive, WebView2 navigation policy, private storage, CLI and a local Chrome practice session. | Unsigned preview. Requires .NET Framework 4.8, WebView2 Evergreen, Chrome and a private local NTFS workspace. No native Windows ARM build. |
+| Packaged Intel Mac desktop | Historical Intel macOS 15+ migration smoke; new candidate inventory and exact-artifact gate machinery | Unsigned candidates remain developer builds. Final production candidate smoke, signing/notarization and clean-machine install evidence are separate gates. Windows, Linux desktop and Apple Silicon distribution are not qualified here. |
 | Native browser | Actual regular Chrome fixtures cover actions, persistence, upload, process recovery and isolated renderer targets | New profiles use regular Chrome and system Keychain. Testing, custom and legacy engines carry explicit qualifications. A maintained engine label is not a release certificate. |
 | Fingerprint browser | Historical pinned Linux worker fixtures; requires explicit selection of the experimental Linux engine | Experimental no-sandbox worker; source/redistribution and continuing security qualification remain unresolved. It is excluded from the supported native release gate; see [engine notice](../docker/ENGINE-NOTICE.md). |
 | Native Canvas privacy | Historical Intel Mac evidence: source build, 5,278 rendering checks, installed lifecycle and UI | Intel macOS source build only. Canvas text variation retains actual host identity and GPU; see [native engine](../engine/README.md). |

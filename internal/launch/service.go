@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -86,6 +87,7 @@ func Serve(args []string, options api.Options) error {
 		return err
 	}
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	parentPipe := flags.Bool("exit-on-stdin-close", false, "close the workspace when the desktop parent closes stdin")
 	flags.StringVar(&options.DataDir, "data-dir", options.DataDir, "private workspace data directory")
 	flags.IntVar(&port, "port", port, "localhost service port")
 	flags.StringVar(&options.AssetDir, "asset-dir", options.AssetDir, "built UI directory")
@@ -111,7 +113,17 @@ func Serve(args []string, options api.Options) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	fmt.Println("Open Aperture:", service.Server.LaunchURL(service.URL))
+	if _, err := fmt.Println("Open Aperture:", service.Server.LaunchURL(service.URL)); err != nil {
+		return errors.Join(err, service.Close())
+	}
+	if *parentPipe {
+		// The Windows shell owns the write end of this anonymous pipe. EOF
+		// covers a normal window close as well as an unexpected parent exit.
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	}
 	<-ctx.Done()
 	return service.Close()
 }

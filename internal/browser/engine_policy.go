@@ -170,9 +170,7 @@ func probeBrowserDowngrade(ctx context.Context, path, previous string, timeout t
 	}
 	check, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(check, path, "--version")
-	cmd.WaitDelay = time.Second
-	b, err := cmd.Output()
+	version, err := browserVersionOutput(check, path, time.Second)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -180,13 +178,16 @@ func probeBrowserDowngrade(ctx context.Context, path, previous string, timeout t
 		return failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeTimeout)
 	}
 	if err != nil {
+		if runtime.GOOS == "windows" {
+			return failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeFormat)
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			return failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeExit)
 		}
 		return failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeStart)
 	}
-	return compareBrowserVersions(old, string(b))
+	return compareBrowserVersions(old, version)
 }
 
 func compareBrowserVersions(old []string, current string) error {

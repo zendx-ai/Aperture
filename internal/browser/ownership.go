@@ -22,6 +22,9 @@ import (
 func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact, error) {
 	r.mu.Lock()
 	s := r.sessions[id]
+	if s == nil {
+		s = r.pendingStops[id]
+	}
 	stopped := r.stopped[id]
 	noResources, launchKnown := r.launchNoResources[id]
 	r.mu.Unlock()
@@ -80,8 +83,14 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 		}
 		e = cleanupWorker(ctx, id)
 	} else {
-		e = s.browser.Context(cleanupCtx).Close()
-		if s.ownerSaved {
+		// A failed connection may have only a launcher. Exit and profile
+		// ownership still need verification even without a CDP connection.
+		if s.browser != nil {
+			e = s.browser.Context(cleanupCtx).Close()
+		}
+		if !s.ownerSaved {
+			e = r.nativeStopResult(ctx, s, e)
+		} else {
 			nativeOwned, ownerErr := r.cleanupOwner(id)
 			if ownerErr != nil {
 				e = ownerErr
@@ -146,6 +155,7 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 	}
 	r.mu.Lock()
 	delete(r.sessions, id)
+	delete(r.pendingStops, id)
 	r.stopped[id] = true
 	r.mu.Unlock()
 	s.mu.Lock()
@@ -248,12 +258,6 @@ func (r *Runtime) cleanupOwner(id string) (bool, error) {
 		}
 	}
 	return true, os.Remove(path)
-}
-
-// hasProfileArgument matches the whole --user-data-dir argument, so one
-// profile path never matches another that merely shares its prefix.
-func hasProfileArgument(command, dir string) bool {
-	return strings.Contains(" "+command+" ", " --user-data-dir="+dir+" ")
 }
 
 func processExists(pid int) (bool, error) {
@@ -520,17 +524,8 @@ func (r *Runtime) confirmProfileProcessesAbsent(profiles map[string]bool) error 
 	if err != nil {
 		return failure("CLEANUP_UNCONFIRMED", "The private workspace path could not be checked; preserve it.")
 	}
-	prefix := " --user-data-dir=" + root + string(filepath.Separator)
 	return r.waitForProfileExit(context.Background(), func(command string) bool {
-		if strings.Contains(" "+command, prefix) {
-			return true
-		}
-		for dir := range profiles {
-			if hasProfileArgument(command, dir) {
-				return true
-			}
-		}
-		return false
+		return hasWorkspaceProfileArgument(command, root, profiles)
 	}, "A browser using an owned profile remains; preserve the workspace and retry cleanup.")
 }
 

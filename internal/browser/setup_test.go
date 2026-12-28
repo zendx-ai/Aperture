@@ -5,8 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +29,8 @@ func TestOfficialChromeForTestingSetup(t *testing.T) {
 	if found := nativeBrowserPath(root); found != path {
 		t.Fatalf("installed browser failed digest verification: %s", found)
 	}
-	out, err := exec.CommandContext(ctx, path, "--version").Output()
-	if err != nil || !strings.Contains(string(out), "Google Chrome for Testing") {
+	out, err := browserVersionOutput(ctx, path, 0)
+	if err != nil || !browserVersionPattern.MatchString(out) || runtime.GOOS != "windows" && !strings.Contains(out, "Google Chrome for Testing") {
 		t.Fatalf("installed browser version unavailable: %q %v", out, err)
 	}
 	status, err := New(root).Engines(ctx)

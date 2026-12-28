@@ -1,6 +1,37 @@
 # Build and verify a release candidate
 
-The current distribution target is **macOS 15+ on Intel**. Packaging produces an **unsigned developer candidate**. It becomes a releasable artifact only after every required gate passes. Apple Silicon, Windows and Linux desktop require their own native implementation and qualification evidence. The experimental fingerprint worker and optional FFmpeg remain separate installations; the application does not bundle their executables.
+The desktop downloads are **unsigned developer previews** for Windows x64 and Intel macOS 15+. The [support matrix](SUPPORT.md) records platform evidence. Production distribution requires separate qualification. The optional Linux worker, Native Canvas engine, speech models and FFmpeg are separate installations.
+
+## Automatic GitHub releases
+
+The [release workflow](../.github/workflows/release.yml) produces one published GitHub prerelease per product version. The earlier `v0.1.0` release has a Windows CLI. Choose `v0.2.0` or later for a Windows desktop ZIP.
+
+1. Set the new version in [VERSION](../internal/buildinfo/VERSION), [package.json](../package.json), and the top-level and root package entries in [package-lock.json](../package-lock.json). Review the [release notes template](../scripts/release-notes.md).
+2. Rehearse with **Actions → Build and publish release binaries → Run workflow** on the proposed branch. Select **Rehearse the Windows packages** for a shorter Windows check. Manual runs never publish, including runs against a tag.
+3. Merge the version change to `main`. A push changing `internal/buildinfo/VERSION` starts the full pipeline. Pushing a matching tag such as `v0.2.0`, `v0.2` or `v0` for a commit already on `main` can start it too. Every trigger resolves to the full product tag, such as `v0.2.0`. Keep old tags fixed.
+4. Check the [published release](https://github.com/zendx-ai/Aperture/releases). A complete release includes two unsigned desktop ZIPs, five CLI downloads, an Intel Mac manifest and `SHA256SUMS.txt`. Verify the SHA-256 of the specific file you downloaded before extracting it.
+
+The build jobs have read access. The pipeline checks the frontend, packages the same web interface across the CLI targets, verifies the Mac inventory and exercises the Windows packages on a native runner. It checks archive membership, CLI revisions, agent skills and desktop file hashes before publication. The publisher verifies the commit under the tag and the digest of each uploaded file. Publishing uses the repository workflow token. No personal token, code signing key or updater service is required for these previews.
+
+If a job fails, inspect the first failed step. A network or runner interruption may warrant a rerun of the same commit. If the build failed before creating the tag, merge your fix to `main` and push the matching version tag on the fixed commit to retry. A different commit needs a new version once a tag exists. A completed release is left unchanged. The workflow stops if a tag points elsewhere or a draft or partial upload already occupies it. Inspect the draft and verify its commit before taking any manual recovery action.
+
+## Windows desktop
+
+The Windows job runs on `windows-2025`. It builds the [WinForms shell](../desktop/windows/Aperture.csproj) against .NET Framework 4.8 and the pinned Microsoft WebView2 SDK. The [packager](../scripts/windows-package.py) embeds the Windows CLI and its web assets from the same workflow run under `runtime/`, alongside the shell, loader, licenses and notices. The [native smoke](../scripts/windows-smoke.py) extracts both ZIPs into an isolated folder and starts the GUI from a different working directory. The actual WebView2 guard and the Chrome practice journey must pass. Windows code signing, clean desktop installations and other Windows architectures require their own evidence.
+
+For a local rebuild, use a Windows x64 development machine with a current .NET SDK, the .NET Framework 4.8 targeting pack, Python 3.11+, Chrome and the [WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Download the matching Windows CLI archive to `cli/`. From a clean checkout of the corresponding tag, run the following commands in PowerShell.
+
+```powershell
+$version = (Get-Content internal/buildinfo/VERSION -Raw).Trim()
+$commit = git rev-parse HEAD
+$cli = "cli/aperture-$version-windows-amd64.zip"
+python scripts/windows-package.py $version $commit $cli release
+python scripts/windows-smoke.py $version "release/Aperture-$version-Windows-x64-unsigned.zip" $cli
+```
+
+See [ADR 0012](adr/0012-windows-desktop.md) for the process and storage boundaries.
+
+## Intel Mac distribution
 
 The release host reported **zero valid code-signing identities** when checked again on 26 December 2026. Developer ID signing, notarization, Gatekeeper and a clean-user installation cannot be reported as passed from this host's unsigned smoke. The [support matrix](SUPPORT.md) owns the supported-environment claims.
 
@@ -49,7 +80,7 @@ npm run release:audit -- --checks --smoke
 
 The package includes the Go executable, UI assets, explicit worker build inputs, build metadata, and dependency versions/source links/license texts. The worker executable, private state, tokens, downloaded engines and FFmpeg are excluded. The adjacent `Aperture.manifest.json` inventories every regular file with SHA-256, byte size and executable permissions. Verification rejects changed, missing, added or nonregular files. Keep that manifest with its candidate. The adjacent `Aperture.source` directory privately retains the allowlisted source/verification inputs, including maintained engine Python/GN files and engine-tool test vectors, plus `source.json`, per-file hashes/original modes, base revision, dirty status and aggregate source hash. Its directories use mode `0700` and files `0600`. Private state, reference repositories, dependencies, raw recordings and generated research are excluded. Source-snapshot verification replaces a universal clean-Git requirement: unrelated work never has to be committed to identify the exact candidate. Keep the snapshot private and immutable; do not add it to a public release ZIP.
 
-[VERSION](../internal/buildinfo/VERSION) is the product version source. `package.json` mirrors it for tooling and is checked at packaging. Build commands inject the Git revision, dirty status and build time. An exact Git tag, when present, must match VERSION. Set `SOURCE_DATE_EPOCH` to control the recorded build time. The API health response and packaged `Aperture version` expose the same metadata. Signing is assessed separately by the release gate; build metadata cannot prove signing.
+[VERSION](../internal/buildinfo/VERSION) is the product version source. `package.json` mirrors it for tooling and is checked at packaging. Build commands inject the Git revision, dirty status and build time. An exact Git tag must match VERSION or its major or minor series. Set `SOURCE_DATE_EPOCH` to control the recorded build time. The API health response and packaged `Aperture version` expose the same metadata. Signing is assessed separately by the release gate; build metadata cannot prove signing.
 
 `release:audit` writes `release/gates.json`, prints JSON and exits nonzero if any gate fails or remains blocked. Each gate reports `PASS`, `FAIL` or `BLOCKED(external)`. Missing tools, skipped required browser tests, zero discovered Python tests, stale source, changed bytes and unexecuted checks cannot pass. Native browser, browser-security, recording, UI, Go race/vet/tests, engine-tool Python tests, documentation, types/lint and source plus exact-binary dependency vulnerability checks are included when `--checks` is supplied. Exact desktop smoke is included with `--smoke`.
 

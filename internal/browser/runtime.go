@@ -71,15 +71,17 @@ func markDispatch(ctx context.Context) error {
 }
 
 type Runtime struct {
-	downloadsMu       sync.Mutex
-	downloads         map[string]*trackedDownload
-	hostDisplay       func(context.Context) domain.DisplayConfiguration
-	processInspector  func(context.Context) ([]processCommand, error)
-	mu                sync.Mutex
-	controllers       map[string]string
-	dialogTotals      map[string]int
-	dialogFaults      map[string]bool
-	sessions          map[string]*running
+	downloadsMu      sync.Mutex
+	downloads        map[string]*trackedDownload
+	hostDisplay      func(context.Context) domain.DisplayConfiguration
+	processInspector func(context.Context) ([]processCommand, error)
+	mu               sync.Mutex
+	controllers      map[string]string
+	dialogTotals     map[string]int
+	dialogFaults     map[string]bool
+	sessions         map[string]*running
+	// Failed launches with a live handle stay private to Stop and Close.
+	pendingStops      map[string]*running
 	stopped           map[string]bool
 	launchNoResources map[string]bool
 	ownerDir          string
@@ -169,6 +171,9 @@ func (r *Runtime) Close() error {
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.sessions))
 	for id := range r.sessions {
+		ids = append(ids, id)
+	}
+	for id := range r.pendingStops {
 		ids = append(ids, id)
 	}
 	r.mu.Unlock()

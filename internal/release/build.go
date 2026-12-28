@@ -14,6 +14,16 @@ import (
 	"aperture/internal/buildinfo"
 )
 
+// Series tags can trigger a build, but the artifacts always carry the
+// full, checked-in product version, including any prerelease suffix.
+func matchesVersionTag(tag, version string) bool {
+	if strings.TrimPrefix(tag, "v") == version {
+		return true
+	}
+	parts := strings.SplitN(version, ".", 3)
+	return len(parts) == 3 && (tag == "v"+parts[0] || tag == "v"+parts[0]+"."+parts[1])
+}
+
 func SourceIdentity() (buildinfo.Info, error) {
 	info := buildinfo.Current()
 	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`).MatchString(info.Version) {
@@ -33,7 +43,7 @@ func SourceIdentity() (buildinfo.Info, error) {
 	}
 	info.Dirty = len(status) > 0
 	tag, _ := exec.Command("git", "describe", "--tags", "--exact-match", "HEAD").Output()
-	if len(tag) > 0 && strings.TrimPrefix(strings.TrimSpace(string(tag)), "v") != info.Version {
+	if len(tag) > 0 && !matchesVersionTag(strings.TrimSpace(string(tag)), info.Version) {
 		return info, errors.New("git tag disagrees with product VERSION")
 	}
 	info.BuiltAt = time.Now().UTC().Format(time.RFC3339)

@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -517,16 +518,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 		}
 		endpoint := "http://" + r.Host
 		mcpCommand := s.options.MCPCommand
-		cli := "APERTURE_DATA_DIR=" + shellQuote(s.options.DataDir) + " APERTURE_URL=" + shellQuote(endpoint) + " " + shellQuote(mcpCommand) + " cli state"
-		fingerprint := "APERTURE_DATA_DIR=" + shellQuote(s.options.DataDir) + " "
-		if s.options.DockerDir != "" {
-			fingerprint += "APERTURE_DOCKER_DIR=" + shellQuote(s.options.DockerDir) + " "
-		}
-		fingerprint += shellQuote(mcpCommand) + " setup-fingerprint"
-		setup := map[string]string{"chromium": "APERTURE_DATA_DIR=" + shellQuote(s.options.DataDir) + " " + shellQuote(mcpCommand) + " setup-browser", "fingerprint": fingerprint}
-		setup["native-fingerprint"] = "APERTURE_DATA_DIR=" + shellQuote(s.options.DataDir) + " " + shellQuote(mcpCommand) + " setup-native-fingerprint " + shellQuote("<path-to-build-export>")
+		examples := connectionCommands(runtime.GOOS, s.options.DataDir, endpoint, mcpCommand, s.options.DockerDir)
 		_, tokenConfigured := s.tokens.DefaultSecret()
-		writeJSON(w, 200, map[string]any{"endpoint": endpoint, "version": buildinfo.Current().Version, "tokenConfigured": tokenConfigured, "mcp": map[string]any{"command": mcpCommand, "args": []string{"mcp"}, "env": map[string]string{"APERTURE_URL": endpoint, "APERTURE_DATA_DIR": s.options.DataDir}}, "examples": map[string]string{"curl": "curl -H \"Authorization: Bearer $APERTURE_TOKEN\" " + endpoint + "/api/state", "cli": cli}, "setup": setup})
+		writeJSON(w, 200, map[string]any{"endpoint": endpoint, "version": buildinfo.Current().Version, "tokenConfigured": tokenConfigured, "mcp": map[string]any{"command": mcpCommand, "args": []string{"mcp"}, "env": map[string]string{"APERTURE_URL": endpoint, "APERTURE_DATA_DIR": s.options.DataDir}}, "examples": map[string]string{"curl": examples.curl, "cli": examples.cli}, "setup": examples.setup})
 	case path == "/api/connection/reveal-token" && r.Method == http.MethodPost:
 		if principal.Kind != "human" {
 			writeError(w, 403, "HUMAN_REQUIRED", "Copy the token from the local application.", "")
@@ -546,8 +540,6 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, principal domain.Pr
 func validPathID(id string) bool {
 	return id != "" && len(id) <= 200 && !strings.ContainsAny(id, "/\\.")
 }
-
-func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 
 func (s *Server) exportArchive(w http.ResponseWriter, r *http.Request, profileID string, principal domain.Principal) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)

@@ -1,0 +1,24 @@
+Aperture for Windows x64
+Developer preview · Unsigned
+
+1. Extract the entire ZIP to a folder on your computer.
+2. Open Aperture.exe at the top of the extracted Aperture folder.
+3. Choose Practice workspace to try a local example.
+
+Keep the runtime folder and the DLLs beside the application. The desktop
+requires Windows x64, .NET Framework 4.8 and Microsoft Edge WebView2
+Runtime (Evergreen). Install Google Chrome for normal browser sessions.
+
+The desktop stores its workspace at %LOCALAPPDATA%\Aperture\workspace
+on a local NTFS drive. Closing the window shuts down the local service.
+Close the application before upgrading. Extract the new version into a
+separate folder. Your saved profiles stay in your workspace.
+If the extraction path changes, update the executable path in each agent
+configuration to the new runtime\aperture.exe before removing the old folder.
+
+The runtime folder includes the command-line client and agent skills.
+Use Connections in the application to configure a client with the correct
+workspace and service address. Do not share private launch links or tokens.
+
+https://github.com/zendx-ai/Aperture
+https://developer.microsoft.com/microsoft-edge/webview2/

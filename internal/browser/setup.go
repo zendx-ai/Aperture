@@ -227,8 +227,8 @@ func SetupBrowser(ctx context.Context, dataDir string) (string, error) {
 		return "", fmt.Errorf("Chrome archive lacks its executable")
 	}
 	_ = os.Chmod(bin, 0700)
-	versionOutput, e := exec.CommandContext(ctx, bin, "--version").Output()
-	if e != nil || !strings.Contains(string(versionOutput), stable.Version) {
+	versionOutput, e := browserVersionOutput(ctx, bin, 0)
+	if e != nil || !strings.Contains(versionOutput, stable.Version) {
 		return "", fmt.Errorf("downloaded Chrome version did not match %s", stable.Version)
 	}
 	sum, e := fileSHA256(bin)

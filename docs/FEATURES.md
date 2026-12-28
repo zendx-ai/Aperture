@@ -16,7 +16,7 @@ Every workspace page has a [right-click menu](guide.md#right-click-menus-and-pro
 
 | Capability | What the user or agent can do | Owning instructions and limits |
 | --- | --- | --- |
-| Installation | Run the local service, development UI or Wails app; select a private workspace | [README](../README.md#quick-start), [Release](RELEASE.md); unsigned candidate and platform gates are explicit |
+| Installation | Open the Windows x64 or Intel Mac desktop, run the local service or select a private workspace | [README](../README.md#quick-start), [Release](RELEASE.md); unsigned candidate and platform gates are explicit |
 | Profile lifecycle | Create, edit, search, tag, group, duplicate, move to Trash, restore or purge. Save a Quick session as a profile. | [Practice guide](guide.md), [commands](reference/commands.md). Duplication copies settings into fresh website state. |
 | Website accounts | Add optional account labels to a saved profile. Find matching profiles from the desktop or CLI. | [Website accounts](guide.md#website-accounts), [agent lookup](agents-setup.md#find-a-profile-by-website-account). Labels cannot confirm sign-in. |
 | Engines and identity | Select native Chrome, explicit testing/legacy modes, optional native Canvas or experimental Linux worker; configure `hardwareMode` (`native` or `same-class`) and inspect capabilities | [Support](SUPPORT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md), [native engine](../engine/README.md), [worker notice](../docker/ENGINE-NOTICE.md); separate state or same-class alignment is not a universal persona |

@@ -2,53 +2,88 @@ package workspace
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+
+	"aperture/internal/privatefs"
 )
 
 func checkWorkspaceKeyBeforeCreate(dir string) error {
 	existing := false
 	for _, name := range []string{"workspace.sqlite", "workspace.sqlite-wal", "workspace.sqlite-shm"} {
-		if info, e := os.Lstat(filepath.Join(dir, name)); e == nil {
-			if !info.Mode().IsRegular() {
-				return fail("unsafe_workspace_file", "Workspace state must be regular private files.", 500)
+		path := filepath.Join(dir, name)
+		if runtime.GOOS == "windows" {
+			if e := checkWindowsWorkspaceFile(path); os.IsNotExist(e) {
+				continue
+			} else if e != nil {
+				return e
 			}
-			existing = true
-		} else if !os.IsNotExist(e) {
+		} else if info, e := os.Lstat(path); os.IsNotExist(e) {
+			continue
+		} else if e != nil {
 			return e
+		} else if !info.Mode().IsRegular() {
+			return fail("unsafe_workspace_file", "Workspace state must be regular private files.", 500)
+		}
+		existing = true
+	}
+	if runtime.GOOS == "windows" {
+		for _, name := range []string{"workspace.sqlite-journal", "workspace.sqlite.lock", "workspace.sqlite.lock-journal", "practice.sqlite", "practice.sqlite-journal", "practice.sqlite-wal", "practice.sqlite-shm"} {
+			if e := checkWindowsWorkspaceFile(filepath.Join(dir, name)); e != nil && !os.IsNotExist(e) {
+				return e
+			}
 		}
 	}
 	for _, name := range []string{"profiles", "artifacts", "checkpoints"} {
-		entries, e := os.ReadDir(filepath.Join(dir, name))
+		path := filepath.Join(dir, name)
+		if runtime.GOOS == "windows" {
+			if e := privatefs.CheckDir(path, false); os.IsNotExist(e) {
+				continue
+			} else if e != nil {
+				return e
+			}
+		}
+		entries, e := os.ReadDir(path)
 		if e == nil && len(entries) > 0 {
 			existing = true
 		} else if e != nil && !os.IsNotExist(e) {
 			return e
 		}
 	}
-	if existing {
-		if info, e := os.Lstat(dir); e != nil {
-			return e
-		} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+	if existing && runtime.GOOS != "windows" {
+		if e := privatefs.CheckDir(dir, false); errors.Is(e, privatefs.ErrUnsafe) {
 			return fail("unsafe_workspace_permissions", "Existing workspace directory must be private (mode 0700). Preserve its contents and correct its permissions.", 500)
+		} else if e != nil {
+			return e
 		}
 	}
-	key := filepath.Join(dir, "workspace.key")
-	info, e := os.Lstat(key)
+	e := privatefs.CheckFile(filepath.Join(dir, "workspace.key"), false)
 	if os.IsNotExist(e) {
 		if existing {
 			return fail("workspace_key_missing", "The existing workspace encryption key is missing. Preserve the data directory and restore its original workspace.key; a replacement key cannot decrypt saved state.", 500)
 		}
 		return nil
 	}
-	if e != nil {
-		return e
+	if errors.Is(e, privatefs.ErrUnsafe) {
+		message := "Workspace key must be a regular private file (mode 0600)."
+		if runtime.GOOS == "windows" {
+			message = "Workspace key must be a regular file with a private NTFS ACL."
+		}
+		return fail("invalid_workspace_key", message, 500)
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
-		return fail("invalid_workspace_key", "Workspace key must be a regular private file (mode 0600).", 500)
-	}
-	return nil
+	return e
 }
+
+func checkWindowsWorkspaceFile(path string) error {
+	err := privatefs.CheckFile(path, false)
+	if errors.Is(err, privatefs.ErrUnsafe) {
+		return fail("unsafe_workspace_file", "Workspace state must be regular private files.", 500)
+	}
+	return err
+}
+
 func (w *Workspace) verifyWorkspaceKey() error {
 	var sentinel string
 	ok, e := w.store.Get("key-check", "workspace", &sentinel)

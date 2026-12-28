@@ -8,6 +8,8 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 
 ## Use Aperture
 
+[Download and open the desktop app](../README.md#download-the-desktop-app) on Windows x64 or Intel macOS. For release automation, see [automatic GitHub releases](RELEASE.md#automatic-github-releases).
+
 [Work across windows](windows.md) to open two practice browsers, direct one by number and collect from both.
 
 [Find a saved profile by website account](guide.md#website-accounts) from the desktop or use [the agent lookup](agents-setup.md#find-a-profile-by-website-account).
@@ -62,4 +64,4 @@ The interactive page opens directly in a browser from this checkout. In a source
 - [Linux engine provenance and limits](../docker/ENGINE-NOTICE.md), [native Canvas engine](../engine/README.md), [rendering evidence](rendering-validation.md) and [third-party notices](../THIRD_PARTY_NOTICES.md).
 - [Research and review history](HISTORY.md). (Detailed internal planning and research records under `.scratch/` and `.impeccable/` are local-only and excluded from the public repository.)
 
-Current instructions describe the Go controller and Wails desktop app. Earlier Electron/TypeScript research is retained as dated evidence. The [support matrix](SUPPORT.md) makes that distinction explicit.
+Current instructions describe the Go controller and desktop apps for Windows and Intel macOS. Earlier Electron/TypeScript research is retained as dated evidence. The [support matrix](SUPPORT.md) makes that distinction explicit.
