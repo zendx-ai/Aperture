@@ -4,7 +4,9 @@ package domain
 type WorkspaceCapacity struct {
 	// Unavailable keeps existing holders visible while a person repairs the limit.
 	Unavailable bool `json:"unavailable,omitempty"`
-	Max         int  `json:"max"`
+	// Unlimited means the workspace imposes no admission cap (settings.maxSessions == 0).
+	Unlimited bool `json:"unlimited,omitempty"`
+	Max       int  `json:"max"`
 	// Active counts running sessions whose cleanup has not started.
 	Active int `json:"active"`
 	// Reserved counts every session that occupies a slot for admission.
@@ -32,7 +34,7 @@ func (s Session) ReservesSlot() bool {
 // CapacitySnapshot counts each reserved session once. Only the service can
 // add controller-specific details to a holder.
 func CapacitySnapshot(limit int, sessions []Session, describe func(Session) CapacityHolder) WorkspaceCapacity {
-	capacity := WorkspaceCapacity{Max: limit, Holders: []CapacityHolder{}}
+	capacity := WorkspaceCapacity{Max: limit, Unlimited: limit == 0, Holders: []CapacityHolder{}}
 	for _, s := range sessions {
 		if !s.ReservesSlot() {
 			continue
@@ -43,7 +45,11 @@ func CapacitySnapshot(limit int, sessions []Session, describe func(Session) Capa
 		capacity.Holders = append(capacity.Holders, describe(s))
 	}
 	capacity.Reserved = len(capacity.Holders)
-	capacity.Available = max(0, limit-capacity.Reserved)
+	if capacity.Unlimited {
+		capacity.Available = 0
+	} else {
+		capacity.Available = max(0, limit-capacity.Reserved)
+	}
 	return capacity
 }
 

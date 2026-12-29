@@ -6,7 +6,7 @@ import (
 	"aperture/internal/domain"
 )
 
-func validSessionLimit(n int) bool { return n >= 1 && n <= 10 }
+func validSessionLimit(n int) bool { return n >= 0 }
 
 func settingsUnavailable() *Error {
 	return fail("settings_unavailable", "Could not verify saved workspace settings. No changes were made.", 500)
@@ -55,7 +55,8 @@ func (w *Workspace) sessionsForAdmission(settings domain.WorkspaceSettings) ([]d
 	if err != nil {
 		return nil, err
 	}
-	if workspaceCapacity(settings.MaxSessions, sessions, domain.Principal{}).Available == 0 {
+	capacity := workspaceCapacity(settings.MaxSessions, sessions, domain.Principal{})
+	if !capacity.Unlimited && capacity.Available == 0 {
 		return nil, fail("capacity_exceeded", "Workspace session limit reached. Check capacity for current holders before retrying.", 409)
 	}
 	return sessions, nil

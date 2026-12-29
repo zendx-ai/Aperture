@@ -64,7 +64,9 @@ export function BrowserDesk({
   const { execute, notify, pendingTarget, pendingFor, connectionError, refresh, profileLabels } =
     useClient();
   const profileLabel = profile ? (profileLabels.get(profile.id)?.title ?? profile.name) : undefined;
-  const atCapacity = state.sessions.filter(occupied).length >= state.settings.maxSessions;
+  const atCapacity =
+    state.settings.maxSessions > 0 &&
+    state.sessions.filter(occupied).length >= state.settings.maxSessions;
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);
@@ -834,7 +836,9 @@ function DeskEmpty({
   const { profile, session, reserved, engine } = selection;
   const { execute, pendingTarget, pendingFor, connectionError, profileLabels } = useClient();
   const profileLabel = profile ? (profileLabels.get(profile.id)?.title ?? profile.name) : undefined;
-  const atCapacity = state.sessions.filter(occupied).length >= state.settings.maxSessions;
+  const atCapacity =
+    state.settings.maxSessions > 0 &&
+    state.sessions.filter(occupied).length >= state.settings.maxSessions;
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);

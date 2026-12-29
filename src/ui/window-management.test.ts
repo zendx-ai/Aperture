@@ -241,6 +241,22 @@ test("saved resources use only active candidates and incomplete assignments name
   );
 });
 
+test("unlimited session capacity does not reject a launch", async () => {
+  const data = {
+    ...state(),
+    settings: { ...state().settings, maxSessions: 0 },
+    capacity: { unlimited: true, max: 0, active: 0, reserved: 0, available: 0, holders: [] },
+  } as WorkspaceState;
+  const launch = await reviewManagement(
+    { kind: "launch", profile: "Research" },
+    data,
+    "typed",
+    signal,
+    noReads,
+  );
+  assert.equal(launch.command.type, "session.start");
+});
+
 test("reviewed tasks describe effective query, uploads, saved input, pagination and detail collection without values", async () => {
   const summary = { id: "active", name: "Orders", profileId: "p", revision: 4, archived: false };
   const data = {

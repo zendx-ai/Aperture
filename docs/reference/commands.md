@@ -360,7 +360,7 @@ Each field is optional. Settings changes are human-only.
 
 | Field | Type, default and constraint |
 | --- | --- |
-| `maxSessions` | Integer 1–10, initial default 3. |
+| `maxSessions` | Integer 0 or greater, initial default 0 (unlimited). Set 0 for no session limit; any positive integer sets an explicit limit with no artificial upper bound. Negative or null values are rejected. |
 | `downloadMaxBytes` | Integer 1–209,715,200 bytes; initial default 209,715,200 (200 MiB). Applies to newly started sessions. |
 | `defaultEngine` | `chromium`, `fingerprint` or `native-fingerprint`, initial `chromium`; applies to new profiles. |
 | `defaultInteraction` | `instant` (Fast) or `natural`, initial `instant`; applies to new profiles. Existing saved settings and profile choices are retained. |

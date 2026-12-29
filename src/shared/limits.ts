@@ -20,6 +20,5 @@ export const COMMAND_LIMITS = {
   extractionMaxRecords: 500,
   extractionMaxExpectedCount: 10000000,
   verificationMaxTimeoutMs: 30000,
-  maxSessions: 10,
   idleMaxMinutes: 1440,
 } as const;

@@ -247,7 +247,10 @@ export function SettingsPage({
             <h3 id="settings-capacity" className="section-jump-target" tabIndex={-1}>
               Local capacity
             </h3>
-            <p>Limit simultaneous browsers to keep resource use manageable on this device.</p>
+            <p>
+              Set 0 for no session limit. Enter a positive number to cap simultaneous browsers on
+              this device.
+            </p>
           </div>
           <div className="settings-controls">
             <div className="form-grid">
@@ -255,15 +258,14 @@ export function SettingsPage({
                 Maximum sessions
                 <input
                   type="number"
-                  min={1}
-                  max={limits.maxSessions}
+                  min={0}
                   required
                   id="maximum-sessions"
                   autoFocus={state.capacity?.unavailable}
                   aria-describedby={
                     state.capacity?.unavailable ? "session-limit-warning" : undefined
                   }
-                  value={state.capacity?.unavailable && maxSessions === 0 ? "" : maxSessions}
+                  value={state.capacity?.unavailable && maxSessions <= 0 ? "" : maxSessions}
                   onChange={(event) => update("maxSessions", Number(event.target.value))}
                 />
               </label>
@@ -280,9 +282,9 @@ export function SettingsPage({
               </label>
             </div>
             <p className="field-help">
-              Set the idle timeout to 0 to keep idle agent sessions open. Human control and
-              attention remain open until stopped. Resource measurements are shown per session in
-              the browser inspector.
+              Maximum sessions 0 means unlimited. Enter any positive whole number to set a cap. Idle
+              timeout 0 keeps idle agent sessions open. Human control and attention remain open
+              until stopped. Resource measurements are shown per session in the browser inspector.
             </p>
           </div>
         </section>

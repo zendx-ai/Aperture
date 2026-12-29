@@ -47,7 +47,7 @@ func TestCapacityAdmissionFailsClosedOnUnreadableSessions(t *testing.T) {
 }
 
 func TestSettingsPatchPreservesUnreadableCapacity(t *testing.T) {
-	for _, limit := range []string{"missing", `"unreadable"`, "null", "0", "-1", "11"} {
+	for _, limit := range []string{`"unreadable"`, "-1", "1.5"} {
 		t.Run(limit, func(t *testing.T) {
 			w, err := New(t.TempDir(), whiteboxTestBrowser{})
 			if err != nil {
@@ -55,9 +55,6 @@ func TestSettingsPatchPreservesUnreadableCapacity(t *testing.T) {
 			}
 			t.Cleanup(func() { w.Close() })
 			before := json.RawMessage(`{"maxSessions":` + limit + `,"idleTimeoutMinutes":30}`)
-			if limit == "missing" {
-				before = json.RawMessage(`{"idleTimeoutMinutes":30}`)
-			}
 			if err := w.store.Set("settings", "default", before, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -108,8 +105,8 @@ func TestCapacityRecoveryPreservesOtherSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Capacity.Max != defaults().MaxSessions || state.Settings.IdleTimeoutMinutes != 37 || state.Settings.Retention.RunsDays != 31 {
-		t.Fatalf("after capacity recovery, saved idle time and retention should be 37 and 31, got %d and %d", state.Settings.IdleTimeoutMinutes, state.Settings.Retention.RunsDays)
+	if state.Settings.MaxSessions != 0 || !state.Capacity.Unlimited || state.Settings.IdleTimeoutMinutes != 37 || state.Settings.Retention.RunsDays != 31 {
+		t.Fatalf("after capacity recovery, limit should be unlimited and idle time/retention should be 37 and 31, got max=%d unlimited=%v idle=%d runs=%d", state.Settings.MaxSessions, state.Capacity.Unlimited, state.Settings.IdleTimeoutMinutes, state.Settings.Retention.RunsDays)
 	}
 }
 
@@ -120,7 +117,7 @@ func TestCapacityInvalidLimitCannotAuthorizeNewReservation(t *testing.T) {
 	}
 	t.Cleanup(func() { w.Close() })
 	invalid := defaults()
-	invalid.MaxSessions = 11
+	invalid.MaxSessions = -1
 	if err := w.store.Set("settings", "default", invalid, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -140,12 +137,90 @@ func TestCapacityInvalidLimitCannotAuthorizeNewReservation(t *testing.T) {
 		t.Errorf("maintenance ignored invalid limit: %v", err)
 	}
 	// A person can correct the limit through the normal Settings form.
-	_, err = w.Execute(t.Context(), domain.Command{Type: "settings.update", Input: []byte(`{"maxSessions":3}`), OmitState: true}, domain.Principal{Kind: "human", ID: "operator"})
+	_, err = w.Execute(t.Context(), domain.Command{Type: "settings.update", Input: []byte(`{"maxSessions":25}`), OmitState: true}, domain.Principal{Kind: "human", ID: "operator"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	current, err := w.State(t.Context())
-	if err != nil || current.Capacity.Unavailable || current.Capacity.Max != 3 || current.Capacity.Reserved != 0 || len(current.Profiles) != 0 {
+	if err != nil || current.Capacity.Unavailable || current.Capacity.Unlimited || current.Capacity.Max != 25 || current.Capacity.Reserved != 0 || len(current.Profiles) != 0 {
 		t.Fatalf("failed admission created state or prevented a repair: %v", err)
+	}
+}
+
+func TestUnlimitedDefaultAndExplicitHigherLimits(t *testing.T) {
+	w, err := New(t.TempDir(), whiteboxTestBrowser{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { w.Close() })
+	state, err := w.State(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Settings.MaxSessions != 0 || !state.Capacity.Unlimited || state.Capacity.Max != 0 || state.Capacity.Available != 0 {
+		t.Fatalf("new workspace is not unlimited by default: settings=%d capacity=%+v", state.Settings.MaxSessions, state.Capacity)
+	}
+	// No artificial upper bound: a concrete limit much larger than the old 10 is valid.
+	_, err = w.Execute(t.Context(), domain.Command{Type: "settings.update", Input: []byte(`{"maxSessions":250}`), OmitState: true}, domain.Principal{Kind: "human", ID: "operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = w.State(t.Context())
+	if err != nil || state.Settings.MaxSessions != 250 || state.Capacity.Unlimited || state.Capacity.Max != 250 || state.Capacity.Available != 250 {
+		t.Fatalf("explicit higher limit was not honored: %v %+v", err, state.Settings)
+	}
+	// Zero returns to the unlimited default.
+	_, err = w.Execute(t.Context(), domain.Command{Type: "settings.update", Input: []byte(`{"maxSessions":0}`), OmitState: true}, domain.Principal{Kind: "human", ID: "operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = w.State(t.Context())
+	if err != nil || state.Settings.MaxSessions != 0 || !state.Capacity.Unlimited {
+		t.Fatalf("zero did not restore unlimited capacity: %v %+v", err, state.Capacity)
+	}
+	for _, bad := range []string{`{"maxSessions":-1}`, `{"maxSessions":null}`} {
+		if _, err = w.Execute(t.Context(), domain.Command{Type: "settings.update", Input: []byte(bad), OmitState: true}, domain.Principal{Kind: "human", ID: "operator"}); err == nil {
+			t.Fatalf("invalid limit %s was accepted", bad)
+		}
+	}
+}
+
+func TestLegacyDefaultThreeMigratesToUnlimitedButVersionedLimitPersists(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		raw       string
+		want      int
+		unlimited bool
+	}{
+		{"legacy default", `{"maxSessions":3,"idleTimeoutMinutes":30}`, 0, true},
+		{"missing limit", `{"idleTimeoutMinutes":30}`, 0, true},
+		{"versioned explicit three", `{"maxSessions":3,"sessionLimitVersion":1,"idleTimeoutMinutes":30}`, 3, false},
+		{"legacy explicit seven", `{"maxSessions":7,"idleTimeoutMinutes":30}`, 7, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			w, err := New(dir, whiteboxTestBrowser{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = w.store.Set("settings", "default", json.RawMessage(tc.raw), nil); err != nil {
+				t.Fatal(err)
+			}
+			if err = w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			w, err = New(dir, whiteboxTestBrowser{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { w.Close() })
+			state, err := w.State(t.Context())
+			if err != nil || state.Settings.MaxSessions != tc.want || state.Capacity.Unlimited != tc.unlimited {
+				t.Fatalf("migration result: err=%v max=%d unlimited=%v capacity=%+v", err, state.Settings.MaxSessions, state.Capacity.Unlimited, state.Capacity)
+			}
+			if state.Settings.IdleTimeoutMinutes != 30 {
+				t.Fatalf("migration lost idle timeout: %+v", state.Settings)
+			}
+		})
 	}
 }

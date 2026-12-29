@@ -368,6 +368,7 @@ export type ProfileEngineStatus = Pick<EngineStatus, "available" | "version" | "
 export interface WorkspaceSettings {
   downloadMaxBytes?: number;
   maxSessions: number;
+  sessionLimitVersion?: number;
   defaultEngine: EngineKind;
   defaultInteraction: InteractionMode;
   defaultHardwareMode?: HardwareMode;
@@ -384,6 +385,7 @@ export interface WorkspaceSettings {
 }
 export interface WorkspaceCapacity {
   unavailable?: boolean;
+  unlimited?: boolean;
   max: number;
   active: number;
   reserved: number;

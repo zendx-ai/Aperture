@@ -456,7 +456,10 @@ function App() {
   const trashCount = state?.profiles.filter((profile) => !!profile.trashedAt).length ?? 0;
   const activeProfiles = state?.profiles.filter((profile) => !profile.trashedAt) ?? [];
   const activeSessions = state?.sessions.filter(occupied) ?? [];
-  const atCapacity = !!state && activeSessions.length >= state.settings.maxSessions;
+  const atCapacity =
+    !!state &&
+    state.settings.maxSessions > 0 &&
+    activeSessions.length >= state.settings.maxSessions;
   const quickUnavailable = !state || quickStarting || atCapacity || !!connectionError;
   const slots = useWindowNumbers(activeSessions);
   const attentionCount = state?.attention?.count ?? 0;
@@ -614,20 +617,27 @@ function App() {
               {state && !state.capacity?.unavailable && (
                 <span
                   className="capacity"
-                  title={`${activeSessions.length} occupied session slots; maximum ${state.settings.maxSessions}`}
+                  title={
+                    state.settings.maxSessions === 0
+                      ? `${activeSessions.length} occupied session slots; no session limit`
+                      : `${activeSessions.length} occupied session slots; maximum ${state.settings.maxSessions}`
+                  }
                 >
-                  <span className="capacity-bars" aria-hidden="true">
-                    {Array.from({ length: state.settings.maxSessions }, (_, index) => (
-                      <span
-                        key={index}
-                        className={index < activeSessions.length ? "occupied" : undefined}
-                      />
-                    ))}
-                  </span>
+                  {state.settings.maxSessions > 0 && (
+                    <span className="capacity-bars" aria-hidden="true">
+                      {Array.from({ length: state.settings.maxSessions }, (_, index) => (
+                        <span
+                          key={index}
+                          className={index < activeSessions.length ? "occupied" : undefined}
+                        />
+                      ))}
+                    </span>
+                  )}
                   <span className="capacity-value">
-                    {activeSessions.length}/{state.settings.maxSessions}
+                    {state.settings.maxSessions > 0
+                      ? `${activeSessions.length}/${state.settings.maxSessions}`
+                      : `${activeSessions.length} sessions · Unlimited`}
                   </span>
-                  sessions
                 </span>
               )}
               <div className="quick-start">

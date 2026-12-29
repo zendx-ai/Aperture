@@ -566,6 +566,7 @@ type EngineStatus struct {
 type WorkspaceSettings struct {
 	DownloadMaxBytes          int64             `json:"downloadMaxBytes"`
 	MaxSessions               int               `json:"maxSessions"`
+	SessionLimitVersion       int               `json:"sessionLimitVersion,omitempty"`
 	DefaultEngine             EngineKind        `json:"defaultEngine"`
 	DefaultInteraction        InteractionMode   `json:"defaultInteraction"`
 	DefaultHardwareMode       HardwareMode      `json:"defaultHardwareMode,omitempty"`

@@ -362,7 +362,8 @@ export function TaskRun({
                 </>
               ) : state.capacity?.unavailable ? (
                 "This run is waiting for a valid session limit in Settings."
-              ) : state.sessions.filter(occupied).length >= state.settings.maxSessions ? (
+              ) : state.settings.maxSessions > 0 &&
+                state.sessions.filter(occupied).length >= state.settings.maxSessions ? (
                 "All browser slots are in use. This run is waiting for an available slot."
               ) : (
                 "Waiting for a browser session. You can leave this page while the run is queued."

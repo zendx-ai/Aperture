@@ -36,6 +36,7 @@ func TestGroupsTemplatesInstantiationAndBulkOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Close()
+	run(t, w, domain.Command{Type: "settings.update", Input: raw(map[string]any{"maxSessions": 3})}, human)
 
 	grp := run(t, w, domain.Command{
 		Type:  "group.create",

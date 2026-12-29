@@ -237,7 +237,7 @@ func TestCompactCapacityDoesNotGuessFromIncompleteState(t *testing.T) {
 	conflict := domain.WorkspaceCapacity{Max: 1, Available: 1, Holders: []domain.CapacityHolder{{SessionID: "waiting", Status: "running", Control: "attention"}}}
 	for _, state := range []domain.WorkspaceState{
 		{Settings: domain.WorkspaceSettings{MaxSessions: 3}},
-		{Sessions: []domain.Session{}},
+		{Settings: domain.WorkspaceSettings{MaxSessions: -1}, Sessions: []domain.Session{}},
 		{Settings: domain.WorkspaceSettings{MaxSessions: 3}, Sessions: []domain.Session{{ID: "s", Status: "unknown"}}},
 		{Settings: domain.WorkspaceSettings{MaxSessions: 3}, Sessions: []domain.Session{{Status: "running"}}},
 		{Settings: domain.WorkspaceSettings{MaxSessions: 3}, Sessions: []domain.Session{}, Capacity: stale},
@@ -247,6 +247,32 @@ func TestCompactCapacityDoesNotGuessFromIncompleteState(t *testing.T) {
 		if got := CompactState(state).(map[string]any)["capacity"]; got != nil {
 			t.Errorf("incomplete state presented as a usable report: %+v", got)
 		}
+	}
+}
+
+func TestCompactCapacitySupportsUnlimitedAndLargeLimits(t *testing.T) {
+	view := func(state domain.WorkspaceState) domain.WorkspaceCapacity {
+		raw, err := json.Marshal(CompactState(state).(map[string]any)["capacity"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var capacity domain.WorkspaceCapacity
+		if err := json.Unmarshal(raw, &capacity); err != nil {
+			t.Fatal(err)
+		}
+		return capacity
+	}
+	unlimited := view(domain.WorkspaceState{Settings: domain.WorkspaceSettings{MaxSessions: 0}, Sessions: []domain.Session{}})
+	if !unlimited.Unlimited || unlimited.Max != 0 || unlimited.Reserved != 0 {
+		t.Fatalf("unlimited state was not reported: %+v", unlimited)
+	}
+	large := view(domain.WorkspaceState{Settings: domain.WorkspaceSettings{MaxSessions: 250}, Sessions: []domain.Session{}})
+	if large.Unlimited || large.Max != 250 || large.Available != 250 {
+		t.Fatalf("large explicit limit was not reported: %+v", large)
+	}
+	validUnlimited := domain.WorkspaceCapacity{Unlimited: true, Max: 0, Active: 0, Reserved: 0, Available: 0, Holders: []domain.CapacityHolder{}}
+	if !consistentCapacity(validUnlimited) {
+		t.Fatal("consistent unlimited capacity was rejected")
 	}
 }
 

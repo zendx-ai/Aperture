@@ -534,10 +534,11 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 			continue
 		case "maxSessions":
 			var n int
-			if json.Unmarshal(raw, &n) != nil || !validSessionLimit(n) {
-				return fail("validation_error", "Workspace settings are invalid.", 400)
+			if strict(raw, &n) != nil || !validSessionLimit(n) {
+				return fail("validation_error", "maxSessions must be 0 (unlimited) or a positive integer.", 400)
 			}
 			s.MaxSessions = n
+			s.SessionLimitVersion = 1
 		case "downloadMaxBytes":
 			var n int64
 			if err := strict(raw, &n); err != nil || n < 1 || n > domain.DownloadMaxBytes {

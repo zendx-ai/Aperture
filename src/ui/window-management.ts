@@ -325,6 +325,7 @@ export async function reviewManagement(
     throw new Error("Review the session limit in Settings.");
   if (
     intent.kind === "launch" &&
+    state.settings.maxSessions > 0 &&
     state.sessions.filter(
       (s) => s.cleanupPending || s.status === "running" || s.status === "starting",
     ).length >= state.settings.maxSessions

@@ -236,16 +236,17 @@ func confirmedClean(s domain.Session) bool {
 }
 func defaults() domain.WorkspaceSettings {
 	return domain.WorkspaceSettings{
-		DownloadMaxBytes:   domain.DownloadMaxBytes,
-		MaxSessions:        3,
-		DefaultEngine:      "chromium",
-		DefaultInteraction: "instant",
-		IdleTimeoutMinutes: 15,
-		InputRules:         []domain.InputRule{},
-		EchoURL:            "https://www.cloudflare.com/cdn-cgi/trace",
-		EchoIPField:        "ip",
-		EchoCountryField:   "loc",
-		Retention:          domain.DefaultRetentionSettings(),
+		DownloadMaxBytes:    domain.DownloadMaxBytes,
+		MaxSessions:         0,
+		SessionLimitVersion: 1,
+		DefaultEngine:       "chromium",
+		DefaultInteraction:  "instant",
+		IdleTimeoutMinutes:  15,
+		InputRules:          []domain.InputRule{},
+		EchoURL:             "https://www.cloudflare.com/cdn-cgi/trace",
+		EchoIPField:         "ip",
+		EchoCountryField:    "loc",
+		Retention:           domain.DefaultRetentionSettings(),
 	}
 }
 

@@ -25,7 +25,14 @@ func knownSessionStatus(status string) bool {
 // Lowering the limit does not evict existing sessions, so reservations
 // can temporarily exceed the limit. Available slots cannot be negative.
 func consistentCapacity(c domain.WorkspaceCapacity) bool {
-	if c.Unavailable || c.Max < 1 || c.Active < 0 || c.Holders == nil || c.Reserved != len(c.Holders) || c.Available != max(0, c.Max-c.Reserved) {
+	if c.Unavailable || c.Active < 0 || c.Holders == nil || c.Reserved != len(c.Holders) {
+		return false
+	}
+	if c.Unlimited {
+		if c.Max != 0 || c.Available != 0 {
+			return false
+		}
+	} else if c.Max < 1 || c.Available != max(0, c.Max-c.Reserved) {
 		return false
 	}
 	seen := make(map[string]bool, len(c.Holders))
@@ -54,7 +61,7 @@ func compactCapacity(state *domain.WorkspaceState) any {
 	if c.Unavailable || c.Max != 0 || c.Active != 0 || c.Reserved != 0 || c.Available != 0 || len(c.Holders) != 0 {
 		return nil
 	}
-	if state.Settings.MaxSessions < 1 || state.Sessions == nil {
+	if state.Settings.MaxSessions < 0 || state.Sessions == nil {
 		return nil
 	}
 	for _, s := range state.Sessions {

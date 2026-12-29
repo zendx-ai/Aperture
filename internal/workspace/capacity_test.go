@@ -221,6 +221,7 @@ func TestCapacityKeepsReservationsDuringConcurrentStart(t *testing.T) {
 	defer w.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	run(t, w, domain.Command{Type: "settings.update", Input: raw(map[string]any{"maxSessions": 3})}, human)
 	waiting := run(t, w, domain.Command{Type: "session.quick"}, agent).Data
 	run(t, w, domain.Command{Type: "session.attention", SessionID: waiting.Session.ID, Lease: waiting.Lease, Reason: "waiting for the operator"}, agent)
 	pending := run(t, w, domain.Command{Type: "session.quick"}, human).Data.Session

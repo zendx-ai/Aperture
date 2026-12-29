@@ -1,7 +1,6 @@
 import { api } from "./api";
 import { expect, test } from "@playwright/test";
 import type { WorkspaceState } from "../../src/shared/types";
-import { COMMAND_LIMITS } from "../../src/shared/limits";
 
 test("settings disable idle expiry and new profiles use the configured engine and pacing", async ({
   page,
@@ -185,8 +184,8 @@ test("an invalid saved limit keeps Settings reachable and prevents new starts", 
     if (!invalid) return route.continue();
     const response = await route.fetch();
     const state = (await response.json()) as WorkspaceState;
-    // A positive but invalid limit would enable starts if a control trusted it.
-    const invalidLimit = COMMAND_LIMITS.maxSessions + 1;
+    // A negative limit is invalid and must stay repairable; starts remain blocked until saved.
+    const invalidLimit = -1;
     state.settings.maxSessions = invalidLimit;
     if (!state.capacity) throw new Error("Missing capacity snapshot.");
     state.capacity = { ...state.capacity, unavailable: true, max: invalidLimit, available: 0 };

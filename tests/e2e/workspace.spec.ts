@@ -296,7 +296,7 @@ test("proxy credentials stay private and settings send conflict-safe patches", a
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const maxSessions = page.getByLabel("Maximum sessions", { exact: true });
   const currentMax = Number(await maxSessions.inputValue());
-  await maxSessions.fill(String(currentMax === 10 ? 9 : currentMax + 1));
+  await maxSessions.fill(String(currentMax === 0 ? 1 : currentMax + 1));
   let settingsInput: Record<string, unknown> | undefined;
   await page.route("**/api/command", async (route) => {
     const body = route.request().postDataJSON() as {
@@ -309,7 +309,7 @@ test("proxy credentials stay private and settings send conflict-safe patches", a
   await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect
     .poll(() => settingsInput)
-    .toEqual({ maxSessions: currentMax === 10 ? 9 : currentMax + 1 });
+    .toEqual({ maxSessions: currentMax === 0 ? 1 : currentMax + 1 });
   await page.unroute("**/api/command");
 
   const idleTimeout = page.getByLabel("Idle timeout · minutes", { exact: true });

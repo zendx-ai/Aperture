@@ -582,8 +582,11 @@ export default function WindowBoard({
   const starting = useRef(false);
   const selected =
     tiles.find((tile) => tile.id === selection) ?? tiles.find((tile) => tile.eligible) ?? tiles[0];
-  const spaces = Math.max(0, state.settings.maxSessions - state.sessions.filter(occupied).length);
-  const atCapacity = spaces === 0 && !state.capacity?.unavailable;
+  const unlimited = state.settings.maxSessions === 0 && !state.capacity?.unavailable;
+  const spaces = unlimited
+    ? 2
+    : Math.max(0, state.settings.maxSessions - state.sessions.filter(occupied).length);
+  const atCapacity = !unlimited && spaces === 0 && !state.capacity?.unavailable;
   const cannotStart =
     !!connectionError ||
     launching ||

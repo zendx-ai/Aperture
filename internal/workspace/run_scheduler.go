@@ -301,30 +301,33 @@ func (w *Workspace) recoverRuns() error {
 }
 
 type runAdmission struct {
-	busy     map[string]bool
-	live     map[string]domain.Session
-	capacity int
+	busy      map[string]bool
+	live      map[string]domain.Session
+	capacity  int
+	unlimited bool
 }
 
 func newRunAdmission(sessions []domain.Session, capacity int) runAdmission {
-	a := runAdmission{busy: map[string]bool{}, live: map[string]domain.Session{}, capacity: capacity}
+	a := runAdmission{busy: map[string]bool{}, live: map[string]domain.Session{}, capacity: capacity, unlimited: capacity == 0}
 	for _, s := range sessions {
 		if reserved(s) {
 			a.busy[s.ProfileID] = true
 			a.live[s.ProfileID] = s
-			a.capacity--
+			if !a.unlimited {
+				a.capacity--
+			}
 		}
 	}
 	return a
 }
 func (a *runAdmission) try(r domain.Run) bool {
 	reuse := reusableRunSession(a.live[r.Config.ProfileID], r)
-	if a.busy[r.Config.ProfileID] && !reuse || !reuse && a.capacity <= 0 {
+	if a.busy[r.Config.ProfileID] && !reuse || !reuse && !a.unlimited && a.capacity <= 0 {
 		return false
 	}
 	a.busy[r.Config.ProfileID] = true
 	delete(a.live, r.Config.ProfileID)
-	if !reuse {
+	if !reuse && !a.unlimited {
 		a.capacity--
 	}
 	return true

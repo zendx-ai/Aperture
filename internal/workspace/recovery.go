@@ -10,17 +10,28 @@ import (
 )
 
 func (w *Workspace) recover(ctx context.Context) error {
-	// Older workspaces may lack a limit. Supply defaults for missing fields
-	// while preserving all saved preferences, including explicit zero values.
+	// Older workspaces may lack a limit or carry the legacy default of 3.
+	// Treat that unversioned 3 as the old default and migrate it to unlimited;
+	// explicit limits saved by the current UI carry SessionLimitVersion 1.
 	settings := defaults()
-	defaultLimit := settings.MaxSessions
-	settings.MaxSessions = 0
+	settings.MaxSessions = -1
+	settings.SessionLimitVersion = 0
 	found, err := w.store.Get("settings", "default", &settings)
 	if err != nil {
 		return err
 	}
-	if found && settings.MaxSessions == 0 {
-		settings.MaxSessions = defaultLimit
+	if !found {
+		settings = defaults()
+	} else if settings.SessionLimitVersion == 0 {
+		if settings.MaxSessions == -1 || settings.MaxSessions == 3 {
+			settings.MaxSessions = defaults().MaxSessions
+		}
+		settings.SessionLimitVersion = 1
+		if err := w.store.Set("settings", "default", settings, nil); err != nil {
+			return err
+		}
+	} else if settings.MaxSessions < 0 {
+		settings.MaxSessions = defaults().MaxSessions
 		if err := w.store.Set("settings", "default", settings, nil); err != nil {
 			return err
 		}
