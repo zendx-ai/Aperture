@@ -226,6 +226,19 @@ test("saved resources use only active candidates and incomplete assignments name
     ),
     /capacity/i,
   );
+  await assert.rejects(
+    reviewManagement(
+      { kind: "launch", profile: "Research" },
+      {
+        ...data,
+        capacity: { unavailable: true, max: -1, active: 0, reserved: 0, available: 0, holders: [] },
+      },
+      "typed",
+      signal,
+      noReads,
+    ),
+    /Review the session limit in Settings/,
+  );
 });
 
 test("reviewed tasks describe effective query, uploads, saved input, pagination and detail collection without values", async () => {

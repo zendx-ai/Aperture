@@ -258,7 +258,12 @@ export function SettingsPage({
                   min={1}
                   max={limits.maxSessions}
                   required
-                  value={maxSessions}
+                  id="maximum-sessions"
+                  autoFocus={state.capacity?.unavailable}
+                  aria-describedby={
+                    state.capacity?.unavailable ? "session-limit-warning" : undefined
+                  }
+                  value={state.capacity?.unavailable && maxSessions === 0 ? "" : maxSessions}
                   onChange={(event) => update("maxSessions", Number(event.target.value))}
                 />
               </label>
@@ -275,8 +280,9 @@ export function SettingsPage({
               </label>
             </div>
             <p className="field-help">
-              Set to 0 to keep idle agent sessions open. Human control and attention remain open
-              until stopped. Resource measurements are shown per session in the browser inspector.
+              Set the idle timeout to 0 to keep idle agent sessions open. Human control and
+              attention remain open until stopped. Resource measurements are shown per session in
+              the browser inspector.
             </p>
           </div>
         </section>

@@ -165,8 +165,8 @@ func (w *Workspace) updateRetention(c domain.Command, _ domain.Principal) (*doma
 	err := w.store.Transaction(func(tx *store.Tx) error {
 		var settings domain.WorkspaceSettings
 		found, err := tx.Get("settings", "default", &settings)
-		if err != nil {
-			return err
+		if err != nil || (found && !validSessionLimit(settings.MaxSessions)) {
+			return settingsUnavailable()
 		}
 		if !found {
 			settings = defaults()

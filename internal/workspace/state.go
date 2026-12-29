@@ -146,6 +146,11 @@ func (w *Workspace) state(ctx context.Context, principal domain.Principal, inspe
 	}
 	sessions := state.Sessions
 	state.Capacity = workspaceCapacity(state.Settings.MaxSessions, sessions, principal)
+	if !validSessionLimit(state.Settings.MaxSessions) {
+		// Keep Settings and existing session controls reachable on cold start.
+		state.Capacity.Unavailable = true
+		state.Capacity.Available = 0
+	}
 	for i := range sessions {
 		s := &sessions[i]
 		if info, ok := live[s.ID]; ok && s.Status == "running" && !s.CleanupPending {

@@ -754,20 +754,12 @@ func (w *Workspace) applyArchiveCookiesToDir(ctx context.Context, profile domain
 		w.lifecycleMu.Unlock()
 		return err
 	}
-	sessions, err := w.sessions()
-	if err != nil {
+	if _, err := w.sessionsForAdmission(settings); err != nil {
 		w.lifecycleMu.Unlock()
-		return err
-	}
-	activeCount := 0
-	for _, s := range sessions {
-		if reserved(s) {
-			activeCount++
+		if hasErrorCode(err, "capacity_exceeded") {
+			return fail("capacity_exceeded", "All browser slots are in use. Stop a session before importing portable archive cookies.", 409)
 		}
-	}
-	if activeCount >= settings.MaxSessions {
-		w.lifecycleMu.Unlock()
-		return fail("capacity_exceeded", "All browser slots are in use. Stop a session before importing portable archive cookies.", 409)
+		return err
 	}
 	sid := newID()
 	if err := w.reserveLaunch(sid); err != nil {

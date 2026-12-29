@@ -493,7 +493,7 @@ func CompactState(state domain.WorkspaceState) any {
 		copy.Items = copy.Items[:min(len(copy.Items), 10)]
 		attention = &copy
 	}
-	return map[string]any{"capacity": state.Capacity, "attention": attention, "reconciliationCount": state.ReconciliationCount, "version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "operationCount": state.OperationCount, "operationsOmitted": state.OperationCount - len(operations), "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints, "taskCount": state.TaskCount, "runCount": state.RunCount, "tasksOmitted": state.TasksOmitted, "runsOmitted": state.RunsOmitted, "unresolvedRunCount": state.UnresolvedRunCount}
+	return map[string]any{"capacity": compactCapacity(&state), "attention": attention, "reconciliationCount": state.ReconciliationCount, "version": state.Version, "profiles": state.Profiles, "sessions": state.Sessions, "engines": state.Engines, "profileEngines": state.ProfileEngines, "settings": state.Settings, "collections": collections, "proposals": proposals, "operations": operations, "operationCount": state.OperationCount, "operationsOmitted": state.OperationCount - len(operations), "uncertainOperations": uncertainSummary, "artifacts": state.Artifacts, "checkpoints": state.Checkpoints, "taskCount": state.TaskCount, "runCount": state.RunCount, "tasksOmitted": state.TasksOmitted, "runsOmitted": state.RunsOmitted, "unresolvedRunCount": state.UnresolvedRunCount}
 }
 
 type publicControl struct {

@@ -230,7 +230,13 @@ function compactWindowAction(command: CommandDraft) {
 }
 export function useWorkspaceClient(notify: Notify) {
   useEffect(initializeBootstrap, []);
-  const [state, setState] = useState<WorkspaceState | null>(null);
+  const [snapshot, setState] = useState<WorkspaceState | null>(null);
+  // Guard every existing start control, including the window board. Never
+  // allocate UI elements from an invalid limit or write a fallback to disk.
+  const state = useMemo(() => {
+    if (!snapshot?.capacity?.unavailable) return snapshot;
+    return { ...snapshot, settings: { ...snapshot.settings, maxSessions: 0 } };
+  }, [snapshot]);
   const profileLabels = useMemo(
     () => duplicateProfileLabels(state?.profiles ?? [], state?.groups ?? []),
     [state?.profiles, state?.groups],

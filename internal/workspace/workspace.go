@@ -224,7 +224,7 @@ func defaultMetrics() domain.SessionMetrics {
 	return domain.SessionMetrics{MemorySource: "unavailable"}
 }
 func reserved(s domain.Session) bool {
-	return s.Status == "starting" || s.Status == "running" || s.CleanupPending
+	return s.ReservesSlot()
 }
 func active(s domain.Session) bool { return s.Status == "starting" || s.Status == "running" }
 

@@ -13,6 +13,67 @@ import (
 	"aperture/internal/domain"
 )
 
+func knownSessionStatus(status string) bool {
+	switch status {
+	case "running", "starting", "stopped", "crashed":
+		return true
+	default:
+		return false
+	}
+}
+
+// Lowering the limit does not evict existing sessions, so reservations
+// can temporarily exceed the limit. Available slots cannot be negative.
+func consistentCapacity(c domain.WorkspaceCapacity) bool {
+	if c.Unavailable || c.Max < 1 || c.Active < 0 || c.Holders == nil || c.Reserved != len(c.Holders) || c.Available != max(0, c.Max-c.Reserved) {
+		return false
+	}
+	seen := make(map[string]bool, len(c.Holders))
+	running := 0
+	for _, holder := range c.Holders {
+		if holder.SessionID == "" || seen[holder.SessionID] || !knownSessionStatus(holder.Status) {
+			return false
+		}
+		seen[holder.SessionID] = true
+		if holder.Status == "running" {
+			running++
+		}
+	}
+	// A running holder may be waiting for cleanup and no longer active.
+	return c.Active <= running
+}
+
+// Older full-state replies include all reservations, even when settled history
+// is truncated. Use that one snapshot for display only. Never infer a grant,
+// poll live windows or let this estimate satisfy a capacity wait.
+func compactCapacity(state *domain.WorkspaceState) any {
+	c := state.Capacity
+	if consistentCapacity(c) {
+		return c
+	}
+	if c.Unavailable || c.Max != 0 || c.Active != 0 || c.Reserved != 0 || c.Available != 0 || len(c.Holders) != 0 {
+		return nil
+	}
+	if state.Settings.MaxSessions < 1 || state.Sessions == nil {
+		return nil
+	}
+	for _, s := range state.Sessions {
+		if !knownSessionStatus(s.Status) {
+			return nil
+		}
+	}
+	summary := domain.CapacitySnapshot(state.Settings.MaxSessions, state.Sessions, func(s domain.Session) domain.CapacityHolder {
+		return domain.CapacityHolder{SessionID: s.ID, ProfileID: s.ProfileID, Status: s.Status, Control: s.Control, Reason: s.CapacityReason()}
+	})
+	if !consistentCapacity(summary) {
+		return nil
+	}
+	return struct {
+		domain.WorkspaceCapacity
+		Source string `json:"source"`
+	}{summary, "sessions"}
+}
+
 func (c *Client) Capacity(ctx context.Context) (domain.WorkspaceCapacity, error) {
 	var response struct {
 		Capacity *domain.WorkspaceCapacity `json:"capacity"`
@@ -24,8 +85,8 @@ func (c *Client) Capacity(ctx context.Context) (domain.WorkspaceCapacity, error)
 	if err != nil {
 		return domain.WorkspaceCapacity{}, err
 	}
-	if response.Capacity == nil {
-		return domain.WorkspaceCapacity{}, errors.New("the workspace did not report session capacity")
+	if response.Capacity == nil || !consistentCapacity(*response.Capacity) {
+		return domain.WorkspaceCapacity{}, errors.New("the workspace did not report consistent session capacity")
 	}
 	return *response.Capacity, nil
 }

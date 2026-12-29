@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { expect, test } from "@playwright/test";
 import type { WorkspaceState } from "../../src/shared/types";
+import { COMMAND_LIMITS } from "../../src/shared/limits";
 
 test("settings disable idle expiry and new profiles use the configured engine and pacing", async ({
   page,
@@ -69,7 +70,9 @@ test("settings disable idle expiry and new profiles use the configured engine an
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(page.getByLabel("Idle timeout · minutes", { exact: true })).toHaveValue("0");
     await expect(
-      page.getByText("Set to 0 to keep idle agent sessions open.", { exact: false }),
+      page.getByText("Set the idle timeout to 0 to keep idle agent sessions open.", {
+        exact: false,
+      }),
     ).toBeVisible();
   } finally {
     const { retention: _retention, ...settings } = before.settings;
@@ -170,4 +173,51 @@ test("an unavailable configured engine stays selected and blocks creation until 
     });
     expect(restored.ok(), await restored.text()).toBeTruthy();
   }
+});
+
+test("an invalid saved limit keeps Settings reachable and prevents new starts", async ({
+  page,
+}) => {
+  const before = await api(page.request).state();
+  let invalid = true;
+  const saved: unknown[] = [];
+  await page.route("**/api/state", async (route) => {
+    if (!invalid) return route.continue();
+    const response = await route.fetch();
+    const state = (await response.json()) as WorkspaceState;
+    // A positive but invalid limit would enable starts if a control trusted it.
+    const invalidLimit = COMMAND_LIMITS.maxSessions + 1;
+    state.settings.maxSessions = invalidLimit;
+    if (!state.capacity) throw new Error("Missing capacity snapshot.");
+    state.capacity = { ...state.capacity, unavailable: true, max: invalidLimit, available: 0 };
+    await route.fulfill({ response, json: state });
+  });
+  await page.route("**/api/command", async (route) => {
+    const command = route.request().postDataJSON();
+    if (command.type === "settings.update") {
+      saved.push(command.input);
+      invalid = false;
+    }
+    await route.continue();
+  });
+  await page.goto("/");
+  const review = page.getByRole("button", { name: "Review session limit", exact: true });
+  await expect(review).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Quick session", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Windows", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /Live windows/ })).toBeVisible();
+  await expect(page.getByText(/^At capacity/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quick session", exact: true })).toBeDisabled();
+  await review.click();
+  const limit = page.getByLabel("Maximum sessions", { exact: true });
+  await expect(limit).toBeFocused();
+  await expect(limit).toHaveValue("");
+  expect(saved).toEqual([]);
+  await limit.fill(String(before.settings.maxSessions));
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(review).not.toBeVisible();
+  expect(saved).toEqual([{ maxSessions: before.settings.maxSessions }]);
+  await expect(page.getByLabel("Idle timeout · minutes", { exact: true })).toHaveValue(
+    String(before.settings.idleTimeoutMinutes),
+  );
 });

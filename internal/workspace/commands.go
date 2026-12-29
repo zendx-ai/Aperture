@@ -489,7 +489,11 @@ func (w *Workspace) sessionPointer(id string) (*domain.Session, error) {
 func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 	w.lifecycleMu.Lock()
 	defer w.lifecycleMu.Unlock()
-	s, _ := w.settings()
+	s, err := w.settings()
+	_, changingLimit := input["maxSessions"]
+	if err != nil || (!changingLimit && !validSessionLimit(s.MaxSessions)) {
+		return settingsUnavailable()
+	}
 	if raw, ok := input["expectedInputRules"]; ok {
 		var expected []domain.InputRule
 		if err := strict(raw, &expected); err != nil || expected == nil {
@@ -530,7 +534,7 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 			continue
 		case "maxSessions":
 			var n int
-			if json.Unmarshal(raw, &n) != nil || n < 1 || n > 10 {
+			if json.Unmarshal(raw, &n) != nil || !validSessionLimit(n) {
 				return fail("validation_error", "Workspace settings are invalid.", 400)
 			}
 			s.MaxSessions = n

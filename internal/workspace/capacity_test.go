@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"aperture/internal/domain"
 	"aperture/internal/workspace"
@@ -190,4 +191,90 @@ func TestCapacityDistinguishesCrashCleanupFromFailedLaunch(t *testing.T) {
 	}
 	b.stopFailure = false
 	run(t, w, domain.Command{Type: "session.stop", SessionID: launch.Session.ID, Lease: launch.Lease}, agent)
+}
+
+type capacityLaunchGate struct {
+	*fakeBrowser
+	pendingProfile string
+	entered        chan struct{}
+	release        chan struct{}
+}
+
+func (b *capacityLaunchGate) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.RuntimeSessionInfo, error) {
+	if in.Profile.ID == b.pendingProfile {
+		close(b.entered)
+		select {
+		case <-ctx.Done():
+			return domain.RuntimeSessionInfo{}, ctx.Err()
+		case <-b.release:
+		}
+	}
+	return b.fakeBrowser.Launch(ctx, in)
+}
+
+func TestCapacityKeepsReservationsDuringConcurrentStart(t *testing.T) {
+	b := &capacityLaunchGate{fakeBrowser: newFake(), entered: make(chan struct{}), release: make(chan struct{})}
+	w, err := workspace.New(t.TempDir(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	waiting := run(t, w, domain.Command{Type: "session.quick"}, agent).Data
+	run(t, w, domain.Command{Type: "session.attention", SessionID: waiting.Session.ID, Lease: waiting.Lease, Reason: "waiting for the operator"}, agent)
+	pending := run(t, w, domain.Command{Type: "session.quick"}, human).Data.Session
+	b.stopFailure = true
+	_, err = w.Execute(ctx, domain.Command{Type: "session.stop", SessionID: pending.ID}, human)
+	b.stopFailure = false
+	if code(err) != "browser_stop_failed" {
+		t.Fatalf("expected pending cleanup, got %v", err)
+	}
+	b.pendingProfile = run(t, w, domain.Command{Type: "profile.create", Input: raw(map[string]any{"name": "Starting"})}, human).Data.Profile.ID
+	result := make(chan error, 1)
+	go func() {
+		_, err := w.Execute(ctx, domain.Command{Type: "session.start", ProfileID: b.pendingProfile, OmitState: true}, human)
+		result <- err
+	}()
+	select {
+	case <-b.entered:
+	case err := <-result:
+		t.Fatalf("launch did not reach the barrier: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	assertFull := func(limit, active int) {
+		t.Helper()
+		c, err := w.CapacityFor(ctx, agent)
+		if err != nil || c.Max != limit || c.Active != active || c.Reserved != 3 || c.Available != 0 || len(c.Holders) != 3 {
+			t.Fatalf("inconsistent capacity: %+v, %v", c, err)
+		}
+		for _, h := range c.Holders {
+			if h.Mine {
+				t.Fatal("agent acquired a reserved session")
+			}
+		}
+		if _, err = w.Execute(ctx, domain.Command{Type: "session.quick", OmitState: true}, agent); code(err) != "capacity_exceeded" {
+			t.Fatalf("extra start was not refused: %v", err)
+		}
+	}
+	assertFull(3, 1)
+	change := domain.Command{Type: "settings.update", Input: raw(map[string]any{"maxSessions": 2}), OmitState: true}
+	if _, err = w.Execute(ctx, change, agent); code(err) != "human_required" {
+		t.Fatalf("expected a human-only change, got %v", err)
+	}
+	if _, err = w.Execute(ctx, change, human); err != nil {
+		t.Fatal(err)
+	}
+	assertFull(2, 1)
+	close(b.release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	assertFull(2, 2)
+	state, err := w.State(ctx)
+	if err != nil || len(state.Profiles) != 3 || state.Capacity.Available != 0 || state.Capacity.Reserved != 3 {
+		t.Fatalf("a denied start changed the workspace: %v", err)
+	}
 }

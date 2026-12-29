@@ -583,6 +583,7 @@ export default function WindowBoard({
   const selected =
     tiles.find((tile) => tile.id === selection) ?? tiles.find((tile) => tile.eligible) ?? tiles[0];
   const spaces = Math.max(0, state.settings.maxSessions - state.sessions.filter(occupied).length);
+  const atCapacity = spaces === 0 && !state.capacity?.unavailable;
   const cannotStart =
     !!connectionError ||
     launching ||
@@ -687,7 +688,7 @@ export default function WindowBoard({
         <div className="windows-controls">
           <h2>
             Live windows <span>{tiles.length}</span>
-            {!spaces && (
+            {atCapacity && (
               <small
                 className="window-at-limit"
                 title="Stop a session in Browser or change Local capacity in Settings."
@@ -778,7 +779,7 @@ export default function WindowBoard({
             )}
           </div>
         </div>
-        {!spaces && narrow && (
+        {atCapacity && narrow && (
           <p className="window-notice">
             At capacity. Stop a session or raise the limit in Settings.
           </p>

@@ -321,6 +321,8 @@ export async function reviewManagement(
     )
   )
     throw new Error("Stop this profile before starting a new operation.");
+  if (intent.kind === "launch" && state.capacity?.unavailable)
+    throw new Error("Review the session limit in Settings.");
   if (
     intent.kind === "launch" &&
     state.sessions.filter(

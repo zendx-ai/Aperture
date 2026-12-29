@@ -79,7 +79,7 @@ func TestCapacityCLIReadsOnceOrWaitsWithBackoff(t *testing.T) {
 	var calls atomic.Int32
 	client := newCapacityTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		if calls.Add(1) < 3 {
-			_, _ = io.WriteString(w, `{"capacity":{"max":1,"active":1,"reserved":1,"available":0,"holders":[]}}`)
+			_, _ = io.WriteString(w, `{"capacity":{"max":1,"active":1,"reserved":1,"available":0,"holders":[{"sessionId":"occupied","status":"running"}]}}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"capacity":{"max":1,"active":0,"reserved":0,"available":1,"holders":[]}}`)
@@ -108,7 +108,7 @@ func TestCapacityCLIReadsOnceOrWaitsWithBackoff(t *testing.T) {
 func TestCapacityCLITimeoutAndCancellation(t *testing.T) {
 	t.Run("occupied", func(t *testing.T) {
 		client := newCapacityTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, `{"capacity":{"max":1,"reserved":1}}`)
+			_, _ = io.WriteString(w, `{"capacity":{"max":1,"active":0,"reserved":1,"available":0,"holders":[{"sessionId":"launching","status":"starting"}]}}`)
 		})
 		err := runCapacity(t.Context(), client, []string{"--wait-ms", "500"}, io.Discard)
 		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "1 reserved, limit 1") {
@@ -172,5 +172,115 @@ func TestPurgeBlockersIncludeSafeIdentifiers(t *testing.T) {
 		if strings.Contains(err.Error(), private) {
 			t.Errorf("unexpected metadata %q in %s", private, err)
 		}
+	}
+}
+
+func TestStateCLIReportsAttentionReservation(t *testing.T) {
+	const snapshot = `"settings":{"maxSessions":3},"sessions":[{"id":"wait","profileId":"p","status":"running","control":"attention","attentionReason":"private detail"}]`
+	for _, tc := range []struct {
+		name         string
+		extra        string
+		fromSessions bool
+	}{
+		{"older service", "", true},
+		{"service reports totals", `,"capacity":{"max":3,"active":1,"reserved":1,"available":2,"holders":[{"sessionId":"wait","profileId":"p","status":"running","control":"attention","reason":"Reported by service."}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != "/api/state" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				reads.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, "{"+snapshot+tc.extra+"}")
+			}))
+			t.Cleanup(server.Close)
+			t.Setenv("APERTURE_URL", server.URL)
+			t.Setenv("APERTURE_TOKEN", "synthetic")
+			var out bytes.Buffer
+			if err := RunCLI(t.Context(), t.TempDir(), []string{"state"}, &out); err != nil {
+				t.Fatal(err)
+			}
+			var view struct {
+				Capacity struct {
+					domain.WorkspaceCapacity
+					Source string `json:"source"`
+				} `json:"capacity"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &view); err != nil {
+				t.Fatal(err)
+			}
+			got := view.Capacity
+			if reads.Load() != 1 || got.Max != 3 || got.Active != 1 || got.Reserved != 1 || got.Available != 2 || len(got.Holders) != 1 {
+				t.Fatalf("one running session in attention, limit 3: got %+v, reads %d", got, reads.Load())
+			}
+			holder := got.Holders[0]
+			if holder.SessionID != "wait" || holder.Control != "attention" || holder.Mine || holder.Reason == "" || strings.Contains(holder.Reason, "private detail") {
+				t.Fatal("incorrect holder or private data reflected")
+			}
+			if tc.fromSessions {
+				if got.Source != "sessions" {
+					t.Error("derived capacity was not labeled")
+				}
+			} else if got.Source != "" || holder.Reason != "Reported by service." {
+				t.Error("overwrote the server's capacity report")
+			}
+		})
+	}
+}
+
+func TestCompactCapacityDoesNotGuessFromIncompleteState(t *testing.T) {
+	stale := domain.WorkspaceCapacity{Max: 3, Active: 2, Reserved: 1, Available: 2}
+	conflict := domain.WorkspaceCapacity{Max: 1, Available: 1, Holders: []domain.CapacityHolder{{SessionID: "waiting", Status: "running", Control: "attention"}}}
+	for _, state := range []domain.WorkspaceState{
+		{Settings: domain.WorkspaceSettings{MaxSessions: 3}},
+		{Sessions: []domain.Session{}},
+		{Settings: domain.WorkspaceSettings{MaxSessions: 3}, Sessions: []domain.Session{{ID: "s", Status: "unknown"}}},
+		{Settings: domain.WorkspaceSettings{MaxSessions: 3}, Sessions: []domain.Session{{Status: "running"}}},
+		{Settings: domain.WorkspaceSettings{MaxSessions: 3}, Sessions: []domain.Session{}, Capacity: stale},
+		{Capacity: conflict},
+		{Capacity: domain.WorkspaceCapacity{Max: 3, Available: 3}},
+	} {
+		if got := CompactState(state).(map[string]any)["capacity"]; got != nil {
+			t.Errorf("incomplete state presented as a usable report: %+v", got)
+		}
+	}
+}
+
+func TestCapacityWaitRejectsInconsistentSnapshot(t *testing.T) {
+	for _, reply := range []string{
+		`{"capacity":{"max":0,"active":0,"reserved":0,"available":1}}`,
+		`{"capacity":{"max":3,"active":2,"reserved":1,"available":2}}`,
+		`{"capacity":{"max":3,"active":1,"reserved":3,"available":1}}`,
+		`{"capacity":{"max":1,"active":0,"reserved":0,"available":1,"holders":[{"sessionId":"waiting","status":"running","control":"attention"}]}}`,
+		`{"capacity":{"max":1,"active":0,"reserved":0,"available":1}}`,
+		`{"capacity":{"max":3,"active":1,"reserved":1,"available":2,"holders":[]}}`,
+		`{"capacity":{"max":3,"active":0,"reserved":1,"available":2,"holders":[{"sessionId":"unclassified"}]}}`,
+		`{"capacity":{"max":3,"active":1,"reserved":1,"available":2,"holders":[{"sessionId":"opening","status":"starting"}]}}`,
+		`{"capacity":{"max":3,"active":0,"reserved":2,"available":1,"holders":[{"sessionId":"duplicate","status":"starting"},{"sessionId":"duplicate","status":"starting"}]}}`,
+	} {
+		var calls atomic.Int32
+		client := newCapacityTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			_, _ = io.WriteString(w, reply)
+		})
+		var out bytes.Buffer
+		if err := runCapacity(t.Context(), client, []string{"--wait-ms", "1000"}, &out); err == nil || errors.Is(err, context.DeadlineExceeded) || out.Len() != 0 || calls.Load() != 1 {
+			t.Errorf("inconsistent capacity satisfied or retried a wait: %v, %d requests", err, calls.Load())
+		}
+	}
+}
+
+func TestCompactCapacityKeepsOverLimitReservations(t *testing.T) {
+	want := domain.WorkspaceCapacity{Max: 1, Active: 1, Reserved: 2, Available: 0, Holders: []domain.CapacityHolder{
+		{SessionID: "current", Status: "running", Control: "agent", Mine: true},
+		{SessionID: "closing", Status: "running", Control: "attention", Reason: "Cleanup is pending."},
+	}}
+	got, ok := CompactState(domain.WorkspaceState{Capacity: want}).(map[string]any)["capacity"].(domain.WorkspaceCapacity)
+	if !ok || got.Reserved != 2 || got.Available != 0 || len(got.Holders) != 2 || !got.Holders[0].Mine {
+		t.Fatal("a lowered limit or pending cleanup hid the service's reservation report")
 	}
 }

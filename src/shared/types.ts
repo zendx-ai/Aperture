@@ -383,6 +383,7 @@ export interface WorkspaceSettings {
   retention?: RetentionSettings;
 }
 export interface WorkspaceCapacity {
+  unavailable?: boolean;
   max: number;
   active: number;
   reserved: number;

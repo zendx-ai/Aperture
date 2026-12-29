@@ -563,11 +563,13 @@ function App() {
             <button
               className="nav-item practice-nav"
               title={
-                atCapacity
-                  ? "Stop a session or change Local capacity in Settings."
-                  : practiceStarting
-                    ? "Starting practice browser…"
-                    : "Open practice workspace"
+                state?.capacity?.unavailable
+                  ? "Review the session limit in Settings."
+                  : atCapacity
+                    ? "Stop a session or change Local capacity in Settings."
+                    : practiceStarting
+                      ? "Starting practice browser…"
+                      : "Open practice workspace"
               }
               aria-label={practiceStarting ? "Starting practice browser…" : "Practice workspace"}
               onClick={() => void practice()}
@@ -609,7 +611,7 @@ function App() {
               <p>{navigation[view].description}</p>
             </div>
             <div className="header-actions">
-              {state && (
+              {state && !state.capacity?.unavailable && (
                 <span
                   className="capacity"
                   title={`${activeSessions.length} occupied session slots; maximum ${state.settings.maxSessions}`}
@@ -632,9 +634,11 @@ function App() {
                 <button
                   className="button secondary"
                   title={
-                    atCapacity
-                      ? "Session limit reached. Stop a session or change Local capacity in Settings."
-                      : "Start a temporary browser. Save it before stopping to keep its data."
+                    state?.capacity?.unavailable
+                      ? "Review the session limit in Settings."
+                      : atCapacity
+                        ? "Session limit reached. Stop a session or change Local capacity in Settings."
+                        : "Start a temporary browser. Save it before stopping to keep its data."
                   }
                   onClick={() => void quickSession()}
                   disabled={quickUnavailable}
@@ -713,6 +717,23 @@ function App() {
               <AlertCircle size={16} />
               <span>{connectionError} Displaying the last received state.</span>
               <button onClick={() => void refresh()}>Reconnect</button>
+            </div>
+          )}
+          {state?.capacity?.unavailable && (
+            <div className="connection-banner" role="alert">
+              <AlertCircle size={16} />
+              <span id="session-limit-warning">
+                The saved session limit is invalid. New sessions are paused until you correct it.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setView("settings");
+                  document.getElementById("maximum-sessions")?.focus();
+                }}
+              >
+                Review session limit
+              </button>
             </div>
           )}
           <main

@@ -406,6 +406,7 @@ export function AppContextMenu(props: Props) {
             ? "Choose View session to review who has control before stopping the browser."
             : "Stop this browser before editing or moving it to Trash.";
     else if (connectionError) hint = "Reconnect to the local service to start a browser.";
+    else if (state.capacity?.unavailable) hint = "Review the session limit in Settings.";
     else if (props.atCapacity) hint = "Session limit reached. Stop a browser to free a slot.";
     else if (!engine?.available)
       hint = "This browser engine is unavailable. Check Settings → Browser engines.";

@@ -203,6 +203,8 @@ func (w *Workspace) admitRuns(ctx context.Context) {
 	if e != nil {
 		return
 	}
+	// Invalid settings must not dispatch work. Keep cleanup and expiry running.
+	canStart := validSessionLimit(settings.MaxSessions)
 	admission := newRunAdmission(sessions, settings.MaxSessions)
 	w.runMu.Lock()
 	defer w.runMu.Unlock()
@@ -223,7 +225,7 @@ func (w *Workspace) admitRuns(ctx context.Context) {
 		if r.Status.Suspended() && r.Attention != nil && r.Attention.ResolvedAt == "" {
 			continue
 		}
-		if r.Status != domain.RunQueued || w.runWorkers[r.ID] != nil || !admission.try(r) {
+		if !canStart || r.Status != domain.RunQueued || w.runWorkers[r.ID] != nil || !admission.try(r) {
 			continue
 		}
 		call, finish, e := w.beginCall(ctx)

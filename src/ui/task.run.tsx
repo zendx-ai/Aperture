@@ -360,6 +360,8 @@ export function TaskRun({
                     </button>
                   )}
                 </>
+              ) : state.capacity?.unavailable ? (
+                "This run is waiting for a valid session limit in Settings."
               ) : state.sessions.filter(occupied).length >= state.settings.maxSessions ? (
                 "All browser slots are in use. This run is waiting for an available slot."
               ) : (

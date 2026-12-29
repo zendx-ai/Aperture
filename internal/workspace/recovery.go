@@ -10,12 +10,18 @@ import (
 )
 
 func (w *Workspace) recover(ctx context.Context) error {
-	settings, err := w.settings()
+	// Older workspaces may lack a limit. Supply defaults for missing fields
+	// while preserving all saved preferences, including explicit zero values.
+	settings := defaults()
+	defaultLimit := settings.MaxSessions
+	settings.MaxSessions = 0
+	found, err := w.store.Get("settings", "default", &settings)
 	if err != nil {
 		return err
 	}
-	if settings.MaxSessions == 0 {
-		if err := w.store.Set("settings", "default", defaults(), nil); err != nil {
+	if found && settings.MaxSessions == 0 {
+		settings.MaxSessions = defaultLimit
+		if err := w.store.Set("settings", "default", settings, nil); err != nil {
 			return err
 		}
 	}
