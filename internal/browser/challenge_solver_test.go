@@ -622,11 +622,11 @@ func TestChallengeSolverUsesBYOKVisionForImageGrid(t *testing.T) {
 		var action string
 		switch n {
 		case 1:
-			// Correct tile center in viewport CSS coordinates: (500, 430).
-			action = `{"action":"click","x":500,"y":538,"reason":"click matching tile"}`
+			// Correct tile center in the cropped frame region: global (500, 430).
+			action = `{"action":"click","x":500,"y":686,"reason":"click matching tile"}`
 		case 2:
-			// Verify control center: (500, 505).
-			action = `{"action":"click","x":500,"y":631,"reason":"verify selected tile"}`
+			// Verify control center in the cropped frame region: global (500, 505).
+			action = `{"action":"click","x":500,"y":886,"reason":"verify selected tile"}`
 		default:
 			action = `{"action":"give_up","reason":"unexpected extra step"}`
 		}
@@ -820,5 +820,63 @@ func TestChallengeSolverScrollsOffscreenVerificationIntoView(t *testing.T) {
 	}
 	if info.Challenge == nil || info.Challenge.Phase != challengePhaseSolved || info.Challenge.Attempts != 1 || info.RuntimeEnabled {
 		t.Fatalf("unexpected offscreen state: %+v runtimeEnabled=%v", info.Challenge, info.RuntimeEnabled)
+	}
+}
+
+func TestChallengeSolverHoldsVerificationControlWithTrustedPointer(t *testing.T) {
+	requireNativeChrome(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>Press and hold fixture</title><style>iframe{display:block;margin:80px auto;width:360px;height:180px;border:0}</style></head><body><iframe title="reCAPTCHA" src="/recaptcha/api2/anchor?k=hold"></iframe><p id="status">waiting</p><script>addEventListener("message",e=>{if(e.data&&e.data.type==="hold-fixture")document.querySelector("#status").textContent="verified:"+e.data.trusted;});</script></body></html>`)
+		case "/recaptcha/api2/anchor":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>reCAPTCHA</title><style>html,body{margin:0;background:#fff}button{display:block;width:300px;height:100px;margin:30px;cursor:pointer;font-size:20px}button.success{background:#8f8}</style></head><body>
+<button id="hold" aria-label="Press & Hold">Press & Hold</button>
+<script>let down=0;const b=document.querySelector("#hold");b.addEventListener("pointerdown",e=>{if(e.isTrusted)down=Date.now();});b.addEventListener("pointerup",e=>{if(e.isTrusted&&down&&Date.now()-down>=1500){b.classList.add("success");parent.postMessage({type:"hold-fixture",trusted:true},"*");}});</script></body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer site.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	runtime := testRuntime(t, root)
+	runtime.challengeTestOrigins = map[string]bool{site.URL: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	id := "trusted-hold"
+	profile := domain.Profile{ID: id, Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1000, Height: 760}, Interaction: "instant", StartURL: site.URL}
+	info, err := runtime.Launch(ctx, sessionLaunch(root, id, profile))
+	if err != nil {
+		t.Fatalf("launch hold fixture: %v", err)
+	}
+	t.Cleanup(func() { _, _ = runtime.Stop(context.Background(), id) })
+	deadline := time.Now().Add(18 * time.Second)
+	var status string
+	for time.Now().Before(deadline) {
+		observed, evalErr := runtime.Evaluate(ctx, id, domain.EvaluateInput{Expression: `document.querySelector("#status").textContent`})
+		if evalErr == nil {
+			status = testEvalString(observed.Value)
+			if status == "verified:true" {
+				break
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if status != "verified:true" {
+		latest, _ := runtime.Info(ctx, id)
+		t.Fatalf("trusted hold did not complete: status=%q challenge=%+v", status, latest.Challenge)
+	}
+	for time.Now().Before(deadline) {
+		info, _ = runtime.Info(ctx, id)
+		if info.Challenge != nil && info.Challenge.Phase == challengePhaseSolved {
+			break
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	if info.Challenge == nil || info.Challenge.Phase != challengePhaseSolved || info.Challenge.Attempts != 1 || info.RuntimeEnabled {
+		t.Fatalf("unexpected hold state: %+v runtimeEnabled=%v", info.Challenge, info.RuntimeEnabled)
 	}
 }

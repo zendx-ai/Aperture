@@ -41,17 +41,24 @@ const (
 // the shared engine discovers the frame, reads its accessible affordances and
 // clears it with the same click/drag/settle actions.
 type challengeProfile struct {
-	Kind                      string
-	Label                     string
-	FrameHostSuffixes         []string
-	FramePathFragments        []string
-	RetryPathFragments        []string
-	InterstitialTitleParts    []string
-	InterstitialURLParts      []string
-	PassiveFramePathFragments []string
-	InterstitialResourceParts []string
-	ResponseTokenNames        []string
-	ResponseCookieNames       []string
+	Kind                           string
+	Label                          string
+	FrameHostSuffixes              []string
+	FramePathFragments             []string
+	RetryPathFragments             []string
+	InterstitialTitleParts         []string
+	InterstitialURLParts           []string
+	PassiveFramePathFragments      []string
+	InterstitialResourceParts      []string
+	ResponseTokenNames             []string
+	ResponseCookieNames            []string
+	InlineSelectors                []string
+	InlineSuccessSelectors         []string
+	InlineSuccessTextParts         []string
+	InlineImageBackgroundSelectors []string
+	InlineImagePieceSelectors      []string
+	InlineImageHandleSelectors     []string
+	InlineImageTrackSelectors      []string
 }
 
 var builtinChallengeProfiles = []challengeProfile{
@@ -96,8 +103,21 @@ var builtinChallengeProfiles = []challengeProfile{
 	},
 	{
 		Kind: "geetest", Label: "GeeTest",
-		FrameHostSuffixes:  []string{"geetest.com"},
-		FramePathFragments: []string{"/captcha", "/static/", "/v3/", "/v4/"},
+		FrameHostSuffixes:              []string{"geetest.com"},
+		FramePathFragments:             []string{"/captcha", "/static/", "/v3/", "/v4/"},
+		InlineSelectors:                []string{".geetest_box", ".geetest_panel", ".geetest_popup"},
+		InlineSuccessSelectors:         []string{".geetest_lock_success", "[class*=\"geetest_lock_success\"]", ".geetest_success", ".geetest_success_animate", "[class*=\"geetest_success\"]"},
+		InlineSuccessTextParts:         []string{"success", "验证成功"},
+		InlineImageBackgroundSelectors: []string{".geetest_bg"},
+		InlineImagePieceSelectors:      []string{".geetest_slice_bg"},
+		InlineImageHandleSelectors:     []string{".geetest_btn"},
+		InlineImageTrackSelectors:      []string{".geetest_track"},
+	},
+	{
+		Kind: "human", Label: "HUMAN",
+		FrameHostSuffixes:  []string{"px-cdn.net", "px-cloud.net"},
+		FramePathFragments: []string{"/captcha", "/hb/", "/px-captcha"},
+		InlineSelectors:    []string{"#px-captcha", "[id*=\"px-captcha\" i]"},
 	},
 	{
 		Kind: "arkose", Label: "Arkose",
@@ -123,6 +143,7 @@ type challengeSolver struct {
 	visionTried      map[string]time.Time
 	visionRuns       int
 	scrolls          map[string]int
+	templateTried    map[string]int
 	wakeCh           chan struct{}
 	cancel           context.CancelFunc
 }
@@ -130,7 +151,7 @@ type challengeSolver struct {
 func newChallengeSolver(s *running) *challengeSolver {
 	return &challengeSolver{
 		s: s, attempts: map[string]int{}, actedAt: map[string]time.Time{}, unsupportedSince: map[string]time.Time{},
-		llm: newChallengeLLMFromEnv(), visionTried: map[string]time.Time{}, scrolls: map[string]int{},
+		llm: newChallengeLLMFromEnv(), visionTried: map[string]time.Time{}, scrolls: map[string]int{}, templateTried: map[string]int{},
 		wakeCh: make(chan struct{}, 1),
 	}
 }
@@ -368,6 +389,7 @@ type challengeFrameCandidate struct {
 	url          string
 	profile      challengeProfile
 	visibility   int
+	inline       bool
 }
 
 func (solver *challengeSolver) poll(ctx context.Context) {
@@ -393,8 +415,12 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 		return
 	}
 	if len(candidates) == 0 {
-		solver.handleNoFrame(ctx, p)
-		return
+		if inline, ok := solver.findInlineCandidate(ctx, p); ok {
+			candidates = []challengeFrameCandidate{inline}
+		} else {
+			solver.handleNoFrame(ctx, p)
+			return
+		}
 	}
 	candidate := candidates[0]
 	for _, possible := range candidates {
@@ -402,6 +428,30 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 			candidate = possible
 			break
 		}
+	}
+	if candidate.inline {
+		pageInfo, _ := p.page.Context(ctx).Info()
+		pageOrigin, frameOrigin := originOf(candidate.url), originOf(candidate.url)
+		if pageInfo != nil {
+			if origin := originOf(pageInfo.URL); origin != "" {
+				pageOrigin, frameOrigin = origin, origin
+			}
+		}
+		if solver.inlineSuccess(ctx, p, candidate.profile) {
+			solver.markSolved(candidate.profile, pageOrigin, frameOrigin, candidate.profile.Label+" reported verification success.")
+			return
+		}
+		if solver.tryImageTemplateSlider(ctx, p, candidate, pageOrigin, frameOrigin) {
+			return
+		}
+		key := solver.visionKey(p, candidate.profile)
+		if solver.trySolveWithVision(ctx, p, candidate, pageOrigin, frameOrigin, false) {
+			return
+		}
+		if !solver.visionAlreadyTried(key) {
+			solver.markUnresolved(candidate.profile, pageOrigin, frameOrigin, "Configured BYOK LLM budget is unavailable for the inline "+candidate.profile.Label+" challenge.")
+		}
+		return
 	}
 	if candidate.parentTarget != p.page.TargetID {
 		return
@@ -450,7 +500,9 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 		return
 	}
 	actionKind := ""
-	if observation.Drag != nil {
+	if observation.Hold != nil {
+		actionKind = "hold"
+	} else if observation.Drag != nil {
 		actionKind = "drag"
 	} else if observation.Click != nil {
 		actionKind = "click"
@@ -512,10 +564,23 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 		solver.setPending(p, candidate.url, candidate.profile, "The verification control moved or is outside the visible page.")
 		return
 	}
-	var clickPlan point
+	var clickPlan, holdPlan point
 	var dragPlan challengeDragPlan
+	holdDuration := time.Duration(0)
 	detail := ""
-	if actionKind == "drag" {
+	if actionKind == "hold" {
+		holdPlan = point{offset.x + observation.Hold.X, offset.y + observation.Hold.Y}
+		if !viewport.contains(holdPlan) {
+			if solver.tryScrollFrameIntoView(ctx, key, candidate, frameID) {
+				solver.setPending(p, candidate.url, candidate.profile, "Scrolled the "+candidate.profile.Label+" press-and-hold control into view.")
+				return
+			}
+			solver.setPending(p, candidate.url, candidate.profile, "The press-and-hold control is outside the visible viewport.")
+			return
+		}
+		holdDuration = time.Duration(6500+variable(0, 1500)) * time.Millisecond
+		detail = fmt.Sprintf("Held the %s verification control for %.1f seconds with trusted pointer input.", candidate.profile.Label, holdDuration.Seconds())
+	} else if actionKind == "drag" {
 		plan, ok, reason := solver.buildDragPlan(ctx, p, offset, viewport, candidate, observation)
 		if !ok {
 			if strings.Contains(reason, "outside the visible viewport") && solver.tryScrollFrameIntoView(ctx, key, candidate, frameID) {
@@ -542,7 +607,9 @@ func (solver *challengeSolver) poll(ctx context.Context) {
 	record := func() {
 		solver.recordAttempt(key, candidate.profile, pageOrigin, frameOrigin, interstitial, detail)
 	}
-	if actionKind == "drag" {
+	if actionKind == "hold" {
+		_, err = solver.moveAndHold(ctx, p, revision, holdPlan, holdDuration, record)
+	} else if actionKind == "drag" {
 		_, err = solver.moveAndDrag(ctx, p, revision, dragPlan, record)
 	} else {
 		_, err = solver.moveAndClick(ctx, p, revision, clickPlan, record)
@@ -613,8 +680,90 @@ func (solver *challengeSolver) findAllFrames(ctx context.Context, p *pageState) 
 	return solver.rankFrameCandidates(ctx, p, candidates), nil
 }
 
+func visibleInlineExpression(selectors []string) string {
+	encoded, _ := json.Marshal(selectors)
+	return `function(){const sels=` + string(encoded) + `;for(const s of sels){for(const el of document.querySelectorAll(s)){const r=el.getBoundingClientRect();const st=getComputedStyle(el);if(r.width>=120&&r.height>=80&&st.display!=="none"&&st.visibility!=="hidden"&&parseFloat(st.opacity||"1")>0&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth)return true;}}return false;}`
+}
+
+func (solver *challengeSolver) findInlineCandidate(ctx context.Context, p *pageState) (challengeFrameCandidate, bool) {
+	doc, err := p.topDocument(ctx)
+	if err != nil {
+		return challengeFrameCandidate{}, false
+	}
+	info, err := p.page.Context(ctx).Info()
+	if err != nil || info == nil {
+		return challengeFrameCandidate{}, false
+	}
+	for _, profile := range builtinChallengeProfiles {
+		if len(profile.InlineSelectors) == 0 {
+			continue
+		}
+		value, _, evalErr := p.evalOnDocument(ctx, doc, visibleInlineExpression(profile.InlineSelectors), nil, true)
+		if evalErr != nil || value == nil || !value.Value.Bool() {
+			continue
+		}
+		tree, treeErr := (proto.PageGetFrameTree{}).Call(p.page.Context(ctx))
+		if treeErr != nil || tree == nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil {
+			continue
+		}
+		return challengeFrameCandidate{
+			targetID: proto.TargetTargetID(tree.FrameTree.Frame.ID), sessionID: p.page.SessionID,
+			parentTarget: p.page.TargetID, parent: p.page.SessionID, page: p, url: info.URL, profile: profile, visibility: 3, inline: true,
+		}, true
+	}
+	return challengeFrameCandidate{}, false
+}
+
+func (solver *challengeSolver) inlineRect(ctx context.Context, p *pageState, profile challengeProfile) (challengeLLMViewport, bool) {
+	if len(profile.InlineSelectors) == 0 {
+		return challengeLLMViewport{}, false
+	}
+	doc, err := p.topDocument(ctx)
+	if err != nil {
+		return challengeLLMViewport{}, false
+	}
+	encoded, _ := json.Marshal(profile.InlineSelectors)
+	expression := `function(){const sels=` + string(encoded) + `;let best=null,area=0;for(const s of sels){for(const el of document.querySelectorAll(s)){const r=el.getBoundingClientRect();const st=getComputedStyle(el);if(r.width<120||r.height<80||st.display==="none"||st.visibility==="hidden"||parseFloat(st.opacity||"1")<=0||r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth)continue;const a=r.width*r.height;if(a>area){area=a;best=[r.left,r.top,r.width,r.height];}}}return best?JSON.stringify(best):"";}`
+	value, _, err := p.evalOnDocument(ctx, doc, expression, nil, true)
+	if err != nil || value == nil {
+		return challengeLLMViewport{}, false
+	}
+	var rect []float64
+	if err := json.Unmarshal([]byte(value.Value.Str()), &rect); err != nil || len(rect) != 4 || rect[2] <= 0 || rect[3] <= 0 {
+		return challengeLLMViewport{}, false
+	}
+	full, err := fullLLMViewport(ctx, p)
+	if err != nil {
+		return challengeLLMViewport{}, false
+	}
+	left := math.Max(0, rect[0]-8)
+	top := math.Max(0, rect[1]-8)
+	right := math.Min(full.width, rect[0]+rect[2]+8)
+	bottom := math.Min(full.height, rect[1]+rect[3]+8)
+	if right-left < 48 || bottom-top < 32 {
+		return challengeLLMViewport{}, false
+	}
+	return challengeLLMViewport{left: left, top: top, width: right - left, height: bottom - top}, true
+}
+
+func (solver *challengeSolver) inlineSuccess(ctx context.Context, p *pageState, profile challengeProfile) bool {
+	if len(profile.InlineSuccessSelectors) == 0 && len(profile.InlineSuccessTextParts) == 0 {
+		return false
+	}
+	doc, err := p.topDocument(ctx)
+	if err != nil {
+		return false
+	}
+	selectors, _ := json.Marshal(profile.InlineSuccessSelectors)
+	parts, _ := json.Marshal(profile.InlineSuccessTextParts)
+	roots, _ := json.Marshal(profile.InlineSelectors)
+	expression := `function(){const sels=` + string(selectors) + `;const parts=` + string(parts) + `;const roots=` + string(roots) + `;const visible=el=>{const r=el.getBoundingClientRect();const st=getComputedStyle(el);return r.width>1&&r.height>1&&st.display!=="none"&&st.visibility!=="hidden"&&parseFloat(st.opacity||"1")>0;};for(const s of sels){for(const el of document.querySelectorAll(s)){if(visible(el))return true;}}for(const s of roots){for(const root of document.querySelectorAll(s)){if(!visible(root))continue;const text=(root.innerText||"").toLowerCase();if(parts.some(p=>text.includes(p.toLowerCase())))return true;}}return false;}`
+	value, _, err := p.evalOnDocument(ctx, doc, expression, nil, true)
+	return err == nil && value != nil && value.Value.Bool()
+}
+
 func (solver *challengeSolver) rankFrameCandidates(ctx context.Context, p *pageState, candidates []challengeFrameCandidate) []challengeFrameCandidate {
-	if len(candidates) < 2 {
+	if len(candidates) == 0 {
 		return candidates
 	}
 	width, height := 1440.0, 900.0
@@ -718,6 +867,7 @@ type challengeObservation struct {
 	Success bool                      `json:"success"`
 	Failure bool                      `json:"failure"`
 	Click   *challengeClick           `json:"click"`
+	Hold    *challengeClick           `json:"hold"`
 	Drag    *challengeDragObservation `json:"drag"`
 }
 
@@ -727,7 +877,7 @@ type challengeObservation struct {
 const challengeInspectionScript = `(function(){
  const width=Math.max(0,innerWidth||0),height=Math.max(0,innerHeight||0);
  const clean=value=>String(value||"").replace(/\s+/g," ").trim();
- const out={title:clean(document.title),ready:document.readyState,text:"",width:width,height:height,success:false,failure:false,click:null,drag:null};
+ const out={title:clean(document.title),ready:document.readyState,text:"",width:width,height:height,success:false,failure:false,click:null,hold:null,drag:null};
  const body=document.body;
  if(!body)return JSON.stringify(out);
  out.text=clean(body.innerText).slice(0,600);
@@ -803,6 +953,19 @@ const challengeInspectionScript = `(function(){
   }
  }
  if(!out.drag){
+  const holdPattern=/(press\s*&\s*hold|press\s+and\s+hold|hold\s+to\s+(confirm|verify|continue|prove)|按住|长按)/i;
+  const holdNegative=/(cancel|close|feedback|support|privacy|terms|reload|refresh|try again|dismiss|关闭|取消|重试|刷新)/i;
+  let holdBest=null;
+  for(const el of document.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"],canvas,[id*="captcha" i],[class*="captcha" i]')){
+   const r=rectOf(el);if(!r||r.width<8||r.height<8||el.disabled||el.getAttribute('aria-disabled')==='true')continue;
+   const label=clean([el.getAttribute('aria-label'),el.getAttribute('title'),el.innerText,el.value].filter(Boolean).join(' ')).slice(0,160);
+   if(!holdPattern.test(label)||holdNegative.test(label))continue;
+   const score=(el.matches('button,[role="button"],input')?3:0)+(r.width*r.height<200000?2:0);
+   if(!holdBest||score>holdBest.score)holdBest={score:score,x:r.cx,y:r.cy,label:label};
+  }
+  if(holdBest)out.hold={x:holdBest.x,y:holdBest.y,label:holdBest.label};
+ }
+ if(!out.drag&&!out.hold){
   const positive=/(verify|verification|human|robot|security|confirm|continue|proceed|check|start|slide|drag|hold|press|验证|确认|继续|真人|人类|安全)/i;
   const negative=/(cancel|close|feedback|contact|support|privacy|term|policy|reload|refresh|retry|try again|audio|listen|language|help|more info|dismiss|decline|拒绝|关闭|重试|刷新|联系|隐私|音频|帮助)/i;
   let best=null;
@@ -1068,6 +1231,72 @@ func (solver *challengeSolver) moveAndClick(ctx context.Context, p *pageState, r
 	}
 	zero := 0
 	if err := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseReleased, X: target.x, Y: target.y, Button: proto.InputMouseButtonLeft, Buttons: &zero, ClickCount: 1}).Call(page); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+func (solver *challengeSolver) moveAndHold(ctx context.Context, p *pageState, revision int, target point, duration time.Duration, onPressed func()) (bool, error) {
+	if duration < 500*time.Millisecond {
+		duration = 500 * time.Millisecond
+	}
+	if duration > 15*time.Second {
+		duration = 15 * time.Second
+	}
+	if err := solver.movePointerTrajectory(ctx, p, revision, target, 20); err != nil {
+		return false, err
+	}
+	page := p.page.Context(ctx)
+	if err := pauseInput(ctx, time.Duration(variable(90, 170))*time.Millisecond); err != nil {
+		return false, err
+	}
+	if p.rev() != revision {
+		return false, errChallengeFrameMoved
+	}
+	buttons := 1
+	if err := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMousePressed, X: target.x, Y: target.y, Button: proto.InputMouseButtonLeft, Buttons: &buttons, ClickCount: 1}).Call(page); err != nil {
+		return false, err
+	}
+	solver.s.mu.Lock()
+	solver.s.metrics.Actions++
+	solver.s.mu.Unlock()
+	if onPressed != nil {
+		onPressed()
+	}
+	release := func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		zero := 0
+		_ = (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseReleased, X: target.x, Y: target.y, Button: proto.InputMouseButtonLeft, Buttons: &zero, ClickCount: 1}).Call(p.page.Context(cleanup))
+	}
+	deadline := time.Now().Add(duration)
+	last := target
+	// Keep the pointer down with tiny bounded hand tremor; the release stays
+	// in a cleanup-safe path so cancellation never leaves a stuck mouse button.
+	for time.Now().Before(deadline) {
+		remaining := time.Until(deadline)
+		step := time.Duration(variable(70, 120)) * time.Millisecond
+		if step > remaining {
+			step = remaining
+		}
+		if err := pauseInput(ctx, step); err != nil {
+			release()
+			return true, err
+		}
+		if p.rev() != revision {
+			release()
+			return true, errChallengeFrameMoved
+		}
+		jitter := point{target.x + variable(-0.35, 0.35), target.y + variable(-0.35, 0.35)}
+		if err := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseMoved, X: jitter.x, Y: jitter.y, Button: proto.InputMouseButtonLeft, Buttons: &buttons}).Call(page); err != nil {
+			release()
+			return true, err
+		}
+		last = jitter
+		p.setPointer(jitter)
+	}
+	zero := 0
+	if err := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseReleased, X: last.x, Y: last.y, Button: proto.InputMouseButtonLeft, Buttons: &zero, ClickCount: 1}).Call(page); err != nil {
 		return true, err
 	}
 	return true, nil

@@ -112,3 +112,15 @@ func TestPackagedAppDefaultKeyPath(t *testing.T) {
 		t.Fatalf("unexpected workspace key paths: %v", paths)
 	}
 }
+
+func TestLLMViewportPointMappingUsesCroppedRegion(t *testing.T) {
+	region := challengeLLMViewport{left: 322, top: 172, width: 356, height: 376}
+	got := region.point(500, 686)
+	if got.x < 499 || got.x > 501 || got.y < 429 || got.y > 431 {
+		t.Fatalf("cropped normalized mapping = %+v, want about (500,430)", got)
+	}
+	clamped := region.point(-100, 2000)
+	if clamped.x != 323 || clamped.y != 547 {
+		t.Fatalf("clamped cropped point = %+v", clamped)
+	}
+}
