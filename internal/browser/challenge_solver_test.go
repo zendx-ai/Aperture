@@ -73,6 +73,9 @@ func TestChallengeFrameProfiles(t *testing.T) {
 	if vercelProfile, found := solver.profileForInterstitial(vercel); !found || vercelProfile.Kind != "vercel" {
 		t.Fatal("Vercel Security Checkpoint was not classified")
 	}
+	if tencentProfile, found := solver.profileForFrameURL("https://captcha.gtimg.com/static/template/drag_ele.9a57c7b9.html"); !found || tencentProfile.Kind != "tencent" {
+		t.Fatal("Tencent TCaptcha template frame was not classified")
+	}
 	if awsProfile, found := solver.profileForFrameURL("https://abc123.token.awswaf.com/abc/captcha/v1/index.html"); !found || awsProfile.Kind != "awswaf" {
 		t.Fatal("AWS WAF frame was not classified")
 	}

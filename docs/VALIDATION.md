@@ -1,5 +1,10 @@
 # Validation record
 
+## Tencent Captcha live solve · 2026-12-29
+
+- `https://www.mafengwo.cn/poi/10390.html` returned a Tencent Cloud WAF interstitial loading `ssl.captcha.qq.com/TCaptcha.js`, `captcha.gtimg.com/static/template/drag_ele.*.html` and `t.captcha.qq.com/cap_union_prehandle`. The rendered challenge is Tencent Captcha (TCaptcha) drag-element, not a separate Hunyuan captcha product; the background watermark “混元AI生成” attributes only the generated image.
+- A new declarative `tencent` profile recognizes `gtimg.com`/`captcha.qq.com` template frames. The existing capability engine delegated the visible challenge to BYOK with an active-frame crop. `deepseek-flash` returned one drag action; the trusted CDP drag completed, the Tencent success state was observed and the real mafengwo POI page loaded with title “沈阳故宫-十王亭攻略…” and normal content. Final `Session.challenge`: `kind=tencent`, `label=Tencent Captcha`, `provider=byok-llm`, `model=deepseek-flash`, `phase=solved`, `attempts=1`. This is a single live observation, not a pass-rate guarantee.
+
 ## Spatial drag, template matching, press-and-hold and hCaptcha · 2026-12-29
 
 - Open-source research informed the capability design without copying code: [QIN2DIM/hcaptcha-challenger](https://github.com/QIN2DIM/hcaptcha-challenger) (challenge-family routing, spatial coordinate prompts and drag skill descriptions), [quangg-anh/slide-captcha-slover](https://github.com/quangg-anh/slide-captcha-slover) (Canny/template correlation for GeeTest v4 slider offset), and [wafer-py](https://pypi.org/project/wafer-py/) (GeeTest notch detection and 6–10 second PerimeterX press-and-hold with humanized CDP motion). See [ADR 0018](adr/0018-spatial-drag-and-hold-capabilities.md).

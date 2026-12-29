@@ -114,6 +114,12 @@ var builtinChallengeProfiles = []challengeProfile{
 		InlineImageTrackSelectors:      []string{".geetest_track"},
 	},
 	{
+		Kind:               "tencent",
+		Label:              "Tencent Captcha",
+		FrameHostSuffixes:  []string{"gtimg.com", "captcha.qq.com"},
+		FramePathFragments: []string{"/static/template/", "/tcaptcha/"},
+	},
+	{
 		Kind: "human", Label: "HUMAN",
 		FrameHostSuffixes:  []string{"px-cdn.net", "px-cloud.net"},
 		FramePathFragments: []string{"/captcha", "/hb/", "/px-captcha"},
