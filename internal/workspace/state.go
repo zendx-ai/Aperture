@@ -36,7 +36,12 @@ func (w *Workspace) StateFor(ctx context.Context, viewer domain.Principal) (doma
 func applyLiveSession(s *domain.Session, info domain.RuntimeSessionInfo) {
 	s.RuntimeEnabled = info.RuntimeEnabled
 	s.RuntimeEnabledReason = info.RuntimeEnabledReason
-	s.Challenge = domain.CloneChallengeState(info.Challenge)
+	if s.Challenge != nil && s.Challenge.Phase == "manual_attention" && (info.Challenge == nil || info.Challenge.Phase != "manual_attention") {
+		// Manual attention is a workspace decision; a later runtime snapshot
+		// claiming solved must not silently clear it without destination evidence.
+	} else {
+		s.Challenge = domain.CloneChallengeState(info.Challenge)
+	}
 	s.EngineVersion = info.Version
 	s.Pages = info.Pages
 	s.ActivePageID = info.ActivePageID
@@ -133,7 +138,7 @@ func (w *Workspace) state(ctx context.Context, principal domain.Principal, inspe
 			return domain.WorkspaceState{}, err
 		}
 	}
-	snapshot, err := w.store.ReadState(ctx)
+	snapshot, err := w.store.ReadWorkspaceState(ctx)
 	if err != nil {
 		return domain.WorkspaceState{}, err
 	}
@@ -164,9 +169,6 @@ func (w *Workspace) state(ctx context.Context, principal domain.Principal, inspe
 	state.BulkOperations = limitSettled(state.BulkOperations, 50, func(b domain.BulkOperation) bool {
 		return b.Status == "running" || b.Status == "pending"
 	})
-	state.Sessions = limitSettled(sessions, 100, func(s domain.Session) bool {
-		return reserved(s) || s.Status == "crashed"
-	})
 	state.Proposals = limitSettled(state.Proposals, 200, func(p domain.Proposal) bool {
 		return p.Status == "pending" || p.Status == "executing" || p.Status == "uncertain"
 	})
@@ -175,13 +177,16 @@ func (w *Workspace) state(ctx context.Context, principal domain.Principal, inspe
 	if err != nil {
 		return domain.WorkspaceState{}, asError(err)
 	}
-	canvasProfiles := map[string]string{}
+	pinnedProfiles := map[string]domain.ProfileEngineRef{}
 	for _, p := range state.Profiles {
-		if p.Engine == "native-fingerprint" {
-			canvasProfiles[p.ID] = filepath.Join(w.dataDir, "profiles", p.ID)
+		if p.Engine.HasBuildPins() {
+			pinnedProfiles[p.ID] = domain.ProfileEngineRef{
+				Engine: p.Engine,
+				Dir:    filepath.Join(w.dataDir, "profiles", p.ID),
+			}
 		}
 	}
-	state.ProfileEngines, err = w.runtime.ProfileEngines(ctx, canvasProfiles)
+	state.ProfileEngines, err = w.runtime.ProfileEngines(ctx, pinnedProfiles)
 	if err != nil {
 		return domain.WorkspaceState{}, asError(err)
 	}
@@ -237,6 +242,55 @@ func (w *Workspace) expireIdle(ctx context.Context) {
 			_, _ = w.stopAuthorized(ctx, s.ID, nil, nil, &cutoff)
 		}
 	}
+}
+
+// stopIdleSessions lets a human operator bulk-stop idle sessions (optionally
+// including stale attention sessions) while skipping active input and
+// maintenance sessions.
+func (w *Workspace) stopIdleSessions(ctx context.Context, c domain.Command, p domain.Principal) (*domain.StopIdleResult, error) {
+	if err := human(p); err != nil {
+		return nil, err
+	}
+	var payload struct {
+		IncludeAttention bool `json:"includeAttention,omitempty"`
+		IdleMinutes      int  `json:"idleMinutes,omitempty"`
+	}
+	if len(c.Input) > 0 && string(c.Input) != "null" {
+		if err := strict(c.Input, &payload); err != nil {
+			return nil, err
+		}
+	}
+	if payload.IdleMinutes < 0 || payload.IdleMinutes > 1440 {
+		return nil, fail("validation_error", "idleMinutes must be an integer from 0 to 1440.", 400)
+	}
+	sessions, err := w.sessions()
+	if err != nil {
+		return nil, err
+	}
+	var cutoff *time.Time
+	if payload.IdleMinutes > 0 {
+		t := time.Now().Add(-time.Duration(payload.IdleMinutes) * time.Minute)
+		cutoff = &t
+	}
+	res := &domain.StopIdleResult{Stopped: []string{}}
+	for _, s := range sessions {
+		if !reserved(s) || s.Purpose == domain.LaunchMaintenance {
+			continue
+		}
+		// Eligibility (control, busy state, idle cutoff) is re-checked
+		// atomically under controlMu inside stopIdleCandidate so concurrent
+		// human takeovers or newly started inputs are never interrupted.
+		stopped, stopErr := w.stopIdleCandidate(ctx, s.ID, p, cutoff, payload.IncludeAttention)
+		if stopErr != nil {
+			ce := asError(stopErr)
+			res.Failed = append(res.Failed, domain.StopIdleFailure{SessionID: s.ID, Code: ce.Code, Message: ce.Message})
+		} else if stopped {
+			res.Stopped = append(res.Stopped, s.ID)
+		} else {
+			res.Skipped++
+		}
+	}
+	return res, nil
 }
 func (w *Workspace) lostSession(ctx context.Context, id string) error {
 	m := w.lock(id)
@@ -316,15 +370,21 @@ func (w *Workspace) lostSession(ctx context.Context, id string) error {
 	return nil
 }
 func limitSettled[T any](values []T, n int, unsettled func(T) bool) []T {
-	out := []T{}
+	// Select small indices before allocating the result: growing slices of
+	// large session records repeatedly copies and allocates their full structs.
+	indices := make([]int, 0, min(len(values), max(n, 0)))
 	completed := 0
-	for _, value := range values {
-		if unsettled(value) {
-			out = append(out, value)
+	for i := range values {
+		if unsettled(values[i]) {
+			indices = append(indices, i)
 		} else if completed < n {
-			out = append(out, value)
+			indices = append(indices, i)
 			completed++
 		}
+	}
+	out := make([]T, len(indices))
+	for i, index := range indices {
+		out[i] = values[index]
 	}
 	return out
 }

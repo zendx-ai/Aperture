@@ -677,3 +677,83 @@ func TestRotationSnapshotSurvivesConcurrentEditAndUpgrade(t *testing.T) {
 		t.Fatalf("legacy receipt lost its original outcome: %v", err)
 	}
 }
+
+func TestProxyCheckRetriesTransientServerErrors(t *testing.T) {
+	var attempts atomic.Int32
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if attempts.Add(1) < 3 {
+			http.Error(w, "temporary overload", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ip=203.0.113.77\nloc=US\n"))
+	}))
+	defer echo.Close()
+	echoU, _ := url.Parse(echo.URL)
+	scheme, host, port, _ := startForwardTestProxy(t, echoU.Host)
+
+	w, err := workspace.New(t.TempDir(), newFake())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+
+	run(t, w, domain.Command{Type: "settings.update", Input: raw(map[string]any{"echoUrl": echo.URL})}, human)
+	px := run(t, w, domain.Command{
+		Type:      "proxy.create",
+		RequestID: "retry-proxy",
+		Input:     raw(map[string]any{"name": "Retry US", "scheme": scheme, "host": host, "port": port}),
+	}, human).Data.Proxy
+	checked := run(t, w, domain.Command{Type: "proxy.check", ProxyID: px.ID}, human).Data.Proxy
+	if checked == nil || checked.LastCheck == nil || checked.LastCheck.Error != "" || checked.LastCheck.ExitIP != "203.0.113.77" {
+		t.Fatalf("expected transient retry to succeed, got %+v", checked)
+	}
+	if attempts.Load() != 3 {
+		t.Fatalf("expected 3 attempts, got %d", attempts.Load())
+	}
+}
+
+func TestProxyPolicyRequiredFailsClosedAndReportsEnforced(t *testing.T) {
+	w, err := workspace.New(t.TempDir(), newFake())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+
+	// Required policy without proxy fails closed before launch.
+	unassigned := run(t, w, domain.Command{
+		Type:  "profile.create",
+		Input: raw(map[string]any{"name": "Proxy Required", "proxyPolicy": "required"}),
+	}, human).Data.Profile
+	if unassigned.ProxyPolicy != "required" {
+		t.Fatalf("expected proxyPolicy=required, got %+v", unassigned)
+	}
+	if _, err := w.Execute(t.Context(), domain.Command{Type: "session.start", ProfileID: unassigned.ID}, human); code(err) != "proxy_required" {
+		t.Fatalf("expected proxy_required fail-closed error, got %v", err)
+	}
+
+	// Agent cannot relax required proxyPolicy.
+	agentP := domain.Principal{Kind: "agent", ID: "agent-1", CredentialID: "cred-1"}
+	if _, err := w.Execute(t.Context(), domain.Command{
+		Type:      "profile.update",
+		ProfileID: unassigned.ID,
+		Input:     raw(map[string]any{"proxyPolicy": "optional"}),
+	}, agentP); code(err) != "human_required" {
+		t.Fatalf("expected human_required when agent tries to relax proxyPolicy, got %v", err)
+	}
+
+	// With a proxy assigned, launch succeeds and marks session.ProxyEnforced=true.
+	px := run(t, w, domain.Command{
+		Type:      "proxy.create",
+		RequestID: "enforced-px",
+		Input:     raw(map[string]any{"name": "Enforced", "scheme": "http", "host": "127.0.0.1", "port": 8080}),
+	}, human).Data.Proxy
+	run(t, w, domain.Command{
+		Type:      "profile.update",
+		ProfileID: unassigned.ID,
+		Input:     raw(map[string]any{"proxyId": px.ID}),
+	}, human)
+	started := run(t, w, domain.Command{Type: "session.start", ProfileID: unassigned.ID}, human).Data.Session
+	if started == nil || !started.ProxyEnforced || started.ProxyPolicy != "required" {
+		t.Fatalf("expected proxyEnforced=true and proxyPolicy=required, got %+v", started)
+	}
+}

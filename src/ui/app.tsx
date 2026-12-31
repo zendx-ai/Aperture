@@ -2,6 +2,7 @@ import { ClientContext, useWorkspaceClient } from "./client";
 import type { CommandDraft } from "./client";
 import type { View } from "./client";
 import { occupied } from "./common";
+import { engineSupportsDisplay } from "./engine-capabilities";
 import {
   Component,
   StrictMode,
@@ -408,7 +409,7 @@ function App() {
     if (result?.data.session) selectSession(result.data.session.id, result.data.session.profileId);
   }
   const quickOptions = useRef<HTMLDivElement>(null);
-  async function quickSession(saveBandwidth = false) {
+  async function quickSession(preset?: "bandwidth" | "minimal-ssr") {
     quickOptions.current?.hidePopover();
     if (quickUnavailable) return;
     const inGrid = view === "windows";
@@ -416,10 +417,14 @@ function App() {
     const result = await execute({
       type: "session.quick",
       engine,
-      ...(saveBandwidth
-        ? { pageLoading: { images: "placeholder" as const, blockMedia: true } }
+      ...(preset === "minimal-ssr"
+        ? { preset }
+        : preset === "bandwidth"
+          ? { pageLoading: { images: "placeholder" as const, blockMedia: true } }
+          : {}),
+      ...(inGrid && engineSupportsDisplay(state?.engines, engine, "headless")
+        ? { display: "headless" as const }
         : {}),
-      ...(inGrid && engine !== "fingerprint" ? { display: "headless" as const } : {}),
     });
     if (result?.data.session && !inGrid)
       selectSession(result.data.session.id, result.data.session.profileId);
@@ -458,8 +463,8 @@ function App() {
   const activeSessions = state?.sessions.filter(occupied) ?? [];
   const atCapacity =
     !!state &&
-    state.settings.maxSessions > 0 &&
-    activeSessions.length >= state.settings.maxSessions;
+    (!!state.capacity?.unavailable ||
+      (state.settings.maxSessions > 0 && activeSessions.length >= state.settings.maxSessions));
   const quickUnavailable = !state || quickStarting || atCapacity || !!connectionError;
   const slots = useWindowNumbers(activeSessions);
   const attentionCount = state?.attention?.count ?? 0;
@@ -636,7 +641,7 @@ function App() {
                   <span className="capacity-value">
                     {state.settings.maxSessions > 0
                       ? `${activeSessions.length}/${state.settings.maxSessions}`
-                      : `${activeSessions.length} sessions · Unlimited`}
+                      : `${activeSessions.length} ${activeSessions.length === 1 ? "session" : "sessions"} · Unlimited`}
                   </span>
                 </span>
               )}
@@ -692,12 +697,28 @@ function App() {
                     className="button quiet"
                     aria-label="Save bandwidth"
                     disabled={quickUnavailable}
-                    onClick={() => void quickSession(true)}
+                    onClick={() => void quickSession("bandwidth")}
                   >
                     <Gauge size={16} />
                     <span>
                       Save bandwidth
                       <small>Start with image placeholders and skip video and audio.</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="button quiet"
+                    aria-label="Minimal SSR"
+                    disabled={quickUnavailable}
+                    onClick={() => void quickSession("minimal-ssr")}
+                  >
+                    <Gauge size={16} />
+                    <span>
+                      Minimal SSR
+                      <small>
+                        Keep page text and data. Skip media, scripts, styles, fonts and common
+                        analytics. Replace images with placeholders.
+                      </small>
                     </span>
                   </button>
                 </div>

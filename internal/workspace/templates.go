@@ -15,6 +15,9 @@ func (w *Workspace) validateTemplateSettings(s *domain.TemplateSettings, raw map
 	if _, err := s.PageLoading.Compile(); err != nil {
 		return fail("validation_error", err.Error(), 400)
 	}
+	if s.StrictProxy != nil && *s.StrictProxy && s.PageLoading.HasDirectStatic() {
+		return fail("strict_proxy_conflict", "directStatic cannot be enabled while strictProxy is true because direct static fetches bypass the assigned proxy and reveal the host IP.", 409)
+	}
 	if s.PageLoading.Normal() {
 		s.PageLoading = nil
 	}
@@ -29,7 +32,7 @@ func (w *Workspace) validateTemplateSettings(s *domain.TemplateSettings, raw map
 	}
 	if s.Locale != nil {
 		loc := strings.TrimSpace(*s.Locale)
-		if !localePattern.MatchString(loc) || textLength(loc) > 60 {
+		if !localePattern.MatchString(loc) || domain.UTF16Len(loc) > 60 {
 			return fail("invalid_locale", "Template locale is invalid.", 400)
 		}
 		*s.Locale = loc
@@ -54,7 +57,7 @@ func (w *Workspace) validateTemplateSettings(s *domain.TemplateSettings, raw map
 		return fail("validation_error", "Template behavioral simulation mode is invalid.", 400)
 	}
 	if s.StartURL != nil && *s.StartURL != "" {
-		if textLength(*s.StartURL) > 8000 {
+		if domain.UTF16Len(*s.StartURL) > 8000 {
 			return fail("invalid_url", "Start URL exceeds limits.", 400)
 		}
 		if err := validURL(*s.StartURL); err != nil {
@@ -80,6 +83,9 @@ func (w *Workspace) validateTemplateSettings(s *domain.TemplateSettings, raw map
 			return err
 		}
 		s.Tags = cleanTags
+	}
+	if err := validatePersonaPolicy(s.Persona); err != nil {
+		return err
 	}
 	if s.Geolocation != nil {
 		if err := s.Geolocation.Validate(); err != nil {
@@ -108,6 +114,7 @@ func templateFromProfile(p domain.Profile) domain.TemplateSettings {
 		Interaction:  &inter,
 		HardwareMode: &hw,
 		BehaviorMode: &bh,
+		Persona:      clonePersonaPolicy(p.Persona),
 		StartURL:     &start,
 		GroupID:      p.GroupID,
 		Tags:         append([]string{}, p.Tags...),
@@ -123,12 +130,12 @@ func templateFromProfile(p domain.Profile) domain.TemplateSettings {
 
 func numberedTemplateName(base string, idx int) string {
 	suffix := " " + itoa(idx)
-	limit := 100 - textLength(suffix)
+	limit := 100 - domain.UTF16Len(suffix)
 	runes := []rune(strings.TrimSpace(base))
 	var prefix strings.Builder
 	used := 0
 	for _, r := range runes {
-		u := textLength(string(r))
+		u := domain.UTF16Len(string(r))
 		if used+u > limit {
 			break
 		}
@@ -143,7 +150,7 @@ func (w *Workspace) createTemplate(raw json.RawMessage) (*domain.Template, error
 	if err := strict(raw, &in); err != nil {
 		return nil, err
 	}
-	if in.Name == nil || strings.TrimSpace(*in.Name) == "" || textLength(strings.TrimSpace(*in.Name)) > 100 {
+	if in.Name == nil || strings.TrimSpace(*in.Name) == "" || domain.UTF16Len(strings.TrimSpace(*in.Name)) > 100 {
 		return nil, fail("validation_error", "Template name must be 1 to 100 characters.", 400)
 	}
 	hasSource := in.FromProfileID != nil && strings.TrimSpace(*in.FromProfileID) != ""
@@ -219,7 +226,7 @@ func (w *Workspace) updateTemplate(id string, raw json.RawMessage) (*domain.Temp
 	}
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
-		if name == "" || textLength(name) > 100 {
+		if name == "" || domain.UTF16Len(name) > 100 {
 			return nil, fail("validation_error", "Template name must be 1 to 100 characters.", 400)
 		}
 		t.Name = name
@@ -232,6 +239,9 @@ func (w *Workspace) updateTemplate(id string, raw json.RawMessage) (*domain.Temp
 		copyPtr(&t.Settings.Interaction, in.Settings.Interaction)
 		copyPtr(&t.Settings.HardwareMode, in.Settings.HardwareMode)
 		copyPtr(&t.Settings.BehaviorMode, in.Settings.BehaviorMode)
+		if _, hasPersona := settingsFields["persona"]; hasPersona || in.Settings.Persona != nil {
+			t.Settings.Persona = clonePersonaPolicy(in.Settings.Persona)
+		}
 		if _, present := settingsFields["pageLoading"]; present {
 			t.Settings.PageLoading = in.Settings.PageLoading
 		}
@@ -364,6 +374,9 @@ func (w *Workspace) instantiateTemplate(c domain.Command, principal domain.Princ
 		setIf(&p.Interaction, tpl.Settings.Interaction)
 		setIf(&p.HardwareMode, tpl.Settings.HardwareMode)
 		setIf(&p.BehaviorMode, tpl.Settings.BehaviorMode)
+		if tpl.Settings.Persona != nil {
+			p.Persona = clonePersonaPolicy(tpl.Settings.Persona)
+		}
 		p.PageLoading = tpl.Settings.PageLoading
 		if !p.Engine.IsNative() && tpl.Settings.HardwareMode == nil && p.HardwareMode == domain.HardwareSameClass {
 			p.HardwareMode = domain.HardwareNative

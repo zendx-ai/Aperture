@@ -20,17 +20,18 @@ type ChallengeStatus struct{ State, Evidence string }
 // Phase is detected, solving, solved or unresolved. Attempts counts trusted
 // pointer clicks, not passive observations.
 type ChallengeState struct {
-	Kind        string `json:"kind"`
-	Label       string `json:"label,omitempty"`
-	Provider    string `json:"provider"`
-	Model       string `json:"model,omitempty"`
-	Phase       string `json:"phase"`
-	Attempts    int    `json:"attempts"`
-	PageOrigin  string `json:"pageOrigin,omitempty"`
-	FrameOrigin string `json:"frameOrigin,omitempty"`
-	UpdatedAt   string `json:"updatedAt"`
-	SolvedAt    string `json:"solvedAt,omitempty"`
-	Detail      string `json:"detail,omitempty"`
+	Kind            string `json:"kind"`
+	Label           string `json:"label,omitempty"`
+	Provider        string `json:"provider"`
+	Model           string `json:"model,omitempty"`
+	Phase           string `json:"phase"`
+	Attempts        int    `json:"attempts"`
+	PageOrigin      string `json:"pageOrigin,omitempty"`
+	FrameOrigin     string `json:"frameOrigin,omitempty"`
+	UpdatedAt       string `json:"updatedAt"`
+	SolvedAt        string `json:"solvedAt,omitempty"`
+	Detail          string `json:"detail,omitempty"`
+	ManualAttention bool   `json:"manualAttention,omitempty"`
 }
 
 func CloneChallengeState(value *ChallengeState) *ChallengeState {

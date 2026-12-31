@@ -224,25 +224,28 @@ type EvaluationResult struct {
 	Bytes             int             `json:"bytes"`
 }
 type DiagnosticEntry struct {
-	File       FileEvidence `json:"-"`
-	ID         int64        `json:"id"`
-	RequestID  string       `json:"requestId,omitempty"`
-	PageID     string       `json:"pageId"`
-	Frame      string       `json:"frame,omitempty"`
-	DocKey     string       `json:"docKey,omitempty"`
-	At         string       `json:"at,omitempty"`
-	Level      string       `json:"level,omitempty"`
-	Text       string       `json:"text,omitempty"`
-	URL        string       `json:"url,omitempty"`
-	Line       int          `json:"line,omitempty"`
-	Method     string       `json:"method,omitempty"`
-	Type       string       `json:"type,omitempty"`
-	Status     int          `json:"status,omitempty"`
-	Failed     bool         `json:"failed,omitempty"`
-	ErrorText  string       `json:"errorText,omitempty"`
-	Bytes      int64        `json:"bytes,omitempty"`
-	StartedAt  string       `json:"startedAt,omitempty"`
-	FinishedAt string       `json:"finishedAt,omitempty"`
+	// AccountedBytes is the exact charge of this retained row. The private
+	// file evidence can change without changing its public JSON or budget.
+	AccountedBytes int          `json:"-"`
+	File           FileEvidence `json:"-"`
+	ID             int64        `json:"id"`
+	RequestID      string       `json:"requestId,omitempty"`
+	PageID         string       `json:"pageId"`
+	Frame          string       `json:"frame,omitempty"`
+	DocKey         string       `json:"docKey,omitempty"`
+	At             string       `json:"at,omitempty"`
+	Level          string       `json:"level,omitempty"`
+	Text           string       `json:"text,omitempty"`
+	URL            string       `json:"url,omitempty"`
+	Line           int          `json:"line,omitempty"`
+	Method         string       `json:"method,omitempty"`
+	Type           string       `json:"type,omitempty"`
+	Status         int          `json:"status,omitempty"`
+	Failed         bool         `json:"failed,omitempty"`
+	ErrorText      string       `json:"errorText,omitempty"`
+	Bytes          int64        `json:"bytes,omitempty"`
+	StartedAt      string       `json:"startedAt,omitempty"`
+	FinishedAt     string       `json:"finishedAt,omitempty"`
 
 	// ExcludedDocument marks a top-level request outside the session's scope.
 	ExcludedDocument bool `json:"-"`

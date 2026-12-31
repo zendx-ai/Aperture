@@ -15,20 +15,24 @@ type EngineAvailability struct {
 }
 
 func (engine EngineKind) Valid() bool {
-	return engine == "chromium" || engine == "fingerprint" || engine == "native-fingerprint"
+	_, ok := LookupEngine(engine)
+	return ok
 }
 
 func (engine EngineKind) IsNative() bool {
-	return engine == "chromium" || engine == "native-fingerprint"
+	desc, ok := LookupEngine(engine)
+	return ok && desc.IsNative
 }
 
 // DescribeCanvasMode returns the truthful Canvas configuration summary for an engine.
 func (engine EngineKind) DescribeCanvasMode(seed int) string {
 	switch engine {
-	case "native-fingerprint":
-		return fmt.Sprintf("Seeded text variation (%d)", seed)
-	case "fingerprint":
+	case EngineLinuxWorker:
 		return "Disabled on Linux worker (--disable-spoofing=canvas); other upstream fingerprint-chromium patches remain unverified"
+	case EngineChromiumPersona:
+		return fmt.Sprintf("Draw-time invariant Canvas (persona-chromium, seed %d)", seed)
+	case EngineAndroidDevice:
+		return "Real Android hardware Canvas"
 	default:
 		return "Host default"
 	}

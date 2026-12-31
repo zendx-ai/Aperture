@@ -16,6 +16,7 @@ function prepareCommand(
     case "session.capture.export":
     case "session.recover":
     case "session.evaluate":
+    case "session.pick":
     case "session.attach":
     case "profile.open":
     case "outcome.reconcile":
@@ -38,7 +39,16 @@ function prepareCommand(
     case "profile.purge":
     case "cookie.import":
     case "profile.importCsv":
-    case "retention.prune": {
+    case "retention.prune":
+    case "extension.import":
+    case "extension.pin":
+    case "sync.create":
+    case "sync.dispatch":
+    case "schedule.save":
+    case "schedule.setEnabled":
+    case "schedule.triggerNow":
+    case "device.bind":
+    case "device.unbind": {
       const requestKey = JSON.stringify(draft);
       const requestId = requests.get(requestKey) ?? crypto.randomUUID();
       requests.set(requestKey, requestId);

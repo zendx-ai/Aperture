@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -58,16 +59,27 @@ func (w *Workspace) withMaintenanceSession(ctx context.Context, profileID string
 }
 
 func (w *Workspace) exportCookies(ctx context.Context, profileID, format string, principal domain.Principal) (*domain.CookieExportResult, error) {
-	if format != "json" && format != "netscape" {
-		return nil, fail("validation_error", "Cookie export format must be json or netscape.", 400)
+	if format != "json" && format != "netscape" && format != "storageState" {
+		return nil, fail("validation_error", "Cookie export format must be json, netscape, or storageState.", 400)
 	}
 	var cookies []domain.Cookie
+	var origins []domain.StorageStateOrigin
 	if err := w.withMaintenanceSession(ctx, profileID, principal, func(sid string) error {
 		read, err := w.runtime.Cookies(ctx, sid)
 		if err != nil {
 			return asError(err)
 		}
 		cookies = read
+		if format == "storageState" {
+			readOrigins, oErr := w.runtime.ExportOriginStorage(ctx, sid, originsFromCookies(read))
+			if oErr != nil && !errors.Is(oErr, domain.ErrNotImplemented) {
+				return asError(oErr)
+			}
+			origins = readOrigins
+			if origins == nil {
+				origins = []domain.StorageStateOrigin{}
+			}
+		}
 		return nil
 	}); err != nil {
 		return nil, err
@@ -88,6 +100,24 @@ func (w *Workspace) exportCookies(ctx context.Context, profileID, format string,
 			loss = &domain.CookieLossCounts{Partition: opaqueCount}
 		}
 		b, err := json.MarshalIndent(cookies, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		raw = b
+	} else if format == "storageState" {
+		var opaqueCount int
+		for _, c := range cookies {
+			if c.PartitionKey != nil && c.PartitionKey.Opaque {
+				opaqueCount++
+			}
+		}
+		if opaqueCount > 0 {
+			loss = &domain.CookieLossCounts{Partition: opaqueCount}
+		}
+		b, err := json.MarshalIndent(domain.StorageStateDocument{
+			Cookies: cookies,
+			Origins: origins,
+		}, "", "  ")
 		if err != nil {
 			return nil, err
 		}
@@ -138,8 +168,8 @@ func (w *Workspace) importCookies(ctx context.Context, c domain.Command, princip
 	if err := strict(c.Input, &in); err != nil {
 		return nil, err
 	}
-	if in.Format != "json" && in.Format != "netscape" {
-		return nil, fail("validation_error", "Cookie import format must be json or netscape.", 400)
+	if in.Format != "json" && in.Format != "netscape" && in.Format != "storageState" {
+		return nil, fail("validation_error", "Cookie import format must be json, netscape, or storageState.", 400)
 	}
 	if in.Mode != "merge" && in.Mode != "replace" {
 		return nil, fail("validation_error", "Cookie import mode must be merge or replace.", 400)
@@ -275,7 +305,18 @@ func (w *Workspace) readStagedUploadBytes(fileID string) ([]byte, error) {
 }
 
 func (w *Workspace) importCookiesFromBytes(ctx context.Context, profileID, format, mode string, raw []byte, principal domain.Principal, mutated *bool) (*domain.CookieImportResult, error) {
-	cookies, parseOutcomes, fatalErr := parseCookiesPayload(format, raw)
+	var cookies []domain.Cookie
+	var origins []domain.StorageStateOrigin
+	var parseOutcomes []domain.ItemOutcome
+	var fatalErr error
+	if format == "storageState" {
+		var doc domain.StorageStateDocument
+		doc, parseOutcomes, fatalErr = parseStorageStatePayload(raw)
+		cookies = doc.Cookies
+		origins = doc.Origins
+	} else {
+		cookies, parseOutcomes, fatalErr = parseCookiesPayload(format, raw)
+	}
 	if fatalErr != nil {
 		return nil, fatalErr
 	}
@@ -361,6 +402,25 @@ func (w *Workspace) importCookiesFromBytes(ctx context.Context, profileID, forma
 		allOutcomes := make([]domain.ItemOutcome, 0, len(parseOutcomes)+len(setOutcomes))
 		allOutcomes = append(allOutcomes, parseOutcomes...)
 		allOutcomes = append(allOutcomes, setOutcomes...)
+		if format == "storageState" && len(origins) > 0 {
+			storageOutcomes, sErr := w.runtime.ImportOriginStorage(ctx, sid, origins)
+			if !errors.Is(sErr, domain.ErrNotImplemented) {
+				if mutated != nil {
+					*mutated = true
+				}
+				if sErr != nil {
+					allOutcomes = append(allOutcomes, domain.ItemOutcome{
+						Index:   len(allOutcomes),
+						Key:     "storageState.origins",
+						Status:  "failed",
+						Code:    asError(sErr).Code,
+						Message: asError(sErr).Message,
+					})
+				} else {
+					allOutcomes = append(allOutcomes, storageOutcomes...)
+				}
+			}
+		}
 		result.Items = allOutcomes
 
 		hasFailure := false

@@ -239,13 +239,14 @@ func (r *Runtime) PageOverrides(id string, generation int, in domain.PageOverrid
 	if err != nil {
 		return nil, err
 	}
-	if s.loading == nil || s.loading.overrides == nil {
+	loading := s.currentLoading()
+	if loading == nil || loading.overrides == nil {
 		return nil, failure("overrides_off", "Choose a test origin in Page loading before starting the session.")
 	}
-	if err = s.allowsURL(s.loading.overrides.origin); err != nil {
+	if err = s.allowsURL(loading.overrides.origin); err != nil {
 		return nil, err
 	}
-	return s.loading.overrides.command(generation, in)
+	return loading.overrides.command(generation, in)
 }
 
 func (p *pageOverrides) command(generation int, in domain.PageOverrideInput) (*domain.PageOverrideResult, error) {

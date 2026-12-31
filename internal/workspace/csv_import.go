@@ -177,7 +177,7 @@ func (w *Workspace) importProfilesCSV(c domain.Command, principal domain.Princip
 			rowKey = fmt.Sprintf("row-%d", i+1)
 		}
 		name := col(row, "name")
-		if name == "" || textLength(name) > 100 {
+		if name == "" || domain.UTF16Len(name) > 100 {
 			outcomes = append(outcomes, domain.ItemOutcome{
 				Index:   i,
 				Key:     rowKey,
@@ -193,7 +193,7 @@ func (w *Workspace) importProfilesCSV(c domain.Command, principal domain.Princip
 		var rowNewGroup *domain.Group
 		var rowGroupKey string
 		if gName := col(row, "group"); gName != "" {
-			if textLength(gName) > 60 {
+			if domain.UTF16Len(gName) > 60 {
 				outcomes = append(outcomes, domain.ItemOutcome{
 					Index:   i,
 					Key:     rowKey,
@@ -404,7 +404,7 @@ func (w *Workspace) importProfilesCSV(c domain.Command, principal domain.Princip
 					CreatedAt:     ts,
 					UpdatedAt:     ts,
 				}
-				if textLength(px.Name) > 100 {
+				if domain.UTF16Len(px.Name) > 100 {
 					px.Name = canon
 				}
 				sec := domain.ProxySecret{

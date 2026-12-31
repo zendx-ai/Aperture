@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, Copy, Files, RefreshCw, Search, X } from "lucide-react";
-import type { PageFile, PageFiles, ResourceRule } from "../shared/loading.types";
+import type { PageFile, PageFiles, ResourceRule, TransferTotals } from "../shared/loading.types";
 import { bytes, errorMessage } from "./common";
 import { query, useClient } from "./client";
 import "./page-files.css";
@@ -44,6 +44,7 @@ export function PageFilesButton(props: Props) {
 }
 const labels: Record<PageFile["outcome"], string> = {
   loaded: "Loaded",
+  direct: "Direct",
   blocked: "Blocked",
   placeholder: "Placeholder",
   cached: "Cached",
@@ -63,6 +64,120 @@ function Size({ amount }: { amount: number | null }) {
     >
       {amount == null ? "—" : bytes(amount)}
     </span>
+  );
+}
+function encodingLabel(encoding?: string) {
+  if (!encoding) return "Unavailable";
+  if (encoding === "identity") return "identity (uncompressed)";
+  if (encoding === "unknown") return "Unknown coding";
+  return encoding;
+}
+function TransferGroups({
+  label,
+  groups,
+}: {
+  label: string;
+  groups?: Record<string, TransferTotals>;
+}) {
+  if (!groups) return <p>{label} breakdown unavailable.</p>;
+  return (
+    <table>
+      <caption>Whole page · {label}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{label}</th>
+          <th scope="col">Requests</th>
+          <th scope="col">Transfer</th>
+          <th scope="col">Body</th>
+          <th scope="col">Coverage</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(groups)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, totals]) => (
+            <tr key={key}>
+              <th scope="row">
+                {label === "Encoding"
+                  ? key === "unknown"
+                    ? "Unknown / unavailable"
+                    : encodingLabel(key)
+                  : key}
+              </th>
+              <td>
+                {totals.encoded.knownCount +
+                  totals.encoded.pendingCount +
+                  totals.encoded.unknownFinishedCount}
+              </td>
+              <td>
+                <Size amount={totals.encoded.knownBytes} />
+                {!totals.encoded.complete && " +"}
+              </td>
+              <td>
+                <Size
+                  amount={
+                    totals.decoded.measuredCount > 0 || totals.decoded.unknownCount === 0
+                      ? totals.decoded.measuredBytes
+                      : null
+                  }
+                />
+              </td>
+              <td>
+                {totals.encoded.complete ? "Complete transfer" : "Partial transfer"}
+                {!!totals.encoded.pendingCount && " · " + totals.encoded.pendingCount + " pending"}
+                {!!totals.encoded.unknownFinishedCount &&
+                  " · " + totals.encoded.unknownFinishedCount + " unknown"}
+                {" · "}
+                {totals.decoded.measuredCount} of{" "}
+                {totals.decoded.measuredCount + totals.decoded.unknownCount} body sizes
+              </td>
+            </tr>
+          ))}
+      </tbody>
+    </table>
+  );
+}
+function TrafficSummary({ report }: { report: PageFiles }) {
+  const transfer = report.totalEncodedBytes;
+  const complete = transfer?.complete ?? report.totals.encoded.complete;
+  const dropped = (report.droppedEvents ?? 0) > 0 || report.droppedBefore > 0;
+  return (
+    <details className="files-traffic">
+      <summary>
+        Whole page traffic · {report.total} {report.total === 1 ? "request" : "requests"} ·{" "}
+        {bytes(transfer?.known ?? report.totals.encoded.knownBytes)} transferred
+        {!complete && " (lower bound)"} ·{" "}
+        {complete && !dropped ? "Transfer complete" : "Incomplete evidence"}
+        {report.truncated && " · Request list truncated"}
+      </summary>
+      <div
+        className="files-traffic-body"
+        role="region"
+        aria-label="Whole page traffic breakdown"
+        tabIndex={0}
+      >
+        <p>
+          Transfer includes response headers. Body shows decoded bytes. A plus sign marks a lower
+          bound.
+        </p>
+        <p>
+          {transfer?.pending ?? report.totals.encoded.pendingCount} pending ·{" "}
+          {transfer?.unknown ?? report.totals.encoded.unknownFinishedCount} unknown transfers ·{" "}
+          {report.totals.decoded.unknownCount} unknown body sizes ·{" "}
+          {report.droppedEvents == null
+            ? "Drop count unavailable"
+            : report.droppedEvents +
+              (report.droppedEvents === 1 ? " dropped event" : " dropped events")}
+          {report.droppedBefore > 0 && " · Earlier events unavailable"}
+          {report.truncated &&
+            " Totals include all recorded requests, including rows outside the list."}
+        </p>
+        <TransferGroups label="Encoding" groups={report.byContentEncoding} />
+        <TransferGroups label="Resource" groups={report.byResource} />
+        {report.byContentKind && <TransferGroups label="Content" groups={report.byContentKind} />}
+        {report.byHttpStatus && <TransferGroups label="HTTP status" groups={report.byHttpStatus} />}
+      </div>
+    </details>
   );
 }
 function FilesDialog({
@@ -246,6 +361,7 @@ function FilesDialog({
           </p>
         ) : (
           <>
+            <TrafficSummary report={report} />
             <div className="files-tools">
               <label className="files-filter">
                 <Search size={15} />
@@ -268,6 +384,7 @@ function FilesDialog({
                 ))}
               </select>
               <span className="files-summary" role="status">
+                {filter || kind ? "Filtered · " : ""}
                 {shown.length === report.total
                   ? report.total
                   : shown.length + " of " + report.total}{" "}
@@ -290,7 +407,7 @@ function FilesDialog({
                 <thead>
                   <tr>
                     <th>File</th>
-                    <th>Type</th>
+                    <th>Type / encoding</th>
                     <th>Result</th>
                     {heading("Transfer", "transferBytes")}
                     {heading("Body", "bodyBytes")}
@@ -311,7 +428,12 @@ function FilesDialog({
                             <bdi>{file.url}</bdi>
                           </span>
                         </td>
-                        <td>{file.resource}</td>
+                        <td>
+                          {file.resource}
+                          <small className="file-encoding" title="Response content encoding">
+                            {encodingLabel(file.contentEncoding)}
+                          </small>
+                        </td>
                         <td>
                           <span className={"file-result " + file.outcome}>
                             {labels[file.outcome]}

@@ -305,6 +305,16 @@ func TestTrashRestorePurgeBlockersDependentDeletionsAndCrashRecovery(t *testing.
 	}, human)
 
 	// Move to Trash & verify edits rejected while trashed; restore clears allowUnattendedWrites atomically!
+	// A completed Run closes its browser just after it publishes that status.
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+		state, err := w.State(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(state.Sessions, func(s domain.Session) bool { return s.ProfileID == prof.ID && s.StoppedAt == nil }) {
+			break
+		}
+	}
 	trashed := run(t, w, domain.Command{Type: "profile.trash", ProfileID: prof.ID}, human).Data.Profile
 	if trashed.TrashedAt == nil {
 		t.Fatalf("expected trashedAt set")

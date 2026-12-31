@@ -5,6 +5,7 @@ import type { Page, TaskSummary, TaskConfig } from "../shared/task.types.ts";
 import type { CommandDraft, query } from "./client.tsx";
 import { opensSpokenAddress, type CommandSource } from "./window-command.ts";
 import { workflowSeparator } from "./window-workflow.ts";
+import { engineSupportsDisplay } from "./engine-capabilities.ts";
 
 export type ManagementIntent =
   | { kind: "launch"; profile: string }
@@ -443,7 +444,9 @@ export async function reviewManagement(
       type: "session.start",
       profileId: profile.id,
       expectedProfile,
-      ...(profile.engine !== "fingerprint" ? { display: "headless" as const } : {}),
+      ...(engineSupportsDisplay(state.engines, profile.engine, "headless")
+        ? { display: "headless" as const }
+        : {}),
     },
   };
 }

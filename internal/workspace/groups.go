@@ -15,7 +15,7 @@ func normalizeTags(tags []string) ([]string, error) {
 		return nil, fail("validation_error", "At most 30 tags are supported per profile.", 400)
 	}
 	for _, tag := range clean {
-		if strings.TrimSpace(tag) == "" || textLength(tag) > 50 {
+		if strings.TrimSpace(tag) == "" || domain.UTF16Len(tag) > 50 {
 			return nil, fail("validation_error", "Each tag must be 1 to 50 characters.", 400)
 		}
 	}
@@ -24,7 +24,7 @@ func normalizeTags(tags []string) ([]string, error) {
 
 func validateGroupFields(name, color string) (string, string, error) {
 	trimmed := strings.TrimSpace(name)
-	if trimmed == "" || textLength(trimmed) > 100 {
+	if trimmed == "" || domain.UTF16Len(trimmed) > 100 {
 		return "", "", fail("validation_error", "Group name must be 1 to 100 characters.", 400)
 	}
 	if color == "" {

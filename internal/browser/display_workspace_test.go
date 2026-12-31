@@ -32,7 +32,7 @@ type displayRuntime struct {
 func (r *displayRuntime) Engines(context.Context) ([]domain.EngineStatus, error) {
 	return []domain.EngineStatus{{ID: "chromium", Available: true}}, nil
 }
-func (r *displayRuntime) ProfileEngines(context.Context, map[string]string) (map[string]domain.EngineAvailability, error) {
+func (r *displayRuntime) ProfileEngines(context.Context, map[string]domain.ProfileEngineRef) (map[string]domain.EngineAvailability, error) {
 	return nil, nil
 }
 func (r *displayRuntime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.RuntimeSessionInfo, error) {

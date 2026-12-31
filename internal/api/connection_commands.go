@@ -42,9 +42,9 @@ func connectionCommands(platform, dataDir, endpoint, command, dockerDir string) 
 		cli:  dir + env("APERTURE_URL", endpoint) + exe + " cli state",
 		curl: curl + endpoint + "/api/state",
 		setup: map[string]string{
-			"chromium":           dir + exe + " setup-browser",
-			"fingerprint":        worker + exe + " setup-fingerprint",
-			"native-fingerprint": dir + exe + " setup-native-fingerprint " + quote("<path-to-build-export>"),
+			"chromium":         dir + exe + " setup-browser",
+			"fingerprint":      worker + exe + " setup-fingerprint",
+			"persona-chromium": dir + exe + " setup-persona-chromium " + quote("<path-to-build-export>"),
 		},
 	}
 }

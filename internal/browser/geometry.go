@@ -46,7 +46,7 @@ func (s *running) measureGeometry(parent context.Context, p *rod.Page, resize bo
 	if s.worker() {
 		g.VirtualDisplay = &domain.DisplayConfiguration{Physical: s.input.Profile.Viewport, ScaleFactor: 1, WorkArea: s.input.Profile.Viewport, Source: "xvfb"}
 	}
-	if s.input.Display == domain.DisplayHeadless && !s.worker() {
+	if (s.input.Display == domain.DisplayHeadless || s.virtual != nil) && !s.worker() {
 		d := s.display
 		g.VirtualDisplay = &d
 	}
@@ -230,6 +230,9 @@ func (r *Runtime) Show(ctx context.Context, id string) (domain.RuntimeSessionInf
 	if s.worker() {
 		return domain.RuntimeSessionInfo{}, failure("DISPLAY_UNSUPPORTED", "The worker window is inside Xvfb. Use the workspace preview; it has no native host window.")
 	}
+	if s.virtual != nil {
+		return domain.RuntimeSessionInfo{}, failure("DISPLAY_UNSUPPORTED", "This window runs on the server's virtual display. Use the workspace preview.")
+	}
 	if s.input.Display == domain.DisplayHeadless {
 		return domain.RuntimeSessionInfo{}, failure("DISPLAY_UNSUPPORTED", "Reopen this headless session in a window to show it.")
 	}
@@ -263,8 +266,10 @@ func (r *Runtime) Show(ctx context.Context, id string) (domain.RuntimeSessionInf
 func (r *Runtime) ControlChanged(id, controller string, generation int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if s := r.sessions[id]; s != nil && s.loading != nil && s.loading.overrides != nil {
-		s.loading.overrides.handoff(generation)
+	if s := r.sessions[id]; s != nil {
+		if loading := s.currentLoading(); loading != nil && loading.overrides != nil {
+			loading.overrides.handoff(generation)
+		}
 	}
 	if r.controllers == nil {
 		r.controllers = map[string]string{}

@@ -2,6 +2,7 @@ import { PendingLabel } from "./pending-label";
 import { controlLabel } from "./session-status";
 import { useClient, controlPendingFor } from "./client";
 import { occupied, pageLabel } from "./common";
+import { engineSupportsDisplay } from "./engine-capabilities";
 import { profileMenuTarget } from "./context-menu";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import {
@@ -65,8 +66,9 @@ export function BrowserDesk({
     useClient();
   const profileLabel = profile ? (profileLabels.get(profile.id)?.title ?? profile.name) : undefined;
   const atCapacity =
-    state.settings.maxSessions > 0 &&
-    state.sessions.filter(occupied).length >= state.settings.maxSessions;
+    !!state.capacity?.unavailable ||
+    (state.settings.maxSessions > 0 &&
+      state.sessions.filter(occupied).length >= state.settings.maxSessions);
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);
@@ -249,28 +251,30 @@ export function BrowserDesk({
             </div>
           </div>
           <div className="button-row">
-            {live && session && session.engine !== "fingerprint" && (
-              <button
-                className="button small secondary"
-                data-menu-action={
-                  session.display === "headless" ? "Reopen in a window" : "Show window"
-                }
-                disabled={busy || (session.display === "headless" && runControlsSession)}
-                title={
-                  session.display === "headless" && runControlsSession
-                    ? "Finish the Run before reopening its browser"
-                    : undefined
-                }
-                onClick={() =>
-                  session.display === "headless"
-                    ? setReopening(true)
-                    : void execute({ type: "session.show", sessionId: session.id })
-                }
-              >
-                <Monitor size={14} />
-                {session.display === "headless" ? "Reopen in a window" : "Show window"}
-              </button>
-            )}
+            {live &&
+              session &&
+              engineSupportsDisplay(state.engines, session.engine, "headless") && (
+                <button
+                  className="button small secondary"
+                  data-menu-action={
+                    session.display === "headless" ? "Reopen in a window" : "Show window"
+                  }
+                  disabled={busy || (session.display === "headless" && runControlsSession)}
+                  title={
+                    session.display === "headless" && runControlsSession
+                      ? "Finish the Run before reopening its browser"
+                      : undefined
+                  }
+                  onClick={() =>
+                    session.display === "headless"
+                      ? setReopening(true)
+                      : void execute({ type: "session.show", sessionId: session.id })
+                  }
+                >
+                  <Monitor size={14} />
+                  {session.display === "headless" ? "Reopen in a window" : "Show window"}
+                </button>
+              )}
             {profile && (
               <button
                 className="icon-button"
@@ -837,8 +841,9 @@ function DeskEmpty({
   const { execute, pendingTarget, pendingFor, connectionError, profileLabels } = useClient();
   const profileLabel = profile ? (profileLabels.get(profile.id)?.title ?? profile.name) : undefined;
   const atCapacity =
-    state.settings.maxSessions > 0 &&
-    state.sessions.filter(occupied).length >= state.settings.maxSessions;
+    !!state.capacity?.unavailable ||
+    (state.settings.maxSessions > 0 &&
+      state.sessions.filter(occupied).length >= state.settings.maxSessions);
   const busy = pendingTarget({ sessionId: session?.id, profileId: profile?.id });
   const starting = (profileId: string) =>
     pendingFor((command) => command.type === "session.start" && command.profileId === profileId);

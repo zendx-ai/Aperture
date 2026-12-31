@@ -19,6 +19,6 @@ Human attention separates active work time from waiting time. Link pagination ma
 
 ## Consequences
 
-The controller remains local and useful with the user's existing agents. A bounded recipe is easier to validate than a new general-purpose agent platform, while still supporting real configurable sources. Schedules, embedded models, remote runners and external automatic CAPTCHA providers remain separate expansions. No Task implies permission to access a website or guarantees full-site coverage, account safety or detector acceptance.
+The controller remains local and useful with the user's existing agents. A bounded recipe is easier to validate than a new general-purpose agent platform, while still supporting real configurable sources. Schedules, embedded models, remote runners and external automatic CAPTCHA providers remain separate expansions.
 
 The full contract and acceptance conditions live in the local-only production specification. Operator steps belong in the [Tasks guide](../tasks.md), and wire details belong in the [command reference](../reference/commands.md).

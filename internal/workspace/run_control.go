@@ -170,7 +170,7 @@ func (w *Workspace) resumeRun(ctx context.Context, c domain.Command, p domain.Pr
 	if e := strict(c.Input, &in); e != nil {
 		return d, e
 	}
-	if textLength(in.Note) > 2000 {
+	if domain.UTF16Len(in.Note) > 2000 {
 		return d, fail("validation_error", "Resume note exceeds 2,000 characters.", 400)
 	}
 	w.runMu.Lock()

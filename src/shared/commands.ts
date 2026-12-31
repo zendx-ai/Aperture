@@ -79,10 +79,14 @@ export interface ProfileInput {
   interaction?: "instant" | "natural";
   hardwareMode?: HardwareMode;
   behaviorMode?: BehaviorMode;
+  persona?: import("./types.js").PersonaPolicy | null;
+  deviceId?: string;
+  confirmIdentityChange?: boolean;
   proxyId?: string | null;
   proxyLine?: string | null;
   groupId?: string | null;
   strictProxy?: boolean;
+  proxyPolicy?: "optional" | "required";
   expectedProxyIp?: string | null;
   proxyGuard?: {
     assignedId?: string;
@@ -126,6 +130,47 @@ export interface Lease {
 
 export type Command = (
   | TaskCommand
+  | { type: "cache.stats" }
+  | { type: "persona.list" | "persona.presets" }
+  | { type: "persona.get" | "persona.delete"; id: string }
+  | {
+      type: "persona.lint";
+      input: {
+        profileId?: string;
+        engine?: EngineKind;
+        engineMajor?: number;
+        policy: import("./types.js").PersonaPolicy;
+        personaId?: string;
+        proxyVerifiedStatic?: boolean;
+      };
+    }
+  | { type: "persona.import"; input: Record<string, unknown> }
+  | {
+      type: "persona.createFromPreset";
+      input: { presetId: string; id?: string; name?: string };
+    }
+  | { type: "session.health"; sessionId: string }
+  | { type: "session.waitForChallenge"; sessionId: string; timeoutMs?: number }
+  | {
+      type: "session.fetch";
+      sessionId: string;
+      input: {
+        cache?: "public" | "";
+        url: string;
+        method?: string;
+        headers?: Record<string, string>;
+        body?: string;
+        timeoutMs?: number;
+        maxBytes?: number;
+      };
+      lease?: Lease;
+    }
+  | {
+      type: "session.pageLoading";
+      sessionId: string;
+      input: { pageLoading?: PageLoading | null; preset?: "minimal-ssr" | "direct-static" };
+      lease?: Lease;
+    }
   | {
       type: "pageLoading.preview";
       input: {
@@ -179,11 +224,13 @@ export type Command = (
       input: Partial<ProfileInput>;
       expectedProfile?: ExpectedProfile;
     }
-  | { type: "profile.duplicate" | "profile.delete"; profileId: string }
+  | { type: "profile.duplicate" | "profile.delete" | "profile.cloneWarm"; profileId: string }
   | {
       type: "session.start";
       capture?: import("./capture.types").CapturePolicy;
       expectedProfile?: ExpectedProfile;
+      pageLoading?: PageLoading;
+      preset?: "minimal-ssr" | "direct-static";
       consoleCapture?: boolean;
       dialogs?: DialogPolicy;
       profileId: string;
@@ -193,6 +240,7 @@ export type Command = (
     }
   | {
       type: "session.quick";
+      preset?: "minimal-ssr" | "direct-static";
       capture?: import("./capture.types").CapturePolicy;
       pageLoading?: PageLoading;
       consoleCapture?: boolean;
@@ -211,7 +259,10 @@ export type Command = (
   | { type: "session.screenshot"; sessionId: string; image?: boolean }
   | { type: "session.show"; sessionId: string }
   | { type: "session.reopen"; sessionId: string; display: "window" | "background" }
+  | { type: "session.restart"; sessionId: string; lease?: Lease; waitMs?: number }
   | { type: "session.stop" | "session.release"; sessionId: string }
+  | { type: "session.stopIdle"; input?: { includeAttention?: boolean; idleMinutes?: number } }
+  | { type: "session.acquire"; sessionId: string; owner: string; inputMode?: InputMode }
   | { type: "session.pacing"; sessionId: string; inputMode: InputMode }
   | { type: "session.attention"; sessionId: string; reason: string }
   | ({ type: "session.observe"; sessionId: string; pageId?: string } & ObserveOptions)
@@ -336,6 +387,7 @@ export type Command = (
       type: "settings.update";
       input: {
         maxSessions?: number;
+        sessionLimitVersion?: number;
         downloadMaxBytes?: number;
         defaultEngine?: EngineKind;
         defaultInteraction?: "instant" | "natural";
@@ -352,6 +404,7 @@ export type Command = (
         echoIpField?: string | null;
         echoCountryField?: string | null;
         echoTimezoneField?: string | null;
+        gpuBridge?: (import("./types.js").GPUBridgeConfig & { token?: string }) | null;
       };
     }
   | { type: "proxy.list"; cursor?: string; limit?: number }
@@ -395,13 +448,35 @@ export type Command = (
   | { type: "run.delete" | "run.unaccept"; runId: string }
   | { type: "checkpoint.delete"; checkpointId: string }
   | { type: "artifact.delete"; artifactId: string }
-  | { type: "cookie.export"; profileId: string; format: "json" | "netscape" }
+  | { type: "cookie.export"; profileId: string; format: "json" | "netscape" | "storageState" }
   | {
       type: "cookie.import";
       profileId: string;
-      input: { format: "json" | "netscape"; mode: "merge" | "replace"; fileId: string };
+      input: {
+        format: "json" | "netscape" | "storageState";
+        mode: "merge" | "replace";
+        fileId: string;
+      };
       requestId: string;
     }
+  | { type: "extension.list" | "sync.list" | "schedule.list" | "device.list" | "device.discover" }
+  | { type: "extension.import"; input: { path: string; id?: string }; requestId: string }
+  | {
+      type: "extension.pin";
+      profileId: string;
+      input: { pins: import("./types.js").ExtensionPin[] };
+      requestId: string;
+    }
+  | { type: "extension.delete"; id: string; input: { version: string } }
+  | { type: "sync.create"; input: Record<string, unknown>; requestId: string }
+  | { type: "sync.pause" | "sync.resume" | "sync.delete" | "schedule.delete"; id: string }
+  | { type: "sync.dispatch"; id: string; input: Record<string, unknown>; requestId: string }
+  | { type: "warmup.recipe"; input: Record<string, unknown> }
+  | { type: "schedule.save"; input: Record<string, unknown>; requestId: string }
+  | { type: "schedule.setEnabled"; id: string; enabled: boolean; requestId: string }
+  | { type: "schedule.triggerNow"; id: string; requestId: string }
+  | { type: "device.bind"; input: { deviceId: string; profileId: string }; requestId: string }
+  | { type: "device.unbind"; input: { deviceId: string }; requestId: string }
   | {
       type: "profile.importCsv";
       input: { fileId: string; duplicates?: "reuse" | "create" | "error" };

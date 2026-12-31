@@ -63,7 +63,7 @@ func (w *Workspace) extract(ctx context.Context, command domain.Command, input d
 	if input.Limit != nil {
 		limit = *input.Limit
 	}
-	if limit < 1 || limit > domain.ExtractionMaxRecords || !validSelector(input.Selector) || textLength(input.Name) > 200 || textLength(input.Query) > 4000 || input.ExpectedCount != nil && (*input.ExpectedCount < 0 || *input.ExpectedCount > domain.ExtractionMaxExpectedCount) {
+	if limit < 1 || limit > domain.ExtractionMaxRecords || !validSelector(input.Selector) || domain.UTF16Len(input.Name) > 200 || domain.UTF16Len(input.Query) > 4000 || input.ExpectedCount != nil && (*input.ExpectedCount < 0 || *input.ExpectedCount > domain.ExtractionMaxExpectedCount) {
 		return d, fail("invalid_extraction", "Collection settings are invalid.", 400)
 	}
 	input.Limit = &limit

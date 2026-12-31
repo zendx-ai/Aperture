@@ -630,8 +630,31 @@ func expectedSourceAt(config domain.TaskConfig, raw, expected string) bool {
 	return strings.TrimRight(actual.EscapedPath(), "/") == strings.TrimRight(want.EscapedPath(), "/")
 }
 
-func (w *Workspace) profileExecutionDigest(p domain.Profile) (string, error) {
-	return w.profileExecutionDigestVersion(p, 2)
+func baseProfileExecutionIdentity(p domain.Profile, proxy *domain.Proxy) domain.ProfileExecutionIdentity {
+	ident := domain.ProfileExecutionIdentity{
+		PageLoading:        p.PageLoading,
+		Engine:             p.Engine,
+		Locale:             p.Locale,
+		Timezone:           p.Timezone,
+		Viewport:           p.Viewport,
+		Seed:               p.Seed,
+		Geolocation:        p.Geolocation,
+		StrictProxy:        p.StrictProxy,
+		ExpectedProxyIP:    p.ExpectedProxyIP,
+		MatchProxyTimezone: p.MatchProxyTimezone,
+		MatchProxyLocale:   p.MatchProxyLocale,
+	}
+	if hw := p.EffectiveHardwareMode(); hw != domain.HardwareNative {
+		ident.HardwareMode = hw
+	}
+	if bh := p.EffectiveBehaviorMode(); bh != domain.BehaviorStandard {
+		ident.BehaviorMode = bh
+	}
+	if p.ProxyID != nil && *p.ProxyID != "" && proxy != nil {
+		ident.ProxyID = proxy.ID
+		ident.ProxyRevision = proxy.Revision
+	}
+	return ident
 }
 
 func (w *Workspace) profileExecutionDigestVersion(p domain.Profile, version int) (string, error) {
@@ -675,29 +698,12 @@ func (w *Workspace) profileExecutionDigestWithSnapshot(p domain.Profile, version
 			"proxy":    legacyProxy,
 		})), nil
 	case version == 2:
-		ident := domain.ProfileExecutionIdentity{
-			PageLoading:        p.PageLoading,
-			Engine:             p.Engine,
-			Locale:             p.Locale,
-			Timezone:           p.Timezone,
-			Viewport:           p.Viewport,
-			Seed:               p.Seed,
-			Geolocation:        p.Geolocation,
-			StrictProxy:        p.StrictProxy,
-			ExpectedProxyIP:    p.ExpectedProxyIP,
-			MatchProxyTimezone: p.MatchProxyTimezone,
-			MatchProxyLocale:   p.MatchProxyLocale,
-		}
-		if hw := p.EffectiveHardwareMode(); hw != domain.HardwareNative {
-			ident.HardwareMode = hw
-		}
-		if bh := p.EffectiveBehaviorMode(); bh != domain.BehaviorStandard {
-			ident.BehaviorMode = bh
-		}
-		if p.ProxyID != nil && *p.ProxyID != "" && proxy != nil {
-			ident.ProxyID = proxy.ID
-			ident.ProxyRevision = proxy.Revision
-		}
+		return w.hmacHex(canonicalJSON(baseProfileExecutionIdentity(p, proxy))), nil
+	case version == 3:
+		ident := baseProfileExecutionIdentity(p, proxy)
+		ident.Persona = p.Persona
+		ident.DeviceID = p.DeviceID
+		ident.ExtensionPins = p.ExtensionPins
 		return w.hmacHex(canonicalJSON(ident)), nil
 	default:
 		return "", fail("profile_changed", "Run digest version is unsupported. Repeat the Run with the reviewed profile.", 409)

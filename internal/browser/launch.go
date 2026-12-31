@@ -72,6 +72,11 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	if err != nil {
 		return domain.RuntimeSessionInfo{}, err
 	}
+	if in.Profile.Engine.IsNative() {
+		if err = hostLaunchReady(); err != nil {
+			return domain.RuntimeSessionInfo{}, err
+		}
+	}
 	hostDisplay := defaultDisplay()
 	var displayDone chan struct{}
 	var cancelDisplay context.CancelFunc
@@ -112,7 +117,7 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	// Engine selection must inspect the user's prior state before launch
 	// preparation creates Default/Preferences in a fresh profile.
 	if in.Purpose != domain.LaunchMaintenance {
-		if err = prepareProfilePreferences(in.DataDir, in.Proxy != nil, effectiveGeolocationPolicy(in)); err != nil {
+		if err = prepareProfilePreferencesForLaunch(in.DataDir, in.Proxy != nil, effectiveGeolocationPolicy(in), shouldUseNativeImageBlock(in.Profile.Engine, in.Profile.PageLoading)); err != nil {
 			return domain.RuntimeSessionInfo{}, err
 		}
 	}
@@ -140,8 +145,11 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 		return domain.RuntimeSessionInfo{}, err
 	}
 	ready := false
+	var virtual *virtualDisplay
 	defer func() {
 		if !ready {
+			// Chrome must exit before its display disappears.
+			defer virtual.close()
 			cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			_, _ = r.Stop(cleanup, in.SessionID)
@@ -156,12 +164,24 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 	} else if in.Proxy != nil {
 		proxyURL = in.Proxy.Server
 	}
-	s, err := r.spawnWithDisplay(ctx, in, policy, intent, proxyURL, waitDisplay(false))
+	display := waitDisplay(false)
+	if virtual, err = openVirtualDisplay(ctx, in); err != nil {
+		return domain.RuntimeSessionInfo{}, err
+	}
+	var displayEnv []string
+	if virtual != nil {
+		display, displayEnv = virtual.config, virtual.env
+	}
+	s, err := r.spawnWithDisplay(ctx, in, policy, intent, proxyURL, display, displayEnv...)
 	if err != nil {
 		return domain.RuntimeSessionInfo{}, err
 	}
+	s.virtual = virtual
 	s.proxyRelay = relay
 	if err = s.prepare(ctx); err != nil {
+		if coded, ok := err.(*Error); ok && coded.Stage == "" {
+			err = failureStage(coded.Code, coded.Message, "warmup")
+		}
 		s.mu.Lock()
 		coverage := s.coverage
 		coverage.Gaps = append([]domain.IdentityGap{}, coverage.Gaps...)
@@ -192,6 +212,9 @@ func (r *Runtime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.R
 func (r *Runtime) initialSessionInfo(ctx context.Context, id string) (domain.RuntimeSessionInfo, error) {
 	info, err := r.Info(domain.HumanInputContext(ctx), id)
 	if err != nil {
+		if coded, ok := err.(*Error); ok && coded.Stage == "" {
+			return info, failureStage(coded.Code, coded.Message, "warmup")
+		}
 		return info, err
 	}
 	// The initial tab can disappear while a frame is being configured.
@@ -203,7 +226,7 @@ func (r *Runtime) initialSessionInfo(ctx context.Context, id string) (domain.Run
 			}
 		}
 	}
-	return info, failure("engine_launch_failed", "The starting page closed before the browser was ready. Inspect the session before starting again.")
+	return info, failureStage("engine_launch_failed", "The starting page closed before the browser was ready. Inspect the session before starting again.", "warmup")
 }
 
 func (r *Runtime) admitLaunch(in domain.RuntimeLaunch) (domain.RuntimeLaunch, error) {
@@ -233,8 +256,14 @@ func (r *Runtime) admitLaunch(in domain.RuntimeLaunch) (domain.RuntimeLaunch, er
 	} else {
 		in.Profile.Timezone = "UTC"
 	}
+	if in.Profile.ProxyPolicy == "required" && in.Purpose != domain.LaunchMaintenance && in.Proxy == nil {
+		return in, failureStage("PROXY_REQUIRED", "This profile requires an assigned proxy (proxyPolicy=required) and fails closed without one.", "prepare")
+	}
 	if e := validateProxy(in.Profile.Engine, in.Proxy); e != nil {
 		return in, e
+	}
+	if in.Profile.StrictProxy && in.Profile.PageLoading.HasDirectStatic() {
+		return in, failure("STRICT_PROXY_CONFLICT", "directStatic cannot be enabled while strictProxy is true.")
 	}
 	if !in.Display.Valid() || !in.Profile.Engine.SupportsDisplay(in.Display) {
 		return in, failure("DISPLAY_UNSUPPORTED", "Choose a display mode supported by this engine.")
@@ -311,6 +340,10 @@ func resolveGeolocationMode(proxied bool, geo *domain.GeolocationPolicy) string 
 }
 
 func prepareProfilePreferences(dataDir string, proxied bool, geo *domain.GeolocationPolicy) error {
+	return prepareProfilePreferencesForLaunch(dataDir, proxied, geo, false)
+}
+
+func prepareProfilePreferencesForLaunch(dataDir string, proxied bool, geo *domain.GeolocationPolicy, blockImagesNatively bool) error {
 	path := filepath.Join(dataDir, "Default", "Preferences")
 	prefs := map[string]json.RawMessage{}
 	data, err := os.ReadFile(path)
@@ -351,7 +384,7 @@ func prepareProfilePreferences(dataDir string, proxied bool, geo *domain.Geoloca
 	}
 
 	geoMode := resolveGeolocationMode(proxied, geo)
-	if geoMode != "auto" || prefs["profile"] != nil {
+	if geoMode != "auto" || blockImagesNatively || prefs["profile"] != nil {
 		prof := map[string]json.RawMessage{}
 		if rawProf := prefs["profile"]; rawProf != nil {
 			if e := json.Unmarshal(rawProf, &prof); e != nil || prof == nil {
@@ -363,6 +396,11 @@ func prepareProfilePreferences(dataDir string, proxied bool, geo *domain.Geoloca
 			if e := json.Unmarshal(rawDefs, &defs); e != nil || defs == nil {
 				defs = map[string]json.RawMessage{}
 			}
+		}
+		if blockImagesNatively {
+			defs["images"] = json.RawMessage("2")
+		} else {
+			delete(defs, "images")
 		}
 		switch geoMode {
 		case "deny", "manual":
@@ -402,22 +440,54 @@ func (r *Runtime) spawn(ctx context.Context, in domain.RuntimeLaunch, policy nat
 	return r.spawnWithDisplay(ctx, in, policy, intent, proxyServerURL, display)
 }
 
-func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch, policy nativeProfilePolicy, intent launchIntent, proxyServerURL string, display domain.DisplayConfiguration) (*running, error) {
+func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch, policy nativeProfilePolicy, intent launchIntent, proxyServerURL string, display domain.DisplayConfiguration, displayEnv ...string) (*running, error) {
 	var b *rod.Browser
 	var l *launcher.Launcher
 	var err error
 	var transport *coordinatorTransport
+	var androidFwd *androidForwardHandle
 	if in.Profile.Engine == "fingerprint" {
 		b, transport, err = launchWorker(ctx, in, func() { r.markNoResources(in.SessionID, false) })
+	} else if in.Profile.Engine == domain.EngineAndroidDevice {
+		var wsURL string
+		var handle androidForwardHandle
+		wsURL, _, handle, err = prepareAndroidDeviceConnection(ctx, in, proxyServerURL)
+		if err == nil {
+			androidFwd = &handle
+			b, transport, err = connectCoordinatedBrowser(wsURL)
+			if err != nil {
+				handle.close(ctx)
+				androidFwd = nil
+			}
+		}
 	} else {
+		var bridgeArgs []string
+		if in.Profile.Persona != nil && in.Profile.Persona.GPU == domain.GPUBridge {
+			bridgeArgs, err = BuildGPUBridgeSwitches(ctx, in)
+			if err != nil {
+				return nil, failureStage("GPU_BRIDGE_UNAVAILABLE", scrub(err, in.Proxy), "prepare")
+			}
+		}
 		attempts := 1
 		if in.Display != domain.DisplayHeadless {
 			attempts = 3
 		}
 		for attempt := 0; attempt < attempts; attempt++ {
-			l, err = nativeLauncher(ctx, policy, in, display, proxyServerURL)
+			l, err = nativeLauncher(ctx, policy, in, display, proxyServerURL, append(bridgeEnv(in.GPUBridgeToken), displayEnv...)...)
 			if err != nil {
 				break
+			}
+			if in.Profile.Engine == domain.EngineChromiumPersona {
+				extraArgs, pDigest, pErr := compilePersonaChromiumArgs(r.dataDir, in, policy.LastVersion)
+				if pErr != nil {
+					err = pErr
+					break
+				}
+				applyRawSwitches(l, extraArgs)
+				policy.PersonaDigest = pDigest
+			}
+			if len(bridgeArgs) > 0 {
+				applyRawSwitches(l, bridgeArgs)
 			}
 			l.Set("aperture-launch-id", intent.Nonce)
 			var addr string
@@ -452,16 +522,22 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 		}
 	}
 	if err != nil {
-		return nil, failure("ENGINE_LAUNCH_FAILED", "Chromium could not start. "+scrub(err, in.Proxy))
+		if coded, ok := err.(*Error); ok && coded.Code != "" {
+			return nil, failureStage(coded.Code, scrub(coded, in.Proxy), coded.Stage)
+		}
+		if coded := hostSpawnFailure(err); coded != nil {
+			return nil, coded
+		}
+		return nil, failureStage("ENGINE_LAUNCH_FAILED", "Chromium could not start. "+scrub(err, in.Proxy), "spawn")
 	}
 	v, err := b.Version()
 	if err != nil {
 		if runtime.GOOS == "windows" && l != nil {
 			r.retainForStop(&running{input: in, browser: b, launcher: l})
 		}
-		return nil, failure("ENGINE_LAUNCH_FAILED", "Chromium version could not be read.")
+		return nil, failureStage("ENGINE_LAUNCH_FAILED", "Chromium version could not be read.", "cdp_attach")
 	}
-	s := &running{input: in, browser: b, launcher: l, version: v.Product, pages: map[string]*pageState{}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, identityReady: make(chan struct{}), bootstrapReady: make(chan struct{}), display: display, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, coverage: domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}, metrics: domain.SessionMetrics{MemorySource: "Unavailable; not sampled"}, enginePolicy: policy}
+	s := &running{input: in, browser: b, launcher: l, androidForward: androidFwd, version: v.Product, pages: map[string]*pageState{}, targets: map[proto.TargetTargetID]*coordinatedTarget{}, targetSessions: map[proto.TargetSessionID]*coordinatedTarget{}, classifications: map[proto.TargetTargetID]bool{}, identityReady: make(chan struct{}), bootstrapReady: make(chan struct{}), display: display, geometries: map[proto.TargetTargetID]domain.SessionGeometry{}, coverage: domain.IdentityCoverage{Coverage: "complete", Gaps: []domain.IdentityGap{}}, metrics: domain.SessionMetrics{MemorySource: "Unavailable; not sampled"}, enginePolicy: policy}
 	s.solver = newChallengeSolver(s)
 	s.runtime = r
 	s.cdpEndpoint = transport.endpoint
@@ -470,7 +546,7 @@ func (r *Runtime) spawnWithDisplay(ctx context.Context, in domain.RuntimeLaunch,
 	transport.mu.Lock()
 	transport.owner = s
 	transport.mu.Unlock()
-	if in.Profile.Engine.IsNative() {
+	if in.Profile.Engine.IsNative() && l != nil {
 		if err = r.saveOwner(in.SessionID, in.DataDir, l.PID()); err != nil {
 			return nil, failure("ENGINE_LAUNCH_FAILED", "Native browser ownership could not be recorded.")
 		}
@@ -514,11 +590,13 @@ func (s *running) prepare(ctx context.Context) error {
 	in, b := s.input, s.browser
 	s.dialogPolicy = in.Dialogs
 	var e error
-	if in.Purpose != domain.LaunchMaintenance && in.Profile.PageLoading != nil {
-		s.loading, e = newLoadingController(in.Profile.PageLoading)
+	if in.Purpose != domain.LaunchMaintenance && in.Profile.PageLoading != nil && !shouldUseNativeImageBlock(in.Profile.Engine, in.Profile.PageLoading) {
+		var loading *loadingController
+		loading, e = newLoadingControllerForSession(in.Profile.PageLoading, in.Proxy != nil, s.runtime.directStaticTransportForSession())
 		if e != nil {
 			return e
 		}
+		s.setLoading(loading)
 	}
 	if err := s.installCoordinator(ctx); err != nil {
 		return failure("ENGINE_LAUNCH_FAILED", "Browser identity coordination could not be installed.")
@@ -656,6 +734,19 @@ func (s *running) prepare(ctx context.Context) error {
 	return nil
 }
 
+// hostSpawnFailure names the Linux setup problems that Chrome only reports on
+// stderr. The output itself can contain private paths and stays unpublished.
+func hostSpawnFailure(err error) error {
+	output := err.Error()
+	switch {
+	case strings.Contains(output, "No usable sandbox"), strings.Contains(output, "without --no-sandbox"):
+		return failureStage("SANDBOX_UNAVAILABLE", "This system blocks Chrome's sandbox. Install regular Google Chrome from its Linux package and run Aperture as an ordinary user.", "spawn")
+	case strings.Contains(output, "error while loading shared libraries"):
+		return failureStage("BROWSER_LIBRARIES_MISSING", "Chrome is missing system libraries. Install regular Google Chrome from its Linux package, which adds them.", "spawn")
+	}
+	return nil
+}
+
 func reserveFreeLoopbackPort() (int, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -671,7 +762,14 @@ func reserveFreeLoopbackPort() (int, error) {
 
 // Start from an empty switch map. Rod's automation preset disables browser
 // protections and substitutes the macOS keychain; it is not our launch policy.
-func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.RuntimeLaunch, hostDisplay domain.DisplayConfiguration, proxyServerURL string) (*launcher.Launcher, error) {
+func bridgeEnv(token string) []string {
+	if token == "" {
+		return nil
+	}
+	return []string{"APERTURE_CANVAS_BRIDGE_TOKEN=" + token}
+}
+
+func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.RuntimeLaunch, hostDisplay domain.DisplayConfiguration, proxyServerURL string, extraEnv ...string) (*launcher.Launcher, error) {
 	l := launcher.New().Context(ctx)
 	l.Flags = map[flags.Flag][]string{}
 	display := in.Display
@@ -706,9 +804,10 @@ func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.R
 	if in.Profile.Viewport.Width > 0 && in.Profile.Viewport.Height > 0 {
 		l.Set("window-size", strconv.Itoa(in.Profile.Viewport.Width)+","+strconv.Itoa(in.Profile.Viewport.Height))
 	}
-	if display == domain.DisplayHeadless {
+	if display == domain.DisplayHeadless && !domain.EngineOwnsField(in.Profile.Engine, domain.FieldScreenMetrics) {
 		l.Set("screen-info", screenInfo(hostDisplay))
 	}
+	applyHostSwitches(l, display)
 	env := []string{}
 	for _, v := range os.Environ() {
 		if !strings.HasPrefix(v, "TZ=") {
@@ -716,6 +815,7 @@ func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.R
 		}
 	}
 	env = append(env, "TZ="+in.Profile.Timezone)
+	env = append(env, extraEnv...)
 	l.Env(env...)
 	if policy.KeychainMode == "legacy-mock" {
 		l.Set("use-mock-keychain")
@@ -726,8 +826,23 @@ func nativeLauncher(ctx context.Context, policy nativeProfilePolicy, in domain.R
 	if proxyServerURL != "" {
 		l.Proxy(proxyServerURL).Set("proxy-bypass-list", "<-loopback>")
 	}
-	if policy.Family == "native-fingerprint" {
-		l.Set("aperture-canvas-text-seed", strconv.Itoa(in.Profile.Seed))
+	if len(in.ExtensionDirs) > 0 && in.Profile.Engine != domain.EngineAndroidDevice {
+		joined := strings.Join(in.ExtensionDirs, ",")
+		l.Set("disable-extensions-except", joined).Set("load-extension", joined)
 	}
 	return l, nil
+}
+
+func applyRawSwitches(l *launcher.Launcher, args []string) {
+	for _, raw := range args {
+		trimmed := strings.TrimPrefix(raw, "--")
+		if trimmed == "" {
+			continue
+		}
+		if key, val, ok := strings.Cut(trimmed, "="); ok {
+			l.Set(flags.Flag(key), val)
+		} else {
+			l.Set(flags.Flag(trimmed))
+		}
+	}
 }

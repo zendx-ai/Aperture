@@ -76,6 +76,34 @@ func TestChallengeFrameProfiles(t *testing.T) {
 	if tencentProfile, found := solver.profileForFrameURL("https://captcha.gtimg.com/static/template/drag_ele.9a57c7b9.html"); !found || tencentProfile.Kind != "tencent" {
 		t.Fatal("Tencent TCaptcha template frame was not classified")
 	}
+	if friendly, found := solver.profileForFrameURL("https://eu.frcapi.com/api/v2/captcha/widget?origin=https%3A%2F%2Ffriendlycaptcha.com"); !found || friendly.Kind != "friendlycaptcha" {
+		t.Fatal("Friendly Captcha widget frame was not classified")
+	}
+	if mtcaptcha, found := solver.profileForFrameURL("https://service2.mtcaptcha.com/mtcv1/client/iframe.html?sitekey=test"); !found || mtcaptcha.Kind != "mtcaptcha" {
+		t.Fatal("MTCaptcha widget frame was not classified")
+	}
+	if altcha, found := profileByKind("altcha"); !found || altcha.Label != "ALTCHA" {
+		t.Fatal("ALTCHA profile was not registered")
+	}
+	for url, kind := range map[string]string{
+		"https://captcha-api.yandex.ru/checkbox.en.html?sitekey=test": "yandex",
+		"https://api.capy.me/puzzle/get_iframe/?k=test":               "capy",
+		"https://service.captchafox.com/captcha/widget?sitekey=test":  "captchafox",
+	} {
+		if profile, found := solver.profileForFrameURL(url); !found || profile.Kind != kind {
+			t.Fatalf("frame %s was not classified as %s: %+v", url, kind, profile)
+		}
+	}
+	for _, kind := range []string{"arcaptcha", "atbcaptcha", "cutcaptcha", "prosopo", "shumei", "vaptcha", "vk", "cap", "amazon", "botdetect"} {
+		if _, found := profileByKind(kind); !found {
+			t.Fatalf("%s profile was not registered", kind)
+		}
+	}
+	for _, kind := range []string{"yandex", "lemin", "capy", "yidun", "captchafox", "aliyun", "imperva"} {
+		if _, found := profileByKind(kind); !found {
+			t.Fatalf("%s profile was not registered", kind)
+		}
+	}
 	if awsProfile, found := solver.profileForFrameURL("https://abc123.token.awswaf.com/abc/captcha/v1/index.html"); !found || awsProfile.Kind != "awswaf" {
 		t.Fatal("AWS WAF frame was not classified")
 	}
@@ -595,6 +623,143 @@ func TestChallengeSolverHandlesSameProcessVerificationFrame(t *testing.T) {
 	}
 }
 
+func TestChallengeSolverSelectsVisibleRecaptchaFrameAmongHiddenOnes(t *testing.T) {
+	requireNativeChrome(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>reCAPTCHA challenge fixture</title>
+<style>
+body{margin:0;width:1000px;height:800px}
+#hidden-anchor{width:0;height:0;border:0}
+#badge-anchor{position:absolute;left:700px;top:700px;width:256px;height:60px;border:0}
+#preload-bframe{position:absolute;left:1px;top:1px;width:983px;height:150px;border:0;visibility:hidden}
+#visible-bframe{position:absolute;left:300px;top:40px;width:400px;height:580px;border:0}
+</style></head><body>
+<iframe id="hidden-anchor" title="reCAPTCHA" src="/recaptcha/api2/anchor?case=hidden"></iframe>
+<iframe id="badge-anchor" title="reCAPTCHA" src="/recaptcha/api2/anchor?case=badge"></iframe>
+<iframe id="preload-bframe" title="reCAPTCHA" src="/recaptcha/api2/bframe?case=preload"></iframe>
+<iframe id="visible-bframe" title="reCAPTCHA" src="/recaptcha/api2/bframe?case=visible"></iframe>
+<p id="status">waiting</p>
+<script>window.addEventListener("message",function(event){if(event.data&&event.data.type==="aperture-recaptcha-grid-fixture"){document.querySelector("#status").textContent="verified:"+event.data.trusted;}});</script>
+</body></html>`)
+		case "/recaptcha/api2/anchor":
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>reCAPTCHA</title><style>html,body{margin:0}</style></head><body><span>protected by reCAPTCHA</span></body></html>`)
+		case "/recaptcha/api2/bframe":
+			if r.URL.Query().Get("case") == "preload" {
+				fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>reCAPTCHA</title><style>html,body{margin:0;width:983px;height:150px}</style></head><body><button role="button">Verify</button></body></html>`)
+				return
+			}
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>reCAPTCHA</title><style>html,body{margin:0;width:400px;height:580px}#verify{position:absolute;left:280px;top:500px;width:90px;height:36px}</style></head><body>
+<div id="grid">Select all images with buses</div>
+<button id="verify" role="button" aria-label="Verify">Verify</button>
+<script>document.getElementById("verify").addEventListener("click",function(event){document.body.innerHTML='<div class="success">Verified</div>';parent.postMessage({type:"aperture-recaptcha-grid-fixture",trusted:event.isTrusted},"*");});</script></body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer site.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	runtime := testRuntime(t, root)
+	runtime.challengeTestOrigins = map[string]bool{site.URL: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	id := "recaptcha-duplicate-frames"
+	profile := domain.Profile{ID: id, Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1000, Height: 800}, Interaction: "instant", StartURL: site.URL}
+	info, err := runtime.Launch(ctx, sessionLaunch(root, id, profile))
+	if err != nil {
+		t.Fatalf("launch duplicate-frame fixture: %v", err)
+	}
+	t.Cleanup(func() { _, _ = runtime.Stop(context.Background(), id) })
+	deadline := time.Now().Add(14 * time.Second)
+	var status string
+	for time.Now().Before(deadline) {
+		observed, evalErr := runtime.Evaluate(ctx, id, domain.EvaluateInput{Expression: `document.querySelector("#status").textContent`})
+		if evalErr == nil {
+			status = testEvalString(observed.Value)
+			if status == "verified:true" {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if status != "verified:true" {
+		latest, _ := runtime.Info(ctx, id)
+		t.Fatalf("visible reCAPTCHA frame was not selected: status=%q challenge=%+v", status, latest.Challenge)
+	}
+	for time.Now().Before(deadline) {
+		info, _ = runtime.Info(ctx, id)
+		if info.Challenge != nil && info.Challenge.Phase == challengePhaseSolved {
+			break
+		}
+		time.Sleep(70 * time.Millisecond)
+	}
+	if info.Challenge == nil || info.Challenge.Kind != "recaptcha" || info.Challenge.Phase != challengePhaseSolved || info.Challenge.Attempts != 1 {
+		t.Fatalf("unexpected duplicate-frame challenge state: %+v", info.Challenge)
+	}
+}
+
+func TestChallengeSolverReportsDataDomeBlockPageAsUnresolved(t *testing.T) {
+	requireNativeChrome(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>Block fixture</title>
+<style>html,body{margin:0;width:1000px;height:800px}#challenge-frame{position:fixed;left:0;top:0;width:1000px;height:800px;border:0}</style></head><body>
+<iframe id="challenge-frame" title="Verification" src="/captcha/?initialCid=block&t=fe"></iframe>
+<script>window.__logoDrag=0;window.addEventListener("message",function(event){if(event.data&&event.data.type==="aperture-block-fixture-logo-drag"){window.__logoDrag++;}});</script>
+</body></html>`)
+		case "/captcha/":
+			fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>You have been blocked</title>
+<style>html,body{margin:0;width:1000px;height:800px;font:14px system-ui;background:#fff}
+.captcha__header__logo-wrapper{position:relative;width:780px;height:138px;margin:45px auto 0}
+.captcha__header__logo{position:absolute;left:290px;top:0;width:200px;height:138px;display:block}</style></head>
+<body class="dd-response-page--hard-block">
+<div class="captcha__header"><div class="captcha__header__container"><div class="captcha__header__logo-wrapper">
+<img class="captcha__header__logo" width="200" height="138" alt="Binoculars" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+</div></div></div>
+<h1>Sorry, your request has been blocked</h1>
+<p>Sorry, your request has been blocked as it may cause potential threats to the server&rsquo;s security.</p>
+<script>document.querySelector(".captcha__header__logo").addEventListener("mousedown",function(event){parent.postMessage({type:"aperture-block-fixture-logo-drag",trusted:event.isTrusted},"*");});</script>
+</body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer site.Close()
+	root := t.TempDir()
+	prepareTestDirectories(t, root)
+	runtime := testRuntime(t, root)
+	runtime.challengeTestOrigins = map[string]bool{site.URL: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	id := "datadome-block-logo"
+	profile := domain.Profile{ID: id, Engine: "chromium", Locale: "en-US", Timezone: "UTC", Viewport: domain.Viewport{Width: 1000, Height: 800}, Interaction: "instant", StartURL: site.URL}
+	info, err := runtime.Launch(ctx, sessionLaunch(root, id, profile))
+	if err != nil {
+		t.Fatalf("launch block fixture: %v", err)
+	}
+	t.Cleanup(func() { _, _ = runtime.Stop(context.Background(), id) })
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		info, _ = runtime.Info(ctx, id)
+		if info.Challenge != nil && info.Challenge.Phase == challengePhaseUnresolved {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if info.Challenge == nil || info.Challenge.Kind != "datadome" || info.Challenge.Phase != challengePhaseUnresolved || info.Challenge.Attempts != 0 || !strings.Contains(info.Challenge.Detail, "block notice") {
+		t.Fatalf("unexpected DataDome block-page state: %+v", info.Challenge)
+	}
+	observed, evalErr := runtime.Evaluate(ctx, id, domain.EvaluateInput{Expression: `String(window.__logoDrag||0)`})
+	if evalErr != nil || testEvalString(observed.Value) != "0" {
+		t.Fatalf("block-page logo received pointer input: value=%v err=%v", observed.Value, evalErr)
+	}
+}
+
 func TestChallengeSolverUsesBYOKVisionForImageGrid(t *testing.T) {
 	requireNativeChrome(t)
 	const gridWidth, gridHeight = 1000.0, 800.0
@@ -881,5 +1046,33 @@ func TestChallengeSolverHoldsVerificationControlWithTrustedPointer(t *testing.T)
 	}
 	if info.Challenge == nil || info.Challenge.Phase != challengePhaseSolved || info.Challenge.Attempts != 1 || info.RuntimeEnabled {
 		t.Fatalf("unexpected hold state: %+v runtimeEnabled=%v", info.Challenge, info.RuntimeEnabled)
+	}
+}
+
+func TestChallengeSolverReportsLateSuccessAfterGivingUp(t *testing.T) {
+	r, id, _, ctx := wave11Session(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<!doctype html><title>Results</title><textarea name="g-recaptcha-response"></textarea>`))
+	}))
+	s := r.sessions[id]
+	s.solver.stop()
+	page, err := s.current("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, ok := profileByKind("recaptcha")
+	if !ok {
+		t.Fatal("reCAPTCHA profile is missing")
+	}
+	s.solver.markUnresolved(profile, "", "", "verification did not complete")
+	s.solver.handleNoFrame(ctx, page)
+	if got := s.solver.snapshot(); got.Phase != challengePhaseUnresolved {
+		t.Fatalf("an empty response became %q", got.Phase)
+	}
+	if _, err := page.page.Context(ctx).Eval(`() => { document.querySelector("textarea").value = "accepted" }`); err != nil {
+		t.Fatal(err)
+	}
+	s.solver.handleNoFrame(ctx, page)
+	if got := s.solver.snapshot(); got.Phase != challengePhaseSolved {
+		t.Fatalf("an accepted response stayed %q", got.Phase)
 	}
 }

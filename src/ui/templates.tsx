@@ -11,6 +11,7 @@ import type {
   WorkspaceState,
 } from "../shared/types";
 import { useClient } from "./client";
+import { engineSupportsSameClassHardware } from "./engine-capabilities";
 import { Empty } from "./library.common";
 
 interface TemplateDraft {
@@ -85,41 +86,95 @@ function draftFromTemplate(tpl: Template, state: WorkspaceState): TemplateDraft 
   };
 }
 
-function settingsFromDraft(draft: TemplateDraft): TemplateSettings {
+function settingsFromDraft(
+  draft: TemplateDraft,
+  engines: WorkspaceState["engines"],
+  existing?: TemplateSettings,
+  defaults?: Pick<WorkspaceState["settings"], "defaultEngine" | "defaultInteraction">,
+): TemplateSettings {
   const tags = draft.tags
     .split(",")
     .map((t) => t.trim())
     .filter(Boolean);
-  let geolocation: GeolocationPolicy | null = null;
-  if (draft.geolocationMode === "manual") {
-    geolocation = {
-      mode: "manual",
-      latitude: Number(draft.latitude),
-      longitude: Number(draft.longitude),
-      accuracy: draft.accuracy.trim() ? Number(draft.accuracy) : 100,
+  const hwMode: HardwareMode = engineSupportsSameClassHardware(engines, draft.engine)
+    ? draft.hardwareMode
+    : "native";
+  const nextGeo: GeolocationPolicy =
+    draft.geolocationMode === "manual"
+      ? {
+          mode: "manual",
+          latitude: Number(draft.latitude),
+          longitude: Number(draft.longitude),
+          accuracy: draft.accuracy.trim() ? Number(draft.accuracy) : 100,
+        }
+      : draft.geolocationMode === "deny"
+        ? { mode: "deny" }
+        : { mode: "auto" };
+
+  if (!existing) {
+    return {
+      engine: draft.engine,
+      viewport: {
+        width: Number(draft.viewportWidth) || 1365,
+        height: Number(draft.viewportHeight) || 900,
+      },
+      locale: draft.locale.trim() || "en-US",
+      timezone: draft.timezone.trim() || "UTC",
+      interaction: draft.interaction,
+      hardwareMode: hwMode,
+      behaviorMode: draft.behaviorMode,
+      startUrl: draft.startUrl.trim() || "about:blank",
+      groupId: draft.groupId || null,
+      tags,
+      strictProxy: draft.strictProxy,
+      geolocation: nextGeo,
     };
-  } else if (draft.geolocationMode === "deny") {
-    geolocation = { mode: "deny" };
-  } else {
-    geolocation = { mode: "auto" };
   }
-  return {
-    engine: draft.engine,
-    viewport: {
-      width: Number(draft.viewportWidth) || 1365,
-      height: Number(draft.viewportHeight) || 900,
-    },
-    locale: draft.locale.trim() || "en-US",
-    timezone: draft.timezone.trim() || "UTC",
-    interaction: draft.interaction,
-    hardwareMode: draft.engine === "fingerprint" ? "native" : draft.hardwareMode,
-    behaviorMode: draft.behaviorMode,
-    startUrl: draft.startUrl.trim() || "about:blank",
-    groupId: draft.groupId || null,
-    tags,
-    strictProxy: draft.strictProxy,
-    geolocation,
+
+  const out: TemplateSettings = {};
+  const nextViewport = {
+    width: Number(draft.viewportWidth) || 1365,
+    height: Number(draft.viewportHeight) || 900,
   };
+  const nextLocale = draft.locale.trim() || "en-US";
+  const nextTimezone = draft.timezone.trim() || "UTC";
+  const nextStartUrl = draft.startUrl.trim() || "about:blank";
+  if (existing.engine !== undefined || (defaults && draft.engine !== defaults.defaultEngine)) {
+    out.engine = draft.engine;
+  }
+  if (
+    existing.viewport !== undefined ||
+    nextViewport.width !== 1365 ||
+    nextViewport.height !== 900
+  ) {
+    out.viewport = nextViewport;
+  }
+  if (existing.locale !== undefined || nextLocale !== "en-US") out.locale = nextLocale;
+  if (existing.timezone !== undefined || nextTimezone !== "UTC") out.timezone = nextTimezone;
+  if (
+    existing.interaction !== undefined ||
+    (defaults && draft.interaction !== defaults.defaultInteraction)
+  ) {
+    out.interaction = draft.interaction;
+  }
+  if (existing.hardwareMode !== undefined || hwMode !== "native") out.hardwareMode = hwMode;
+  if (existing.behaviorMode !== undefined || draft.behaviorMode !== "standard") {
+    out.behaviorMode = draft.behaviorMode;
+  }
+  if (existing.startUrl !== undefined || nextStartUrl !== "about:blank") {
+    out.startUrl = nextStartUrl;
+  }
+  if (existing.groupId !== undefined || draft.groupId !== "") {
+    out.groupId = draft.groupId || null;
+  }
+  if (existing.tags !== undefined || tags.length > 0) out.tags = tags;
+  if (existing.strictProxy !== undefined || draft.strictProxy) {
+    out.strictProxy = draft.strictProxy;
+  }
+  if (existing.geolocation !== undefined || nextGeo.mode !== "auto") {
+    out.geolocation = nextGeo;
+  }
+  return out;
 }
 
 export function TemplatesPage({
@@ -167,7 +222,12 @@ export function TemplatesPage({
 
     const input = {
       name: draft.name.trim(),
-      settings: settingsFromDraft(draft),
+      settings: settingsFromDraft(
+        draft,
+        state.engines,
+        editing === "new" || editing === null ? undefined : editing.settings,
+        state.settings,
+      ),
     };
     const result =
       editing === "new"
@@ -305,7 +365,9 @@ export function TemplatesPage({
                       setDraft({
                         ...draft,
                         engine: next,
-                        hardwareMode: next === "fingerprint" ? "native" : draft.hardwareMode,
+                        hardwareMode: engineSupportsSameClassHardware(state.engines, next)
+                          ? draft.hardwareMode
+                          : "native",
                       });
                     }}
                   >
@@ -415,8 +477,12 @@ export function TemplatesPage({
                 <label className="field">
                   Hardware profile
                   <select
-                    value={draft.engine === "fingerprint" ? "native" : draft.hardwareMode}
-                    disabled={draft.engine === "fingerprint"}
+                    value={
+                      engineSupportsSameClassHardware(state.engines, draft.engine)
+                        ? draft.hardwareMode
+                        : "native"
+                    }
+                    disabled={!engineSupportsSameClassHardware(state.engines, draft.engine)}
                     onChange={(e) =>
                       setDraft({ ...draft, hardwareMode: e.target.value as HardwareMode })
                     }

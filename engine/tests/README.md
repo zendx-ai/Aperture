@@ -73,3 +73,11 @@ The CLI exits nonzero and writes compact JSON when assertions fail or a renderer
 On 2026-10-03, standard macOS Chrome passed 905 checks in headless mode and 905 in headed mode, each over two launches and compared with the same-build reference. Both used the actual AMD Radeon RX 6800 XT through ANGLE Metal. This validates the harness against ordinary Chromium; it does not validate an Aperture engine build.
 
 A separate temporary negative-control fixture reproduced the original transform error by moving text 0.24 user-space units. It failed 24 displacement checks: roughly 31 backing pixels at scale 128 and 40 pixels with skew. The production fixture does not include that injected offset.
+
+## Tier-1 coherence gate (`coherence.mjs`)
+
+`engine/tests/coherence.mjs` runs nine fast cross-surface checks with zero npm dependencies (reusing `decode-png.go`):
+
+- `measuretext-grid`, `worker-vs-main-text`, `worker-vs-main-pixels`, `blank-solid-canvas-invariance`, `bcr-vs-range`, `read-vs-export-png`, `webgl-webgpu-vendor-match`, `ua-ch-platform-parity`, and `input-coalescing`.
+- `--selftest` runs deterministic pass and negative-control checks without launching a browser (`npm run test:coherence`).
+- `--baseline` and `--executable <path>` mark `input-coalescing` as `KNOWN_GAP` when `Input.dispatchMouseMoveBatch` is absent; `--persona-chromium` marks it `REQUIRED`.

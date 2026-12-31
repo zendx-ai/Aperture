@@ -41,10 +41,11 @@ func (m *missedFileDecisions) record(page, id string) {
 }
 
 func (s *running) recoverFileDecision(entry *domain.DiagnosticEntry) {
-	if s.loading == nil {
+	loading := s.currentLoading()
+	if loading == nil {
 		return
 	}
-	m := &s.loading.missed
+	m := &loading.missed
 	key := fileRequest{entry.PageID, entry.RequestID}
 	m.mu.Lock()
 	_, missed := m.requests[key]
@@ -54,7 +55,7 @@ func (s *running) recoverFileDecision(entry *domain.DiagnosticEntry) {
 	if entry.File.Decision.Action != "" {
 		return
 	}
-	if missed || (reset && entry.Method == "GET" && s.loading.policy.Filters(strings.ToLower(entry.Type))) {
+	if missed || (reset && entry.Method == "GET" && loading.policy.FiltersForSession(strings.ToLower(entry.Type), loading.proxied)) {
 		entry.File.Decision.Action = "unconfirmed"
 	}
 }
@@ -72,6 +73,56 @@ func declaredBodyLength(headers proto.NetworkHeaders) *int64 {
 		}
 	}
 	return nil
+}
+
+// Keep a bounded category, never a server-controlled MIME string.
+func responseContentKind(raw string) string {
+	media, _, _ := strings.Cut(raw, ";")
+	media = strings.ToLower(strings.TrimSpace(media))
+	switch {
+	case media == "":
+		return ""
+	case media == "text/html" || media == "application/xhtml+xml":
+		return "html"
+	case media == "application/json" || media == "text/json" || strings.HasSuffix(media, "+json"):
+		return "json"
+	case strings.HasPrefix(media, "audio/") || strings.HasPrefix(media, "video/"):
+		return "media"
+	case strings.HasPrefix(media, "image/"):
+		return "image"
+	case strings.HasPrefix(media, "font/"):
+		return "font"
+	case media == "text/css":
+		return "stylesheet"
+	case media == "text/javascript" || media == "application/javascript":
+		return "script"
+	case strings.HasPrefix(media, "text/"):
+		return "text"
+	default:
+		return "other"
+	}
+}
+
+// Reduce response metadata immediately. Never retain arbitrary header values.
+func responseContentEncoding(headers proto.NetworkHeaders) string {
+	encoding := "identity"
+	seen := false
+	for key, value := range headers {
+		if !strings.EqualFold(key, "Content-Encoding") {
+			continue
+		}
+		if seen {
+			return "unknown"
+		}
+		seen = true
+		switch normalized := strings.ToLower(strings.TrimSpace(value.Str())); normalized {
+		case "gzip", "br", "deflate", "zstd", "identity":
+			encoding = normalized
+		default:
+			encoding = "unknown"
+		}
+	}
+	return encoding
 }
 
 // Called only on the diagnostic worker with the buffer locked. Chunk events
@@ -117,6 +168,11 @@ func fileRow(e domain.DiagnosticEntry) domain.PageFile {
 		f.Outcome = "placeholder"
 		f.TransferBytes = new(int64(0))
 		f.DeclaredBytes = nil
+	case e.File.Decision.Action == "direct":
+		f.Outcome = "direct"
+		f.TransferBytes = new(int64(0))
+		f.DirectBytes = new(e.File.DirectBytes)
+		f.BodyBytes = new(e.File.DirectBytes)
 	case e.File.Redirect:
 		f.Outcome = "redirect"
 	case e.File.Cached:
@@ -134,6 +190,12 @@ func fileRow(e domain.DiagnosticEntry) domain.PageFile {
 		} else if e.File.HasBody {
 			f.BodyBytes = new(e.File.Delivered)
 		}
+	}
+	if !e.Failed && (e.File.Decision.Action == "" || e.File.Decision.Action == "direct") {
+		f.ContentKind = e.File.ContentKind
+	}
+	if !e.Failed && !e.File.Cached && !e.File.ServiceWorker && e.File.Decision.Action == "" {
+		f.ContentEncoding = e.File.ContentEncoding
 	}
 	return f
 }
@@ -190,7 +252,7 @@ func (s *running) filesForDocument(pageID string, frame *proto.PageFrame) *domai
 	d := s.diagnosticsLocked()
 	s.diagnosticDropsLocked(d)
 	result := &domain.PageFiles{
-		PageID: pageID, Items: []domain.PageFile{}, DroppedBefore: d.networkDropped, DocumentLoader: string(frame.LoaderID),
+		PageID: pageID, Items: []domain.PageFile{}, DroppedBefore: d.networkDropped, DroppedEvents: d.networkDroppedCount, DocumentLoader: string(frame.LoaderID),
 	}
 	var rows []domain.DiagnosticEntry
 	if p := d.pages[pageID]; p != nil {

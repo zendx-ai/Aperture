@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"aperture/internal/domain"
+	"aperture/internal/persona"
 	"aperture/internal/store"
 )
 
@@ -56,7 +58,7 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 	// another dispatch or discard the original operation ID or private grant.
 	if !c.OmitState && !domain.IsOfflineCapture(c.Type) {
 		// Live refresh can correct window geometry. A report must not trigger it.
-		inspectLiveWindows := data.Identity == nil && data.CaptureStats == nil && data.CaptureSummary == nil && data.Accounts == nil && data.AccountMatches == nil && data.CleanupPlan == nil
+		inspectLiveWindows := !domain.CommandSkipsLiveWindowRefresh(c.Type)
 		state, stateErr := w.state(ctx, p, inspectLiveWindows)
 		if stateErr == nil {
 			out.State = &state
@@ -71,7 +73,7 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 			}
 		}
 	}
-	if data.Session != nil && c.Type != "session.act" && c.Type != "session.batch" {
+	if data.Session != nil && c.Type != "session.act" && c.Type != "session.batch" && c.Type != "session.waitForChallenge" {
 		if out.State != nil {
 			for _, session := range out.State.Sessions {
 				if session.ID == data.Session.ID {
@@ -89,6 +91,13 @@ func (w *Workspace) Execute(ctx context.Context, c domain.Command, p domain.Prin
 		w.publishCommandCommitted(c, data)
 	}
 	out.Data = w.publicData(data)
+	if f := data.Fetch; f != nil && f.ControlGeneration != nil {
+		// The full state refresh above can outlive ownership of a public read.
+		if err := w.checkGeneration(c.SessionID, p, *f.ControlGeneration, c.Lease); err != nil {
+			return domain.CommandResult{}, err
+		}
+		f.ControlGeneration = nil
+	}
 	if data.Overrides != nil {
 		if err := w.checkGeneration(c.SessionID, p, data.Overrides.Generation, c.Lease); err != nil {
 			return domain.CommandResult{}, err
@@ -166,41 +175,155 @@ func (w *Workspace) executeData(ctx context.Context, c domain.Command, p domain.
 	case "profile.update":
 		var input domain.ProfileInput
 		if err = strict(c.Input, &input); err == nil {
-			data.Profile, err = w.updateProfile(c.ProfileID, input, c.Input, p, c.ExpectedProfile, nil)
+			data.Profile, err = w.updateProfileWithContext(ctx, c.ProfileID, input, c.Input, p, c.ExpectedProfile, nil)
 		}
 	case "profile.keep":
 		data.Profile, err = w.keepProfile(c, p)
 	case "profile.duplicate":
 		data.Profile, err = w.duplicateProfile(c.ProfileID, p)
+	case "profile.cloneWarm":
+		data.Profile, err = w.cloneWarmProfile(c.ProfileID, p)
 	case "profile.open":
 		data, err = w.openProfile(ctx, c, p)
 	case "profile.delete":
 		data.Profile, err = w.trashProfile(ctx, c.ProfileID)
 	case "session.start":
-		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{Capture: c.Capture, ExpectedProfile: c.ExpectedProfile, ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
+		var loadingOverride *domain.PageLoading
+		if c.Preset != "" {
+			presetPolicy, ok := domain.PageLoadingPreset(c.Preset)
+			if !ok {
+				return domain.CommandData{}, fail("validation_error", "Unknown pageLoading preset. Supported presets: minimal-ssr, direct-static.", 400)
+			}
+			if c.PageLoading != nil {
+				return domain.CommandData{}, fail("validation_error", "Choose either preset or pageLoading, not both.", 400)
+			}
+			loadingOverride = presetPolicy
+		} else if c.PageLoading != nil {
+			if _, compileErr := c.PageLoading.Compile(); compileErr != nil {
+				return domain.CommandData{}, fail("validation_error", compileErr.Error(), 400)
+			}
+			loadingOverride = c.PageLoading
+		}
+		data, err = w.startScoped(ctx, c.ProfileID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{Capture: c.Capture, ExpectedProfile: c.ExpectedProfile, ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true, WaitMS: c.WaitMS, PageLoadingOverride: loadingOverride})
 	case "session.quick":
 		name, start := "Quick session", "about:blank"
 		if c.URL != "" {
 			start = c.URL
 		}
-		input := domain.ProfileInput{Name: &name, StartURL: &start, PageLoading: c.PageLoading}
+		loading := c.PageLoading
+		if c.Preset != "" {
+			presetPolicy, ok := domain.PageLoadingPreset(c.Preset)
+			if !ok {
+				return domain.CommandData{}, fail("validation_error", "Unknown pageLoading preset. Supported presets: minimal-ssr, direct-static.", 400)
+			}
+			if loading != nil {
+				return domain.CommandData{}, fail("validation_error", "Choose either preset or pageLoading, not both.", 400)
+			}
+			loading = presetPolicy
+			if _, compileErr := loading.Compile(); compileErr != nil {
+				return domain.CommandData{}, fail("validation_error", compileErr.Error(), 400)
+			}
+		}
+		input := domain.ProfileInput{Name: &name, StartURL: &start, PageLoading: loading}
 		if c.Engine != "" {
 			input.Engine = &c.Engine
 		}
-		var profile *domain.Profile
-		profile, err = w.createProfileWithLifetime(input, p, true)
-		if err == nil {
-			data, err = w.startScoped(ctx, profile.ID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{Capture: c.Capture, ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true})
-			if err != nil {
-				err = w.rollbackQuickStart(profile.ID, err)
+		// Check or wait for admission BEFORE creating a disposable profile so
+		// capacity exhaustion never leaves throwaway profiles or trash noise,
+		// and stay within one shared waitMs budget across precheck and launch.
+		var deadline time.Time
+		if c.WaitMS > 0 {
+			deadline = time.Now().Add(time.Duration(c.WaitMS) * time.Millisecond)
+		}
+		if err = w.waitForCapacityBeforeCreate(ctx, c.WaitMS); err == nil {
+			var profile *domain.Profile
+			profile, err = w.createProfileWithLifetime(input, p, true)
+			if err == nil {
+				remainingWaitMS := 0
+				if !deadline.IsZero() {
+					remainingWaitMS = max(0, int(time.Until(deadline).Milliseconds()))
+				}
+				data, err = w.startScoped(ctx, profile.ID, p, commandDisplay(c, p), c.InputMode, commandOrigins(c), "", sessionStartOptions{Capture: c.Capture, ConsoleCapture: c.ConsoleCapture, Dialogs: c.Dialogs, OpenStartURL: true, WaitMS: remainingWaitMS})
+				if err != nil {
+					err = w.rollbackQuickStart(profile.ID, err)
+				}
 			}
 		}
 	case "session.stop":
 		data.Session, err = w.stopAuthorized(ctx, c.SessionID, &p, c.Lease, nil)
+	case "session.stopIdle":
+		data.StopIdle, err = w.stopIdleSessions(ctx, c, p)
 	case "session.reopen":
 		data, err = w.reopen(ctx, c, p)
+	case "session.restart":
+		data, err = w.restartSession(ctx, c, p)
 	case "session.show":
 		data.Session, err = w.show(ctx, c.SessionID, p)
+	case "persona.list":
+		data.PersonaSummaries, err = w.listPersonas()
+	case "persona.presets":
+		data.PersonaPresets = persona.PresetSummaries()
+	case "persona.get":
+		data.Persona, err = w.getPersona(c.ID)
+	case "persona.lint":
+		data.LintFindings, err = w.lintPersona(c.Input)
+	case "persona.import":
+		data.PersonaSummary, data.LintFindings, err = w.importPersona(c.Input)
+	case "persona.createFromPreset":
+		data.PersonaSummary, err = w.createPersonaFromPreset(c.Input)
+	case "persona.delete":
+		err = w.deletePersona(c.ID)
+	case "extension.list":
+		data.ManagedExtensions, err = w.listManagedExtensions()
+	case "extension.import":
+		data.ManagedExtension, err = w.importManagedExtension(c, p)
+	case "extension.pin":
+		data.Profile, err = w.pinProfileExtensions(c, p)
+	case "extension.delete":
+		err = w.deleteManagedExtension(c.ID, c.Input)
+	case "sync.list":
+		data.SyncGroups, err = w.listSyncGroups()
+	case "sync.create":
+		data.SyncGroup, err = w.createSyncGroup(c, p)
+	case "sync.pause":
+		data.SyncGroup, err = w.setSyncGroupStatus(c.ID, "paused", "operator_paused")
+	case "sync.resume":
+		data.SyncGroup, err = w.setSyncGroupStatus(c.ID, "active", "")
+	case "sync.delete":
+		err = w.deleteSyncGroup(c.ID)
+	case "sync.dispatch":
+		data.SyncDispatch, err = w.syncDispatch(ctx, c, p)
+	case "warmup.recipe":
+		data.WarmupRecipe, err = w.buildWarmupRecipe(c.Input)
+	case "schedule.list":
+		data.Schedules, err = w.listSchedules()
+	case "schedule.save":
+		data.Schedule, err = w.saveSchedule(c, p)
+	case "schedule.setEnabled":
+		data.Schedule, err = w.setScheduleEnabled(c, p)
+	case "schedule.delete":
+		err = w.deleteSchedule(c.ID)
+	case "schedule.triggerNow":
+		data.Run, err = w.triggerScheduleNow(ctx, c.ID, c.RequestID, p)
+	case "device.list":
+		data.Devices, err = w.listDevices()
+	case "device.discover":
+		data.Devices, err = w.discoverDevices(ctx)
+	case "device.bind":
+		data.Device, err = w.bindDevice(c, p)
+	case "device.unbind":
+		data.Device, err = w.unbindDevice(c, p)
+	case "cache.stats":
+		stats := w.runtime.PublicCacheStats()
+		data.CacheStats = &stats
+	case "session.health":
+		data.Health, err = w.SessionHealth(ctx, c.SessionID)
+	case "session.waitForChallenge":
+		data.Challenge, data.Session, err = w.WaitForChallenge(ctx, c.SessionID, c.TimeoutMS)
+	case "session.fetch":
+		data.Fetch, err = w.sessionFetch(ctx, c, p)
+	case "session.pageLoading":
+		data.PageLoading, err = w.sessionSetPageLoading(ctx, c, p)
 	case "session.acquire":
 		data.Lease, err = w.acquire(c.SessionID, c.Owner, p, c.InputMode)
 		if err == nil {
@@ -494,6 +617,14 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 	if err != nil || (!changingLimit && !validSessionLimit(s.MaxSessions)) {
 		return settingsUnavailable()
 	}
+	// A settings snapshot includes this server-owned migration marker. An
+	// unchanged echo is safe. Never let a patch set or reset the marker.
+	if supplied, ok := input["sessionLimitVersion"]; ok {
+		var version int
+		if strict(supplied, &version) != nil || version < 1 || version != s.SessionLimitVersion {
+			return fail("validation_error", "The saved session limit version has changed. Refresh Settings before saving.", 400)
+		}
+	}
 	if raw, ok := input["expectedInputRules"]; ok {
 		var expected []domain.InputRule
 		if err := strict(raw, &expected); err != nil || expected == nil {
@@ -528,9 +659,11 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 			s.DefaultMatchProxyLocale = false
 		}
 	}
+	var bridgeTokenChanged, bridgeTokenRemove bool
+	var bridgeTokenSealed string
 	for key, raw := range input {
 		switch key {
-		case "expectedInputRules", "enableAllEnhancedDefaults":
+		case "expectedInputRules", "enableAllEnhancedDefaults", "sessionLimitVersion":
 			continue
 		case "maxSessions":
 			var n int
@@ -597,6 +730,54 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 				return fail("validation_error", "Workspace settings are invalid.", 400)
 			}
 			s.IdleTimeoutMinutes = n
+		case "gpuBridge":
+			if string(raw) == "null" {
+				s.GPUBridge = nil
+				bridgeTokenChanged = true
+				bridgeTokenRemove = true
+				bridgeTokenSealed = ""
+				continue
+			}
+			var cfg domain.GPUBridgeInput
+			if err := strict(raw, &cfg); err != nil {
+				return fail("validation_error", "Invalid gpuBridge settings.", 400)
+			}
+			cleanURL, mode, fallback, err := domain.NormalizeAndValidateGPUBridge(cfg.URL, cfg.Mode, cfg.Fallback)
+			if err != nil {
+				return asError(err)
+			}
+			hasToken := s.GPUBridge != nil && s.GPUBridge.HasToken
+			if bridgeTokenChanged {
+				hasToken = !bridgeTokenRemove
+			}
+			if cfg.Token != nil {
+				tok := strings.TrimSpace(*cfg.Token)
+				bridgeTokenChanged = true
+				if tok == "" {
+					bridgeTokenRemove = true
+					bridgeTokenSealed = ""
+					hasToken = false
+				} else {
+					sealed, sErr := w.sealWithAD(tok, "gpu_bridge")
+					if sErr != nil {
+						return sErr
+					}
+					bridgeTokenRemove = false
+					bridgeTokenSealed = sealed
+					hasToken = true
+				}
+			}
+			s.GPUBridge = &domain.GPUBridgeConfig{
+				URL:            cleanURL,
+				Mode:           mode,
+				AllowList:      cfg.AllowList,
+				DenyList:       cfg.DenyList,
+				Fallback:       fallback,
+				HasToken:       hasToken,
+				ClientCertPath: cfg.ClientCertPath,
+				ClientKeyPath:  cfg.ClientKeyPath,
+				CAPath:         cfg.CAPath,
+			}
 		case "echoUrl":
 			if string(raw) == "null" {
 				s.EchoURL = ""
@@ -667,5 +848,17 @@ func (w *Workspace) updateSettings(input map[string]json.RawMessage) error {
 	if s.EchoTimezoneField != "" && (s.EchoTimezoneField == effIP || s.EchoTimezoneField == effCountry) {
 		return fail("validation_error", "echoTimezoneField must differ from echoIpField and echoCountryField.", 400)
 	}
-	return w.store.Set("settings", "default", s, nil)
+	if !bridgeTokenChanged {
+		return w.store.Set("settings", "default", s, nil)
+	}
+	return w.store.Transaction(func(tx *store.Tx) error {
+		if bridgeTokenRemove {
+			if err := tx.Remove("gpu_bridge_token", "default"); err != nil {
+				return err
+			}
+		} else if err := tx.Set("gpu_bridge_token", "default", map[string]string{"sealed": bridgeTokenSealed}, nil); err != nil {
+			return err
+		}
+		return tx.Set("settings", "default", s, nil)
+	})
 }

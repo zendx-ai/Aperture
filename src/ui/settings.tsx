@@ -20,6 +20,7 @@ import { NotificationSettings } from "./settings.notifications";
 import { RetentionSection } from "./settings.retention";
 import type { SettingsField, useSettingsDraft } from "./settings-draft";
 import { VoiceSettings } from "./voice-settings";
+import { PublicCacheDetails, RunningResources } from "./runtime-read";
 import { SectionJump } from "./section-jump";
 
 const settingsDestinations = [
@@ -265,7 +266,9 @@ export function SettingsPage({
                   aria-describedby={
                     state.capacity?.unavailable ? "session-limit-warning" : undefined
                   }
-                  value={state.capacity?.unavailable && maxSessions <= 0 ? "" : maxSessions}
+                  value={
+                    state.capacity?.unavailable && draft.maxSessions == null ? "" : maxSessions
+                  }
                   onChange={(event) => update("maxSessions", Number(event.target.value))}
                 />
               </label>
@@ -282,12 +285,15 @@ export function SettingsPage({
               </label>
             </div>
             <p className="field-help">
-              Maximum sessions 0 means unlimited. Enter any positive whole number to set a cap. Idle
-              timeout 0 keeps idle agent sessions open. Human control and attention remain open
-              until stopped. Resource measurements are shown per session in the browser inspector.
+              Maximum sessions 0 means unlimited. Enter any positive whole number to set a cap. Set
+              the idle timeout to 0 to keep idle agent sessions open. Human control and attention
+              remain open until stopped. Resource measurements are shown per session in the browser
+              inspector.
             </p>
+            <RunningResources sessions={state.sessions} />
           </div>
         </section>
+        <PublicCacheDetails />
         <section className="settings-section">
           <div className="settings-description">
             <h3 id="settings-proxy-check" className="section-jump-target" tabIndex={-1}>

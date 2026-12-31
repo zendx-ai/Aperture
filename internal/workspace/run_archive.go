@@ -19,8 +19,7 @@ func (rn *runner) retainDetailPage(ctx context.Context, pageID string) {
 	if !archivePending(rn.r) || rn.r.Config.Capture.CaptureBodies == "none" || rn.r.Epoch != 1 || pageID == "" || ctx.Err() != nil {
 		return
 	}
-	rt, ok := rn.w.runtime.(domain.RunCaptureRuntime)
-	if !ok || rn.w.runFence(rn.r.ID, rn.worker.epoch) != nil {
+	if rn.w.runFence(rn.r.ID, rn.worker.epoch) != nil {
 		return
 	}
 	id := rn.session.ID
@@ -33,7 +32,7 @@ func (rn *runner) retainDetailPage(ctx context.Context, pageID string) {
 	}
 	defer done()
 	if rn.archive == nil {
-		rn.archive = rt.NewRunCapture(id)
+		rn.archive = rn.w.runtime.NewRunCapture(id)
 	}
 	if rn.archive != nil {
 		rn.archive.RetainPage(read, pageID)

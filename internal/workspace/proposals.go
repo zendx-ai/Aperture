@@ -37,7 +37,7 @@ func validateVerification(v *domain.Verification) error {
 			return fail("invalid_verification", "verification: "+err.Error(), 400)
 		}
 	}
-	if !validSelector(v.Selector) || textLength(v.Text) > 4000 || textLength(v.URLIncludes) > 4000 {
+	if !validSelector(v.Selector) || domain.UTF16Len(v.Text) > 4000 || domain.UTF16Len(v.URLIncludes) > 4000 {
 		return fail("invalid_verification", "Verification settings are invalid.", 400)
 	}
 	if v.TimeoutMS != nil && (*v.TimeoutMS < 0 || *v.TimeoutMS > 30000) {
@@ -60,7 +60,7 @@ func (w *Workspace) propose(ctx context.Context, c domain.Command, p domain.Prin
 		return data, err
 	}
 	title := strings.TrimSpace(c.Title)
-	if title == "" || textLength(title) > 200 {
+	if title == "" || domain.UTF16Len(title) > 200 {
 		return data, fail("invalid_title", "Provide a short proposal title.", 400)
 	}
 	canonical := canonicalJSON(map[string]any{

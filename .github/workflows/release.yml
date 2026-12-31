@@ -106,6 +106,12 @@ jobs:
           mkdir -p "$stage/.agents/skills"
           cp -R .agents/skills/aperture-browser .agents/skills/aperture-tasks "$stage/.agents/skills/"
           cp README.md LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+          if [ "$GOOS" = linux ]; then
+            # A server has no Go toolchain to build the optional worker relay.
+            mkdir "$stage/docker"
+            cp docker/Dockerfile docker/entrypoint.sh docker/ENGINE-NOTICE.md docker/FINGERPRINT-LICENSE.txt "$stage/docker/"
+            GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$stage/docker/aperture-worker-relay" ./cmd/aperture-worker-relay
+          fi
           if [ "$ARCHIVE" = "tar.gz" ]; then
             tar -C release-stage -czf "out/${pkg}.tar.gz" "$pkg"
           else

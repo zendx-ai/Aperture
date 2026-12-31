@@ -16,7 +16,7 @@ import (
 )
 
 func TestSpawnQueriesHostDisplayOnlyForHeadlessNative(t *testing.T) {
-	for _, engine := range []domain.EngineKind{"chromium", "native-fingerprint"} {
+	for _, engine := range []domain.EngineKind{"chromium", "persona-chromium"} {
 		for _, display := range []domain.DisplayMode{domain.DisplayWindow, domain.DisplayBackground, domain.DisplayHeadless} {
 			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
 				root := t.TempDir()
@@ -53,7 +53,7 @@ func TestSpawnQueriesHostDisplayOnlyForHeadlessNative(t *testing.T) {
 func TestPreparePreservesCodedPageSetupErrors(t *testing.T) {
 	for _, stage := range []string{"first_page", "activate_page", "worker_list", "worker_close", "worker_poll", "sync_pages", "fallback_page"} {
 		t.Run(stage, func(t *testing.T) {
-			cause := &Error{Code: "PROXY_ERROR", Message: "Proxy authentication could not be installed."}
+			cause := &Error{Code: "PROXY_ERROR", Message: "Proxy authentication could not be installed.", Stage: "proxy_prepare"}
 			var s *running
 			created := 0
 			listings := 0

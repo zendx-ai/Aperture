@@ -12,6 +12,7 @@ import zipfile
 
 
 TARGETS = ("darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64")
+WORKER_FILES = ("docker/Dockerfile", "docker/entrypoint.sh", "docker/ENGINE-NOTICE.md", "docker/FINGERPRINT-LICENSE.txt")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 
 
@@ -151,7 +152,11 @@ def inspect_payloads(root, version, revision):
         exe = "aperture.exe" if windows else "aperture"
         files = members(root / (prefix + (".zip" if windows else ".tar.gz")), prefix)
         required = [*skills, "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"]
-        require(set(files) == set(required) | set(shared) | {exe}, "Unexpected CLI package contents")
+        built = {exe}
+        if target.startswith("linux"):
+            required += WORKER_FILES
+            built.add("docker/aperture-worker-relay")
+        require(set(files) == set(required) | set(shared) | built, "Unexpected CLI package contents")
         require(all(files[p] == Path(p).read_bytes() for p in required), "CLI guide or skill mismatch")
         require(all(digest(files[p]) == sha for p, sha in shared.items()), "CLI web assets differ from desktop")
         require(revision.encode() in files[exe], "CLI source revision mismatch")

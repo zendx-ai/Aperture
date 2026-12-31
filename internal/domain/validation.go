@@ -5,6 +5,7 @@ type ValidationDetails struct {
 	Field           string           `json:"field,omitempty"`
 	Blockers        []Blocker        `json:"blockers,omitempty"`
 	ProxyIPMismatch *ProxyIPMismatch `json:"proxyIpMismatch,omitempty"`
+	Health          *SessionHealth   `json:"health,omitempty"`
 }
 
 // Structured details stay out of the durable error message and diagnostic logs.

@@ -140,8 +140,12 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 		proxyID = resolvedProxy.ID
 		proxyRevision = resolvedProxy.Revision
 	}
+	digestVersion := 2
+	if profile.Persona != nil || profile.DeviceID != "" || len(profile.ExtensionPins) > 0 || profile.Engine == domain.EngineChromiumPersona || profile.Engine == domain.EngineAndroidDevice {
+		digestVersion = 3
+	}
 	if digestErr == nil {
-		profileDigest, digestErr = w.profileExecutionDigestWithSnapshot(profile, 2, resolvedProxy, nil)
+		profileDigest, digestErr = w.profileExecutionDigestWithSnapshot(profile, digestVersion, resolvedProxy, nil)
 	}
 	if proxyMu != nil {
 		proxyMu.Unlock()
@@ -149,7 +153,7 @@ func (w *Workspace) enqueueRunLocked(c domain.Command, p domain.Principal) (doma
 	if digestErr != nil {
 		return d, digestErr
 	}
-	r := domain.Run{ArchivedSource: archivedSource, ProfileDigest: profileDigest, DigestVersion: 2, ID: newID(), TaskID: task.ID, TaskRevision: task.Revision, Name: task.Name, Config: task.Config, ConfigDigest: hash(canonicalJSON(task.Config)), PrincipalID: p.ID, CredentialID: p.CredentialID, Status: "queued", Epoch: 1, CreatedAt: now(), SessionHistory: []string{}, Identity: domain.RunIdentity{ProfileID: profile.ID, ProxyID: proxyID, ProxyRevision: proxyRevision, Engine: profile.Engine, Location: "local", Locale: profile.Locale, Timezone: profile.Timezone, Viewport: profile.Viewport, Seed: profile.Seed}, Progress: domain.RunProgress{Stage: "queued"}, Clocks: domain.RunClocks{AuthorizationExpiresAt: time.Now().Add(time.Duration(task.Config.Limits.AuthorizationSeconds) * time.Second).UTC().Format(time.RFC3339Nano)}, Result: domain.RunResult{Completeness: "unknown", ArtifactIDs: []string{}, Issues: []string{}}, RepeatOfRunID: repeat}
+	r := domain.Run{ArchivedSource: archivedSource, ProfileDigest: profileDigest, DigestVersion: digestVersion, ID: newID(), TaskID: task.ID, TaskRevision: task.Revision, Name: task.Name, Config: task.Config, ConfigDigest: hash(canonicalJSON(task.Config)), PrincipalID: p.ID, CredentialID: p.CredentialID, Status: "queued", Epoch: 1, CreatedAt: now(), SessionHistory: []string{}, Identity: domain.RunIdentity{ProfileID: profile.ID, ProxyID: proxyID, ProxyRevision: proxyRevision, Engine: profile.Engine, Location: "local", Locale: profile.Locale, Timezone: profile.Timezone, Viewport: profile.Viewport, Seed: profile.Seed}, Progress: domain.RunProgress{Stage: "queued"}, Clocks: domain.RunClocks{AuthorizationExpiresAt: time.Now().Add(time.Duration(task.Config.Limits.AuthorizationSeconds) * time.Second).UTC().Format(time.RFC3339Nano)}, Result: domain.RunResult{Completeness: "unknown", ArtifactIDs: []string{}, Issues: []string{}}, RepeatOfRunID: repeat}
 	if task.Config.Capture != nil {
 		r.Result.Archive = &domain.RunArchive{Status: "pending"}
 	}

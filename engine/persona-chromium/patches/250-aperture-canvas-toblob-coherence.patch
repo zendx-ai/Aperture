@@ -1,0 +1,330 @@
+--- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
++++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
+@@ -1305,7 +1305,102 @@
+ 
+   return image_bitmap;
+ }
++
++namespace {
++
++// Prepare a canvas snapshot for export (toDataURL / toBlob) by substituting
++// remote bridge pixels when active or applying per-site/per-profile subchannel
++// farbling to an unpremultiplied RGBA copy before encoding.
++scoped_refptr<StaticBitmapImage> PrepareCanvasExportBitmap(
++    scoped_refptr<StaticBitmapImage> image_bitmap,
++    CanvasRenderingContext* ctx,
++    ExecutionContext* exec_ctx) {
++  if (!image_bitmap) {
++    return image_bitmap;
++  }
++  // canvas-bridge: replace the local snapshot with the remote render (skips
++  // the local farble below; the bridge pixels are ground truth).
++  bool from_bridge = false;
++  std::vector<uint8_t> bridge_px;
++  if (ctx && ctx->ReadBridgePixels(&bridge_px, image_bitmap->width(),
++                                   image_bitmap->height())) {
++    SkImageInfo bi = SkImageInfo::Make(
++        image_bitmap->width(), image_bitmap->height(),
++        kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
++    sk_sp<SkData> bd =
++        SkData::MakeWithCopy(bridge_px.data(), bridge_px.size());
++    if (sk_sp<SkImage> bimg =
++            SkImages::RasterFromData(bi, bd, bi.minRowBytes())) {
++      image_bitmap = StaticBitmapImage::Create(
++          PaintImageBuilder::WithDefault()
++              .set_id(PaintImage::GetNextId())
++              .set_image(bimg, PaintImage::GetNextContentId())
++              .TakePaintImage(),
++          image_bitmap->Orientation());
++      from_bridge = true;
++    }
++  }
++  // Fingerprint protection: modify a copy of the pixel data before
++  // creating the ImageDataBuffer when the fingerprint switch is enabled.
++  const base::CommandLine* command_line =
++      base::CommandLine::ForCurrentProcess();
++  if (!from_bridge &&
++      (command_line->HasSwitch(switches::kFingerprint) &&
++       !command_line->HasSwitch("cc-no-farble")) &&
++      // clearcote: this snapshot path is rendering-context agnostic -- a WebGL
++      // canvas's export lands here too. Only the 2D case follows the
++      // canvas-noise toggle; everything else stays on the process-wide gate.
++      ((ctx && ctx->IsRenderingContext2D())
++           ? ungoogled::CanvasNoiseEnabled()
++           : ungoogled::FingerprintNoiseEnabled())) {
++    // Per-site farbling: derive the seed from this canvas's eTLD+1.
++    const SecurityOrigin* origin =
++        exec_ctx ? exec_ctx->GetSecurityOrigin() : nullptr;
++    uint64_t effective_seed = ungoogled::GetFarbleSeed64(
++        origin ? origin->RegistrableDomain().Utf8() : std::string());
++    SkImageInfo image_info = SkImageInfo::Make(
++        image_bitmap->width(), image_bitmap->height(),
++        kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+ 
++    size_t row_bytes = image_info.minRowBytes();
++    size_t buffer_size = image_info.computeMinByteSize();
++
++    if (buffer_size > 0 && buffer_size <= partition_alloc::MaxDirectMapped()) {
++      std::vector<uint8_t> pixel_buffer(buffer_size);
++
++      PaintImage original_paint_image =
++          image_bitmap->PaintImageForCurrentFrame();
++      if (original_paint_image.readPixels(image_info, pixel_buffer.data(),
++                                          row_bytes, 0, 0)) {
++        // Apply fingerprint protection to the copy (originals untouched).
++        StaticBitmapImage::ShuffleSubchannelColorData(pixel_buffer.data(),
++                                                      image_info, 0, 0,
++                                                      effective_seed);
++
++        sk_sp<SkData> modified_data =
++            SkData::MakeWithCopy(pixel_buffer.data(), buffer_size);
++        if (modified_data) {
++          sk_sp<SkImage> modified_sk_image =
++              SkImages::RasterFromData(image_info, modified_data, row_bytes);
++          if (modified_sk_image) {
++            PaintImage modified_paint_image =
++                PaintImageBuilder::WithDefault()
++                    .set_id(PaintImage::GetNextId())
++                    .set_image(modified_sk_image,
++                               PaintImage::GetNextContentId())
++                    .TakePaintImage();
++            image_bitmap = StaticBitmapImage::Create(
++                modified_paint_image, image_bitmap->Orientation());
++          }
++        }
++      }
++    }
++  }
++  return image_bitmap;
++}
++
++}  // namespace
++
+ String HTMLCanvasElement::ToDataURLInternal(
+     const String& mime_type,
+     const double& quality,
+@@ -1318,88 +1413,9 @@
+       ImageEncoderUtils::ToEncodingMimeType(
+           mime_type, ImageEncoderUtils::kEncodeReasonToDataURL);
+ 
+-  scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(source_buffer);
+-  // canvas-bridge: replace the local snapshot with the remote render (skips
+-  // the local farble below; the bridge pixels are ground truth).
+-  bool from_bridge = false;
++  scoped_refptr<StaticBitmapImage> image_bitmap = PrepareCanvasExportBitmap(
++      Snapshot(source_buffer), RenderingContext(), GetExecutionContext());
+   if (image_bitmap) {
+-    std::vector<uint8_t> bridge_px;
+-    if (CanvasRenderingContext* ctx = RenderingContext();
+-        ctx && ctx->ReadBridgePixels(&bridge_px, image_bitmap->width(),
+-                                     image_bitmap->height())) {
+-      SkImageInfo bi = SkImageInfo::Make(
+-          image_bitmap->width(), image_bitmap->height(),
+-          kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+-      sk_sp<SkData> bd =
+-          SkData::MakeWithCopy(bridge_px.data(), bridge_px.size());
+-      if (sk_sp<SkImage> bimg =
+-              SkImages::RasterFromData(bi, bd, bi.minRowBytes())) {
+-        image_bitmap = StaticBitmapImage::Create(
+-            PaintImageBuilder::WithDefault()
+-                .set_id(PaintImage::GetNextId())
+-                .set_image(bimg, PaintImage::GetNextContentId())
+-                .TakePaintImage(),
+-            image_bitmap->Orientation());
+-        from_bridge = true;
+-      }
+-    }
+-  }
+-  if (image_bitmap) {
+-    // Fingerprint protection: modify a copy of the pixel data before
+-    // creating the ImageDataBuffer when the fingerprint switch is enabled.
+-    const base::CommandLine* command_line =
+-        base::CommandLine::ForCurrentProcess();
+-    if (!from_bridge && (command_line->HasSwitch(switches::kFingerprint) && !command_line->HasSwitch("cc-no-farble")) &&
+-        // clearcote: this snapshot path is rendering-context agnostic -- a WebGL canvas's
+-        // toDataURL() lands here too. Only the 2D case follows the canvas-noise toggle;
+-        // everything else stays on the process-wide gate.
+-        ((RenderingContext() && RenderingContext()->IsRenderingContext2D())
+-             ? ungoogled::CanvasNoiseEnabled()
+-             : ungoogled::FingerprintNoiseEnabled())) {
+-      // Per-site farbling: derive the seed from this canvas's eTLD+1.
+-      const SecurityOrigin* origin =
+-          GetExecutionContext() ? GetExecutionContext()->GetSecurityOrigin()
+-                                : nullptr;
+-      uint64_t effective_seed = ungoogled::GetFarbleSeed64(
+-          origin ? origin->RegistrableDomain().Utf8() : std::string());
+-      SkImageInfo image_info = SkImageInfo::Make(
+-          image_bitmap->width(), image_bitmap->height(),
+-          kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+-
+-      size_t row_bytes = image_info.minRowBytes();
+-      size_t buffer_size = image_info.computeMinByteSize();
+-
+-      if (buffer_size > 0 && buffer_size <= partition_alloc::MaxDirectMapped()) {
+-        std::vector<uint8_t> pixel_buffer(buffer_size);
+-
+-        PaintImage original_paint_image =
+-            image_bitmap->PaintImageForCurrentFrame();
+-        if (original_paint_image.readPixels(image_info, pixel_buffer.data(),
+-                                            row_bytes, 0, 0)) {
+-          // Apply fingerprint protection to the copy (originals untouched).
+-          StaticBitmapImage::ShuffleSubchannelColorData(pixel_buffer.data(),
+-                                                        image_info, 0, 0,
+-                                                        effective_seed);
+-
+-          sk_sp<SkData> modified_data =
+-              SkData::MakeWithCopy(pixel_buffer.data(), buffer_size);
+-          if (modified_data) {
+-            sk_sp<SkImage> modified_sk_image =
+-                SkImages::RasterFromData(image_info, modified_data, row_bytes);
+-            if (modified_sk_image) {
+-              PaintImage modified_paint_image =
+-                  PaintImageBuilder::WithDefault()
+-                      .set_id(PaintImage::GetNextId())
+-                      .set_image(modified_sk_image,
+-                                 PaintImage::GetNextContentId())
+-                      .TakePaintImage();
+-              image_bitmap = StaticBitmapImage::Create(
+-                  modified_paint_image, image_bitmap->Orientation());
+-            }
+-          }
+-        }
+-      }
+-    }
+ 
+     std::unique_ptr<ImageDataBuffer> data_buffer =
+         ImageDataBuffer::Create(image_bitmap);
+@@ -1510,7 +1526,8 @@
+           mime_type, ImageEncoderUtils::kEncodeReasonToBlobCallback);
+ 
+   CanvasAsyncBlobCreator* async_creator = nullptr;
+-  scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(kBackBuffer);
++  scoped_refptr<StaticBitmapImage> image_bitmap = PrepareCanvasExportBitmap(
++      Snapshot(kBackBuffer), RenderingContext(), GetExecutionContext());
+   if (image_bitmap) {
+     auto* options = ImageEncodeOptions::Create();
+     options->setType(ImageEncoderUtils::MimeTypeName(encoding_mime_type));
+--- a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
++++ b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
+@@ -6,11 +6,17 @@
+ 
+ #include <memory>
+ #include <utility>
++#include <vector>
+ 
++#include "base/allocator/partition_allocator/src/partition_alloc/partition_alloc_constants.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "cc/paint/paint_image_builder.h"
++#include "components/ungoogled/farble_seed.h"
++#include "components/ungoogled/ungoogled_switches.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
+@@ -55,7 +61,10 @@
+ #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
+ #include "third_party/blink/renderer/platform/supplementable.h"
++#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+ #include "third_party/blink/renderer/platform/wtf/math_extras.h"
++#include "third_party/skia/include/core/SkData.h"
++#include "third_party/skia/include/core/SkImage.h"
+ #include "third_party/skia/include/core/SkSurface.h"
+ #include "ui/gfx/geometry/skia_conversions.h"
+ 
+@@ -432,11 +441,76 @@
+   base::TimeTicks start_time = base::TimeTicks::Now();
+   scoped_refptr<StaticBitmapImage> image_bitmap = context_->GetImage();
+   if (image_bitmap) {
++    auto* execution_context = ExecutionContext::From(script_state);
++    bool from_bridge = false;
++    std::vector<uint8_t> bridge_px;
++    if (context_->ReadBridgePixels(&bridge_px, image_bitmap->width(),
++                                   image_bitmap->height())) {
++      SkImageInfo bi = SkImageInfo::Make(
++          image_bitmap->width(), image_bitmap->height(),
++          kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
++      sk_sp<SkData> bd =
++          SkData::MakeWithCopy(bridge_px.data(), bridge_px.size());
++      if (sk_sp<SkImage> bimg =
++              SkImages::RasterFromData(bi, bd, bi.minRowBytes())) {
++        image_bitmap = StaticBitmapImage::Create(
++            PaintImageBuilder::WithDefault()
++                .set_id(PaintImage::GetNextId())
++                .set_image(bimg, PaintImage::GetNextContentId())
++                .TakePaintImage(),
++            image_bitmap->Orientation());
++        from_bridge = true;
++      }
++    }
++    const base::CommandLine* command_line =
++        base::CommandLine::ForCurrentProcess();
++    if (!from_bridge &&
++        (command_line->HasSwitch(switches::kFingerprint) &&
++         !command_line->HasSwitch("cc-no-farble")) &&
++        (context_->IsRenderingContext2D()
++             ? ungoogled::CanvasNoiseEnabled()
++             : ungoogled::FingerprintNoiseEnabled())) {
++      const SecurityOrigin* origin =
++          execution_context ? execution_context->GetSecurityOrigin() : nullptr;
++      uint64_t effective_seed = ungoogled::GetFarbleSeed64(
++          origin ? origin->RegistrableDomain().Utf8() : std::string());
++      SkImageInfo image_info = SkImageInfo::Make(
++          image_bitmap->width(), image_bitmap->height(),
++          kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
++      size_t row_bytes = image_info.minRowBytes();
++      size_t buffer_size = image_info.computeMinByteSize();
++      if (buffer_size > 0 && buffer_size <= partition_alloc::MaxDirectMapped()) {
++        std::vector<uint8_t> pixel_buffer(buffer_size);
++        PaintImage original_paint_image =
++            image_bitmap->PaintImageForCurrentFrame();
++        if (original_paint_image.readPixels(image_info, pixel_buffer.data(),
++                                            row_bytes, 0, 0)) {
++          StaticBitmapImage::ShuffleSubchannelColorData(pixel_buffer.data(),
++                                                        image_info, 0, 0,
++                                                        effective_seed);
++          sk_sp<SkData> modified_data =
++              SkData::MakeWithCopy(pixel_buffer.data(), buffer_size);
++          if (modified_data) {
++            sk_sp<SkImage> modified_sk_image =
++                SkImages::RasterFromData(image_info, modified_data, row_bytes);
++            if (modified_sk_image) {
++              PaintImage modified_paint_image =
++                  PaintImageBuilder::WithDefault()
++                      .set_id(PaintImage::GetNextId())
++                      .set_image(modified_sk_image,
++                                 PaintImage::GetNextContentId())
++                      .TakePaintImage();
++              image_bitmap = StaticBitmapImage::Create(
++                  modified_paint_image, image_bitmap->Orientation());
++            }
++          }
++        }
++      }
++    }
+     auto* resolver = MakeGarbageCollected<ScriptPromiseResolver<Blob>>(
+         script_state, exception_state.GetContext());
+     CanvasAsyncBlobCreator::ToBlobFunctionType function_type =
+         CanvasAsyncBlobCreator::kOffscreenCanvasConvertToBlobPromise;
+-    auto* execution_context = ExecutionContext::From(script_state);
+     auto* async_creator = MakeGarbageCollected<CanvasAsyncBlobCreator>(
+         image_bitmap, options, function_type, start_time, execution_context,
+         resolver);
+--- a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
++++ b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
+@@ -135,12 +135,6 @@
+                                   const double& quality,
+                                   Vector<unsigned char>* encoded_image,
+                                   uint64_t effective_seed) const {
+-  const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+-  if ((command_line->HasSwitch(switches::kFingerprint) && !command_line->HasSwitch("cc-no-farble"))) {
+-    // shuffle subchannel color data within the pixmap, keyed by the per-site
+-    // seed threaded in from the caller (0 = global fallback).
+-    StaticBitmapImage::ShuffleSubchannelColorData(pixmap_.writable_addr(), pixmap_.info(), 0, 0, effective_seed);
+-  }
+   return ImageEncoder::Encode(encoded_image, pixmap_, mime_type, quality, effective_seed);
+ }
+ 

@@ -28,7 +28,7 @@ func asCodedWorkspaceError(err error, fallbackCode string, fallbackStatus int) e
 
 func validateProxyMetadata(name string, tags []string) (string, []string, error) {
 	trimmed := strings.TrimSpace(name)
-	if trimmed == "" || textLength(trimmed) > 100 {
+	if trimmed == "" || domain.UTF16Len(trimmed) > 100 {
 		return "", nil, fail("validation_error", "Proxy name must be 1 to 100 characters.", 400)
 	}
 	cleanTags := dedup(tags)
@@ -36,7 +36,7 @@ func validateProxyMetadata(name string, tags []string) (string, []string, error)
 		return "", nil, fail("validation_error", "Too many proxy tags (maximum 30).", 400)
 	}
 	for _, tag := range cleanTags {
-		if strings.TrimSpace(tag) == "" || textLength(tag) > 50 {
+		if strings.TrimSpace(tag) == "" || domain.UTF16Len(tag) > 50 {
 			return "", nil, fail("validation_error", "Proxy tags must be 1 to 50 characters.", 400)
 		}
 	}

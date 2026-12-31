@@ -39,7 +39,7 @@ func (b *image11Runtime) Stop(context.Context, string) ([]domain.RuntimeArtifact
 	return nil, nil
 }
 func (b *image11Runtime) Close() error { return nil }
-func (b *image11Runtime) ProfileEngines(context.Context, map[string]string) (map[string]domain.EngineAvailability, error) {
+func (b *image11Runtime) ProfileEngines(context.Context, map[string]domain.ProfileEngineRef) (map[string]domain.EngineAvailability, error) {
 	return map[string]domain.EngineAvailability{}, nil
 }
 func (b *image11Runtime) Screenshot(context.Context, string) ([]byte, error) {

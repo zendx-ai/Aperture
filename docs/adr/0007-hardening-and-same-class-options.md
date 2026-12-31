@@ -34,7 +34,7 @@ This architectural boundary reflects joint engineering consultations with Claude
 - Known physical and server-side limits remain explicit in Diagnostics (`IdentityReport.hardwareCoherence`) and product contracts:
   - GPU silicon model (for example rare GPUs on desktop Mac hardware), WebGL shader math/fill-rate timing, audio graph timing, and installed system fonts remain shared across profiles on the same host (and Linux worker remains observable as Xvfb/SwiftShader).
   - CDP `Input.dispatchMouseEvent` waits on renderer acknowledgment (`getCoalescedEvents().length == 1`, zero pressure/contact geometry).
-  - End-to-end TCP/TLS/WebRTC RTT physics against proxy hop latency, proxy exit OS/TCP signatures, and server-side account graphs (IP/ASN, payment/identity reuse, synchronized task timing across accounts) cannot be solved by browser-side spoofing; universal undetectability and account safety remain non-guarantees.
+  - End-to-end TCP/TLS/WebRTC RTT physics against proxy hop latency, proxy exit OS/TCP signatures, and server-side account graphs (IP/ASN, payment/identity reuse, synchronized task timing across accounts) cannot be solved by browser-side spoofing.
 
 ## Review provenance (2026-12-15)
 

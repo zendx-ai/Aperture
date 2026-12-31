@@ -20,7 +20,7 @@ import { availableParallelism, cpus, loadavg, platform, release, tmpdir } from "
 import { isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 
-const usage = `Usage: node scripts/benchmark-browser.mjs --baseline /absolute/aperture [--current /absolute/aperture] [--trials 7] [--chromium /absolute/chromium | --native-export /absolute/source-export [--current-native-export /absolute/other-export]] [--extended] [--live-rows] [--external-reads] [--smoke]
+const usage = `Usage: node scripts/benchmark-browser.mjs --baseline /absolute/aperture [--current /absolute/aperture] [--trials 7] [--chromium /absolute/chromium | --engine-export /absolute/source-export [--current-engine-export /absolute/other-export]] [--extended] [--live-rows] [--external-reads] [--smoke]
 JSON results go to stdout; progress goes to stderr. Smoke runs one measured trial per variant and is not performance evidence.`;
 const options = { trials: 7, smoke: false };
 for (let i = 2; i < process.argv.length; i++) {
@@ -39,31 +39,31 @@ for (let i = 2; i < process.argv.length; i++) {
       "--current",
       "--trials",
       "--chromium",
-      "--native-export",
-      "--current-native-export",
+      "--engine-export",
+      "--current-engine-export",
     ].includes(flag) ||
     !process.argv[i + 1]
   )
     throw new Error(usage);
   options[flag.slice(2)] = process.argv[++i];
 }
-const nativeExport = options["native-export"];
-const currentExport = options["current-native-export"];
+const selectedExport = options["engine-export"];
+const currentExport = options["current-engine-export"];
 const external = options["external-reads"];
 const paths = [
   options.baseline,
   options.current,
   options.chromium,
-  nativeExport,
+  selectedExport,
   currentExport,
 ].filter(Boolean);
 const routes = ["/form", "/rows"];
 if (external) routes.push("/rows");
-const engineId = nativeExport ? "native-fingerprint" : "chromium";
+const engineId = selectedExport ? "persona-chromium" : "chromium";
 if (
   !options.baseline ||
-  (nativeExport && options.chromium) ||
-  (currentExport && (!options.current || !nativeExport)) ||
+  (selectedExport && options.chromium) ||
+  (currentExport && (!options.current || !selectedExport)) ||
   !paths.every(isAbsolute)
 )
   throw new Error(usage);
@@ -211,7 +211,7 @@ async function command(v, input) {
   if (result.data?.lease) v.leases.set(result.data.lease.sessionId, result.data.lease);
   return result.data;
 }
-async function startVariant(label, binary, engineExport = nativeExport) {
+async function startVariant(label, binary, engineExport = selectedExport) {
   const dir = await mkdtemp(join(tmpdir(), "aperture-benchmark-"));
   await chmod(dir, 0o700);
   const env = Object.fromEntries(
@@ -289,10 +289,10 @@ async function startVariant(label, binary, engineExport = nativeExport) {
   report.variants.push(v.result);
   if (engineExport) {
     const receipt = JSON.parse(await readFile(join(engineExport, "build-receipt.json"), "utf8"));
-    const digest = receipt.buildId ?? receipt.bundleManifestSha256;
+    const digest = receipt.buildId;
     assert.match(digest, /^[a-f0-9]{64}$/);
     v.result.engineBuild = digest;
-    await promisify(execFile)(binary, ["setup-native-fingerprint", engineExport], {
+    await promisify(execFile)(binary, ["setup-persona-chromium", engineExport], {
       cwd: dir,
       env: { ...env, APERTURE_DATA_DIR: dir },
       timeout: 240000,
@@ -302,7 +302,7 @@ async function startVariant(label, binary, engineExport = nativeExport) {
   const state = await jsonRequest(v, "/api/state");
   const engine = state.engines?.find((item) => item.kind === engineId || item.id === engineId);
   if (!engine?.available) throw fail("engine_unavailable");
-  if (nativeExport && !engine.capabilities?.includes("canvas-text-variation"))
+  if (selectedExport && !engine.capabilities?.includes("canvas-text-variation"))
     throw fail("wrong_engine_capabilities");
   v.result.engine = { kind: engineId, version: engine.version, available: engine.available };
   for (const route of routes) {
@@ -317,7 +317,7 @@ async function startVariant(label, binary, engineExport = nativeExport) {
     const session = data.session;
     v.sessions.push(session.id);
     assert.equal(session.engine, engineId);
-    if (nativeExport) assert.equal(session.engineFamily, "native-fingerprint");
+    if (selectedExport) assert.equal(session.engineFamily, "persona-chromium");
     assert.equal(session.display, "headless");
     assert.equal(session.owner, v.client);
     assert.equal(data.lease?.owner, v.client);

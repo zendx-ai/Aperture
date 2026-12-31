@@ -30,15 +30,23 @@ Select a profile and open **Details → What sites see**. An inactive profile sh
 | Aligned | The limited consistency checks in the inspector found no contradiction. | Whether two profiles are distinguishable or linkable, or whether a service accepts them. |
 | Checked route | An echo request used a particular exit address at the time shown. | Where a later connection travelled or what a different service saw. |
 | Extension inventory | The local profile contains the listed software metadata. | Whether a site can observe any particular extension. |
+| Stealth check result | The isolated-world probe observed, missed or contradicted a specific local surface at the time shown. | Whether a website evaluates that surface, how it combines signals, or whether the session is accepted. |
 
 The [identity report implementation](../internal/browser/identity.go) labels values by source. The [display and identity contract](reference/commands.md#display-identity-and-geometry) describes the limits of context coverage and window measurements.
+
+## Reading the stealth surface audit
+
+A live report also carries `stealthAudit`: ordered local checks with `pass`, `warn`, `fail` or `info`, each naming the observed value and what it means. The audit extends the existing isolated-world identity probe. It reads surfaces a page script can query: the WebDriver flag, headless User-Agent tokens, live client-hint agreement, the Chromium runtime object, PDF plugins, Notification and Permissions agreement, hardware concurrency and memory, touch points, pointer and hover media, screen and window geometry, WebGL renderer, repeated Canvas readback, secure-context media devices, navigator language, resolved time zone and identity context coverage ([ADR 0013](adr/0013-stealth-audit-and-human-rhythm.md)).
+
+`fail` marks a local contradiction or an exposed automation tell in the probed context. `warn` marks a host-dependent signal or limit that deserves review, such as a frame-less window, software rendering on a native engine, missing plugins or a context coverage gap. `info` names surfaces that do not apply in the current context or remain host-authentic: audio graph output, installed fonts, GPU computation timing, and the Linux worker's Xvfb/SwiftShader environment. A summary counts only the checks in that observation. There is no score, no persistence, no third-party service and no reverse engineering of a website's detector. Passing checks do not show that a website accepts the session or that two profiles cannot be linked. Re-run the panel after changing display mode, proxy, locale or engine policy.
+
 
 ## Engine boundaries
 
 | Engine | What the profile controls | What can remain observable |
 | --- | --- | --- |
 | Standard native Chromium | Separate site state, locale, timezone, viewport, permissions and supported hardware settings. | The installed engine, operating system, host graphics and fonts. Canvas uses the engine default. |
-| Native Chromium with Canvas privacy | The native controls plus stable variation in Canvas text drawing for a given seed and build. | Native text measurements, other drawing operations, image encoding and actual graphics behavior. Two profiles can share the same rendering environment. |
+| `persona-chromium` | One coherent identity per profile, set inside the engine from its persona and seed. | The host network, account behavior and any trait the selected persona leaves on the host. Unless you choose otherwise, graphics stay those of the host GPU. |
 | Experimental Linux worker | A separate Linux browser environment using its fixed preset. | Linux and software graphics characteristics. Broad Canvas variation is disabled because it broke rendering in the pinned build. This engine has a separate sandbox and qualification risk. |
 
 The optional same-class setting on native engines limits selected reported values to the host class and varies headless display configuration. It does not provide another physical computer. The [native rendering evidence](rendering-validation.md) covers particular builds and fixtures. See the [worker notice](../docker/ENGINE-NOTICE.md) for its separate limitations.
@@ -66,6 +74,7 @@ The app runs target pages separately from the trusted interface. Agent credentia
 The private workspace contains sensitive data. The entire directory is not encrypted by Aperture. Protect access to the operating-system account, local files, profile copies and exports. A redacted diagnostics preview is a separate artifact with a narrower set of fields.
 
 A successful local test is evidence for the particular boundary it exercises. No detection percentage, guarantee of anonymity or account-safety claim follows. See [support and qualification](SUPPORT.md), [the command reference](reference/commands.md) and [validation history](VALIDATION.md).
+
 
 ## BYOK visual challenge solver
 

@@ -41,7 +41,7 @@
 
 | Isolated Identities | Built for AI Agents | Evidence Over Guesswork |
 | --- | --- | --- |
-| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (31 tools)**, **loopback HTTP (110 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
+| Every saved profile keeps separate cookies, storage, viewport, locale, timezone, proxy route, and checkpoint history. Ephemeral launch-time matching aligns timezone and `Intl` locale with the exit proxy without mutating saved settings. | Connect Codex, Claude Code, or any agent over **CLI**, **stdio MCP (40 tools)**, **loopback HTTP (118 commands)**, or exclusive **external CDP**. Scoped `read`, `run`, and `admin` tokens and bundled Agent Skills let agents run end-to-end without manual clicks. | Consequential actions go through **Proposals & Receipts**: local deduplication, postcondition checks, and explicit `uncertain` reconciliation instead of blind retries. Durable **Tasks & Runs** preserve provenance, partial coverage, and baseline diffs. |
 
 ---
 
@@ -72,6 +72,8 @@ Right-click a profile or select **⋯** to start, edit, duplicate or move it to 
 ### Page Loading and Overrides
 
 Open the arrow beside **Quick session** and choose **Save bandwidth**. To reuse a policy, choose **Page loading** in the profile editor. Keep image placeholders, skip audio and video, allow an important logo or block a matching request. Test any rule offline before saving.
+
+For text already present in the HTML, **Quick session → Minimal SSR** also skips scripts, styles, fonts and common analytics. Check the content you need before adopting it for recurring work. Review actual response compression under **Page files → Whole page traffic**, and inspect [public cache statistics](docs/page-loading.md#public-read-cache) in **Settings**.
 
 Open **Browser → Details → Page files** to see which requests used the most bandwidth. Copy a block rule for a single website, preview it and save it to a stopped profile. Agents can inspect the same list with `aperture cli files SESSION_ID --limit 20` and [apply a reviewed rule](docs/page-loading.md#block-one-file-with-the-cli).
 
@@ -128,8 +130,9 @@ On a participating test site, compare the original HTML or JavaScript with a loc
 | **Profiles & Fleet** | Persistent profiles with search, tags, groups, templates (`1–100` profile instantiation), CSV batch import, duplication, tracked bulk actions, Trash/restore/purge, cookie export/import (JSON & Netscape), encrypted portable ZIP archives, and disposable Quick sessions. |
 | **Proxies & Region Matching** | Save HTTP, HTTPS or SOCKS5 connections with encrypted credentials. [Require a fixed exit IP](docs/proxy-pools.md) per profile, check routes, import a list, or verify a country before launch. Native browsers use a local relay. The Linux worker uses its own relay. |
 | **Built-in Challenge Solver** | One capability-based runtime engine handles visible verification frames through profile metadata plus shared click, slider-drag and wait actions. Turnstile, DataDome, Vercel, reCAPTCHA, hCaptcha, AWS WAF, GeeTest, HUMAN, Tencent and Arkose profiles report `Session.challenge` as `detected`, `solving`, `solved` or `unresolved` with a label and bounded evidence ([ADR 0014](docs/adr/0014-built-in-challenge-solver.md)). An opt-in BYOK multimodal LLM fallback handles remaining image grids with normalized-coordinate actions and explicit `byok-llm`/model attribution; keys stay private (environment/file or the installed app's private workspace `challenge-llm.key`) and no external CAPTCHA merchant is called ([ADR 0017](docs/adr/0017-byok-llm-image-challenges.md)). Jigsaw sliders use pure-Go edge-template matching, press-and-hold controls use trusted timed holds, and CLI `challenge <session-id>` / MCP `aperture_challenge` inspect the same status ([ADR 0018](docs/adr/0018-spatial-drag-and-hold-capabilities.md)). External CAPTCHA providers, token injection and acceptance guarantees remain out of scope. |
-| **Multi-Engine Runtimes** | Regular **Native Chromium**, explicit source-built **Native Canvas Privacy** (Intel macOS, transform-safe Canvas text variation), and experimental **Docker Linux Worker** (`aperture/fingerprint:150.0.7871.186`). Actual engine capabilities and qualification are surfaced in the UI. |
-| **Input & Live Control** | `Fast`, `Natural`, and website-specific pacing rules; opt-in `human` motor persona and `same-class` hardware coherence ([ADR 0007](docs/adr/0007-hardening-and-same-class-options.md)); revocable leases, human takeover, Attention inbox, desktop notices, dialogs, uploads (`20 MiB`), managed downloads, PNG screenshots, and optional WebM recording. |
+| **Stealth Surface Self-Check** | Inspect labelled `pass`, `warn`, `fail` and `info` local checks for automation tells, cross-signal agreement and host limits from the isolated-world identity probe. This is a consistency self-check, not a detection score or a guarantee about a website. |
+| **Multi-Engine Runtimes** | Regular **Native Chromium**, source-built **Persona Chromium** (Intel macOS, experimental engine-level identity), and experimental **Docker Linux Worker** (`aperture/fingerprint:150.0.7871.186`). Actual engine capabilities and qualification are surfaced in the UI. |
+| **Input & Live Control** | `Fast`, `Natural`, and website-specific pacing rules; opt-in `human` motor persona with seeded session rhythm, fatigue, idle recovery and bounded distraction pauses, plus `same-class` hardware coherence ([ADR 0007](docs/adr/0007-hardening-and-same-class-options.md), [ADR 0013](docs/adr/0013-stealth-audit-and-human-rhythm.md)); revocable leases, human takeover, Attention inbox, desktop notices, dialogs, uploads (`20 MiB`), managed downloads, PNG screenshots, and optional WebM recording. |
 | **Observation & Automation** | Filtered/diff DOM observations, frame and open-shadow locators, 18 `BrowserAction` variants, `session.batch`, exact bindings, isolated-world `evaluate`, redacted console/network histories, interactive element picker, live SSE updates, and exclusive Playwright/Puppeteer CDP attachment. |
 | **Tasks, Collections & Recovery** | Versioned `portal-collect@1` Tasks and durable Runs with epoch fencing, pagination recovery, partial results, baseline comparisons, JSON/CSV/Markdown exports, Proposals/Receipts, manual reconciliation, checkpoints, and configurable retention pruning. |
 
@@ -160,7 +163,7 @@ flowchart LR
 
   subgraph Engines["Isolated Browser Processes"]
     CHR["Native Chrome (Regular)"]
-    CNV["Native Canvas Privacy (Intel macOS)"]
+    CNV["Persona Chromium (Intel macOS)"]
     WRK["Linux Worker (Docker · Xvfb)"]
   end
 
@@ -189,6 +192,7 @@ Open [GitHub Releases](https://github.com/zendx-ai/Aperture/releases) and choose
 | **Windows x64** | Extract `Aperture-…-Windows-x64-unsigned.zip`. Open **Aperture.exe** in the extracted folder. Keep the DLLs and the `runtime` folder beside it. |
 | **Intel Mac, macOS 15+** | Extract `Aperture-…-macOS-Intel-unsigned.zip` and open **Aperture.app**. The preview is unnotarized. |
 | **Apple silicon or Linux** | Use the CLI archive for your platform and architecture. It includes the local web interface. |
+| **Linux server or VPS, no desktop** | Extract the Linux archive and run `sudo ./aperture service install`. See the [server guide](docs/server.md). |
 
 The Windows app uses .NET Framework 4.8, the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and private workspace storage on local NTFS. Install Google Chrome for regular browser sessions. Choose **Practice workspace** to try a local example.
 
@@ -254,7 +258,7 @@ open release/Aperture.app
 | --- | --- | --- |
 | **Chrome for Testing** (explicit test use) | `npm run setup:browser` | Installs into private workspace storage; regular Chrome remains preferred for daily profiles. |
 | **Linux Fingerprint Worker** | `npm run setup:fingerprint` | Requires Docker Desktop. Builds `aperture/fingerprint:150.0.7871.186` with container-local proxy relay. Read [Engine Notice](docker/ENGINE-NOTICE.md) before redistribution. |
-| **Native Canvas Privacy** (Intel macOS) | `npm run setup:native-fingerprint -- /absolute/path/to/export` | Requires a verified local source-build export. See [Engine Build Guide](engine/README.md) and [Rendering Validation](docs/rendering-validation.md). |
+| **Persona Chromium** (Intel macOS) | `npm run setup:persona-chromium -- /absolute/path/to/export` | Requires a verified local source-build export. macOS asks for keychain access on first use; choose **Always Allow**. See the [engine guide](engine/README.md). |
 
 ---
 
@@ -278,7 +282,7 @@ This repository ships ready-to-use Agent Skills so coding agents can operate all
 
 | Skill | Purpose |
 | --- | --- |
-| [`.agents/skills/aperture-browser/SKILL.md`](.agents/skills/aperture-browser/SKILL.md) | End-to-end guide covering `doctor`, scope tiers, display rules, observe→act→verify→stop loop, idempotency, uncertainty recovery, [full CLI/HTTP recipes](.agents/skills/aperture-browser/references/full-feature-recipes.md), and [all 31 MCP tools](.agents/skills/aperture-browser/references/mcp-tools.md). |
+| [`.agents/skills/aperture-browser/SKILL.md`](.agents/skills/aperture-browser/SKILL.md) | End-to-end guide covering `doctor`, scope tiers, display rules, observe→act→verify→stop loop, idempotency, uncertainty recovery, [full CLI/HTTP recipes](.agents/skills/aperture-browser/references/full-feature-recipes.md), and [all 40 MCP tools](.agents/skills/aperture-browser/references/mcp-tools.md). |
 | [`.agents/skills/aperture-tasks/SKILL.md`](.agents/skills/aperture-tasks/SKILL.md) | Durable multi-page Tasks & Runs (`task.defaults`/`save`/`preview`/`archive`/`delete`, `run.start`/`repeat`/`resume`/`compare`/`export`/`delete`, pagination, and `session.bind`). |
 | [`docs/agents/aperture-cli/SKILL.md`](docs/agents/aperture-cli/SKILL.md) | Compact CLI-only quick-start reference. |
 
@@ -355,7 +359,7 @@ Use **Actions → Build and publish release binaries → Run workflow** to test 
 | [Page Loading and Overrides](docs/page-loading.md) | Save bandwidth, test a resource rule or preview local HTML and JavaScript changes |
 | [Agent coordination](docs/agents-setup.md#separate-windows-or-a-shared-session) | Independent browser windows, session handoff and cleanup guidance |
 | [Response evidence](docs/response-evidence.md) | Private exports, automatic Task archives and the offline reader |
-| [Command Reference](docs/reference/commands.md) | All 110 commands, 18 browser actions, and 31 MCP tool mappings |
+| [Command Reference](docs/reference/commands.md) | All 118 commands, 18 browser actions, and 40 MCP tool mappings |
 | [Architecture](docs/ARCHITECTURE.md) & [ADRs](docs/adr/) | Subsystem responsibilities and accepted design decisions |
 | [Feature Coverage](docs/FEATURES.md) & [Support Matrix](docs/SUPPORT.md) | Source status, engine capabilities, and qualification limits |
 | [Privacy Boundaries](docs/privacy-boundaries.md) | What stays isolated vs what websites can still observe |

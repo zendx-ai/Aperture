@@ -20,6 +20,8 @@ import (
 )
 
 type running struct {
+	virtual                *virtualDisplay
+	publicProof            atomic.Pointer[publicReadProof]
 	loading                *loadingController
 	trimMu                 sync.Mutex
 	trimScratch            []refAge // cleared before releasing trimMu
@@ -46,6 +48,8 @@ type running struct {
 	launched               bool
 	humanWindow            bool
 	input                  domain.RuntimeLaunch
+	behavior               naturalRhythm
+	loadingMu              sync.RWMutex
 	browser                *rod.Browser
 	cdpEndpoint            string
 	launcher               *launcher.Launcher
@@ -59,6 +63,7 @@ type running struct {
 	recorded               []domain.RuntimeArtifact
 	ownerSaved             bool
 	proxyRelay             *proxyrelay.Relay
+	androidForward         *androidForwardHandle
 	identity               *nativeIdentity
 	browserContextID       proto.BrowserBrowserContextID
 	stopping               bool
@@ -82,6 +87,7 @@ type running struct {
 	previewFrames          []previewFrameSnapshot
 	screencast             *screencastState
 	screencastEpoch        atomic.Uint64
+	inputBatchUnsupported  atomic.Bool
 }
 
 type previewFrameSnapshot struct {
@@ -281,8 +287,8 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 		s.lastMemory = time.Now()
 	}
 	s.mu.Unlock()
-	if s.loading != nil && s.loading.overrides != nil {
-		metrics.ActiveOverrides = s.loading.overrides.enabledCount()
+	if loading := s.currentLoading(); loading != nil && loading.overrides != nil {
+		metrics.ActiveOverrides = loading.overrides.enabledCount()
 	}
 	// Map iteration order changes between reads. Window commands and the
 	// tab strip must agree on which surviving tab is next.
@@ -310,7 +316,7 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 				metrics.MemorySource = "Docker memory unavailable"
 			}
 		} else {
-			metrics.MemoryMB = nativeMemory(measure, s.browser)
+			metrics.MemoryMB, metrics.PhysicalFootprintMB = nativeMemory(measure, s.browser)
 			metrics.MemorySource = "Browser process RSS sum; shared pages may be counted more than once"
 			if metrics.MemoryMB == nil {
 				metrics.MemorySource = "Native browser memory unavailable"
@@ -319,6 +325,7 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 		s.mu.Lock()
 		s.metrics.MemoryMB = metrics.MemoryMB
 		s.metrics.MemorySource = metrics.MemorySource
+		s.metrics.PhysicalFootprintMB = metrics.PhysicalFootprintMB
 		s.mu.Unlock()
 	}
 	var pageID *string
@@ -331,15 +338,15 @@ func (r *Runtime) Info(ctx context.Context, id string) (domain.RuntimeSessionInf
 	return domain.RuntimeSessionInfo{RuntimeEnabled: runtimeEnabled, RuntimeEnabledReason: runtimeReason, Challenge: s.challengeSnapshot(), Identity: coverage, Geometry: geometry, Version: s.version, EngineFamily: s.enginePolicy.Family, Qualification: s.enginePolicy.qualification(), KeychainMode: s.enginePolicy.KeychainMode, Pages: pages, ActivePageID: pageID, Metrics: metrics, Recording: recording}, nil
 }
 
-func nativeMemory(ctx context.Context, b *rod.Browser) *float64 {
+func nativeMemory(ctx context.Context, b *rod.Browser) (*float64, *float64) {
 	if b == nil || runtime.GOOS == "windows" {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	info, e := (proto.SystemInfoGetProcessInfo{}).Call(b.Context(ctx))
 	if e != nil {
-		return nil
+		return nil, nil
 	}
 	pids := []int{}
 	for _, process := range info.ProcessInfo {
@@ -348,20 +355,20 @@ func nativeMemory(ctx context.Context, b *rod.Browser) *float64 {
 		}
 	}
 	if len(pids) == 0 {
-		return nil
+		return nil, nil
 	}
 	n, ok := processResidentKB(ctx, pids)
 	if !ok || n <= 0 {
-		return nil
+		return nil, nil
 	}
 	v := math.Round(n/1024*100) / 100
-	return &v
+	return &v, processFootprintMB(ctx, pids)
 }
 
 func (s *running) worker() bool { return s.input.Profile.Engine == "fingerprint" }
 
 func (s *running) shouldActivateTab() bool {
-	return s.worker() || s.input.Display == domain.DisplayHeadless
+	return s.worker() || s.virtual != nil || s.input.Display == domain.DisplayHeadless
 }
 
 func (s *running) browserURL(u string) string {

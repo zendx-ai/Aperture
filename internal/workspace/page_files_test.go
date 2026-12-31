@@ -58,6 +58,9 @@ func TestPageFileAccountingAcrossDisplayLimit(t *testing.T) {
 	if got.Totals != want {
 		t.Fatalf("totals got %+v, want %+v", got.Totals, want)
 	}
+	if got.TotalEncodedBytes != (domain.TotalEncodedBytes{Known: 17, LowerBound: 17, Pending: 1, Unknown: 1, Complete: false}) {
+		t.Fatalf("totalEncodedBytes contract = %+v", got.TotalEncodedBytes)
+	}
 	image := got.ByResource["image"]
 	script := got.ByResource["script"]
 	if len(got.ByResource) != 3 || image.Encoded.KnownCount != 2 || image.Decoded.MeasuredBytes != 40 || image.Encoded.Complete ||
@@ -183,5 +186,33 @@ func TestPageFilesWaitHonorsCancellation(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("file wait ignored cancellation")
+	}
+}
+
+func TestPageFilesContentEncodingTotalsCoverMatchesBeforeLimit(t *testing.T) {
+	for _, dropped := range []int64{0, 2} {
+		w, read := fileTestWorkspace(t, func() *domain.PageFiles {
+			return &domain.PageFiles{DroppedEvents: dropped, Items: []domain.PageFile{
+				{URL: "match-a", Status: 200, ContentKind: "html", Outcome: "loaded", ContentEncoding: "gzip", TransferBytes: new(int64(20)), BodyBytes: new(int64(100))},
+				{URL: "match-b", Status: 200, ContentKind: "json", Outcome: "loaded", ContentEncoding: "gzip", TransferBytes: new(int64(10)), BodyBytes: new(int64(50))},
+				{URL: "match-c", Outcome: "loaded", ContentEncoding: "identity", TransferBytes: new(int64(5))},
+				{URL: "match-d", Outcome: "failed"},
+				{URL: "other", Outcome: "loaded", ContentEncoding: "br", TransferBytes: new(int64(999))},
+			}}
+		})
+		read.Find, read.Limit = "match", new(1)
+		got := run(t, w, read, agent).Data.Files
+		gzip := got.ByContentEncoding["gzip"]
+		if got.ByContentKind["json"].Encoded.KnownBytes != 10 || got.ByContentKind["html"].Decoded.MeasuredBytes != 100 ||
+			got.ByHTTPStatus["200"].Encoded.KnownCount != 2 || got.ByHTTPStatus["200"].Encoded.Complete != (dropped == 0) {
+			t.Fatal("content or status groups lost a matching row or evidence gap")
+		}
+		if len(got.ByContentEncoding) != 3 || gzip.Encoded.KnownBytes != 30 || gzip.Encoded.KnownCount != 2 || gzip.Decoded.MeasuredBytes != 150 || gzip.Encoded.Complete != (dropped == 0) || !got.Truncated || got.Matched != 4 {
+			t.Fatalf("snapshot: %+v", got)
+		}
+		unknown := got.ByContentEncoding["unknown"]
+		if unknown.FailedCount != 1 || unknown.Encoded.UnknownFinishedCount != 1 || unknown.Encoded.Complete {
+			t.Fatalf("unknown: %+v", unknown)
+		}
 	}
 }

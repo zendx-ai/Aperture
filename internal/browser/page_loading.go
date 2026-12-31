@@ -3,7 +3,9 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
+	"time"
 
 	"aperture/internal/domain"
 	"github.com/go-rod/rod"
@@ -15,15 +17,52 @@ import (
 const placeholderImage = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90" viewBox="0 0 160 90"><rect width="160" height="90" fill="currentColor" opacity=".05"/><path d="M65 54l10-13 7 7 6-9 9 15z" fill="currentColor" opacity=".14"/></svg>`
 
 type loadingController struct {
-	overrides *pageOverrides
-	policy    *domain.LoadingPolicy
-	missed    missedFileDecisions
-	patterns  []*proto.FetchRequestPattern
-	style     string
-	slots     chan struct{}
+	overrides       *pageOverrides
+	policy          *domain.LoadingPolicy
+	missed          missedFileDecisions
+	patterns        []*proto.FetchRequestPattern
+	style           string
+	slots           chan struct{}
+	proxied         bool
+	directSlots     chan struct{}
+	directTransport *http.Transport
+}
+
+func (s *running) currentLoading() *loadingController {
+	s.loadingMu.RLock()
+	defer s.loadingMu.RUnlock()
+	return s.loading
+}
+
+func (s *running) setLoading(c *loadingController) {
+	s.loadingMu.Lock()
+	s.loading = c
+	s.loadingMu.Unlock()
+}
+
+func (s *running) hasActiveRequestInterception() bool {
+	c := s.currentLoading()
+	return c != nil && len(c.patterns) > 0
+}
+
+// shouldUseNativeImageBlock returns true on persona-chromium when the profile
+// only blocks images natively without placeholders, custom rules, or overrides,
+// avoiding CDP Fetch.enable IPC latency tells.
+func shouldUseNativeImageBlock(engine domain.EngineKind, settings *domain.PageLoading) bool {
+	if engine != domain.EngineChromiumPersona || settings == nil {
+		return false
+	}
+	if settings.Images != "block" || settings.BlockMedia || settings.BlockAnalytics || settings.HasDirectStatic() || settings.OverrideOrigin != "" || len(settings.Rules) > 0 || len(settings.Hide) > 0 {
+		return false
+	}
+	return true
 }
 
 func newLoadingController(settings *domain.PageLoading) (*loadingController, error) {
+	return newLoadingControllerForSession(settings, false, nil)
+}
+
+func newLoadingControllerForSession(settings *domain.PageLoading, proxied bool, directTransport *http.Transport) (*loadingController, error) {
 	policy, err := settings.Compile()
 	if err != nil {
 		return nil, failure("validation_error", err.Error())
@@ -31,13 +70,24 @@ func newLoadingController(settings *domain.PageLoading) (*loadingController, err
 	if policy == nil {
 		return nil, nil
 	}
-	c := &loadingController{policy: policy, slots: make(chan struct{}, 32)}
+	c := &loadingController{
+		policy:  policy,
+		slots:   make(chan struct{}, 32),
+		proxied: proxied,
+	}
+	if proxied && policy.HasDirectStatic() {
+		if directTransport == nil {
+			directTransport = newDirectStaticTransport(nil)
+		}
+		c.directTransport = directTransport
+		c.directSlots = make(chan struct{}, directStaticConcurrency)
+	}
 	for _, kind := range []proto.NetworkResourceType{
 		proto.NetworkResourceTypeImage, proto.NetworkResourceTypeMedia, proto.NetworkResourceTypeScript,
 		proto.NetworkResourceTypeStylesheet, proto.NetworkResourceTypeFont, proto.NetworkResourceTypeXHR, proto.NetworkResourceTypeFetch,
 		proto.NetworkResourceTypeOther,
 	} {
-		if policy.Filters(strings.ToLower(string(kind))) {
+		if policy.FiltersForSession(strings.ToLower(string(kind)), proxied) {
 			for _, scheme := range []string{"https://*", "http://*"} {
 				c.patterns = append(c.patterns, &proto.FetchRequestPattern{URLPattern: scheme, ResourceType: kind, RequestStage: proto.FetchRequestStageRequest})
 			}
@@ -46,7 +96,7 @@ func newLoadingController(settings *domain.PageLoading) (*loadingController, err
 	if settings.OverrideOrigin != "" {
 		c.overrides = newPageOverrides(settings.OverrideOrigin)
 		for _, kind := range []proto.NetworkResourceType{proto.NetworkResourceTypeDocument, proto.NetworkResourceTypeScript} {
-			if !policy.Filters(strings.ToLower(string(kind))) {
+			if !policy.FiltersForSession(strings.ToLower(string(kind)), proxied) {
 				c.patterns = append(c.patterns, &proto.FetchRequestPattern{URLPattern: settings.OverrideOrigin + "/*", ResourceType: kind, RequestStage: proto.FetchRequestStageRequest})
 			}
 		}
@@ -78,7 +128,7 @@ func (c *loadingController) install(client targetSession) error {
 }
 
 func (s *running) loadingPaused(ctx context.Context, msg *rod.Message, diagnostics chan queuedDiagnostic) {
-	c := s.loading
+	c := s.currentLoading()
 	if c == nil {
 		return
 	}
@@ -107,7 +157,10 @@ func (s *running) loadingSite(session proto.TargetSessionID) string {
 }
 
 func (s *running) handleLoadingPause(client targetSession, event *proto.FetchRequestPaused, diagnostics chan<- queuedDiagnostic) {
-	c := s.loading
+	c := s.currentLoading()
+	if c == nil {
+		return
+	}
 	response := event.ResponseStatusCode != nil || event.ResponseErrorReason != ""
 	var epoch uint64
 	var checkResponse bool
@@ -119,6 +172,39 @@ func (s *running) handleLoadingPause(client targetSession, event *proto.FetchReq
 				site = s.loadingSite(client.id)
 			}
 			decision = c.policy.Decide(strings.ToLower(string(event.ResourceType)), req.Method, req.URL, site)
+		}
+		if decision.Action == "direct" {
+			if !c.proxied || c.directSlots == nil || (c.overrides != nil && event.ResourceType == proto.NetworkResourceTypeScript && offeredURL(c.overrides.origin, req.URL)) {
+				decision = domain.LoadingDecision{Action: "allow"}
+			} else {
+				var evidence queuedDiagnostic
+				if diagnostics != nil && event.NetworkID != "" {
+					evidence = queuedDiagnostic{page: s.diagnosticLocation(client.id).page, requestID: string(event.NetworkID)}
+					evidence.decision.Action = "unconfirmed"
+					s.recordFileDecision(diagnostics, evidence)
+				}
+				select {
+				case c.directSlots <- struct{}{}:
+					go func() {
+						defer func() { <-c.directSlots }()
+						s.resolveDirectStatic(client, c, event, diagnostics, evidence)
+					}()
+				default:
+					s.mu.Lock()
+					s.metrics.DirectStaticErrors++
+					s.mu.Unlock()
+					if evidence.page != "" {
+						evidence.decision = domain.LoadingDecision{}
+						evidence.clearDecision = true
+						s.recordFileDecision(diagnostics, evidence)
+					}
+					wait := client.send(proto.FetchContinueRequest{RequestID: event.RequestID})
+					ctx, cancel := context.WithTimeout(client.ctx, targetCallTimeout)
+					_ = wait(ctx)
+					cancel()
+				}
+				return
+			}
 		}
 		if c.overrides != nil && req.Method == "GET" && (event.ResourceType == proto.NetworkResourceTypeDocument || event.ResourceType == proto.NetworkResourceTypeScript) {
 			key := offeredRequest{client.id, event.NetworkID, req.URL, strings.ToLower(string(event.ResourceType))}
@@ -167,20 +253,27 @@ func (s *running) recordFileDecision(queue chan<- queuedDiagnostic, event queued
 	if event.page == "" {
 		return
 	}
+	c := s.currentLoading()
+	if c == nil {
+		return
+	}
 	select {
 	case queue <- event:
 	default:
 		if event.decision.Action == "unconfirmed" {
 			// Do not wait for the diagnostic worker on the browser event loop.
 			// A dropped acknowledgement already has an unconfirmed marker.
-			s.loading.missed.record(event.page, event.requestID)
+			c.missed.record(event.page, event.requestID)
 		}
 		s.diagnosticNetworkDrops.Add(1)
 	}
 }
 
 func (s *running) resolveLoading(client targetSession, event *proto.FetchRequestPaused, decision domain.LoadingDecision, edit *overrideSource, inspect, overflow bool) bool {
-	c := s.loading
+	c := s.currentLoading()
+	if c == nil {
+		return false
+	}
 	id := event.RequestID
 	var wait func(context.Context) error
 	if edit != nil {
@@ -226,4 +319,138 @@ func (s *running) resolveLoading(client targetSession, event *proto.FetchRequest
 		s.metrics.BlockedRequests++
 	}
 	return err == nil && !overflow
+}
+
+func (s *running) resolveDirectStatic(client targetSession, c *loadingController, event *proto.FetchRequestPaused, diagnostics chan<- queuedDiagnostic, evidence queuedDiagnostic) {
+	outcome := fetchDirectStatic(client.ctx, c.directTransport, c.policy, event.Request, event.ResourceType)
+	id := event.RequestID
+	switch {
+	case outcome.fulfill:
+		wait := client.send(proto.FetchFulfillRequest{
+			RequestID:       id,
+			ResponseCode:    outcome.statusCode,
+			ResponseHeaders: outcome.headers,
+			Body:            outcome.body,
+		})
+		ctx, cancel := context.WithTimeout(client.ctx, directStaticFulfillTimeout)
+		err := wait(ctx)
+		cancel()
+		if err != nil {
+			if client.ctx.Err() == nil {
+				_ = (proto.FetchFailRequest{RequestID: id, ErrorReason: proto.NetworkErrorReasonAborted}).Call(client)
+				s.mu.Lock()
+				s.metrics.DirectStaticErrors++
+				s.metrics.LoadingErrors++
+				s.mu.Unlock()
+			}
+			return
+		}
+		bytesLen := int64(len(outcome.body))
+		s.mu.Lock()
+		s.metrics.DirectStaticRequests++
+		s.metrics.DirectStaticBytes += bytesLen
+		s.mu.Unlock()
+		if evidence.page != "" {
+			evidence.decision = domain.LoadingDecision{Action: "direct"}
+			evidence.directBytes = bytesLen
+			s.recordFileDecision(diagnostics, evidence)
+		}
+	case outcome.failClosed:
+		if client.ctx.Err() == nil {
+			s.mu.Lock()
+			s.metrics.DirectStaticErrors++
+			s.mu.Unlock()
+		}
+		wait := client.send(proto.FetchFailRequest{RequestID: id, ErrorReason: proto.NetworkErrorReasonBlockedByClient})
+		ctx, cancel := context.WithTimeout(client.ctx, targetCallTimeout)
+		_ = wait(ctx)
+		cancel()
+		if evidence.page != "" {
+			evidence.decision = domain.LoadingDecision{}
+			evidence.clearDecision = true
+			s.recordFileDecision(diagnostics, evidence)
+		}
+	default:
+		if client.ctx.Err() == nil {
+			s.mu.Lock()
+			s.metrics.DirectStaticErrors++
+			s.mu.Unlock()
+		}
+		if evidence.page != "" {
+			evidence.decision = domain.LoadingDecision{}
+			evidence.clearDecision = true
+			s.recordFileDecision(diagnostics, evidence)
+		}
+		wait := client.send(proto.FetchContinueRequest{RequestID: id})
+		ctx, cancel := context.WithTimeout(client.ctx, targetCallTimeout)
+		_ = wait(ctx)
+		cancel()
+	}
+}
+
+// SetPageLoading updates the session-level request policy without restarting
+// the browser. Existing documents keep their parsed state; new requests and
+// subsequent navigations use the new policy. Fetch patterns are reinstalled on
+// every existing frame target, and an empty policy disables the interceptor.
+func (r *Runtime) SetPageLoading(ctx context.Context, id string, settings *domain.PageLoading) (*domain.PageLoading, error) {
+	s, err := r.get(id)
+	if err != nil {
+		return nil, err
+	}
+	if s.input.Profile.StrictProxy && settings.HasDirectStatic() {
+		return nil, failure("strict_proxy_conflict", "directStatic cannot be enabled while strictProxy is true because direct static fetches bypass the assigned proxy and reveal the host IP.")
+	}
+	controller, err := newLoadingControllerForSession(settings, s.input.Proxy != nil, r.directStaticTransportForSession())
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	ids := map[proto.TargetSessionID]bool{}
+	for targetID, t := range s.targetSessions {
+		if t.included && t.info != nil && (t.info.Type == "page" || t.info.Type == "iframe") {
+			ids[targetID] = true
+		}
+	}
+	for _, p := range s.pages {
+		if p != nil && p.page != nil {
+			ids[p.page.SessionID] = true
+		}
+	}
+	s.mu.Unlock()
+	prev := s.currentLoading()
+	// Publish the controller BEFORE enabling Fetch on any frame so an immediate
+	// Fetch.requestPaused event never sees a nil controller and strands a request.
+	s.setLoading(controller)
+	updated := make([]proto.TargetSessionID, 0, len(ids))
+	for sessionID := range ids {
+		client := targetSession{s, sessionID, ctx}
+		if controller != nil && len(controller.patterns) > 0 {
+			if err := (proto.FetchEnable{Patterns: controller.patterns}).Call(client); err != nil {
+				// Roll back controller and already-updated targets to prev.
+				s.setLoading(prev)
+				rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+				for _, prevID := range updated {
+					rc := targetSession{s, prevID, rollbackCtx}
+					if prev != nil && len(prev.patterns) > 0 {
+						_ = (proto.FetchEnable{Patterns: prev.patterns}).Call(rc)
+					} else {
+						_ = (proto.FetchDisable{}).Call(rc)
+					}
+				}
+				cancel()
+				return nil, failure("page_loading_failed", "Could not apply the updated request rules to an existing frame.")
+			}
+		} else {
+			_ = (proto.FetchDisable{}).Call(client)
+		}
+		if controller != nil && controller.style != "" {
+			_, _ = (proto.PageAddScriptToEvaluateOnNewDocument{WorldName: "aperture-page-styles", Source: controller.style, RunImmediately: false}).Call(client)
+		}
+		updated = append(updated, sessionID)
+	}
+	if settings == nil {
+		return nil, nil
+	}
+	copy := *settings
+	return &copy, nil
 }

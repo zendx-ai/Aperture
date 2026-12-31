@@ -25,6 +25,7 @@ import (
 
 	"aperture/internal/buildinfo"
 	"aperture/internal/domain"
+	"aperture/internal/persona"
 	"aperture/internal/uploads"
 	"aperture/internal/workspace"
 
@@ -183,6 +184,13 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")
 	if isLab {
 		s.lab.Handle(w, r)
+		return
+	}
+	if r.URL.Path == "/capture-kit" && r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-ancestors 'none'")
+		_, _ = w.Write([]byte(persona.CaptureKitHTML()))
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/cdp/") {
@@ -787,6 +795,10 @@ func writeWorkspaceError(w http.ResponseWriter, err error) {
 		status = 500
 	}
 	inner := map[string]any{"code": code, "message": message}
+	var withStage interface{ StageValue() string }
+	if errors.As(err, &withStage) && withStage.StageValue() != "" {
+		inner["stage"] = withStage.StageValue()
+	}
 	details := map[string]any{}
 	var field interface{ FieldPathValue() string }
 	if errors.As(err, &field) && field.FieldPathValue() != "" {
@@ -801,6 +813,10 @@ func writeWorkspaceError(w http.ResponseWriter, err error) {
 	}
 	if errors.As(err, &mismatch) && mismatch.ProxyIPMismatchValue() != nil {
 		details["proxyIpMismatch"] = mismatch.ProxyIPMismatchValue()
+	}
+	var withHealth interface{ HealthValue() *domain.SessionHealth }
+	if errors.As(err, &withHealth) && withHealth.HealthValue() != nil {
+		details["health"] = withHealth.HealthValue()
 	}
 	if len(details) > 0 {
 		inner["details"] = details

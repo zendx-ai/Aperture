@@ -105,6 +105,25 @@ func TestCapacityCLIReadsOnceOrWaitsWithBackoff(t *testing.T) {
 	}
 }
 
+func TestCapacityCLIWaitSucceedsImmediatelyWhenUnlimited(t *testing.T) {
+	var calls atomic.Int32
+	client := newCapacityTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"capacity":{"unlimited":true,"max":0,"active":2,"reserved":2,"available":0,"holders":[{"sessionId":"s1","status":"running"},{"sessionId":"s2","status":"running"}]}}`)
+	})
+	var out bytes.Buffer
+	if err := runCapacity(t.Context(), client, []string{"--wait-ms", "1500"}, &out); err != nil {
+		t.Fatalf("unlimited capacity wait failed: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("unlimited capacity wait polled %d times, want 1", calls.Load())
+	}
+	var capacity domain.WorkspaceCapacity
+	if err := json.Unmarshal(out.Bytes(), &capacity); err != nil || !capacity.Unlimited || capacity.Reserved != 2 {
+		t.Fatalf("unexpected unlimited capacity output: %s, %v", &out, err)
+	}
+}
+
 func TestCapacityCLITimeoutAndCancellation(t *testing.T) {
 	t.Run("occupied", func(t *testing.T) {
 		client := newCapacityTestClient(t, func(w http.ResponseWriter, _ *http.Request) {

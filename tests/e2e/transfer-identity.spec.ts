@@ -27,6 +27,7 @@ test("cookie export/import, CSV preview import, archive export/import, and what 
     "session.start",
   );
   await expect(whatSitesSee).toContainText("launch navigator.userAgentData", { timeout: 30_000 });
+  await expect(whatSitesSee).toContainText("Stealth surface (", { timeout: 30_000 });
   await expect(whatSitesSee).not.toContainText("configured, not observed");
   const livePanelText = await whatSitesSee.innerText();
   expect(livePanelText).not.toContain("HeadlessChrome");

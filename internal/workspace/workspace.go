@@ -24,7 +24,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf16"
 
 	"aperture/internal/domain"
 	"aperture/internal/privatefs"
@@ -36,6 +35,7 @@ import (
 
 type Error struct {
 	Lease       *domain.Lease             `json:"lease,omitempty"`
+	Stage       string                    `json:"stage,omitempty"`
 	URL         string                    `json:"url,omitempty"`
 	CanStart    bool                      `json:"canStart,omitempty"`
 	Code        string                    `json:"code"`
@@ -47,6 +47,7 @@ type Error struct {
 }
 
 func (e *Error) LeaseValue() *domain.Lease       { return e.Lease }
+func (e *Error) StageValue() string              { return e.Stage }
 func (e *Error) BatchValue() *domain.BatchResult { return e.Batch }
 func (e *Error) BlockersValue() []domain.Blocker {
 	if e.Details == nil {
@@ -72,6 +73,12 @@ func (e *Error) ProxyIPMismatchValue() *domain.ProxyIPMismatch {
 		return nil
 	}
 	return e.Details.ProxyIPMismatch
+}
+func (e *Error) HealthValue() *domain.SessionHealth {
+	if e.Details == nil {
+		return nil
+	}
+	return e.Details.Health
 }
 
 func hasErrorCode(err error, code string) bool {
@@ -111,7 +118,9 @@ var runtimeErrorPolicies = map[string]runtimeErrorPolicy{
 	"action_cancelled": {409, true}, "validation_error": {400, true}, "lease_required": {403, true},
 	"stale_lease": {409, true}, "control_busy": {409, true}, "frame_out_of_scope": {403, true},
 	"display_unsupported": {409, true},
-	"not_implemented":     {501, true}, "wait_timeout": {408, true},
+	"display_unavailable": {409, true}, "sandbox_unavailable": {409, true},
+	"browser_libraries_missing": {409, true},
+	"not_implemented":           {501, true}, "wait_timeout": {408, true},
 	"option_not_found": {409, true}, "dialog_open": {409, true},
 	"stale_dialog":     {409, true},
 	"evaluation_error": {400, false}, "serialization_error": {400, false},
@@ -176,6 +185,10 @@ func asError(err error) *Error {
 				}
 				var repair interface{ PreferenceRepairValue() bool }
 				if code != "engine_launch_failed" || !errors.As(err, &repair) || !repair.PreferenceRepairValue() {
+					if code == "engine_launch_failed" && message != safe {
+						// The public message stays general; the log names the cause.
+						log.Printf("browser launch failed: %s", domain.RedactText(message))
+					}
 					message = safe
 				}
 				var scope interface{ ScopeDiagnosticValue() domain.ScopeDiagnostic }
@@ -186,6 +199,10 @@ func asError(err error) *Error {
 				}
 			}
 			problem := fail(code, message, status)
+			var withStage interface{ StageValue() string }
+			if errors.As(err, &withStage) {
+				problem.Stage = withStage.StageValue()
+			}
 			var withBlockers interface{ BlockersValue() []domain.Blocker }
 			if errors.As(err, &withBlockers) && len(withBlockers.BlockersValue()) > 0 {
 				problem.Details = &domain.ValidationDetails{Blockers: withBlockers.BlockersValue()}
@@ -213,13 +230,6 @@ func canonicalJSON(v any) []byte {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
-func textLength(s string) int {
-	n := 0
-	for _, r := range s {
-		n += utf16.RuneLen(r)
-	}
-	return n
-}
 func defaultMetrics() domain.SessionMetrics {
 	return domain.SessionMetrics{MemorySource: "unavailable"}
 }
@@ -308,6 +318,7 @@ type Workspace struct {
 	screencastMu        sync.Mutex
 	screencastViewers   map[string]*ScreencastSession
 	clock               func() time.Time
+	syncSleep           func(context.Context, time.Duration) error
 	runMu               sync.Mutex
 	runWorkers          map[string]*runWorker
 	bulkWorkers         map[string]*bulkWorker
@@ -498,6 +509,9 @@ func New(dataDir string, runtime domain.BrowserRuntime) (*Workspace, error) {
 					defer done()
 					if err := w.runScheduledRetention(schedCtx, w.nowTime()); err != nil && !errors.Is(err, context.Canceled) {
 						log.Printf("scheduled retention failed: %s", domain.RedactText(err.Error()))
+					}
+					if _, err := w.TickSchedules(schedCtx, w.nowTime()); err != nil && !errors.Is(err, context.Canceled) {
+						log.Printf("schedule tick failed: %s", domain.RedactText(err.Error()))
 					}
 				}()
 			}
@@ -946,17 +960,17 @@ func strict(raw json.RawMessage, out any) error {
 	allowedNullPath := func(path string) bool {
 		switch out.(type) {
 		case *domain.ProfileInput:
-			return path == "proxyId" || path == "proxyLine" || path == "expectedProxyIp" || path == "groupId" || path == "geolocation" || path == "identitySources" || path == "pageLoading"
+			return path == "proxyId" || path == "proxyLine" || path == "expectedProxyIp" || path == "groupId" || path == "geolocation" || path == "identitySources" || path == "pageLoading" || path == "persona"
 		case *domain.ProxyInput:
 			return path == "line" || path == "server" || path == "changeIpUrl" || path == "username" || path == "password"
 		case *domain.TemplateInput:
-			return path == "settings.groupId" || path == "settings.geolocation" || path == "settings.pageLoading"
+			return path == "settings.groupId" || path == "settings.geolocation" || path == "settings.pageLoading" || path == "settings.persona"
 		case *domain.TemplateSettings:
-			return path == "groupId" || path == "geolocation" || path == "pageLoading"
+			return path == "groupId" || path == "geolocation" || path == "pageLoading" || path == "persona"
 		case *domain.BulkInput:
 			return path == "params.groupId"
 		case *map[string]json.RawMessage:
-			return path == "echoUrl" || path == "echoIpField" || path == "echoCountryField" || path == "echoTimezoneField"
+			return path == "echoUrl" || path == "echoIpField" || path == "echoCountryField" || path == "echoTimezoneField" || path == "gpuBridge"
 		default:
 			return false
 		}

@@ -3,7 +3,6 @@ package workspace
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -74,7 +73,7 @@ func (w *Workspace) trashProfileWithReceipt(ctx context.Context, id string, save
 		return nil, err
 	}
 	profileDir := filepath.Join(w.dataDir, "profiles", id)
-	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
+	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil {
 		return nil, fail("cleanup_unconfirmed", err.Error(), 409)
 	}
 
@@ -189,7 +188,7 @@ func (w *Workspace) purgeProfile(ctx context.Context, c domain.Command, principa
 	}
 
 	profileDir := filepath.Join(w.dataDir, "profiles", c.ProfileID)
-	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
+	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil {
 		return domain.CommandData{}, fail("cleanup_unconfirmed", err.Error(), 409)
 	}
 
@@ -219,7 +218,7 @@ func (w *Workspace) purgeProfile(ctx context.Context, c domain.Command, principa
 
 func (w *Workspace) finishProfilePurge(ctx context.Context, profileID string, c *domain.Command, principal *domain.Principal) error {
 	profileDir := filepath.Join(w.dataDir, "profiles", profileID)
-	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
+	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, profileDir); err != nil {
 		return fail("cleanup_unconfirmed", err.Error(), 409)
 	}
 	if err := os.RemoveAll(filepath.Join(w.dataDir, "profiles", profileID)); err != nil {

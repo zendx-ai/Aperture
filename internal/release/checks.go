@@ -3,7 +3,6 @@ package release
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 )
 
@@ -96,7 +95,7 @@ func acceptanceChecks() []check {
 			"TestProxyGuardRejectsConcurrentProfileAndConnectionEdits",
 			"TestStaticProxyThroughAgentAndChrome", "TestCLICommandReadsPrivateStdin",
 			"TestExpectedProxyIPRefusesFailedConnectionAndNotifies", "TestExpectedProxyIPBulkChangesPreserveRequirement",
-			"TestNativeCanvasReleaseRecipeKeepsSavedBuildsPinned", "TestNativeCanvasReviewedRecipePinsMatchFiles",
+			"TestProfileEngineAvailabilityHonorsBuildPins", "TestEngineBundleRejectsAnotherBuildUnderItsPinnedDigest",
 			"TestEnginePolicyRejectsDowngradeAndMissingPinnedBinary", "TestNativeAuthenticatedProxyNoDirectFallback"),
 	}
 }
@@ -141,9 +140,7 @@ func requiredChecks(binary, logDir string) []check {
 		{id: "binary_advisories", cmd: []string{"go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.8.0", "-mode=binary", "-json", binary}, verify: CheckGoAdvisories},
 	}
 	checks = append(checks, acceptanceChecks()...)
-	if runtime.GOOS == "darwin" {
-		checks = append(checks, focusedCheck("native_canvas_restart", []string{"./internal/browser"},
-			"TestVerifiedCanvasReopenChecksPriorVersionWithoutStartingAProbe", "TestBrowserProbeErrorsRemainPrivateAndSpecific"))
-	}
+	checks = append(checks, focusedCheck("engine_restart", []string{"./internal/browser"},
+		"TestInterruptedFirstLaunchKeepsPersonaProfileUsable", "TestBrowserProbeErrorsRemainPrivateAndSpecific"))
 	return append(checks, playwrightChecks(binary, logDir)...)
 }

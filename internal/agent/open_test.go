@@ -30,7 +30,7 @@ type openRuntime struct {
 func (b *openRuntime) Engines(context.Context) ([]domain.EngineStatus, error) {
 	return []domain.EngineStatus{}, nil
 }
-func (b *openRuntime) ProfileEngines(context.Context, map[string]string) (map[string]domain.EngineAvailability, error) {
+func (b *openRuntime) ProfileEngines(context.Context, map[string]domain.ProfileEngineRef) (map[string]domain.EngineAvailability, error) {
 	return map[string]domain.EngineAvailability{}, nil
 }
 func (b *openRuntime) Info(context.Context, string) (domain.RuntimeSessionInfo, error) {

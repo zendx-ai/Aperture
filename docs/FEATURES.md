@@ -1,6 +1,6 @@
 # Feature coverage and status
 
-Updated 2026-12-21. This inventory links current capabilities to their owning guides. The [documentation validation record](documentation-validation.md) describes earlier snapshots. Exact fields, limits, authority and transport mappings live in the [command reference](reference/commands.md) and [API guide](API.md).
+Updated 2026-12-28. This inventory links current capabilities to their owning guides. The [documentation validation record](documentation-validation.md) describes earlier snapshots. Exact fields, limits, authority and transport mappings live in the [command reference](reference/commands.md) and [API guide](API.md).
 
 ## Read the status correctly
 
@@ -10,7 +10,7 @@ Qualification is separate. A feature is qualified only for the dated candidate, 
 
 ## Current capabilities
 
-The guide covers all thirteen main pages. Use the [command reference](reference/commands.md) for the 110 registered commands and 31 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
+The guide covers all thirteen main pages. Use the [command reference](reference/commands.md) for the 118 registered commands and 40 MCP tools. [Profile privacy boundaries](privacy-boundaries.md) describes how to interpret the identity inspector.
 
 Every workspace page has a [right-click menu](guide.md#right-click-menus-and-profile-deletion). The profile menu also opens from **⋯**. Pause the Browser viewer or the Windows grid when you do not need live previews. Use **Trash** to restore a profile or permanently delete it after confirmation.
 
@@ -21,14 +21,15 @@ Every workspace page has a [right-click menu](guide.md#right-click-menus-and-pro
 | Agent coordination | Choose separate controllers, hand off a session, inspect capacity and preview cleanup blockers. | [Shared service and private workspaces](agents-setup.md#separate-windows-or-a-shared-session) |
 | Response evidence | Export eligible public responses manually or from a completed Run. Review archived documents offline in the app or retrieve exact keys through CLI and MCP. | [Response evidence and limits](response-evidence.md) |
 | Website accounts | Add optional account labels to a saved profile. Find matching profiles from the desktop or CLI. | [Website accounts](guide.md#website-accounts), [agent lookup](agents-setup.md#find-a-profile-by-website-account). Labels cannot confirm sign-in. |
-| Engines and identity | Select native Chrome, explicit testing/legacy modes, optional native Canvas or experimental Linux worker; configure `hardwareMode` (`native` or `same-class`) and inspect capabilities | [Support](SUPPORT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md), [native engine](../engine/README.md), [worker notice](../docker/ENGINE-NOTICE.md); separate state or same-class alignment is not a universal persona |
+| Engines and identity | Select native Chrome, explicit testing/legacy modes, optional `persona-chromium` or experimental Linux worker; configure `hardwareMode` (`native` or `same-class`) and inspect capabilities | [Support](SUPPORT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md), [native engine](../engine/README.md), [worker notice](../docker/ENGINE-NOTICE.md); separate state or same-class alignment is not a universal persona |
 | Proxy connections | Save endpoints, check routes, require a specific exit IP on launch and reopen, or verify a country. Provider account management stays external. | [Provider compatibility and agent operations](proxy-pools.md) |
 | Identity settings | Configure locale, timezone, viewport, seed, `hardwareMode`, and reusable proxy (HTTP/HTTPS/SOCKS5); inspect geometry and hardware coherence diagnostics | [Practice guide](guide.md), [API](API.md); Linux worker accurately reports `--disable-spoofing=canvas` |
 | Built-in challenge solver | One capability-based engine clicks verification controls or drags sliders to explicit/visual/end targets with trusted pointer input; declarative profiles cover Turnstile, DataDome, Vercel, reCAPTCHA, hCaptcha, AWS WAF, GeeTest, HUMAN, Tencent and Arkose, with visible-frame ranking, offscreen scrolling, active-frame BYOK crops, pure-Go edge-template jigsaw sliders and trusted press-and-hold gestures (ADR 0018), and report `detected`, `solving`, `solved` or `unresolved` on `Session.challenge` | [ADR 0014](adr/0014-built-in-challenge-solver.md); [ADR 0017](adr/0017-byok-llm-image-challenges.md) adds opt-in BYOK multimodal LLM visual fallback with private keys, normalized actions and `byok-llm` attribution; no external CAPTCHA merchant, token injection or acceptance guarantee; skipped for external control, dialogs and maintenance |
+| Stealth surface audit | Inspect labelled `pass`/`warn`/`fail`/`info` local checks for automation tells, identity agreement and host limits in **Details → What sites see** | [Privacy boundaries](privacy-boundaries.md#reading-the-stealth-surface-audit), [ADR 0013](adr/0013-stealth-audit-and-human-rhythm.md); isolated-world self-observation, not a detection score or third-party acceptance test |
 | Page loading | Image placeholders, media blocking, website-specific file rules, per-request sizes, hidden elements and reviewed test-site overrides | [Page loading](page-loading.md) |
 | Session lifecycle/display | Start/stop saved or Quick sessions, show a window, reopen in a display mode | [Commands](reference/commands.md), [recovery](diagrams/control-and-recovery.md); cleanup must finish before reuse |
 | Tabs and input | Navigate/back/forward/reload, create/switch/close pages, click/fill/type/press/scroll/pointer, wait/hover/select | [Browser actions](reference/commands.md), [practice guide](guide.md); locators, scope and current control apply |
-| Pacing | Choose website rules, Fast or Natural for a grant, plus opt-in `behaviorMode` (`standard` or `human` motor persona) on profiles and templates | [Natural input](NATURAL_INPUT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md); pacing does not verify readiness, hide server account graphs, or guarantee write success |
+| Pacing | Choose website rules, Fast or Natural for a grant, plus opt-in `behaviorMode` (`standard` or `human` motor persona with seeded session rhythm) on profiles and templates | [Natural input](NATURAL_INPUT.md), [ADR 0007](adr/0007-hardening-and-same-class-options.md), [ADR 0013](adr/0013-stealth-audit-and-human-rhythm.md); pacing does not verify readiness, hide server account graphs, or guarantee write success |
 | Ownership and handoff | Acquire/release/recover agent control, request Attention, take over and explicitly resume | [API](API.md), [control diagrams](diagrams/control-and-recovery.md); stale grants cannot resume input |
 | Durable grants/notes | Reuse private CLI grants, recover eligible same-client control and receive human notes | [Client setup](agents-setup.md), [troubleshooting](TROUBLESHOOTING.md); credential/client identity, locks, expiry and revocation govern recovery |
 | Observations/locators | Read scoped, filtered, interactive or diff observations, frame/shadow references and file output | [Observation options](reference/commands.md#observation-options); document changes invalidate references, caps and fallbacks are explicit |
@@ -55,6 +56,13 @@ Every workspace page has a [right-click menu](guide.md#right-click-menus-and-pro
 | State/activity/resources | Read summary state and paged records/operations/events; inspect capacity, idle policy and measurements | [API](API.md), [guide](guide.md); live events refresh views and retention requires an explicit policy or confirmed prune |
 | Storage/support export | Keep private browser/client/artifact data, encrypted proxy secrets and keys; preview redacted diagnostics | [Security](../README.md#security--boundaries), [Troubleshooting](TROUBLESHOOTING.md); the complete database/files are not encrypted by default |
 | Practice/accessibility | Exercise synthetic collection/write/restore; keyboard focus, reduced motion and Unicode paths | [Guide](guide.md), [Design](../DESIGN.md), [dated validation](VALIDATION.md); local fixtures do not certify external sites |
+
+### Traffic and local resources
+
+- **Browser → Details** shows session health on demand, the proxy assignment at launch, response traffic, resident memory and, where available, the macOS physical footprint.
+- **Page files → Whole page traffic** groups measured sizes by encoding, resource, content category and status. [Page loading](page-loading.md) explains Minimal SSR, missing evidence and anonymous public reads.
+- **Settings → Local capacity** summarizes running sessions using the existing samples. **Public read cache** shows aggregate statistics without request addresses or response bodies.
+- [Worker health](agents-setup.md#check-isolated-workers) reads only explicitly supplied local worker directories. The existing single-worker lifecycle commands remain available.
 
 ## Permissions and data handling
 

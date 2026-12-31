@@ -41,6 +41,11 @@ func (c targetSession) send(req proto.Request) func(context.Context) error {
 	if err := checkIdentityRead(c.ctx, req.ProtoReq(), req); err != nil {
 		return func(context.Context) error { return err }
 	}
+	if c.browser != nil {
+		if err := checkFieldOwnership(c.browser.input.Profile.Engine, req.ProtoReq()); err != nil {
+			return func(context.Context) error { return err }
+		}
+	}
 	if c.browser == nil || c.browser.sendCDP == nil {
 		return func(ctx context.Context) error {
 			if c.browser == nil || c.browser.browser == nil {
@@ -150,6 +155,9 @@ func (s *running) installCoordinator(ctx context.Context) error {
 	diagnostics := s.startDiagnostics(listening.GetContext())
 	go func() {
 		for message := range events {
+			if proof := s.publicProof.Load(); proof != nil && proof.target == message.SessionID {
+				proof.observe(message)
+			}
 			s.executionEvent(message)
 			s.queueDiagnostic(diagnostics, message)
 			if s.solver != nil {
@@ -202,9 +210,9 @@ func (s *running) installCoordinator(ctx context.Context) error {
 						t.topSite, _ = domain.CanonicalOrigin(frame.URL)
 						t.topLoader = frame.LoaderID
 					}
-					if s.loading != nil && s.loading.overrides != nil {
+					if loading := s.currentLoading(); loading != nil && loading.overrides != nil {
 						origin, err := domain.CanonicalOrigin(frame.SecurityOrigin)
-						t.offersScripts = frame.ParentID == "" && err == nil && origin == s.loading.overrides.origin
+						t.offersScripts = frame.ParentID == "" && err == nil && origin == loading.overrides.origin
 					}
 					if s.input.ConsoleCapture && message.Method == "Page.frameNavigated" && frame.ParentID == "" && frame.LoaderID != "" {
 						t.loading = &documentReadiness{frame: frame.ID, loader: frame.LoaderID, ready: make(chan struct{})}
@@ -488,7 +496,7 @@ func (s *running) enableRuntime(ctx context.Context) error {
 func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t *coordinatedTarget) error {
 	autoAttach := c.send(proto.TargetSetAutoAttach{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: true, Filter: identityFilter()})
 	collectIdentity := s.sendIdentityOverrides(c, t.info.Type)
-	var pageEnable, netEnable func(context.Context) error
+	var pageEnable, netEnable, acceptEncodings func(context.Context) error
 	isPage := t.info.Type == "page"
 	isFrame := isPage || t.info.Type == "iframe"
 	if isPage {
@@ -496,6 +504,14 @@ func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t 
 	}
 	if isFrame {
 		netEnable = c.send(captureNetworkEnable(s.input))
+		if s.input.Proxy != nil {
+			// Let Chromium negotiate and decode the representation. Rewriting
+			// headers in the relay would miss HTTPS tunnels and range requests.
+			acceptEncodings = c.send(proto.NetworkSetAcceptedEncodings{Encodings: []proto.NetworkContentEncoding{
+				proto.NetworkContentEncodingGzip, proto.NetworkContentEncodingDeflate,
+				proto.NetworkContentEncodingBr, proto.NetworkContentEncodingZstd,
+			}})
+		}
 	}
 	timeout := targetSetupTimeout
 	if isFrame {
@@ -524,6 +540,11 @@ func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t 
 	if netEnable != nil {
 		netErr = netEnable(waitCtx)
 	}
+	if acceptEncodings != nil {
+		// An older engine can reject the optional method. Its normal
+		// negotiation remains in effect. Page files reports actual results.
+		_ = acceptEncodings(waitCtx)
+	}
 	if err != nil {
 		return err
 	}
@@ -544,8 +565,8 @@ func (s *running) configurePausedTarget(ctx context.Context, c targetSession, t 
 		if netErr != nil {
 			return netErr
 		}
-		if s.loading != nil {
-			return s.loading.install(c)
+		if loading := s.currentLoading(); loading != nil {
+			return loading.install(c)
 		}
 	}
 	return nil
@@ -559,36 +580,45 @@ func (s *running) configureIdentity(c targetSession, kind proto.TargetTargetInfo
 }
 
 func (s *running) sendIdentityOverrides(c targetSession, kind proto.TargetTargetInfoType) func(context.Context) error {
-	timezone := c.send(proto.EmulationSetTimezoneOverride{TimezoneID: s.input.Profile.Timezone})
+	eng := s.input.Profile.Engine
+	var timezone func(context.Context) error
+	if !domain.EngineOwnsField(eng, domain.FieldTimezone) {
+		timezone = c.send(proto.EmulationSetTimezoneOverride{TimezoneID: s.input.Profile.Timezone})
+	}
 	var locale func(context.Context) error
-	if s.input.Profile.Locale != "" {
+	if s.input.Profile.Locale != "" && !domain.EngineOwnsField(eng, domain.FieldLocale) {
 		locale = c.send(proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale})
 	}
 	geo := effectiveGeolocationPolicy(s.input)
 	mode := resolveGeolocationMode(s.input.Proxy != nil, geo)
 	var geoOverride, geoPerm func(context.Context) error
-	switch mode {
-	case "deny":
-		geoPerm = c.send(proto.BrowserSetPermission{
-			Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
-			Setting:    proto.BrowserPermissionSettingDenied,
-		})
-	case "manual":
-		lat := *geo.Latitude
-		lon := *geo.Longitude
-		acc := 100.0
-		if geo.Accuracy != nil && *geo.Accuracy > 0 {
-			acc = *geo.Accuracy
+	if !domain.EngineOwnsField(eng, domain.FieldGeolocation) {
+		switch mode {
+		case "deny":
+			geoPerm = c.send(proto.BrowserSetPermission{
+				Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
+				Setting:    proto.BrowserPermissionSettingDenied,
+			})
+		case "manual":
+			lat := *geo.Latitude
+			lon := *geo.Longitude
+			acc := 100.0
+			if geo.Accuracy != nil && *geo.Accuracy > 0 {
+				acc = *geo.Accuracy
+			}
+			geoOverride = c.send(proto.EmulationSetGeolocationOverride{
+				Latitude:  &lat,
+				Longitude: &lon,
+				Accuracy:  &acc,
+			})
 		}
-		geoOverride = c.send(proto.EmulationSetGeolocationOverride{
-			Latitude:  &lat,
-			Longitude: &lon,
-			Accuracy:  &acc,
-		})
 	}
 	pageCfg := sendPageConfig(c, s.input, s.identity, kind)
 	return func(ctx context.Context) error {
-		tzErr := timezone(ctx)
+		var tzErr error
+		if timezone != nil {
+			tzErr = timezone(ctx)
+		}
 		if locale != nil {
 			_ = locale(ctx)
 		}
@@ -614,7 +644,7 @@ func (s *running) sendIdentityOverrides(c targetSession, kind proto.TargetTarget
 		if geoOverrideErr != nil {
 			return &identityError{geoOverrideErr, "geolocation", "override_failed"}
 		}
-		if mode == "manual" {
+		if mode == "manual" && !domain.EngineOwnsField(eng, domain.FieldGeolocation) {
 			// Grant browser-wide geolocation only after coordinates override succeeds (default-deny contract).
 			geoPermErr = (proto.BrowserSetPermission{
 				Permission: &proto.BrowserPermissionDescriptor{Name: "geolocation"},
@@ -633,23 +663,37 @@ func (s *running) sendIdentityOverrides(c targetSession, kind proto.TargetTarget
 // after every session holding it has resumed it; Chrome applies the queued
 // overrides before the worker's first script.
 func (s *running) sendWorkerIdentity(c targetSession) func(context.Context) error {
-	timezone := c.send(proto.EmulationSetTimezoneOverride{TimezoneID: s.input.Profile.Timezone})
-	locale := func(context.Context) error { return nil }
-	if s.input.Profile.Locale != "" {
+	eng := s.input.Profile.Engine
+	var timezone func(context.Context) error
+	if !domain.EngineOwnsField(eng, domain.FieldTimezone) {
+		timezone = c.send(proto.EmulationSetTimezoneOverride{TimezoneID: s.input.Profile.Timezone})
+	}
+	var locale func(context.Context) error
+	if s.input.Profile.Locale != "" && !domain.EngineOwnsField(eng, domain.FieldLocale) {
 		locale = c.send(proto.EmulationSetLocaleOverride{Locale: s.input.Profile.Locale})
 	}
 	concurrency := sendHardwareConcurrencyOverride(c, s.input.Profile)
-	uaString, platform, metadata := resolveIdentityUA(s.identity)
-	agent := c.send(proto.NetworkSetUserAgentOverride{UserAgent: uaString, AcceptLanguage: s.input.Profile.Locale, Platform: platform, UserAgentMetadata: metadata})
+	var agent func(context.Context) error
+	if !domain.EngineOwnsField(eng, domain.FieldUA) {
+		uaString, platform, metadata := resolveIdentityUA(s.identity)
+		agent = c.send(proto.NetworkSetUserAgentOverride{UserAgent: uaString, AcceptLanguage: s.input.Profile.Locale, Platform: platform, UserAgentMetadata: metadata})
+	}
 	return func(ctx context.Context) error {
-		zoneErr := timezone(ctx)
-		_ = locale(ctx) // A duplicate locale override is accepted after verification.
+		var zoneErr error
+		if timezone != nil {
+			zoneErr = timezone(ctx)
+		}
+		if locale != nil {
+			_ = locale(ctx) // A duplicate locale override is accepted after verification.
+		}
 		var hcErr error
 		if concurrency != nil {
 			hcErr = concurrency(ctx)
 		}
-		if err := agent(ctx); err != nil {
-			return err
+		if agent != nil {
+			if err := agent(ctx); err != nil {
+				return err
+			}
 		}
 		if zoneErr != nil {
 			return &identityError{zoneErr, "timezone", "override_failed"}
@@ -745,7 +789,7 @@ func (s *running) verifyIdentity(c targetSession, kind proto.TargetTargetInfoTyp
 	if !strings.EqualFold(effective.Locale, effective.ExpectedLocale) {
 		return &identityError{errors.New("locale was not accepted"), "locale", "verification_failed"}
 	}
-	if s.input.Profile.Engine.IsNative() && s.input.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
+	if s.input.Profile.Engine.IsNative() && !domain.EngineOwnsField(s.input.Profile.Engine, domain.FieldHardwareConcurrency) && s.input.Profile.EffectiveHardwareMode() == domain.HardwareSameClass {
 		expectedHC := sameClassHardwareConcurrency(s.input.Profile.Seed)
 		if effective.HC != expectedHC {
 			return &identityError{errors.New("hardwareConcurrency override did not apply"), "hardware_concurrency", "verification_failed"}

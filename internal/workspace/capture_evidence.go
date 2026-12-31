@@ -3,6 +3,7 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"path/filepath"
 	"strings"
@@ -49,11 +50,10 @@ func (w *Workspace) captureStats(ctx context.Context, id string) (*domain.Captur
 	if err != nil {
 		return nil, err
 	}
-	rt, ok := w.runtime.(domain.CaptureRuntime)
-	if !ok {
+	snapshot, err := w.runtime.CaptureEvidence(ctx, id, false)
+	if errors.Is(err, domain.ErrNotImplemented) {
 		return nil, fail("capture_unavailable", "The runtime does not provide a transfer report.", 409)
 	}
-	snapshot, err := rt.CaptureEvidence(ctx, id, false)
 	if err != nil {
 		return nil, asError(err)
 	}
@@ -157,16 +157,15 @@ func (w *Workspace) exportCapture(ctx context.Context, c domain.Command, p domai
 }
 
 func (w *Workspace) stageCapture(requestCtx context.Context, s domain.Session, run domain.RunCapture) (*stagedArtifact, *domain.CaptureSummary, error) {
-	rt, ok := w.runtime.(domain.CaptureRuntime)
-	if !ok {
-		return nil, nil, fail("capture_unavailable", "This browser runtime cannot provide response evidence.", 409)
-	}
 	var snapshot *domain.ResponseEvidence
 	var err error
 	if run != nil {
 		snapshot, err = run.Evidence(requestCtx)
 	} else {
-		snapshot, err = rt.CaptureEvidence(requestCtx, s.ID, true)
+		snapshot, err = w.runtime.CaptureEvidence(requestCtx, s.ID, true)
+	}
+	if errors.Is(err, domain.ErrNotImplemented) {
+		return nil, nil, fail("capture_unavailable", "This browser runtime cannot provide response evidence.", 409)
 	}
 	if err != nil {
 		if requestCtx.Err() != nil {

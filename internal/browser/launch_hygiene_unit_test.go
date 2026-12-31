@@ -19,7 +19,7 @@ func TestNativePerformanceOptionsMatchEngineAndDisplay(t *testing.T) {
 		{"chromium", "regular", true, true},
 		{"chromium", "testing", true, false},
 		{"chromium", "custom", true, false},
-		{"native-fingerprint", "native-fingerprint", false, false},
+		{"persona-chromium", "persona-chromium", false, false},
 	} {
 		for _, display := range []domain.DisplayMode{domain.DisplayHeadless, domain.DisplayWindow, domain.DisplayBackground} {
 			t.Run(tc.family+"/"+string(display), func(t *testing.T) {
@@ -57,7 +57,7 @@ func TestNativePerformanceOptionsMatchEngineAndDisplay(t *testing.T) {
 }
 
 func TestNativeLauncherOmitsWebRTCFlag(t *testing.T) {
-	for _, family := range []string{"chromium", "native-fingerprint"} {
+	for _, family := range []string{"chromium", "persona-chromium"} {
 		for _, proxied := range []bool{false, true} {
 			name := family + "/direct"
 			in := domain.RuntimeLaunch{Display: domain.DisplayWindow, DataDir: t.TempDir(), Profile: domain.Profile{Engine: domain.EngineKind(family)}}
@@ -86,7 +86,7 @@ func TestNativeLauncherOmitsWebRTCFlag(t *testing.T) {
 
 func TestQualificationDisplayForcesHeadlessNativeAndPreservesWorker(t *testing.T) {
 	t.Setenv("APERTURE_TEST_DISPLAY", "headless")
-	for _, engine := range []domain.EngineKind{"chromium", "native-fingerprint", "fingerprint"} {
+	for _, engine := range []domain.EngineKind{"chromium", "persona-chromium", "fingerprint"} {
 		for _, display := range []domain.DisplayMode{"", domain.DisplayWindow, domain.DisplayBackground, domain.DisplayHeadless} {
 			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
 				root := t.TempDir()
@@ -113,7 +113,7 @@ func TestQualificationDisplayForcesHeadlessNativeAndPreservesWorker(t *testing.T
 
 func TestNativeLauncherUsesProvidedHostScreen(t *testing.T) {
 	host := domain.DisplayConfiguration{Physical: domain.Viewport{Width: 2560, Height: 1600}, ScaleFactor: 2, WorkArea: domain.Viewport{Width: 1280, Height: 760}, Top: 20, Source: "host"}
-	for _, engine := range []domain.EngineKind{"chromium", "native-fingerprint"} {
+	for _, engine := range []domain.EngineKind{"chromium", "persona-chromium"} {
 		for _, display := range []domain.DisplayMode{domain.DisplayWindow, domain.DisplayBackground, domain.DisplayHeadless} {
 			t.Run(string(engine)+"/"+string(display), func(t *testing.T) {
 				in := domain.RuntimeLaunch{Display: display, DataDir: t.TempDir(), Profile: domain.Profile{Engine: engine, Viewport: domain.Viewport{Width: 1280, Height: 720}}}
@@ -136,7 +136,8 @@ func TestNativeLauncherUsesProvidedHostScreen(t *testing.T) {
 					t.Fatalf("launcher changed admitted display or viewport: %v", args)
 				}
 				want := ""
-				if display == domain.DisplayHeadless {
+				// persona-chromium reports its own screen inside the engine.
+				if display == domain.DisplayHeadless && engine == domain.EngineChromeRegular {
 					// Chromium divides the size and insets by the DPR: a 1280x800 screen with a 1280x760 work area.
 					want = "--screen-info={0,0 2560x1600 devicePixelRatio=2 workAreaLeft=0 workAreaTop=40 workAreaRight=0 workAreaBottom=40}"
 				}

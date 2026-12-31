@@ -1,0 +1,105 @@
+--- a/services/network/local_network_access_checker.h
++++ b/services/network/local_network_access_checker.h
+@@ -136,6 +136,9 @@
+   // Sets the current request URL (it may change after redirects).
+   void SetRequestUrl(const GURL& url);
+ 
++  // Returns true if the request initiator matches --aperture-allow-loopback-origin.
++  bool IsInitiatorAllowlistedForLoopback() const;
++
+   // The security state of the client of the fetch. May be nullptr.
+   const raw_ptr<const mojom::ClientSecurityState> client_security_state_;
+ 
+@@ -145,6 +148,9 @@
+ 
+   // Whether the request URL's scheme is `http:`.
+   bool is_request_url_scheme_http_ = false;
++
++  // Whether the request URL resolves to a loopback host literal.
++  bool is_loopback_target_ = false;
+ 
+   // If the request URL's host is a private IP literal, then this stores the
+   // IP. Nullopt otherwise.
+--- a/services/network/local_network_access_checker.cc
++++ b/services/network/local_network_access_checker.cc
+@@ -4,9 +4,13 @@
+ 
+ #include "services/network/local_network_access_checker.h"
+ 
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/metrics/histogram_functions.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
+ #include "net/base/transport_info.h"
++#include "net/base/url_util.h"
+ #include "services/network/public/cpp/features.h"
+ #include "services/network/public/cpp/ip_address_space_util.h"
+ #include "services/network/public/cpp/is_potentially_trustworthy.h"
+@@ -17,6 +21,7 @@
+ #include "services/network/public/mojom/url_loader_factory.mojom.h"
+ #include "services/network/public/mojom/url_loader_network_service_observer.mojom-shared.h"
+ #include "url/gurl.h"
++#include "url/url_constants.h"
+ 
+ namespace network {
+ namespace {
+@@ -116,6 +121,23 @@
+ 
+   if (is_potentially_trustworthy_same_origin_) {
+     return Result::kAllowedPotentiallyTrustworthySameOrigin;
++  }
++
++  // Aperture: block public non-loopback web origins from probing loopback
++  // ports unless explicitly allowlisted via --aperture-allow-loopback-origin.
++  const bool target_is_loopback =
++      is_loopback_target_ ||
++      resource_address_space == mojom::IPAddressSpace::kLoopback;
++  if (target_is_loopback && request_initiator_.has_value() &&
++      !request_initiator_->opaque()) {
++    const std::string& scheme = request_initiator_->scheme();
++    const bool web_scheme =
++        scheme == url::kHttpScheme || scheme == url::kHttpsScheme ||
++        scheme == url::kWsScheme || scheme == url::kWssScheme;
++    if (web_scheme && !net::IsLocalhost(request_initiator_->GetURL()) &&
++        !IsInitiatorAllowlistedForLoopback()) {
++      return Result::kBlockedByPolicyBlock;
++    }
+   }
+ 
+   if (!client_security_state_) {
+@@ -217,6 +239,7 @@
+ 
+ void LocalNetworkAccessChecker::SetRequestUrl(const GURL& url) {
+   is_request_url_scheme_http_ = url.scheme() == url::kHttpScheme;
++  is_loopback_target_ = net::IsLocalhost(url);
+   request_url_private_ip_ = ParsePrivateIpFromUrl(url);
+ 
+   is_potentially_trustworthy_same_origin_ =
+@@ -224,4 +247,26 @@
+       request_initiator_.value().IsSameOriginWith(url);
+ }
+ 
++bool LocalNetworkAccessChecker::IsInitiatorAllowlistedForLoopback() const {
++  if (!request_initiator_.has_value() || request_initiator_->opaque()) {
++    return false;
++  }
++  const base::CommandLine* command_line =
++      base::CommandLine::ForCurrentProcess();
++  if (!command_line ||
++      !command_line->HasSwitch("aperture-allow-loopback-origin")) {
++    return false;
++  }
++  const std::string serialized = request_initiator_->Serialize();
++  const std::string raw =
++      command_line->GetSwitchValueASCII("aperture-allow-loopback-origin");
++  for (std::string_view entry : base::SplitStringPiece(
++           raw, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    if (base::TrimString(entry, "/", base::TRIM_TRAILING) == serialized) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ }  // namespace network

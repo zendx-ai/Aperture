@@ -127,7 +127,11 @@ func (s *running) offerFrame(id proto.TargetSessionID, e *proto.FetchRequestPaus
 }
 
 func (s *running) offeredOverride(c targetSession, e *proto.FetchRequestPaused, epoch uint64) *overrideSource {
-	p := s.loading.overrides
+	loading := s.currentLoading()
+	if loading == nil {
+		return nil
+	}
+	p := loading.overrides
 	if p == nil || e.Request == nil || e.Request.Method != "GET" || !offeredURL(p.origin, e.Request.URL) || s.allowsURL(e.Request.URL) != nil {
 		return nil
 	}

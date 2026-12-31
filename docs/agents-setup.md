@@ -10,6 +10,8 @@ Press **Connect client**, then copy and merge the generated entry into the displ
 
 Every configuration uses an absolute executable, `args: ["mcp"]`, and `APERTURE_URL`, absolute `APERTURE_DATA_DIR`, `APERTURE_TOKEN_FILE` and stable `APERTURE_CLIENT`. The secret stays at `<dataDir>/clients/<hex-encoded-client-id>.token`, mode 0600 in a directory with mode 0700. Project identifiers use a hash of the canonical project folder. A live reconnect reuses the credential and file with the original scope. After revocation, reconnect creates a fresh credential at the requested scope. **Agent access → Replace** explicitly rotates it, interrupts its control and atomically replaces the token file. Revoke removes only that credential's files. Neither action erases effects already dispatched to websites.
 
+For a browser on a Linux server, [connect through SSH](server.md#use-the-command-line-or-an-agent).
+
 Clear an old `APERTURE_TOKEN` override when adopting a generated configuration. Precedence is `APERTURE_TOKEN`, then `APERTURE_TOKEN_FILE`, then `<dataDir>/agent-token`. An explicitly configured missing, empty, unreadable or unsafe token file fails without fallback. The legacy default token has admin scope.
 
 Use an installed executable or one produced by `go build`. Connections warns when its command is a temporary `go run` executable; build or install Aperture and reconnect with that stable executable.
@@ -27,6 +29,14 @@ These configuration references were fetched and checked on **2026-10-11**. They 
 | VS Code | Project `.vscode/mcp.json`, top-level `servers.aperture`, `type: "stdio"`. **MCP: Open User Configuration** opens the user-profile file. | No documented per-server tool-timeout field was found. VS Code also recommends portable `.mcp.json`; Aperture emits the agreed `.vscode/mcp.json` form. [VS Code MCP](https://code.visualstudio.com/docs/agent-customization/mcp-servers). |
 
 Aperture's HTTP adapter has a 120-second timeout. Client approval and workspace-trust prompts still apply. Generated configurations contain local paths; inspect those before sharing.
+
+## Check isolated workers
+
+Use `aperture worker pool status --data-dir DIR_A --data-dir DIR_B` to check several existing local workspaces. Supply one to 32 directories in the order you want the results. Each entry contains a one-based index, the recorded process ID when present, a health result and the time spent on the probe. The command reads private worker metadata. It sends no credentials, follows no redirects and accepts only an explicit loopback address. It never starts or stops a process.
+
+`reachable` means the local health endpoint answered successfully. `missing` means there was no worker metadata. `invalid` covers unreadable or invalid metadata. `unreachable` includes timeouts and unexpected replies. At most four checks run together with a 500 ms deadline per probe. A recorded process ID can be stale. A reachable service can still have an unhealthy browser.
+
+Use **Browser → Details → Check session health** for an individual browser. `aperture cli health SESSION_ID` and `aperture_health` return the same snapshot. **Settings → Local capacity** shows the available browser memory samples. On macOS, `metrics.physicalFootprintMb` is an optional sum of the memory macOS attributes to the native browser and its helper processes, measured in MiB. `metrics.memoryMb` retains the existing RSS or container measurement. RSS can count shared pages repeatedly. Missing measurements are excluded from totals with the coverage shown. Neither value establishes a safe number of sessions for a different workload.
 
 ## Separate windows or a shared session
 
@@ -184,7 +194,7 @@ Agents can use `aperture_proxy` to list and check saved connections and to manag
 
 [Page loading](page-loading.md) explains the CLI preset, URL dry run, saved policy and review commands for test-site overrides.
 
-The [command reference](reference/commands.md#cli-operation-map) lists every CLI convenience, every wire command and all 31 MCP tools. HTTP and CLI `command` can send fields omitted by a convenience form. MCP intentionally exposes a named subset rather than arbitrary dispatch. Use that reference for exact field shapes; the presence of a tool does not establish live client or engine qualification.
+The [command reference](reference/commands.md#cli-operation-map) lists every CLI convenience, every wire command and all 40 MCP tools. HTTP and CLI `command` can send fields omitted by a convenience form. MCP intentionally exposes a named subset rather than arbitrary dispatch. Use that reference for exact field shapes; the presence of a tool does not establish live client or engine qualification.
 
 For repeated collection, read `task.defaults`, inspect or save a Task, preview it in a controlled session, and start a Run. Read its status, records and events through paged commands, resolve attention in the app, and export the saved packet. Follow the [Tasks guide](tasks.md) for recipe fields, completeness and comparison. Compact workspace state omits Task/Run lists and collection rows. Follow `nextCursor` with unchanged filters for full bounded reads; restart a list without a cursor to include new arrivals.
 

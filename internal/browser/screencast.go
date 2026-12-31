@@ -8,7 +8,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-	"unicode/utf16"
 
 	"aperture/internal/domain"
 	"github.com/go-rod/rod/lib/proto"
@@ -744,14 +743,6 @@ func (r *Runtime) ReleaseScreencastInputs(sessionID string) {
 	}
 }
 
-func utf16LenText(s string) int {
-	n := 0
-	for _, r := range s {
-		n += utf16.RuneLen(r)
-	}
-	return n
-}
-
 func finitePoint(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func mouseButtonForScreencast(raw string) (proto.InputMouseButton, bool) {
@@ -778,7 +769,7 @@ func (r *Runtime) ScreencastInput(ctx context.Context, sessionID string, allowed
 	if in.Modifiers < 0 || in.Modifiers > 15 {
 		return failure("INVALID_ACTION", "Invalid key modifiers.")
 	}
-	if utf16LenText(in.Text) > 4000 || len(in.Key) > 64 || len(in.Code) > 64 {
+	if domain.UTF16Len(in.Text) > 4000 || len(in.Key) > 64 || len(in.Code) > 64 {
 		return failure("INVALID_ACTION", "Screencast input value exceeds maximum length.")
 	}
 

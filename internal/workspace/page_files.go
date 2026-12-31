@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -149,10 +150,22 @@ func (w *Workspace) readFileSnapshot(ctx context.Context, c domain.Command, prev
 	return &fileSnapshot{files: result, generation: after.Generation}, nil
 }
 
+func addFileGroup(groups map[string]domain.TransferTotals, key string, file domain.PageFile) {
+	if key == "" {
+		key = "unknown"
+	}
+	group := groups[key]
+	group.Add(file)
+	groups[key] = group
+}
+
 func summarizeFiles(result *domain.PageFiles, c domain.Command) *domain.PageFiles {
 	find := strings.ToLower(strings.TrimSpace(c.Find))
 	result.Total = len(result.Items)
+	result.ByContentKind = make(map[string]domain.TransferTotals)
+	result.ByHTTPStatus = make(map[string]domain.TransferTotals)
 	result.ByResource = make(map[string]domain.TransferTotals)
+	result.ByContentEncoding = make(map[string]domain.TransferTotals)
 	filtered := result.Items[:0]
 	for _, file := range result.Items {
 		if find != "" && !strings.Contains(strings.ToLower(file.URL), find) {
@@ -164,15 +177,28 @@ func summarizeFiles(result *domain.PageFiles, c domain.Command) *domain.PageFile
 			result.UnknownTransfers++
 		}
 		result.Totals.Add(file)
-		group := result.ByResource[file.Resource]
-		group.Add(file)
-		result.ByResource[file.Resource] = group
+		addFileGroup(result.ByResource, file.Resource, file)
+		addFileGroup(result.ByContentKind, file.ContentKind, file)
+		addFileGroup(result.ByContentEncoding, file.ContentEncoding, file)
+		status := ""
+		if file.Status >= 100 && file.Status <= 599 {
+			status = strconv.Itoa(file.Status)
+		}
+		addFileGroup(result.ByHTTPStatus, status, file)
 		filtered = append(filtered, file)
 	}
-	result.Totals.Complete(result.DroppedBefore)
-	for resource, group := range result.ByResource {
-		group.Complete(result.DroppedBefore)
-		result.ByResource[resource] = group
+	dropped := max(result.DroppedBefore, result.DroppedEvents)
+	result.Totals.Complete(dropped)
+	result.TotalEncodedBytes = domain.TotalEncodedBytes{
+		Known: result.Totals.Encoded.KnownBytes, LowerBound: result.Totals.Encoded.KnownBytes,
+		Pending: result.Totals.Encoded.PendingCount, Unknown: result.Totals.Encoded.UnknownFinishedCount,
+		Complete: result.Totals.Encoded.Complete,
+	}
+	for _, groups := range []map[string]domain.TransferTotals{result.ByResource, result.ByContentKind, result.ByContentEncoding, result.ByHTTPStatus} {
+		for key, group := range groups {
+			group.Complete(dropped)
+			groups[key] = group
+		}
 	}
 	// Return one bounded snapshot. Sorting pages of a moving network stream
 	// independently could omit a file or return a finished request twice.

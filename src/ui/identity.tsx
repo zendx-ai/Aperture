@@ -1,9 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, Shield } from "lucide-react";
-import type { IdentityReport, ObservedValue, Profile, Session } from "../shared/types";
+import type {
+  IdentityReport,
+  ObservedValue,
+  Profile,
+  Session,
+  StealthCheckStatus,
+} from "../shared/types";
 import { query } from "./client";
 import { errorMessage, Row } from "./common";
 import { date } from "./library.common";
+
+const stealthStatusClass: Record<StealthCheckStatus, string> = {
+  pass: "positive",
+  warn: "warning",
+  fail: "negative",
+  info: "neutral",
+};
 
 function TraitMeta<T>({ item }: { item?: ObservedValue<T> }) {
   if (!item) return null;
@@ -88,6 +101,21 @@ export function WhatSitesSeePanel({
             <summary>Browser &amp; engine</summary>
             <dl className="detail-list">
               <Row label="Engine">{report.actualEngine || profile.engine}</Row>
+              <Row label="Identity owner">
+                {profile.engine === "persona-chromium"
+                  ? "engine-native (Aperture sets only the language)"
+                  : profile.engine === "android-device"
+                    ? "hybrid (real Android hardware + optional locale/tz)"
+                    : "controller-mediated"}
+              </Row>
+              {profile.persona && (
+                <Row label="Persona policy">
+                  <span>
+                    {profile.persona.class} · {profile.persona.noise} noise · {profile.persona.gpu}{" "}
+                    GPU
+                  </span>
+                </Row>
+              )}
               <Row label="User-Agent" className="mono">
                 <span>{report.userAgent.value}</span>
                 <TraitMeta item={report.userAgent} />
@@ -259,6 +287,27 @@ export function WhatSitesSeePanel({
               )}
             </dl>
           </details>
+
+          {report.stealthAudit && report.stealthAudit.checks.length > 0 && (
+            <details>
+              <summary>Stealth surface ({report.stealthAudit.summary})</summary>
+              <p className="muted extension-disclaimer">
+                <Shield size={12} /> Local isolated-world observations. Pass and warning labels
+                check consistency; they are not a detection score or a guarantee about a website.
+              </p>
+              <dl className="detail-list">
+                {report.stealthAudit.checks.map((check) => (
+                  <Row key={check.id} label={check.label}>
+                    <span className={`badge ${stealthStatusClass[check.status]}`}>
+                      {check.status}
+                    </span>{" "}
+                    <span>{check.observed}</span>
+                    {check.detail && <small className="trait-meta">{check.detail}</small>}
+                  </Row>
+                ))}
+              </dl>
+            </details>
+          )}
 
           <details>
             <summary>Installed extensions ({report.extensions.length})</summary>

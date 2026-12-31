@@ -20,14 +20,23 @@ const Usage = `Aperture CLI
   state
   sessions [--mine]
   challenge <session-id>
+  health <session-id>
+  cache-stats
+  persona list | presets | get <id> | delete <id> | capture-kit
+  persona import <json-file|-> | create-preset <preset-id> [name] | lint <json-file|->
+  wait-for-challenge <session-id> [--timeout-ms N]
   capacity [--wait-ms N]
   cleanup-plan <profile-id>
   doctor [--project ABSOLUTE_FOLDER]
   create <name>
   account list <profile-id> | account find -
   account save <profile-id> - | account remove <profile-id> -
-  start <profile-id> [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
-  quick [url] [--save-bandwidth] [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
+  start <profile-id> [--preset minimal-ssr|direct-static | --page-loading JSON] [--wait-ms N] [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
+  quick [url] [--save-bandwidth | --preset minimal-ssr|direct-static | --page-loading JSON] [--wait-ms N] [--display window|background|headless] [--dialogs auto|attention] [--console-capture] [--allowed-origin https://example.test]
+  restart <session-id> [--wait-ms N]
+  page-loading <session-id> (--preset minimal-ssr|direct-static | --clear | -)
+  fetch <session-id> -
+  clone-warm <profile-id>
   start|quick ... --capture metadata|documents|all --allowed-origin ORIGIN [--capture-variant NAME]
   capture-stats <session-id>
   capture-export <session-id> [--request-id ID]
@@ -121,6 +130,9 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 		printJSON(out, CompactState(state))
 		return nil
 	}
+	if args[0] == "persona" {
+		return runPersonaCLI(ctx, client, args[1:], out)
+	}
 	if args[0] == "challenge" {
 		if len(args) != 2 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
 			return fmt.Errorf("usage: challenge <session-id>")
@@ -161,6 +173,76 @@ func RunCLI(ctx context.Context, dataDir string, args []string, out io.Writer) e
 			return fmt.Errorf("cleanup-plan expects a profile ID")
 		}
 		command = domain.Command{Type: "profile.cleanupPlan", ProfileID: args[1], OmitState: true}
+	case "cache-stats":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: cache-stats")
+		}
+		command = domain.Command{Type: "cache.stats", OmitState: true}
+	case "health":
+		if len(args) != 2 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
+			return fmt.Errorf("usage: health <session-id>")
+		}
+		command = domain.Command{Type: "session.health", SessionID: args[1], OmitState: true}
+	case "wait-for-challenge":
+		if len(args) != 2 && (len(args) != 4 || args[2] != "--timeout-ms" || args[3] == "") {
+			return fmt.Errorf("usage: wait-for-challenge <session-id> [--timeout-ms N]")
+		}
+		command = domain.Command{Type: "session.waitForChallenge", SessionID: args[1], OmitState: true}
+		if len(args) == 4 {
+			n, err := strconv.Atoi(args[3])
+			if err != nil || n < 100 || n > 120000 {
+				return fmt.Errorf("--timeout-ms requires an integer from 100 to 120000")
+			}
+			command.TimeoutMS = &n
+		}
+	case "restart":
+		if len(args) != 2 && (len(args) != 4 || args[2] != "--wait-ms" || args[3] == "") {
+			return fmt.Errorf("usage: restart <session-id> [--wait-ms N]")
+		}
+		command = domain.Command{Type: "session.restart", SessionID: args[1]}
+		if len(args) == 4 {
+			n, err := strconv.Atoi(args[3])
+			if err != nil || n < 0 || n > 60000 {
+				return fmt.Errorf("--wait-ms requires an integer from 0 to 60000")
+			}
+			command.WaitMS = n
+		}
+	case "page-loading":
+		if len(args) < 3 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
+			return fmt.Errorf("usage: page-loading <session-id> (--preset minimal-ssr|direct-static | --clear | -)")
+		}
+		switch {
+		case len(args) == 3 && args[2] == "--clear":
+			command = domain.Command{Type: "session.pageLoading", SessionID: args[1], Input: json.RawMessage(`{"pageLoading":null}`), OmitState: true}
+		case len(args) == 4 && args[2] == "--preset":
+			if _, ok := domain.PageLoadingPreset(args[3]); !ok {
+				return fmt.Errorf("usage: page-loading <session-id> (--preset minimal-ssr|direct-static | --clear | -)")
+			}
+			raw, _ := json.Marshal(map[string]string{"preset": args[3]})
+			command = domain.Command{Type: "session.pageLoading", SessionID: args[1], Input: raw, OmitState: true}
+		case len(args) == 3 && args[2] == "-":
+			rawInput, readErr := privateJSONInput(os.Stdin, &json.RawMessage{})
+			if readErr != nil {
+				return readErr
+			}
+			command = domain.Command{Type: "session.pageLoading", SessionID: args[1], Input: rawInput, OmitState: true}
+		default:
+			return fmt.Errorf("usage: page-loading <session-id> (--preset minimal-ssr|direct-static | --clear | -)")
+		}
+	case "fetch":
+		if len(args) != 3 || strings.TrimSpace(args[1]) == "" || args[2] != "-" {
+			return fmt.Errorf("usage: fetch <session-id> -")
+		}
+		rawInput, readErr := privateJSONInput(os.Stdin, &json.RawMessage{})
+		if readErr != nil {
+			return readErr
+		}
+		command = domain.Command{Type: "session.fetch", SessionID: args[1], Input: rawInput, OmitState: true}
+	case "clone-warm":
+		if len(args) != 2 || strings.TrimSpace(args[1]) == "" || strings.HasPrefix(args[1], "-") {
+			return fmt.Errorf("usage: clone-warm <profile-id>")
+		}
+		command = domain.Command{Type: "profile.cloneWarm", ProfileID: args[1], OmitState: true}
 	case "create":
 		name := arg(1)
 		if name == "" {
@@ -353,6 +435,59 @@ func cliStartInput(args []string, saved bool) (startInput, error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
+		case arg == "--wait-ms" || strings.HasPrefix(arg, "--wait-ms="):
+			if input.WaitMS != 0 {
+				return input, fmt.Errorf("provide --wait-ms once")
+			}
+			value := strings.TrimPrefix(arg, "--wait-ms=")
+			if arg == "--wait-ms" {
+				i++
+				if i == len(args) {
+					return input, fmt.Errorf("--wait-ms requires an integer from 0 to 60000")
+				}
+				value = args[i]
+			}
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 0 || n > 60000 {
+				return input, fmt.Errorf("--wait-ms requires an integer from 0 to 60000")
+			}
+			input.WaitMS = n
+			if input.WaitMS == 0 {
+				input.WaitMS = -1 // mark explicitly supplied; validated below
+			}
+		case arg == "--page-loading" || strings.HasPrefix(arg, "--page-loading="):
+			if input.PageLoading != nil {
+				return input, fmt.Errorf("provide --page-loading once")
+			}
+			value := strings.TrimPrefix(arg, "--page-loading=")
+			if arg == "--page-loading" {
+				i++
+				if i == len(args) {
+					return input, fmt.Errorf("--page-loading requires a JSON object")
+				}
+				value = args[i]
+			}
+			var pl domain.PageLoading
+			if err := domain.DecodeStrict(strings.NewReader(value), &pl); err != nil {
+				return input, fmt.Errorf("--page-loading must be a valid PageLoading JSON object: %w", err)
+			}
+			if _, err := pl.Compile(); err != nil {
+				return input, fmt.Errorf("--page-loading: %w", err)
+			}
+			input.PageLoading = &pl
+		case arg == "--preset" || strings.HasPrefix(arg, "--preset="):
+			value := strings.TrimPrefix(arg, "--preset=")
+			if arg == "--preset" {
+				i++
+				if i == len(args) {
+					return input, fmt.Errorf("--preset requires minimal-ssr or direct-static")
+				}
+				value = args[i]
+			}
+			if _, ok := domain.PageLoadingPreset(value); !ok {
+				return input, fmt.Errorf("--preset supports minimal-ssr or direct-static")
+			}
+			input.Preset = value
 		case arg == "--save-bandwidth":
 			if saved || input.lowBandwidth {
 				return input, fmt.Errorf("use --save-bandwidth once on a quick session")

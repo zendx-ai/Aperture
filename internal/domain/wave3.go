@@ -258,6 +258,9 @@ type ProfileExecutionIdentity struct {
 	MatchProxyLocale   bool               `json:"matchProxyLocale,omitempty"`
 	HardwareMode       HardwareMode       `json:"hardwareMode,omitempty"`
 	BehaviorMode       BehaviorMode       `json:"behaviorMode,omitempty"`
+	Persona            *PersonaPolicy     `json:"persona,omitempty"`
+	DeviceID           string             `json:"deviceId,omitempty"`
+	ExtensionPins      []ExtensionPin     `json:"extensionPins,omitempty"`
 }
 
 type TemplateSettings struct {
@@ -269,6 +272,7 @@ type TemplateSettings struct {
 	Interaction  *InteractionMode   `json:"interaction,omitempty"`
 	HardwareMode *HardwareMode      `json:"hardwareMode,omitempty"`
 	BehaviorMode *BehaviorMode      `json:"behaviorMode,omitempty"`
+	Persona      *PersonaPolicy     `json:"persona,omitempty"`
 	StartURL     *string            `json:"startUrl,omitempty"`
 	GroupID      *string            `json:"groupId,omitempty"`
 	Tags         []string           `json:"tags,omitempty"`
@@ -372,6 +376,34 @@ type CookieImportResult struct {
 	BackupArtifactID string        `json:"backupArtifactId,omitempty"`
 }
 
+// StorageStateEntry is one localStorage key/value pair under an origin.
+type StorageStateEntry struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// StorageStateOrigin captures per-origin localStorage for Playwright-compatible
+// storageState import/export.
+type StorageStateOrigin struct {
+	Origin       string              `json:"origin"`
+	LocalStorage []StorageStateEntry `json:"localStorage"`
+}
+
+// StorageStateDocument extends Playwright storageState with full Chromium
+// cookie attributes (sameSite, priority, sourceScheme, sourcePort, partitionKey).
+type StorageStateDocument struct {
+	Cookies []Cookie             `json:"cookies"`
+	Origins []StorageStateOrigin `json:"origins"`
+}
+
+// WarmupRecipeResult returns a validated TaskConfig and step outline without
+// fabricating account trust scores.
+type WarmupRecipeResult struct {
+	Config   TaskConfig `json:"config"`
+	Steps    []string   `json:"steps"`
+	Warnings []string   `json:"warnings,omitempty"`
+}
+
 type ObservedValue[T any] struct {
 	Value      T      `json:"value"`
 	Source     string `json:"source"`
@@ -391,6 +423,31 @@ type ExtensionInfo struct {
 	Version string `json:"version"`
 	Enabled *bool  `json:"enabled"`
 	Source  string `json:"source"`
+}
+
+type StealthCheckStatus string
+
+const (
+	StealthPass StealthCheckStatus = "pass"
+	StealthWarn StealthCheckStatus = "warn"
+	StealthFail StealthCheckStatus = "fail"
+	StealthInfo StealthCheckStatus = "info"
+)
+
+// StealthCheck is one local observation of a browser surface that websites can
+// query. It is not a detection score or evidence that a third party accepts or
+// rejects the session.
+type StealthCheck struct {
+	ID       string             `json:"id"`
+	Label    string             `json:"label"`
+	Status   StealthCheckStatus `json:"status"`
+	Observed string             `json:"observed"`
+	Detail   string             `json:"detail,omitempty"`
+}
+
+type StealthAudit struct {
+	Summary string         `json:"summary"`
+	Checks  []StealthCheck `json:"checks"`
 }
 
 type ClientHintsInfo struct {
@@ -423,6 +480,7 @@ type IdentityReport struct {
 	HardwareConcurrency *ObservedValue[int]             `json:"hardwareConcurrency,omitempty"`
 	DeviceMemory        *ObservedValue[float64]         `json:"deviceMemory,omitempty"`
 	HardwareCoherence   *ObservedValue[string]          `json:"hardwareCoherence,omitempty"`
+	StealthAudit        *StealthAudit                   `json:"stealthAudit,omitempty"`
 	Coverage            *IdentityCoverage               `json:"coverage,omitempty"`
 	WebRTC              WebRTCIdentity                  `json:"webrtc"`
 	Proxy               *ObservedValue[string]          `json:"proxy,omitempty"`
@@ -482,7 +540,42 @@ func (UnimplementedWave3Runtime) SetCookies(context.Context, string, []Cookie) (
 func (UnimplementedWave3Runtime) Identity(context.Context, string) (IdentityReport, error) {
 	return IdentityReport{}, ErrNotImplemented
 }
+// ConfirmProfileProcessesAbsent returns nil on the lightweight test double so
+// production trash and archive cleanup guards can fail closed on every error.
 func (UnimplementedWave3Runtime) ConfirmProfileProcessesAbsent(context.Context, string) error {
+	return nil
+}
+func (UnimplementedWave3Runtime) PublicCacheStats() PublicCacheStats {
+	return PublicCacheStats{}
+}
+func (UnimplementedWave3Runtime) DiscoverAndroidDevices(context.Context) ([]Device, error) {
+	return nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) ExportOriginStorage(context.Context, string, []string) ([]StorageStateOrigin, error) {
+	return nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) ImportOriginStorage(context.Context, string, []StorageStateOrigin) ([]ItemOutcome, error) {
+	return nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) Fetch(context.Context, string, FetchInput) (FetchResult, error) {
+	return FetchResult{}, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) Health(context.Context, string) (SessionHealth, error) {
+	return SessionHealth{}, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) SetPageLoading(context.Context, string, *PageLoading) (*PageLoading, error) {
+	return nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) CaptureEvidence(context.Context, string, bool) (*ResponseEvidence, error) {
+	return nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) NewRunCapture(string) RunCapture {
+	return nil
+}
+func (UnimplementedWave3Runtime) DescribePortableProfileEngine(string) (*PortableProfileEngine, error) {
+	return nil, ErrNotImplemented
+}
+func (UnimplementedWave3Runtime) PreparePortableProfileEngine(context.Context, string, *PortableProfileEngine) error {
 	return ErrNotImplemented
 }
 func (UnimplementedWave3Runtime) Show(context.Context, string) (RuntimeSessionInfo, error) {
@@ -527,8 +620,24 @@ func (UnimplementedWave3Runtime) ExternalCDPPolicy(string) (string, bool, error)
 func (UnimplementedWave3Runtime) InvalidateExternalReferences(string) {}
 
 func (e EngineKind) AcceptsProxy(scheme string, _ bool) error {
-	switch strings.ToLower(strings.TrimSpace(scheme)) {
-	case "", "http", "https", "socks5":
+	normalized := strings.ToLower(strings.TrimSpace(scheme))
+	if normalized == "" {
+		return nil
+	}
+	if desc, ok := LookupEngine(e); ok {
+		for _, allowed := range desc.ProxySchemes {
+			if normalized == allowed {
+				return nil
+			}
+		}
+		return &CodedError{
+			Code:    "proxy_unsupported",
+			Message: "Unsupported proxy scheme. Choose http, https, or socks5.",
+			Status:  400,
+		}
+	}
+	switch normalized {
+	case "http", "https", "socks5":
 		return nil
 	default:
 		return &CodedError{
@@ -833,8 +942,8 @@ func validateWave3Command(c Command, fields map[string]json.RawMessage) error {
 			return fmt.Errorf("count must be 1 to 100")
 		}
 	case "cookie.export":
-		if c.Format != "json" && c.Format != "netscape" {
-			return fmt.Errorf("format must be json or netscape")
+		if c.Format != "json" && c.Format != "netscape" && c.Format != "storageState" {
+			return fmt.Errorf("format must be json, netscape, or storageState")
 		}
 	case "cookie.import":
 		var payload struct {
@@ -845,8 +954,8 @@ func validateWave3Command(c Command, fields map[string]json.RawMessage) error {
 		if err := DecodeStrict(bytes.NewReader(c.Input), &payload); err != nil {
 			return err
 		}
-		if payload.Format != "json" && payload.Format != "netscape" {
-			return fmt.Errorf("format must be json or netscape")
+		if payload.Format != "json" && payload.Format != "netscape" && payload.Format != "storageState" {
+			return fmt.Errorf("format must be json, netscape, or storageState")
 		}
 		if payload.Mode != "merge" && payload.Mode != "replace" {
 			return fmt.Errorf("mode must be merge or replace")

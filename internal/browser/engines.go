@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -117,14 +118,25 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 	if recordingAvailable() {
 		capture = append(capture, "recording")
 	}
-	status := make([]domain.EngineStatus, 0, len(engineSpecs))
+	kinds := domain.AllEngineKinds()
+	status := make([]domain.EngineStatus, 0, len(kinds))
 	paths := r.nativeCandidates("new")
 	refVersion := r.chromeVersionFor(paths)
-	for _, kind := range []domain.EngineKind{"chromium", "fingerprint", "native-fingerprint"} {
-		spec := engineSpecs[kind]
-		card := domain.EngineStatus{DisplayModes: kind.DisplayModes(), ID: kind, Name: spec.name, Description: spec.description, EngineFamily: spec.family, Qualification: spec.qualification, KeychainMode: spec.keychain, Capabilities: append(append([]string{}, spec.capabilities...), capture...)}
+	for _, kind := range kinds {
+		desc, _ := domain.LookupEngine(kind)
+		card := domain.EngineStatus{
+			DisplayModes:  desc.DisplayModes,
+			Protocol:      desc.Protocol,
+			ID:            kind,
+			Name:          desc.Name,
+			Description:   desc.Description,
+			EngineFamily:  desc.Family,
+			Qualification: desc.DefaultQualification,
+			KeychainMode:  desc.DefaultKeychainMode,
+			Capabilities:  append(append([]string{}, desc.Capabilities...), capture...),
+		}
 		switch kind {
-		case "chromium":
+		case domain.EngineChromeRegular:
 			card.Available = len(paths) > 0
 			if card.Available {
 				policy := nativeProfilePolicy{Family: engineFamily(paths[0]), KeychainMode: "system"}
@@ -136,7 +148,7 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 			if version != "" {
 				card.Version = &version
 			}
-		case "fingerprint":
+		case domain.EngineLinuxWorker:
 			worker := r.workerAvailability(ctx)
 			card.Available, card.Reason = worker.available, worker.reason
 			if card.Available {
@@ -146,11 +158,10 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 					card.Description += " " + warn
 				}
 			}
-		case "native-fingerprint":
-			_, err := inspectNativeCanvasPath(ctx, r.dataDir)
+		case domain.EngineChromiumPersona:
+			_, version, _, err := inspectPersonaChromiumPath(ctx, r.dataDir)
 			card.Available = err == nil
 			if err == nil {
-				version := nativeCanvasVersion
 				card.Version = &version
 				if warn := domain.EngineStalenessWarning(version, refVersion); warn != "" {
 					card.Description += " " + warn
@@ -158,10 +169,54 @@ func (r *Runtime) Engines(ctx context.Context) ([]domain.EngineStatus, error) {
 			} else {
 				card.Reason = err.Error()
 			}
+		case domain.EngineAndroidDevice:
+			android := r.androidAvailability(ctx)
+			card.Available, card.Reason = android.available, android.reason
+			if android.version != "" {
+				version := android.version
+				card.Version = &version
+			}
 		}
+		card.CapabilityMatrix = buildEngineCapabilityMatrix(desc, card.Available, card.Qualification, card.Reason)
 		status = append(status, card)
 	}
 	return status, nil
+}
+
+func buildEngineCapabilityMatrix(desc domain.EngineDescriptor, available bool, qualification, reason string) []domain.CapabilityEntry {
+	availState := domain.CapabilityUnavailable
+	if available {
+		availState = domain.CapabilitySupported
+	}
+	qualState := domain.CapabilityUnverified
+	switch qualification {
+	case "maintained":
+		qualState = domain.CapabilitySupported
+	case "experimental", "experimental-no-sandbox", "testing-only", "legacy":
+		qualState = domain.CapabilityLimited
+	}
+	entries := make([]domain.CapabilityEntry, 0, len(desc.Capabilities))
+	for _, id := range desc.Capabilities {
+		effective := domain.CapabilityUnavailable
+		entryReason := reason
+		if available {
+			if qualState == domain.CapabilitySupported {
+				effective = domain.CapabilitySupported
+			} else {
+				effective = domain.CapabilityLimited
+			}
+			entryReason = ""
+		}
+		entries = append(entries, domain.CapabilityEntry{
+			ID:        id,
+			Declared:  domain.CapabilitySupported,
+			Available: availState,
+			Qualified: qualState,
+			Effective: effective,
+			Reason:    entryReason,
+		})
+	}
+	return entries
 }
 
 func (r *Runtime) workerAvailability(_ context.Context) availability {
@@ -181,6 +236,31 @@ func (r *Runtime) workerAvailability(_ context.Context) availability {
 	return availability{reason: "Checking the Docker fingerprint worker; refresh shortly."}
 }
 
+// ProbeEngines waits for the initial worker and Android availability probes to
+// settle before returning engine status, so one-shot commands such as
+// `worker init` observe actual readiness instead of the async placeholder.
+func (r *Runtime) ProbeEngines(ctx context.Context) ([]domain.EngineStatus, error) {
+	r.availabilityMu.Lock()
+	if !r.availabilityKnown && r.availabilityProbe == nil && r.runtimeCtx.Err() == nil {
+		done := make(chan struct{})
+		r.availabilityProbe = done
+		go r.probeWorker(done)
+	}
+	probe := r.availabilityProbe
+	r.availabilityMu.Unlock()
+	if probe != nil {
+		select {
+		case <-probe:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if err := r.androidProbe.wait(r.runtimeCtx, ctx, 6*time.Second, probeAndroidAvailability); err != nil {
+		return nil, err
+	}
+	return r.Engines(ctx)
+}
+
 func (r *Runtime) probeWorker(done chan struct{}) {
 	ctx, cancel := context.WithTimeout(r.runtimeCtx, 13*time.Second)
 	result := fingerprintAvailability(ctx)
@@ -196,14 +276,81 @@ func (r *Runtime) probeWorker(done chan struct{}) {
 	r.availabilityMu.Unlock()
 }
 
-type engineSpec struct {
-	name, description               string
-	capabilities                    []string
-	family, qualification, keychain string
+type cachedAvailability struct {
+	available bool
+	version   string
+	reason    string
 }
 
-var engineSpecs = map[domain.EngineKind]engineSpec{
-	"chromium":           {name: "Native Chromium", description: "A native browser with persistent state and the host rendering identity. No seed-based fingerprint spoofing.", capabilities: []string{"persistent-profile", "native-host-identity", "proxy", "locale", "timezone"}},
-	"fingerprint":        {name: "Fingerprint Chromium · Linux worker", description: "Experimental seed-based Linux browser. Canvas spoofing is disabled; WebGL uses fixed software rendering.", capabilities: []string{"persistent-profile", "seeded-identity", "linux-worker", "software-webgl", "canvas-spoofing-disabled", "proxy", "locale", "timezone"}, family: "fingerprint-worker", qualification: "experimental-no-sandbox", keychain: "container"},
-	"native-fingerprint": {name: "Native Chromium · Canvas privacy", description: "Source-built Chromium with seeded Canvas text variation. Text measurements and readbacks stay native; actual WebGL hardware or software rendering depends on this host and session.", capabilities: []string{"persistent-profile", "native-host-identity", "canvas-text-variation", "native-webgl", "proxy", "locale", "timezone"}, family: "native-fingerprint", qualification: "experimental", keychain: "system"},
+type cachedAvailabilityProbe struct {
+	mu    sync.Mutex
+	at    time.Time
+	value cachedAvailability
+	known bool
+	done  chan struct{}
+}
+
+func (p *cachedAvailabilityProbe) startLocked(runtimeCtx context.Context, timeout time.Duration, fn func(context.Context) cachedAvailability) chan struct{} {
+	if p.done != nil || runtimeCtx.Err() != nil {
+		return p.done
+	}
+	done := make(chan struct{})
+	p.done = done
+	go func() {
+		ctx, cancel := context.WithTimeout(runtimeCtx, timeout)
+		res := fn(ctx)
+		cancel()
+		p.mu.Lock()
+		if runtimeCtx.Err() == nil {
+			p.value = res
+			p.at = time.Now()
+			p.known = true
+		}
+		p.done = nil
+		close(done)
+		p.mu.Unlock()
+	}()
+	return done
+}
+
+func (p *cachedAvailabilityProbe) get(runtimeCtx context.Context, timeout time.Duration, pendingReason string, fn func(context.Context) cachedAvailability) cachedAvailability {
+	p.mu.Lock()
+	known, cached := p.known, p.value
+	if (!known || time.Since(p.at) > 10*time.Second) && p.done == nil {
+		p.startLocked(runtimeCtx, timeout, fn)
+	}
+	p.mu.Unlock()
+	if known {
+		return cached
+	}
+	return cachedAvailability{reason: pendingReason}
+}
+
+func (p *cachedAvailabilityProbe) wait(runtimeCtx, callerCtx context.Context, timeout time.Duration, fn func(context.Context) cachedAvailability) error {
+	p.mu.Lock()
+	var done chan struct{}
+	if !p.known {
+		done = p.startLocked(runtimeCtx, timeout, fn)
+	} else {
+		done = p.done
+	}
+	p.mu.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-callerCtx.Done():
+		return callerCtx.Err()
+	}
+}
+
+func probeAndroidAvailability(ctx context.Context) cachedAvailability {
+	ok, version, reason := inspectAndroidDeviceEngine(ctx)
+	return cachedAvailability{available: ok, version: version, reason: reason}
+}
+
+func (r *Runtime) androidAvailability(_ context.Context) cachedAvailability {
+	return r.androidProbe.get(r.runtimeCtx, 6*time.Second, "Checking attached Android devices; refresh shortly.", probeAndroidAvailability)
 }

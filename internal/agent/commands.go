@@ -29,17 +29,40 @@ func startCommand(input startInput) (domain.Command, error) {
 			return domain.Command{}, err
 		}
 	}
+	if input.Preset != "" {
+		if _, ok := domain.PageLoadingPreset(input.Preset); !ok {
+			return domain.Command{}, fmt.Errorf("preset must be minimal-ssr or direct-static")
+		}
+	}
+	if input.Preset != "" && input.PageLoading != nil {
+		return domain.Command{}, fmt.Errorf("choose either preset or pageLoading, not both")
+	}
+	if input.Preset != "" && input.lowBandwidth {
+		return domain.Command{}, fmt.Errorf("choose either --preset or --save-bandwidth")
+	}
+	if input.lowBandwidth && input.PageLoading != nil {
+		return domain.Command{}, fmt.Errorf("choose either --save-bandwidth or --page-loading")
+	}
+	if input.WaitMS == -1 {
+		input.WaitMS = 0
+	}
+	if input.WaitMS < 0 || input.WaitMS > 60000 {
+		return domain.Command{}, fmt.Errorf("waitMs must be an integer from 0 to 60000")
+	}
 	if input.ProfileID != "" || input.savedProfile {
-		return domain.Command{Type: "session.start", Capture: input.Capture, ExpectedProfile: input.ExpectedProfile, ConsoleCapture: input.ConsoleCapture, ProfileID: input.ProfileID, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
+		return domain.Command{Type: "session.start", WaitMS: input.WaitMS, Preset: input.Preset, PageLoading: input.PageLoading, Capture: input.Capture, ExpectedProfile: input.ExpectedProfile, ConsoleCapture: input.ConsoleCapture, ProfileID: input.ProfileID, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
 	}
 	if input.ExpectedProfile != nil {
 		return domain.Command{}, fmt.Errorf("expectedProfile requires a saved profileId")
 	}
-	var loading *domain.PageLoading
+	loading := input.PageLoading
 	if input.lowBandwidth {
 		loading = &domain.PageLoading{Images: "placeholder", BlockMedia: true}
 	}
-	return domain.Command{Type: "session.quick", Capture: input.Capture, PageLoading: loading, ConsoleCapture: input.ConsoleCapture, URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
+	if input.Preset != "" {
+		loading = nil
+	}
+	return domain.Command{Type: "session.quick", WaitMS: input.WaitMS, Preset: input.Preset, Capture: input.Capture, PageLoading: loading, ConsoleCapture: input.ConsoleCapture, URL: input.URL, Engine: input.Engine, Display: input.Display, InputMode: input.InputMode, Dialogs: input.Dialogs, AllowedOrigins: input.AllowedOrigins}, nil
 }
 
 func controlCommand(owner string) func(controlInput) (domain.Command, error) {

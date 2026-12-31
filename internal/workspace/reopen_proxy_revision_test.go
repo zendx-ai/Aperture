@@ -47,7 +47,7 @@ func (whiteboxTestBrowser) Info(context.Context, string) (domain.RuntimeSessionI
 func (whiteboxTestBrowser) Stop(context.Context, string) ([]domain.RuntimeArtifact, error) {
 	return nil, nil
 }
-func (whiteboxTestBrowser) ProfileEngines(context.Context, map[string]string) (map[string]domain.EngineAvailability, error) {
+func (whiteboxTestBrowser) ProfileEngines(context.Context, map[string]domain.ProfileEngineRef) (map[string]domain.EngineAvailability, error) {
 	return map[string]domain.EngineAvailability{}, nil
 }
 func (whiteboxTestBrowser) Close() error { return nil }

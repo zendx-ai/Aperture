@@ -133,7 +133,7 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 		s.mu.Unlock()
 		if a.URL != "" {
 			dispatch.stopPage = state
-			return r.navigate(ctx, s, state, a.URL)
+			return r.navigate(ctx, s, state, a.URL, a.WaitUntil)
 		}
 		return nil
 	}
@@ -220,7 +220,7 @@ func (r *Runtime) actOne(ctx context.Context, s *running, a domain.BrowserAction
 		}
 		return wrapAction(selectOptions(ctx, guard, a), s.input.Proxy)
 	case "navigate":
-		return r.navigate(ctx, s, p, a.URL)
+		return r.navigate(ctx, s, p, a.URL, a.WaitUntil)
 	case "back":
 		e = r.navigateHistory(ctx, s, p, -1)
 	case "forward":
@@ -380,7 +380,7 @@ func (r *Runtime) reloadPage(ctx context.Context, s *running, p *pageState) erro
 	return waitNavigationCommit(navCtx, s, p, prevLoader, startTopSeq, startAnySeq, 0, false)
 }
 
-func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw string) error {
+func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw, waitUntil string) error {
 	u, e := navigationURL(raw)
 	if e != nil {
 		return e
@@ -431,9 +431,42 @@ func (r *Runtime) navigate(ctx context.Context, s *running, p *pageState, raw st
 		e = &rod.NavigationError{Reason: navRes.ErrorText}
 	}
 	if e == nil && !navRes.IsDownload {
-		e = waitDocumentFor(navCtx, p, navRes.LoaderID, prevLoader)
+		switch waitUntil {
+		case "none":
+			// Non-waiting navigation: dispatch completed; post-dispatch verifyScope still runs in actChecked.
+		case "commit":
+			e = waitFrameCommitOnly(navCtx, s, p, navRes.LoaderID, prevLoader)
+		default:
+			e = waitDocumentFor(navCtx, p, navRes.LoaderID, prevLoader)
+		}
 	}
 	return wrapAction(dialogInterrupted(e), s.input.Proxy)
+}
+
+func waitFrameCommitOnly(ctx context.Context, s *running, p *pageState, expectedLoader, prevLoader proto.NetworkLoaderID) error {
+	waiting, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	client := p.page.Context(waiting)
+	for step := 0; ; step++ {
+		if err := checkContext(waiting); err != nil {
+			return err
+		}
+		if s != nil {
+			if dErr := s.checkDialog(); dErr != nil {
+				return dErr
+			}
+		}
+		tree, err := (proto.PageGetFrameTree{}).Call(client)
+		if err == nil && tree != nil && tree.FrameTree != nil && tree.FrameTree.Frame != nil {
+			cur := tree.FrameTree.Frame.LoaderID
+			if loaderCommitted(cur, expectedLoader, prevLoader, "") {
+				return nil
+			}
+		}
+		if err := pauseInput(waiting, waitInterval(step)); err != nil {
+			return err
+		}
+	}
 }
 
 func waitInterval(step int) time.Duration {

@@ -1,6 +1,6 @@
 # Build and verify a release candidate
 
-The desktop downloads are **unsigned developer previews** for Windows x64 and Intel macOS 15+. The [support matrix](SUPPORT.md) records platform evidence. Production distribution requires separate qualification. The optional Linux worker, Native Canvas engine, speech models and FFmpeg are separate installations.
+The desktop downloads are **unsigned developer previews** for Windows x64 and Intel macOS 15+. The [support matrix](SUPPORT.md) records platform evidence. Production distribution requires separate qualification. The optional Linux worker, `persona-chromium` engine, speech models and FFmpeg are separate installations.
 
 ## Automatic GitHub releases
 
@@ -57,12 +57,12 @@ The named Go groups run independently of the uncached Go and race suites. The [a
 Run from the repository root in an interactive Intel macOS 15+ session. Install these prerequisites before the full candidate checks:
 
 - The [development toolchain](../README.md#quick-start) and Xcode command-line tools.
-- Python 3.14 or later for the [engine-tool fixture suite](../engine/BUILDING.md#check-the-exporter-tools).
+- Python 3.14 or later for the [engine-tool fixture suite](../engine/BUILDING.md#check-the-build-tools).
 - Regular Google Chrome for the native and headed browser checks.
 - FFmpeg with JPEG input, libvpx VP8 and WebM support on `PATH`, or its executable path in `APERTURE_FFMPEG_PATH`. Recording is optional for ordinary use but required by the release recording gate.
 - Playwright's UI browser, installed after `npm ci` with `npx playwright install chromium`.
 
-For a local Native Canvas qualification, set `APERTURE_TEST_NATIVE_CANVAS_EXPORT` to the exact [verified export](../engine/BUILDING.md#package-and-verify) under test. Set `APERTURE_TEST_NATIVE_CANVAS_V1_EXPORT` to the original Intel export to check compatibility as well. Distinct paths run the input and workspace lifecycle cases separately. The UI installs the first variable’s export. A missing engine or a skipped case supplies no runtime evidence for that build.
+For a local `persona-chromium` qualification, set `APERTURE_TEST_PERSONA_EXPORT` to the exact [verified export](../engine/persona-chromium/README.md#exporting--installing-schema-v3-bundles) under test. This runs real input checks in a disposable workspace. macOS can ask for keychain access each time.
 
 For audio qualification, set `APERTURE_WHISPER_CLI` and `APERTURE_VOICE_MODEL` to known local files. Set `APERTURE_TEST_VOICE_WAV` and `APERTURE_TEST_VOICE_ZH_WAV` to absolute paths for synthetic English and Mandarin WAV recordings of “Window two, scroll down” and “第二个窗口，向下滚动”. Include leading silence for device startup and more than a second of trailing silence. Every supplied language must pass in the Playwright evidence. Without a recording that language remains unqualified. Keep recordings out of Git and release archives.
 

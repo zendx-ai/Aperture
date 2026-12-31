@@ -17,10 +17,22 @@ func ReadStoredProfileEngine(dir string) (StoredProfileEngine, bool, error) {
 }
 
 func ProfileHasBrowserState(dir string) bool {
-	for _, name := range []string{"Local State", "Last Version", "Default", "SingletonLock"} {
-		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
-			return true
+	return ProfileHasBrowserStateForLayout(dir, "chromium-userdata")
+}
+
+func ProfileHasBrowserStateForLayout(dir, layout string) bool {
+	switch layout {
+	case "chromium-userdata", "":
+		for _, name := range []string{"Local State", "Last Version", "Default", "SingletonLock"} {
+			if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+				return true
+			}
 		}
+		return false
+	case "device":
+		_, err := os.Lstat(filepath.Join(dir, ".aperture-device.json"))
+		return err == nil
+	default:
+		return false
 	}
-	return false
 }

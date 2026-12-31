@@ -189,6 +189,27 @@ func TestLiveHeadlessIdentityReport(t *testing.T) {
 	if rep.WebGLRenderer.Value == "" {
 		t.Fatalf("expected observed WebGL renderer, got %+v", rep.WebGLRenderer)
 	}
+	if rep.StealthAudit == nil || len(rep.StealthAudit.Checks) == 0 || rep.StealthAudit.Summary == "" {
+		t.Fatalf("expected live stealth audit with checks and summary, got %+v", rep.StealthAudit)
+	}
+	t.Logf("stealth audit: %s", rep.StealthAudit.Summary)
+	for _, check := range rep.StealthAudit.Checks {
+		if check.Status != domain.StealthPass {
+			t.Logf("stealth %s: %s — %s", check.Status, check.ID, check.Observed)
+		}
+	}
+	if strings.Contains(rep.StealthAudit.Summary, "failed") {
+		t.Fatalf("headless live identity reported stealth failures: %q checks=%+v", rep.StealthAudit.Summary, rep.StealthAudit.Checks)
+	}
+	stealth := map[string]domain.StealthCheck{}
+	for _, check := range rep.StealthAudit.Checks {
+		stealth[check.ID] = check
+	}
+	for _, id := range []string{"webdriver", "ua_headless", "canvas_repeatability", "language", "timezone"} {
+		if check, ok := stealth[id]; !ok || check.Status != domain.StealthPass {
+			t.Errorf("expected live stealth check %s to pass, got %+v", id, check)
+		}
+	}
 	if _, e := os.Stat(filepath.Join(root, "profiles", "prof-id")); e != nil && !os.IsNotExist(e) {
 		t.Fatal(e)
 	}

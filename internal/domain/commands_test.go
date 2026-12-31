@@ -19,6 +19,15 @@ func TestQuickLoadingRequiresExactSettings(t *testing.T) {
 			t.Errorf("accepted ambiguous loading policy %s", policy)
 		}
 	}
+	if err := ValidateCommand(Command{Type: "session.quick", Preset: "minimal-ssr"}); err != nil {
+		t.Fatalf("session.quick rejected valid minimal-ssr preset: %v", err)
+	}
+	if err := ValidateCommand(Command{Type: "session.quick", Preset: "unknown"}); err == nil {
+		t.Fatal("session.quick accepted unknown preset")
+	}
+	if err := ValidateCommand(Command{Type: "session.quick", Preset: "minimal-ssr", PageLoading: MinimalSSRPageLoading()}); err == nil {
+		t.Fatal("session.quick accepted both preset and pageLoading")
+	}
 }
 
 func commandsDoc(t *testing.T) string {
@@ -74,19 +83,19 @@ func TestCommandContractFacts(t *testing.T) {
 	}
 	slices.Sort(leased)
 	slices.Sort(idempotent)
-	wantLeased := []string{"proposal.create", "session.act", "session.attention", "session.batch", "session.bind", "session.evaluate", "session.extract", "session.overrides", "session.rows", "session.pacing", "session.release", "session.stop", "task.preview", "profile.open"}
+	wantLeased := []string{"proposal.create", "session.act", "session.attention", "session.batch", "session.bind", "session.evaluate", "session.extract", "session.fetch", "session.pageLoading", "session.overrides", "session.rows", "session.pacing", "session.release", "session.restart", "session.stop", "task.preview", "profile.open"}
 	wantLeased = append(wantLeased, "session.capture.export")
 	slices.Sort(wantLeased)
 	if !slices.Equal(leased, wantLeased) {
 		t.Errorf("lease-bearing commands changed: %v", leased)
 	}
-	if len(idempotent) != 31 {
+	if len(idempotent) != 40 {
 		t.Errorf("requestId-bearing commands changed: %v", idempotent)
 	}
-	if CommandAuthority("session.files") != AuthorityRead {
-		t.Error("file inspection must stay a read operation")
+	if CommandAuthority("session.files") != AuthorityRead || CommandAuthority("cache.stats") != AuthorityRead {
+		t.Error("file and cache inspection must stay read operations")
 	}
-	if counts[AuthorityRead] != 22 || counts[AuthorityRun] != 27 || counts[AuthorityAdmin] != 46 || counts[AuthorityHuman] != 15 {
+	if counts[AuthorityRead] != 34 || counts[AuthorityRun] != 36 || counts[AuthorityAdmin] != 59 || counts[AuthorityHuman] != 16 {
 		t.Errorf("scope classification changed: %v", counts)
 	}
 	if CommandAuthority("not.a.command").Valid() || CommandAccepts("not.a.command", "lease") {

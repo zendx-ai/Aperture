@@ -27,7 +27,8 @@ func (l TaskLocator) ToLocator() Locator {
 	}
 }
 
-func utf16Len(s string) int {
+// UTF16Len returns the length of s in UTF-16 code units.
+func UTF16Len(s string) int {
 	n := 0
 	for _, r := range s {
 		n += utf16.RuneLen(r)
@@ -45,14 +46,14 @@ func (l TaskLocator) Validate(requireSelector bool) error {
 		}
 		return nil
 	}
-	if utf16Len(l.Selector) > 4000 {
+	if UTF16Len(l.Selector) > 4000 {
 		return errors.New("selector exceeds 4000 UTF-16 code units")
 	}
 	if len(l.Frames) > ObservationMaxFrameDepth {
 		return fmt.Errorf("frames exceeds depth %d", ObservationMaxFrameDepth)
 	}
 	for i, frame := range l.Frames {
-		if frame == "" || utf16Len(frame) > 4000 {
+		if frame == "" || UTF16Len(frame) > 4000 {
 			return fmt.Errorf("frames[%d] requires a CSS selector of at most 4000 UTF-16 code units", i)
 		}
 	}

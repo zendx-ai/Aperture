@@ -311,65 +311,100 @@ func sameProxyPolicy(before, after domain.Profile, proxy domain.Proxy, revision 
 	return !after.StrictProxy || (acc != nil && acc.Revision == revision && acc.Country == country)
 }
 
+func transientProxyCheckError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	for _, marker := range []string{"timeout", "timed out", "connection reset", "connection refused", "temporarily unavailable", "eof", "no such host"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// performProxyCheck retries only transient transport failures. A successful
+// echo is still validated strictly; redirects, parse errors and malformed
+// responses are not retried. The bounded backoff absorbs relay/DNS warmup
+// races without turning an invalid credential or policy into a long wait.
 func (w *Workspace) performProxyCheck(ctx context.Context, rev int, ep domain.ProxyEndpoint, ps domain.ProxySecret, settings domain.WorkspaceSettings) domain.ProxyCheck {
 	started := time.Now()
-	check := domain.ProxyCheck{
-		Revision:  rev,
-		CheckedAt: now(),
+	const attempts = 3
+	var last domain.ProxyCheck
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			delay := time.Duration(attempt*180) * time.Millisecond
+			select {
+			case <-ctx.Done():
+				return last
+			case <-time.After(delay):
+			}
+		}
+		check, retry := w.performProxyCheckAttempt(ctx, rev, ep, ps, settings, started)
+		last = check
+		if check.Error == "" || !retry || ctx.Err() != nil {
+			return check
+		}
 	}
-	tr := proxyrelay.NewTransport(proxyrelay.Upstream{
-		Endpoint: ep,
-		Username: ps.Username,
-		Password: ps.Password,
-	})
+	return last
+}
+
+func (w *Workspace) performProxyCheckAttempt(ctx context.Context, rev int, ep domain.ProxyEndpoint, ps domain.ProxySecret, settings domain.WorkspaceSettings, started time.Time) (domain.ProxyCheck, bool) {
+	check := domain.ProxyCheck{Revision: rev, CheckedAt: now()}
+	tr := proxyrelay.NewTransport(proxyrelay.Upstream{Endpoint: ep, Username: ps.Username, Password: ps.Password})
 	defer tr.Close()
 	client := tr.NewHTTPClient()
 	defer client.CloseIdleConnections()
-
 	checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(checkCtx, http.MethodGet, settings.EchoURL, nil)
 	if err != nil {
 		check.Error = "Configured echo URL is invalid."
 		check.LatencyMS = int(time.Since(started).Milliseconds())
-		return check
+		return check, false
 	}
 	req.Header.Set("Accept", "text/plain, application/json;q=0.9")
-
 	resp, err := client.Do(req)
 	check.LatencyMS = int(time.Since(started).Milliseconds())
 	if err != nil {
 		check.Error = sanitizeProxyNetError(err, "Proxy echo check could not reach the endpoint.")
-		return check
+		return check, transientProxyCheckError(err)
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		check.Error = "Echo endpoint attempted a redirect, which is rejected."
-		return check
+		return check, false
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		check.Error = fmt.Sprintf("Echo endpoint returned HTTP %d.", resp.StatusCode)
-		return check
+		return check, resp.StatusCode >= 500 && resp.StatusCode < 600
 	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 256*1024+1))
 	if readErr != nil {
 		check.Error = "Echo response could not be read."
-		return check
+		return check, transientProxyCheckError(readErr)
 	}
 	if len(body) > 256*1024 {
 		check.Error = "Echo response exceeded size limit."
-		return check
+		return check, false
 	}
 	exitIP, country, timezone, parseErr := parseEchoResponse(body, resp.Header.Get("Content-Type"), settings.EchoIPField, settings.EchoCountryField, settings.EchoTimezoneField)
 	if parseErr != nil {
 		check.Error = parseErr.Error()
-		return check
+		return check, false
 	}
-	check.ExitIP = exitIP
-	check.Country = country
-	check.Timezone = timezone
-	return check
+	check.ExitIP, check.Country, check.Timezone = exitIP, country, timezone
+	check.CheckedAt = now()
+	check.LatencyMS = int(time.Since(started).Milliseconds())
+	return check, false
 }
 
 func (w *Workspace) saveProxyCheckAndRoutesLocked(proxyID string, rev int, check domain.ProxyCheck) (domain.Proxy, bool, error) {

@@ -1,0 +1,30 @@
+.resource-snapshot > summary {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 5px 0;
+}
+.resource-snapshot > summary::marker {
+  color: var(--muted);
+}
+.settings-controls .resource-snapshot .field-help,
+.session-health-report .field-help {
+  margin: 6px 0 12px;
+}
+.resource-snapshot .detail-list,
+.session-health-report .detail-list {
+  margin-top: 10px;
+}
+.resource-snapshot .detail-list {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.resource-snapshot .detail-list > div {
+  grid-template-columns: minmax(105px, 34%) minmax(0, 1fr);
+  border-bottom: 1px solid var(--line);
+  padding: 7px 0;
+}
+.resource-snapshot .detail-list > div:last-child {
+  border-bottom: none;
+}

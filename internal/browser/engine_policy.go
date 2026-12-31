@@ -79,10 +79,8 @@ func (p nativeProfilePolicy) qualification() string {
 	if p.Family == "testing" {
 		return "testing-only"
 	}
-	for _, spec := range engineSpecs {
-		if spec.family != "" && spec.family == p.Family {
-			return spec.qualification
-		}
+	if desc, ok := domain.LookupEngineByFamily(p.Family); ok {
+		return desc.DefaultQualification
 	}
 	return "unqualified"
 }
@@ -210,10 +208,12 @@ func compareBrowserVersions(old []string, current string) error {
 
 func (r *Runtime) resolvePolicy(ctx context.Context, in domain.RuntimeLaunch) (nativeProfilePolicy, error) {
 	switch in.Profile.Engine {
-	case "fingerprint":
+	case domain.EngineLinuxWorker:
 		return workerPolicy(in.DataDir)
-	case "native-fingerprint":
-		return r.canvasPolicy(ctx, in.DataDir)
+	case domain.EngineChromiumPersona:
+		return r.personaPolicy(ctx, in.DataDir)
+	case domain.EngineAndroidDevice:
+		return nativeProfilePolicy{Schema: 2, Family: "android-device", KeychainMode: "device", Platform: "android", Protocol: domain.ProtocolCDP}, nil
 	default:
 		return r.selectNativePolicy(ctx, in.DataDir)
 	}
@@ -232,22 +232,21 @@ func workerPolicy(dir string) (nativeProfilePolicy, error) {
 	}
 	return policy, nil
 }
-func (r *Runtime) canvasPolicy(ctx context.Context, dir string) (nativeProfilePolicy, error) {
+func (r *Runtime) personaPolicy(ctx context.Context, dir string) (nativeProfilePolicy, error) {
 	var policy nativeProfilePolicy
 	prior, valid, readErr := domain.ReadStoredProfileEngine(dir)
 	if readErr == nil {
-		if !valid || domain.ValidateProfileEngine("native-fingerprint", domain.StoredProfileEngine(prior)) != nil {
+		if !valid || domain.ValidateProfileEngine(domain.EngineChromiumPersona, domain.StoredProfileEngine(prior)) != nil {
 			return policy, failure("ENGINE_POLICY_INVALID", "Restore or explicitly migrate this profile before changing its engine family.")
 		}
 	} else if !os.IsNotExist(readErr) {
 		return policy, readErr
-	} else if domain.ProfileHasBrowserState(dir) {
-		// Without a recorded policy (written only after a successful
-		// Canvas launch) the credentials' keychain is unknown; the system
-		// keychain here could silently re-key them.
-		return policy, failure("LEGACY_ENGINE_REVIEW_REQUIRED", "This profile has browser state without a recorded engine policy. Switch it back to its original engine and review its engine policy, or create a new native Canvas profile.")
+	} else if _, pinErr := os.Lstat(filepath.Join(dir, personaBuildPin)); domain.ProfileHasBrowserState(dir) && pinErr != nil {
+		// Launch preparation writes the build pin before the engine first runs.
+		// It identifies a profile whose first launch was interrupted.
+		return policy, failure("LEGACY_ENGINE_REVIEW_REQUIRED", "This profile has browser state without a recorded persona-chromium policy. Create a separate persona-chromium profile.")
 	}
-	path, err := prepareNativeCanvasProfileLaunch(ctx, r.dataDir, dir)
+	path, version, buildID, err := preparePersonaChromiumProfileLaunch(ctx, r.dataDir, dir)
 	if err != nil {
 		return policy, failure("ENGINE_UNAVAILABLE", err.Error())
 	}
@@ -255,26 +254,20 @@ func (r *Runtime) canvasPolicy(ctx context.Context, dir string) (nativeProfilePo
 	if readErr != nil {
 		return policy, readErr
 	}
-	// The selected build has just passed verification of its pinned manifest
-	// and all bundle files. Reuse a previously observed version only for the
-	// same executable and a matching macOS bundle version. Still check the
-	// profile's Last Version, which can be newer than the saved observation.
-	if err = ctx.Err(); err != nil {
+	if err := checkBrowserDowngrade(ctx, path, last); err != nil {
 		return policy, err
 	}
-	if runtime.GOOS == "darwin" && prior.Executable == path && browserVersionPattern.FindString(prior.LastVersion) == nativeCanvasVersion && r.readBundleVersionCached(path) == nativeCanvasVersion {
-		old := browserVersionPattern.FindStringSubmatch(last)
-		if len(old) == 0 {
-			return policy, failure("ENGINE_VERSION_UNAVAILABLE", domain.VersionProbeFormat)
-		}
-		err = compareBrowserVersions(old, nativeCanvasVersion)
-	} else {
-		err = checkBrowserDowngrade(ctx, path, last)
-	}
-	if err != nil {
-		return policy, err
-	}
-	return nativeProfilePolicy{Schema: 1, Executable: path, Family: "native-fingerprint", KeychainMode: "system"}, nil
+	host, _ := engineHostPlatform()
+	return nativeProfilePolicy{
+		Schema:       2,
+		Executable:   path,
+		Family:       "persona-chromium",
+		KeychainMode: "system",
+		LastVersion:  version,
+		BuildID:      buildID,
+		Platform:     host,
+		Protocol:     domain.ProtocolCDP,
+	}, nil
 }
 
 func (r *Runtime) nativeCandidates(policy string) []string {

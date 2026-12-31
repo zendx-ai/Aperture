@@ -20,7 +20,7 @@ func (e *scopeDiagnosticError) Unwrap() error                                { r
 func (e *scopeDiagnosticError) ScopeDiagnosticValue() domain.ScopeDiagnostic { return e.diagnostic }
 
 func scopeFailure(code string, diagnostic domain.ScopeDiagnostic) error {
-	return &scopeDiagnosticError{&Error{Code: code, Message: diagnostic.MessageFor(strings.ToLower(code))}, diagnostic}
+	return &scopeDiagnosticError{&Error{Code: code, Message: diagnostic.MessageFor(strings.ToLower(code)), Stage: ""}, diagnostic}
 }
 
 func canonicalOrigin(raw string) (string, error) {

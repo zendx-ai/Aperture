@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useClient } from "./client";
 import { occupied } from "./common";
+import { engineSupportsDisplay } from "./engine-capabilities";
 import { controlLabel } from "./session-status";
 import type { BrowserAction, Profile, WorkspaceState } from "../shared/types";
 import { useVoiceOptions } from "./voice-settings";
@@ -629,7 +630,9 @@ export default function WindowBoard({
         const result = await execute({
           type: "session.start",
           profileId: profile.id,
-          ...(profile.engine !== "fingerprint" ? { display: "headless" as const } : {}),
+          ...(engineSupportsDisplay(state.engines, profile.engine, "headless")
+            ? { display: "headless" as const }
+            : {}),
         });
         if (result?.data.session) setSelection(result.data.session.id);
         return;

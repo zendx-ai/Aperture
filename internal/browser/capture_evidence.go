@@ -278,9 +278,9 @@ func (s *running) captureLocalResponse(entry domain.DiagnosticEntry, address str
 	}
 	// The page override controller can serve a local copy with the upstream
 	// status and headers. Exclude the configured origin while overrides are possible.
-	if s.loading != nil && s.loading.overrides != nil {
+	if loading := s.currentLoading(); loading != nil && loading.overrides != nil {
 		origin, _ := domain.CanonicalOrigin(address)
-		if origin == s.loading.overrides.origin {
+		if origin == loading.overrides.origin {
 			return true
 		}
 	}

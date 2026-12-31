@@ -28,7 +28,6 @@ func newInputSession(p *pageState, guard *targetGuard) *inputSession {
 	return &inputSession{p: p, guard: guard, revision: p.rev()}
 }
 
-type point struct{ x, y float64 }
 type desktopKey struct {
 	x, y   float64
 	finger int
@@ -138,76 +137,47 @@ func (p *pageState) moveWithPersona(ctx context.Context, guard *targetGuard, rev
 
 func (p *pageState) moveTrajectory(ctx context.Context, guard *targetGuard, revision int, target point, width float64, persona *motorPersona) error {
 	start := p.pointer()
-	dx, dy := target.x-start.x, target.y-start.y
-	distance := math.Hypot(dx, dy)
+	distance := math.Hypot(target.x-start.x, target.y-start.y)
 	if distance < 0.5 {
 		return nil
 	}
-	duration := min(max((90+95*math.Log2(1+distance/math.Max(8, width)))*variable(.83, 1.2), 110), 1000)
-	bend := math.Min(90, distance*variable(.045, .13))
-	if rand.Intn(2) == 0 {
-		bend = -bend
-	}
-	firstAlong, secondAlong := variable(.2, .4), variable(.6, .8)
-	secondBend := bend * variable(.5, 1)
-	first := point{start.x + dx*firstAlong - dy/distance*bend, start.y + dy*firstAlong + dx/distance*bend}
-	second := point{start.x + dx*secondAlong - dy/distance*secondBend, start.y + dy*secondAlong + dx/distance*secondBend}
+	duration := time.Duration(min(max((90+95*math.Log2(1+distance/math.Max(8, width)))*variable(.83, 1.2), 110), 1000)) * time.Millisecond
 	var tremorPhase float64
-	if persona != nil {
-		r := persona.rng()
-		tremorPhase = r.Float64() * 2 * math.Pi
-	}
 	maxSamples := 100
 	if persona != nil {
+		tremorPhase = persona.rng().Float64() * 2 * math.Pi
 		maxSamples = 120
 	}
-	started := time.Now()
-	for sample := 0; sample < maxSamples; sample++ {
-		intervalMS := variable(9, 20)
-		if persona != nil {
-			intervalMS = max(5, persona.reportIntervalMS*variable(0.8, 1.25))
-		}
-		if e := pauseInput(ctx, time.Duration(intervalMS)*time.Millisecond); e != nil {
-			return e
-		}
-		elapsed := min(max(float64(time.Since(started).Milliseconds())/duration, 0), 1)
-		var progress float64
-		if persona != nil {
-			progress = warpAsymmetricProgress(elapsed, persona.jerkSkew)
-		} else {
-			progress = math.Pow(elapsed, 3) * (10 - 15*elapsed + 6*elapsed*elapsed)
-		}
-		inverse := 1 - progress
-		pos := point{math.Pow(inverse, 3)*start.x + 3*inverse*inverse*progress*first.x + 3*inverse*progress*progress*second.x + math.Pow(progress, 3)*target.x, math.Pow(inverse, 3)*start.y + 3*inverse*inverse*progress*first.y + 3*inverse*progress*progress*second.y + math.Pow(progress, 3)*target.y}
-		if persona != nil && elapsed < 1 && sample < maxSamples-1 {
-			tSec := float64(time.Since(started).Milliseconds()) / 1000.0
-			tremor := persona.tremorAmp * math.Pow(1-progress, 2) * math.Sin(2*math.Pi*persona.tremorFreqHz*tSec+tremorPhase)
-			pos.x += (-dy / distance) * tremor
-			pos.y += (dx / distance) * tremor
-		}
-		if elapsed >= 1 || sample == maxSamples-1 {
-			pos = target
-		}
-		if e := p.inputCheck(ctx, guard, revision); e != nil {
-			return e
-		}
-		if elapsed >= 1 || sample == maxSamples-1 {
-			if err := guard.verifyDocument(ctx); err != nil {
-				return err
+	return movePointerAlongCurve(ctx, p, start, target, duration, pointerMoveOptions{
+		persona:       persona,
+		tremorPhase:   tremorPhase,
+		minDistance:   0.5,
+		maxSamples:    maxSamples,
+		intervalMinMS: 9,
+		intervalMaxMS: 20,
+		bendCap:       90,
+		bendMinFrac:   0.045,
+		bendMaxFrac:   0.13,
+		firstMin:      0.2,
+		firstMax:      0.4,
+		secondMin:     0.6,
+		secondMax:     0.8,
+		secondBendMin: 0.5,
+		secondBendMax: 1,
+		useBatch:      true,
+		button:        proto.InputMouseButtonNone,
+		beforeStep: func(ctx context.Context, _ point, final bool) error {
+			if e := p.inputCheck(ctx, guard, revision); e != nil {
+				return e
 			}
-		}
-		if err := markDispatch(ctx); err != nil {
-			return err
-		}
-		if e := (proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseMoved, X: pos.x, Y: pos.y, Button: proto.InputMouseButtonNone}).Call(p.page.Context(ctx)); e != nil {
-			return e
-		}
-		p.setPointer(pos)
-		if elapsed >= 1 {
-			return nil
-		}
-	}
-	return nil
+			if final {
+				if err := guard.verifyDocument(ctx); err != nil {
+					return err
+				}
+			}
+			return markDispatch(ctx)
+		},
+	})
 }
 
 func (p *pageState) movePointerInstant(ctx context.Context, guard *targetGuard, x, y float64) error {
@@ -283,7 +253,11 @@ func (in *inputSession) click(ctx context.Context, x, y float64, button proto.In
 func naturalAction(ctx context.Context, s *running, p *pageState, guard *targetGuard, a domain.BrowserAction) error {
 	in := newInputSession(p, guard)
 	if s.input.Profile.EffectiveBehaviorMode() == domain.BehaviorHuman {
+		started := time.Now()
+		fatigue, distracted := s.behavior.begin(s.input.Profile.Seed, started)
+		defer func() { s.behavior.end(time.Now(), time.Since(started)) }()
 		in.persona = newMotorPersona(s.input.Profile.Seed, s.macShortcuts())
+		in.persona.applyRhythm(fatigue, distracted, ctx)
 	}
 	defer in.release()
 	if err := p.inputCheck(ctx, in.guard, in.revision); err != nil {
@@ -568,6 +542,10 @@ func naturalType(ctx context.Context, in *inputSession, text string, fill, mac b
 	}
 	shiftHeld := false
 	clusters := graphemeClusters(text)
+	distractAt := -1
+	if in.persona != nil && in.persona.distraction && len(clusters) >= 10 && !in.persona.shortBudget(ctx) {
+		distractAt = min(len(clusters)-3, in.persona.distractionAfter)
+	}
 	typoEligible := in.persona != nil && len(clusters) >= 8
 	typoInjected := false
 	var heldRolloverKey input.Key
@@ -755,6 +733,15 @@ func naturalType(ctx context.Context, in *inputSession, text string, fill, mac b
 				if e = pauseInput(ctx, time.Duration(tempo*variable(.5, 1.05))*time.Millisecond); e != nil {
 					return e
 				}
+			}
+		}
+		if index == distractAt {
+			pause := time.Duration(180+in.persona.rng().Float64()*320) * time.Millisecond
+			if e = pauseInput(ctx, pause); e != nil {
+				return e
+			}
+			if e = checkContext(ctx); e != nil {
+				return e
 			}
 		}
 		previous = cluster

@@ -129,7 +129,7 @@ func runCapacity(ctx context.Context, client *Client, args []string, out io.Writ
 		if err != nil {
 			return err
 		}
-		if capacity.Available > 0 {
+		if capacity.Unlimited || capacity.Available > 0 {
 			return encoder.Encode(capacity)
 		}
 		last = &capacity

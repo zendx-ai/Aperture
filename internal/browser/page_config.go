@@ -70,6 +70,9 @@ func resolveIdentityUA(identity *nativeIdentity) (string, string, *proto.Emulati
 }
 
 func sendHardwareConcurrencyOverride(c targetSession, profile domain.Profile) func(context.Context) error {
+	if domain.EngineOwnsField(profile.Engine, domain.FieldHardwareConcurrency) {
+		return nil
+	}
 	if !profile.Engine.IsNative() || profile.EffectiveHardwareMode() != domain.HardwareSameClass {
 		return nil
 	}
@@ -84,15 +87,18 @@ func sendHardwareConcurrencyOverride(c targetSession, profile domain.Profile) fu
 
 func sendPageConfig(c targetSession, in domain.RuntimeLaunch, identity *nativeIdentity, kind proto.TargetTargetInfoType) func(context.Context) error {
 	var metrics func(context.Context) error
-	if in.Profile.Engine == "fingerprint" && kind == "page" {
+	if in.Profile.Engine == domain.EngineLinuxWorker && kind == "page" && !domain.EngineOwnsField(in.Profile.Engine, domain.FieldScreenMetrics) {
 		view := in.Profile.Viewport
 		if view.Width > 0 && view.Height > 0 {
 			metrics = c.send(proto.EmulationSetDeviceMetricsOverride{Width: view.Width, Height: view.Height, DeviceScaleFactor: 1})
 		}
 	}
 	concurrency := sendHardwareConcurrencyOverride(c, in.Profile)
-	uaString, platform, metadata := resolveIdentityUA(identity)
-	ua := c.send(proto.EmulationSetUserAgentOverride{UserAgent: uaString, AcceptLanguage: in.Profile.Locale, Platform: platform, UserAgentMetadata: metadata})
+	var ua func(context.Context) error
+	if !domain.EngineOwnsField(in.Profile.Engine, domain.FieldUA) {
+		uaString, platform, metadata := resolveIdentityUA(identity)
+		ua = c.send(proto.EmulationSetUserAgentOverride{UserAgent: uaString, AcceptLanguage: in.Profile.Locale, Platform: platform, UserAgentMetadata: metadata})
+	}
 	return func(ctx context.Context) error {
 		var err error
 		if metrics != nil {
@@ -103,8 +109,10 @@ func sendPageConfig(c targetSession, in domain.RuntimeLaunch, identity *nativeId
 				err = hcErr
 			}
 		}
-		if uaErr := ua(ctx); err == nil {
-			err = uaErr
+		if ua != nil {
+			if uaErr := ua(ctx); err == nil {
+				err = uaErr
+			}
 		}
 		return err
 	}

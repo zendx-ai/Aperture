@@ -53,5 +53,8 @@ func actionSchema() *jsonschema.Schema {
 	condition.Properties["state"].Enum = []any{"visible", "hidden", "attached", "detached", "enabled"}
 	schema.Properties["condition"] = condition
 	schema.Properties["policy"].Enum = []any{"auto", "attention"}
+	if wu, ok := schema.Properties["waitUntil"]; ok && wu != nil {
+		wu.Enum = []any{"domcontentloaded", "commit", "none"}
+	}
 	return schema
 }

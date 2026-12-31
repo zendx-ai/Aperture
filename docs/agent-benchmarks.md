@@ -13,7 +13,7 @@ node scripts/benchmark-browser.mjs --baseline /absolute/old/aperture --current /
 
 - `--smoke` checks setup, one measured round and cleanup. Exclude smoke timings from performance comparisons.
 - `--current` adds the second executable. `--trials` accepts 7–100 measured rounds per variant and defaults to seven.
-- By default both sides use installed native Chrome. `--chromium /absolute/path` selects a compatible installed executable. For a separate Native Canvas run, use `--native-export /absolute/export` in place of `--chromium`. The benchmark installs that source build into each disposable workspace and checks the engine family and capability.
+- By default both sides use installed native Chrome. `--chromium /absolute/path` selects a compatible installed executable. For a separate `persona-chromium` run, use `--engine-export /absolute/export` in place of `--chromium`. The benchmark installs that source build into each disposable workspace and checks the engine family and capability.
 - Every executable gets a fresh private data directory, an ephemeral loopback port, two owned headless sessions and an independent client. The optional external test adds a third session. The harness clears inherited Aperture settings. It uses real HTTP bearer authentication, a separate lease for each session, allowed origins and `omitState: true`.
 - Setup, browser startup, native engine admission, warmup and cleanup are outside the timed samples. One warmup precedes the measured rounds. Sequential rounds reverse the order of the compared binaries. Checks run inside each measurement.
 - Standard output contains JSON with binary and fixture digests, engine versions, load, sample order, raw successful durations, phases, ranges, medians, nearest-rank p95 and failures. A setup, warmup, measured or cleanup failure produces a nonzero exit. Cleanup targets only the benchmark sessions. A failed shutdown retains the private workspace for recovery.
@@ -29,7 +29,7 @@ node scripts/benchmark-browser.mjs --baseline /absolute/new/aperture --live-rows
 - `--extended` adds two verified JavaScript reads and a 400-control refresh. Both binaries must support `session.evaluate`.
 - `--live-rows` adds a ready-page read, a click followed by a fresh read, and a full navigation followed by a read. Both binaries must support [`session.rows`](reference/commands.md#rowquery). An unsupported command is a failure.
 - `--external-reads` needs the locked `puppeteer-core` dependency. The benchmark attaches an exclusive client in a separate disposable session using the test service's own admin credential. The benchmark detaches and shuts down that service during cleanup. No connection tickets are included in the results.
-- To compare the original Intel build with the [separate release configuration](../engine/BUILDING.md#optional-intel-release-configuration), supply both `--native-export /absolute/first` and `--current-native-export /absolute/second` alongside the two binaries. Use the same binary path twice to isolate the engine change. Check `engineBuild` in each variant. An omitted second export uses the first export for both.
+- To compare the original Intel build with the [separate release configuration](../engine/BUILDING.md#configure-and-compile), supply both `--native-export /absolute/first` and `--current-native-export /absolute/second` alongside the two binaries. Use the same binary path twice to isolate the engine change. Check `engineBuild` in each variant. An omitted second export uses the first export for both.
 
 Run smoke checks first. For measurements, let unrelated builds finish, alternate execution order, count failures, and check the spread across repeated runs. Keep each comparison on the same fixture. If the ranges overlap, inspect paired differences before claiming a speedup. Startup and Internet latency remain separate questions.
 
@@ -39,9 +39,29 @@ For the `chromium` engine in headless mode, Aperture asks Chrome to turn off two
 
 On Chrome 159 the suggestions shared a second whole-page reader, and the predictor collected link metrics after layout. These features can add work to long pages even when no one is using a Chrome window. A site that benefits from predicted navigation may load differently. Chrome versions can also change which launch options they recognize.
 
-Start regular Chrome in `window` mode to retain the usual settings for these features. Showing a running background window preserves its launch options. Background mode on other operating systems, Native Canvas and the Linux worker keep their own launch policies. The benchmark still requires the browser to load the complete document, run its scripts and return the expected visible results.
+Start regular Chrome in `window` mode to retain the usual settings for these features. Showing a running background window preserves its launch options. Background mode on other operating systems, `persona-chromium` and the Linux worker keep their own launch policies. The benchmark still requires the browser to load the complete document, run its scripts and return the expected visible results.
 
-In the explicit macOS `background` mode, Aperture asks Chrome and Native Canvas to keep drawing covered windows with `--disable-backgrounding-occluded-windows`. A covered page can stay visible to page scripts and use more energy. Compare this mode separately from the headless default.
+In the explicit macOS `background` mode, Aperture asks Chrome and `persona-chromium` to keep drawing covered windows with `--disable-backgrounding-occluded-windows`. A covered page can stay visible to page scripts and use more energy. Compare this mode separately from the headless default.
+
+## Measure transfer and local resources
+
+Use the [transfer benchmark](../scripts/benchmark-transfer.mjs) with a local Aperture binary. Its HTTP server and proxy accept only the synthetic loopback origin. The fixture contains an inventory page, a JSON response, an image, a script and audio. Each trial checks the rendered text and decoded data, reverses ordering between trials and verifies that a profile requiring a proxy refuses to launch without one.
+
+```sh
+app=/Applications/Aperture.app/Contents/MacOS/Aperture
+node scripts/benchmark-transfer.mjs --binary "$app" --trials 3 --cache
+node scripts/benchmark-resources.mjs --binary "$app" --reads 100
+```
+
+The transfer report separates uncompressed normal, negotiated normal and negotiated Minimal SSR page loads. With `--cache`, the script also reads the same public HTML and JSON twice as inert text and verifies that each second read uses zero proxy requests. The cache hit rate applies to those reads. Check the fixture body counts and Chromium transfer counts separately. Neither measures an external provider bill. The connection counters cover the fixture proxy only.
+
+The [macOS resource study](../scripts/benchmark-resources.mjs) compares zero, one and three fresh headless sessions. Each phase checks the same local page, waits for settling, records idle samples and performs sequential workspace state reads. Server RSS excludes the Chromium processes. Native browser RSS and optional physical footprint have separate fields. The measurement includes browser helpers and excludes unrelated applications. Timing and CPU depend on host load.
+
+For allocation measurements with 2,000 synthetic stored sessions and an active network diagnostics buffer, run the same benchmarks on both source revisions.
+
+```sh
+go test -p 1 -count=5 -run '^$' -bench '^Benchmark(DiagnosticTraffic|StateStoredSessions)$' -benchmem -benchtime=1s ./internal/browser ./internal/workspace
+```
 
 ## Workloads
 

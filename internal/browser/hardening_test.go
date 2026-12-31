@@ -24,9 +24,6 @@ func TestDescribeCanvasModeTruthful(t *testing.T) {
 	if got := domain.EngineKind("chromium").DescribeCanvasMode(42); got != "Host default" {
 		t.Fatalf("chromium canvas mode = %q", got)
 	}
-	if got := domain.EngineKind("native-fingerprint").DescribeCanvasMode(42); got != "Seeded text variation (42)" {
-		t.Fatalf("native-fingerprint canvas mode = %q", got)
-	}
 	got := domain.EngineKind("fingerprint").DescribeCanvasMode(42)
 	if strings.Contains(strings.ToLower(got), "seeded") || !strings.Contains(got, "disable-spoofing=canvas") {
 		t.Fatalf("fingerprint canvas mode = %q, must report disabled canvas spoofing", got)
@@ -483,8 +480,8 @@ func TestSameClassHardwareAndMotorPersonaUnits(t *testing.T) {
 	if warpAsymmetricProgress(0.3, 0.72) <= (0.027 * (10 - 4.5 + 0.54)) {
 		t.Fatal("expected asymmetric warp at t=0.3 to lead symmetric smootherstep")
 	}
-	if got := utf16Count("👋"); got != 2 {
-		t.Fatalf("utf16Count emoji = %d, want 2", got)
+	if got := domain.UTF16Len("👋"); got != 2 {
+		t.Fatalf("UTF16Len emoji = %d, want 2", got)
 	}
 }
 

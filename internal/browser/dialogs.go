@@ -127,7 +127,7 @@ func (s *running) firstDialogLocked(pageID string, attentionOnly bool) *pendingD
 
 func (s *running) dialogOpened(ctx context.Context, session proto.TargetSessionID, e *proto.PageJavascriptDialogOpening) {
 	controller := s.controllerKind()
-	if controller != "agent" && s.input.Display != domain.DisplayHeadless {
+	if controller != "agent" && s.input.Display != domain.DisplayHeadless && s.virtual == nil {
 		return
 	}
 	s.dialogMu.Lock()

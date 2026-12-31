@@ -297,7 +297,7 @@ func (w *Workspace) checkpoint(ctx context.Context, profileID string) (*domain.C
 	return &record, nil
 }
 func (w *Workspace) restore(id, name string, nameProvided bool) (*domain.Profile, error) {
-	if nameProvided && (strings.TrimSpace(name) == "" || textLength(name) > 100) {
+	if nameProvided && (strings.TrimSpace(name) == "" || domain.UTF16Len(name) > 100) {
 		return nil, fail("validation_error", "name must be nonblank and at most 100 characters.", 400)
 	}
 	var record domain.Checkpoint

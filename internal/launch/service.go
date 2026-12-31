@@ -16,6 +16,7 @@ import (
 
 	"aperture/internal/api"
 	"aperture/internal/browser"
+	"aperture/internal/domain"
 	"aperture/internal/workspace"
 )
 
@@ -87,6 +88,7 @@ func Serve(args []string, options api.Options) error {
 		return err
 	}
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	linkFile := flags.String("link-file", "", "write the private launch link to this file instead of printing it")
 	parentPipe := flags.Bool("exit-on-stdin-close", false, "close the workspace when the desktop parent closes stdin")
 	flags.StringVar(&options.DataDir, "data-dir", options.DataDir, "private workspace data directory")
 	flags.IntVar(&port, "port", port, "localhost service port")
@@ -113,7 +115,16 @@ func Serve(args []string, options api.Options) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if _, err := fmt.Println("Open Aperture:", service.Server.LaunchURL(service.URL)); err != nil {
+	link := service.Server.LaunchURL(service.URL)
+	if *linkFile != "" {
+		// A service's output goes to a log that other accounts may read.
+		if err := domain.WritePrivateFile(*linkFile, []byte(link+"\n")); err != nil {
+			return errors.Join(err, service.Close())
+		}
+		defer os.Remove(*linkFile)
+		link = service.URL + " (private launch link saved)"
+	}
+	if _, err := fmt.Println("Open Aperture:", link); err != nil {
 		return errors.Join(err, service.Close())
 	}
 	if *parentPipe {

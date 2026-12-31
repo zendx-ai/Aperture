@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -52,12 +53,14 @@ var errDiagnosticTools = errors.New("the diagnostic server does not run tools; c
 type requestError struct {
 	status          int
 	code            string
+	stage           string
 	message         string
 	operationID     string
 	fingerprint     string
 	batch           *domain.BatchResult
 	blockers        []domain.Blocker
 	proxyIPMismatch *domain.ProxyIPMismatch
+	health          *domain.SessionHealth
 }
 
 type transportError struct{}
@@ -81,6 +84,9 @@ func (e *resumeNotesError) Unwrap() error { return e.cause }
 
 func (e *requestError) Error() string {
 	message := e.code + ": " + e.message
+	if e.stage != "" {
+		message += " [stage=" + e.stage + "]"
+	}
 	if d := e.proxyIPMismatch; d != nil {
 		message += fmt.Sprintf(" Expected %s, observed %s at %s.", d.Expected, d.Observed, d.CheckedAt)
 	}
@@ -107,8 +113,36 @@ func (e *requestError) Error() string {
 	return message
 }
 
+// workerEndpoint returns the address that aperture worker up recorded for this
+// workspace, while something still answers there.
+func workerEndpoint(dataDir string) string {
+	raw, err := os.ReadFile(filepath.Join(dataDir, "worker.json"))
+	if err != nil {
+		return ""
+	}
+	var worker struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(raw, &worker) != nil {
+		return ""
+	}
+	u, err := url.Parse(worker.URL)
+	if err != nil || u.Hostname() != "127.0.0.1" {
+		return ""
+	}
+	conn, err := net.DialTimeout("tcp", u.Host, time.Second)
+	if err != nil {
+		return ""
+	}
+	_ = conn.Close()
+	return worker.URL
+}
+
 func NewClient(dataDir, owner string, persistLeases bool) (*Client, error) {
 	endpoint := os.Getenv("APERTURE_URL")
+	if endpoint == "" {
+		endpoint = workerEndpoint(dataDir)
+	}
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:4318"
 	}
@@ -180,6 +214,7 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 			Data  domain.CommandData `json:"data"`
 			Error struct {
 				Code        string                   `json:"code"`
+				Stage       string                   `json:"stage"`
 				Message     string                   `json:"message"`
 				OperationID string                   `json:"operationId"`
 				Details     domain.ValidationDetails `json:"details"`
@@ -196,9 +231,10 @@ func (c *Client) request(ctx context.Context, path string, method string, body a
 			problem.Error.Message = "request failed"
 		}
 		return &requestError{
-			status: response.StatusCode, code: problem.Error.Code, message: problem.Error.Message,
+			status: response.StatusCode, code: problem.Error.Code, stage: problem.Error.Stage, message: problem.Error.Message,
 			operationID: problem.Error.OperationID, fingerprint: credentialFingerprint(token), batch: problem.Data.Batch,
 			blockers: problem.Error.Details.Blockers, proxyIPMismatch: problem.Error.Details.ProxyIPMismatch,
+			health: problem.Error.Details.Health,
 		}
 	}
 	// Each successful reply is a single JSON value. Read it once to avoid

@@ -5,10 +5,11 @@ import (
 	"math"
 	"math/rand"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf16"
 
+	"aperture/internal/domain"
 	"github.com/go-rod/rod/lib/proto"
 )
 
@@ -25,6 +26,79 @@ type motorPersona struct {
 	rolloverRate     float64
 	typoRate         float64
 	edgeChoice       int
+	distraction      bool
+	distractionAfter int
+}
+
+// naturalRhythm keeps a small, session-scoped vigilance model for the human
+// motor persona. Active dispatch time raises fatigue modestly, idle time
+// decays it, and each action draws whether a bounded distraction pause is
+// allowed. Values are non-negative and clamped so timing stays bounded.
+type naturalRhythm struct {
+	mu      sync.Mutex
+	started bool
+	seed    int
+	fatigue float64
+	actions int
+	lastAt  time.Time
+}
+
+const (
+	rhythmIdleGrace        = 15 * time.Second
+	rhythmRecoveryHalfLife = 90 * time.Second
+	rhythmActiveToFull     = 120 * time.Second
+)
+
+func (r *naturalRhythm) begin(seed int, at time.Time) (float64, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.started || r.seed != seed {
+		r.started = true
+		r.seed = seed
+		base := splitMix64(uint64(max(1, seed)) ^ 0x6e61747572616c21)
+		r.fatigue = float64(base%1000) / 1000 * 0.10
+		r.actions = 0
+		r.lastAt = at
+	}
+	if idle := at.Sub(r.lastAt); idle > rhythmIdleGrace {
+		r.fatigue *= math.Exp(-float64(idle-rhythmIdleGrace) / float64(rhythmRecoveryHalfLife))
+	}
+	r.fatigue = min(max(r.fatigue, 0), 1)
+	rngSeed := splitMix64(uint64(r.seed) ^ (uint64(r.actions+1) * 0x9e3779b97f4a7c15) ^ uint64(at.UnixNano()))
+	draw := float64(splitMix64(rngSeed)%10000) / 10000
+	return r.fatigue, draw < 0.04+0.08*r.fatigue
+}
+
+func (r *naturalRhythm) end(at time.Time, active time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.started {
+		return
+	}
+	if active < 0 {
+		active = 0
+	}
+	r.fatigue = min(1, r.fatigue+float64(active)/float64(rhythmActiveToFull))
+	r.actions++
+	r.lastAt = at
+}
+
+// applyRhythm tilts the seeded persona toward slightly slower, less careful
+// input as fatigue rises. It changes timing only; requested values, field
+// safety rules and sensitive-field exclusions are unchanged.
+func (m *motorPersona) applyRhythm(fatigue float64, distracted bool, ctx context.Context) {
+	if m == nil {
+		return
+	}
+	f := min(max(fatigue, 0), 1)
+	m.baseTempoMS *= 1 + 0.14*f
+	m.reportIntervalMS *= 1 + 0.12*f
+	m.typoRate *= 1 + 0.8*f
+	m.overshootRate = min(0.42, m.overshootRate*(1+0.25*f))
+	m.distraction = distracted && !m.shortBudget(ctx)
+	if m.distraction {
+		m.distractionAfter = 2 + m.rng().Intn(3)
+	}
 }
 
 var gestureSeq atomic.Uint64
@@ -164,10 +238,6 @@ func (p *pageState) ensureEdgeCursor(ctx context.Context, guard *targetGuard, re
 	return nil
 }
 
-func utf16Count(s string) int {
-	return len(utf16.Encode([]rune(s)))
-}
-
 func imeComposeAndCommit(ctx context.Context, in *inputSession, cluster string, tempo float64) error {
 	if err := in.guard.verifyDocumentAndFocus(ctx); err != nil {
 		return err
@@ -176,7 +246,7 @@ func imeComposeAndCommit(ctx context.Context, in *inputSession, cluster string, 
 		return err
 	}
 	page := in.p.page.Context(ctx)
-	n := utf16Count(cluster)
+	n := domain.UTF16Len(cluster)
 	if err := markDispatch(ctx); err != nil {
 		return err
 	}

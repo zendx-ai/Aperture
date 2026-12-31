@@ -53,7 +53,7 @@ func (w *Workspace) profileIdentity(ctx context.Context, profileID string, princ
 	}
 
 	profileDir := filepath.Join(w.dataDir, "profiles", profile.ID)
-	extensions := readInstalledExtensions(profileDir)
+	extensions := mergeManagedExtensions(readInstalledExtensions(profileDir), profile.ExtensionPins)
 
 	sessions, err := w.sessions()
 	if err != nil {
@@ -69,7 +69,7 @@ func (w *Workspace) profileIdentity(ctx context.Context, profileID string, princ
 	}
 
 	var referenceChromeVersion, selectedEngineVersion string
-	if profile.Engine == "fingerprint" || profile.Engine == "native-fingerprint" {
+	if profile.Engine == domain.EngineLinuxWorker || profile.Engine == domain.EngineChromiumPersona {
 		if engines, engErr := w.runtime.Engines(ctx); engErr == nil {
 			for _, eng := range engines {
 				if eng.ID == "chromium" && eng.Version != nil {
@@ -150,7 +150,7 @@ func timezoneCountryWarning(timezone, proxyCountry string, stale bool) string {
 
 func identityHygieneNotes(engine domain.EngineKind, engineVersion, referenceVersion, timezone string, route *domain.Route, live bool) []string {
 	var notes []string
-	if engine == "fingerprint" || engine == "native-fingerprint" {
+	if engine == domain.EngineLinuxWorker || engine == domain.EngineChromiumPersona {
 		if warn := domain.EngineStalenessWarning(engineVersion, referenceVersion); warn != "" {
 			notes = append(notes, warn)
 		}

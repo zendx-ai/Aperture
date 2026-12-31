@@ -67,20 +67,30 @@ func Shared(name string, dataDir, dockerDir func() (string, error)) map[string]C
 			fmt.Println("Fingerprint Chromium worker is ready.")
 			return nil
 		},
-		"setup-native-fingerprint": func(args []string) error {
+		"setup-persona-chromium": func(args []string) error {
 			if len(args) != 1 {
-				return fmt.Errorf("usage: %s setup-native-fingerprint PATH_TO_BUILD_EXPORT", name)
+				return fmt.Errorf("usage: %s setup-persona-chromium PATH_TO_BUILD_EXPORT", name)
 			}
 			dir, err := dataDir()
 			if err != nil {
 				return err
 			}
-			path, err := browser.SetupNativeCanvas(context.Background(), dir, args[0])
+			path, err := browser.SetupPersonaChromium(context.Background(), dir, args[0])
 			if err != nil {
 				return err
 			}
-			fmt.Println("Installed native Chromium Canvas privacy engine:", path)
+			fmt.Println("Installed persona-chromium engine:", path)
 			return nil
+		},
+		"service": HostService,
+		"worker": func(args []string) error {
+			dir, err := dataDir()
+			if err != nil {
+				return err
+			}
+			workerDocker, _ := dockerDir()
+			assetDir := os.Getenv("APERTURE_ASSET_DIR")
+			return Worker(args, dir, assetDir, workerDocker)
 		},
 	}
 }

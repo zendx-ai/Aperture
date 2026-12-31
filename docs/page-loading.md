@@ -8,6 +8,10 @@ Use **Page loading** when you need text and links without large downloads. Apply
 
 ![Quick session menu offering Save bandwidth and describing the resources it skips](assets/quick-saving.jpg)
 
+**Minimal SSR** is available beside **Save bandwidth**. Use it for pages whose HTML already contains the text you need. It keeps the document and ordinary data requests, replaces images with placeholders, skips audio and video, filters common analytics requests and adds blocks for scripts, stylesheets and fonts. Scripts can be essential to show or verify content. Compare the result against normal loading first.
+
+In the stopped profile editor, **Minimal SSR** appends three rules after the current list. Existing allow rules win. **Undo Minimal SSR** restores the previous defaults and removes unchanged preset rules during that edit. Changes you made to individual rules remain. Saving the profile makes the rules editable in the usual way. Normal loading and **Save bandwidth** retain their existing behavior.
+
 **For recurring work**, save the rules on a profile. **Save bandwidth**, **Images** and **Skip video and audio** set defaults for all websites in that profile. To block a particular resource for one website, use **Request rules** and fill in the website field. Blocking an image can leave a broken image or change the layout. The placeholder option belongs to the profile-wide image setting.
 
 1. In **Browser**, create a profile or edit a stopped one. Choose **Page loading**.
@@ -55,6 +59,17 @@ The CLI returns `files.items` in descending transfer order, unknowns last. Check
 
 The snapshot uses bounded in-memory history, up to 500 entries per page subject to byte and session limits. Reloads and new documents start a new view. Cache hits, background workers and in-flight responses can have incomplete sizes. The list cannot determine the original size of a resource that was never downloaded or predict a proxy bill.
 
+### Check server compression
+
+In **Browser → Details → Page files**, expand **Whole page traffic**. The breakdown covers the whole recorded page even when you filter the rows below. The encoding column shows what each observed network response used. Check the documents and data separately. One server can compress a JSON response and send an uncompressed media file.
+
+A proxied page asks Chromium to negotiate gzip, deflate, Brotli and Zstandard with the server. The browser chooses which formats it can advertise for that connection and decodes the result. Engines without this optional capability retain native negotiation. There is no separate probe request, header injection into a tunnel or retry for an uncompressed response. Direct sessions retain existing engine defaults.
+
+- `br`, `gzip`, `deflate` and `zstd` identify the observed encoding. `identity` means the network response had no compression.
+- An unrecognized or stacked encoding is `unknown`. A blocked, failed, cached or service-worker response can lack fresh network evidence. These appear in the unknown bucket.
+- `byResource` uses Chromium request categories. `byContentKind` separates HTML, JSON, images, media, scripts, stylesheets, fonts, text and other content. `byContentEncoding` and `byHttpStatus` use the same transfer and body totals. An HTTP status alone does not identify a verification page or a retry.
+- Transferred bytes can include response headers. Decoded bytes can be unknown. Subtracting one from the other does not establish proxy savings.
+
 ### Check whether a page has settled
 
 ```sh
@@ -64,19 +79,46 @@ aperture cli capture-stats SESSION_ID
 
 The optional wait takes 1–30000 ms. It checks the whole observed document, even when filtering or limiting the displayed rows. Two unchanged snapshots without pending requests give `wait.settled: true`. On timeout, a final verification can take up to another 200 ms. Inspect `wait.timedOut` or handle `wait_timeout` if verification failed. A new document or controller invalidates the observation. Future page activity is still possible.
 
-- `totals.encoded` reports `knownBytes`, `knownCount`, `pendingCount`, `unknownFinishedCount` and `complete`. A measured zero counts as known. With missing coverage, treat `knownBytes` as a lower bound on the browser measurement.
+- `totals.encoded` reports `knownBytes`, `knownCount`, `pendingCount`, `unknownFinishedCount` and `complete`. `totalEncodedBytes` exposes the same billing contract as `{known, lowerBound, pending, unknown, complete}`. A measured zero counts as known. With missing coverage, treat `known`/`lowerBound` as a lower bound on the browser measurement.
 - `totals.decoded` reports `measuredBytes`, `measuredCount` and `unknownCount`. These sizes describe delivered bodies. Compression can make them larger than the encoded transfer.
-- `byResource` uses the same totals. Both include matching rows before the display limit. `truncated` means more matched than were returned. A positive `droppedBefore` is a history watermark and invalidates the completeness claim.
+- `byResource` uses the same totals. Both include matching rows before the display limit. `truncated` means more matched than were returned. A positive `droppedBefore` (watermark) or `droppedEvents` (exact dropped-event count) invalidates the completeness claim.
 - `capture-stats` includes retained HTTP requests across tabs, with `byPage` and `byResource` groups. Neither command measures provider billing, tunnel overhead or hypothetical savings from resources that never loaded.
 
-For a mostly server-rendered page, try **Save bandwidth** first and verify the text and links. If a required field disappears, restore normal loading and test one optional rule at a time. A script or stylesheet can control which rows become visible. Saved loading changes take effect at the next launch. There is no live change to an already approved session. For eligible public content, [save response evidence](response-evidence.md) before stopping.
+For a mostly server-rendered page, try **Save bandwidth** first and verify the text and links. For aggressive bandwidth reduction after warming cookies and challenges, apply the `minimal-ssr` preset (blocks scripts, stylesheets and fonts; placeholders images; blocks media; keeps documents, XHR and fetch). **Warm-up warning:** always clear anti-bot challenges under normal loading first before enabling `minimal-ssr`, because challenge scripts and verification images are intentionally blocked by this preset.
+
+For slow residential proxies where images, fonts, stylesheets or media stall, opt in to **`direct-static`** (`pageLoading.directStatic`). **IP-correlation warning:** enabled asset hosts/CDNs observe the host IP instead of the proxy IP. Documents, `fetch`/`xhr`, WebSockets, cookies, and authorization headers remain on the assigned proxy. Direct fetches strip `Cookie`, `Authorization`, and `Proxy-Authorization`, send origin-only `Referer`, enforce a public-IP-only SSRF dialer, cap responses at 20 MiB, preserve safe CORS/`Content-Type` headers, and fall back to the proxy on `401`/`403`/`429`/5xx, network errors, timeouts, or oversize bodies. Explicit `allow` rules keep matched URLs (for example CAPTCHA images) on the proxy. `strictProxy: true` rejects `directStatic` with `strict_proxy_conflict`.
+
+Saved profile changes take effect on the next launch (`profile.create` / `profile.update` with `admin` scope). Agents can also opt in per session with `run` scope without mutating the saved profile via `session.start` / `session.quick` (`aperture cli start PROFILE_ID --preset direct-static`, `aperture cli start PROFILE_ID --page-loading '{"directStatic":{"enabled":true}}'`, `aperture cli quick URL --preset direct-static`, or MCP `aperture_start`), and `session.pageLoading` (`aperture cli page-loading SESSION_ID --preset minimal-ssr|direct-static | --clear | -` or MCP `aperture_page_loading`) can update request interception live on a running session without restarting Chromium or losing cookies/route context. For eligible public content, [save response evidence](response-evidence.md) before stopping.
+
+## Public read cache
+
+Use this mode for an anonymous, same-origin resource that you have permission to reuse. A normal `session.fetch` keeps the existing session request behavior. Specify `cache: "public"` on each eligible GET to leave out cookies, authorization headers and the referrer. Requests with custom headers, bodies, credentials, query strings, fragments or redirects are rejected in this mode. The result is inert data. A cache read never loads an archived page into the browser.
+
+With a controlled page open at the matching origin, use the following example with your own public fixture address and current session ID.
+
+```sh
+printf '%s\n' '{"url":"https://example.test/catalogue.json","cache":"public"}' | aperture cli fetch SESSION_ID -
+aperture cli cache-stats
+```
+
+The corresponding MCP inputs are `aperture_fetch` with `{"sessionId":"SESSION_ID","input":{"url":"https://example.test/catalogue.json","cache":"public"}}` and `aperture_cache_stats` with `{}`.
+
+The cache accepts complete UTF-8 HTML, JSON or plain text responses up to 1 MiB. It needs a successful response, positive network evidence and an explicit `Cache-Control: public, max-age=N` policy. It rejects private, no-store, ambiguous, cookie-setting, redirected, service-worker, partial and recognizable interstitial responses. Only `Vary: Accept-Encoding` or no Vary is eligible. An ineligible response may still be returned uncached. Choose public endpoints deliberately. HTTP metadata and content checks cannot establish that an arbitrary response is safe to share.
+
+Entries live in that workspace's service memory. The limits are 128 entries and 8 MiB of retained payload and metadata. Keys separate the authenticated controller, engine, language, timezone, proxy revision, observed route, URL and read limit. Missing route evidence limits proxied reuse to one session. Matching concurrent reads can share a verified response. The browser rechecks document scope, loading rules and control. A missing permission never triggers an authenticated fallback. An ordinary in-page POST invalidates entries and pending cache writes on that origin, across read sizes. This also applies if the reply is interrupted because the server may already have applied the change. Changes made outside these commands can remain invisible until expiry.
+
+Freshness respects Age and Date and is capped at one hour. Expired entries can use an ETag or Last-Modified validator. An eligible 304 reuses the body. An explicit `stale-if-error` window allows up to five minutes of fallback on verified 500, 502, 503 or 504 responses unless revalidation is mandatory. Other failures and missing evidence cannot serve a stale result.
+
+Open **Settings → Public read cache → Refresh cache statistics**. Fresh hit rate is `hits / requests`. Counters distinguish `miss`, `hit`, `coalesced`, `revalidated`, `stale-if-error`, `bypass` and errors. Estimated savings on fresh, coalesced and revalidated reads use the previous encoded body length when known. Stale fallback gets no savings credit. It reports the failed attempt’s HTTP status and encoded length when available. The totals exclude provider overhead and do not measure an invoice. Restarting the workspace service discards entries and counters.
 
 ## Policy fields
 
 | Field | Accepted values |
 | --- | --- |
 | `images` | `load` (default), `placeholder` or `block` |
+| `blockAnalytics` | Boolean, off on ordinary profiles. Minimal SSR enables it. Applies to eligible GETs on `google-analytics.com`, `googletagmanager.com`, `analytics.google.com`, `stats.g.doubleclick.net`, `stats.wp.com` and their subdomains. Explicit rules take precedence. |
 | `blockMedia` | Boolean. Affects browser-classified video and audio requests. |
+| `directStatic` | Opt-in `{enabled, resources?, hosts?}`, off by default. `resources` allows up to 5 of `image`, `media`, `font`, `stylesheet`, `script` (defaults to the first four when omitted; `document`, `fetch`, `xhr`, `websocket`, `other` and `any` are rejected). `hosts` allows up to 32 exact hostnames or `*.domain` suffixes without scheme, port, path or credentials. Works on proxied sessions only; rejected when `strictProxy: true` (`strict_proxy_conflict`). Verify with `session.metrics.directStaticRequests`, `directStaticBytes`, `directStaticErrors` and `session.files` (`outcome: "direct"`, `directBytes`, `totals.directStaticCount`, `totals.directStaticBytes`). |
 | `rules` | Up to 24 ordered objects with `action`, `resource`, `pattern` and optional `site` (one exact HTTP or HTTPS origin). |
 | `hide` | Up to 16 simple CSS selectors, each up to 140 bytes. |
 | `overrideOrigin` | One exact test origin such as `https://preview.example.org` or `http://127.0.0.1:8100`. Omit it for ordinary collection. |

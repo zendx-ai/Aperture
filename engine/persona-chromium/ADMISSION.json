@@ -1,0 +1,342 @@
+{
+  "schemaVersion": 3,
+  "engine": "aperture-persona-chromium",
+  "baseChromiumVersion": "150.0.7871.186",
+  "licenseFile": "engine/licenses/CLEARCOTE-LICENSE",
+  "excludedProjects": [
+    {
+      "name": "CloakBrowser binary",
+      "reason": "Proprietary BINARY-LICENSE.md forbids redistribution, reverse engineering, and API/MCP exposure."
+    }
+  ],
+  "patches": [
+    {
+      "name": "000-fingerprint-switches.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Define and forward --fingerprint* command-line switches across Chromium processes.",
+      "sha256": "32b4f2103aa73ecd0f8aea828a84246be44bdb6396e67072cb43719e958f2811"
+    },
+    {
+      "name": "001-farble-seed-core.patch",
+      "action": "modified",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Support explicit profile/site/off noise scope alongside per-eTLD+1 seed engine; default to profile scope for logged-in accounts.",
+      "sha256": "3368708bbe52c3ccb2a3df339d7a2b96a1da8c9bd57065217dffc9408c7fa98b"
+    },
+    {
+      "name": "002-persona-profile.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Load gzip+base64 --fingerprint-profile JSON compiled by internal/persona/.",
+      "sha256": "46a0d9a134445448761b8e4f5ed8c9fb3138347ef0dc4fc87514d365e6cb8670"
+    },
+    {
+      "name": "010-user-agent-and-webdriver.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Align UA, UA-CH high-entropy hints, navigator.platform, and automation indicators with persona.",
+      "sha256": "b34d45785af25e337e17239d4d96ab522ce6ea4f5d24890ff5fb168e00bd6bc2"
+    },
+    {
+      "name": "020-audio.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Coherent AudioContext metadata and scoped audio readback noise.",
+      "sha256": "aace04a966ff4897a241080818b9fc0aa19ce0fa7207fcc6e278577ca3781f7f"
+    },
+    {
+      "name": "030-hardware-concurrency.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Persona-consistent hardwareConcurrency and power-of-two deviceMemory.",
+      "sha256": "f0597fcc15ed2c712c68f3a1c762ad7c37c2de359661f9d7afdb41b3d1ad087c"
+    },
+    {
+      "name": "040-fonts.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Engine-level font allowlist and metric-compatible fallback mapping.",
+      "sha256": "16a51535cf0a351a4fec884e6cb5f3619240aeaec4c18781b2ca139ded29b13a"
+    },
+    {
+      "name": "050-shadow-dom.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Exact client rects without synthetic jitter (removes inherited rect noise drift).",
+      "sha256": "71195626a36eca97d54b1f26947b1467b68139a26835be59f3aa6e2505162459"
+    },
+    {
+      "name": "060-canvas.patch",
+      "action": "modified",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Use Aperture's draw-time subpixel canvas text invariance so read/export/worker surfaces agree and blank/solid canvases remain invariant; retain optional bridge hooks.",
+      "sha256": "11f0c1185e3e22316130f4c7f9625a7580eea89e9b6354a54d05345f7bfbf1a7"
+    },
+    {
+      "name": "065-canvas-bridge.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Opt-in --canvas-bridge-url remote GPU rendering transport with --canvas-bridge-fallback=block; inactive when unset.",
+      "sha256": "a64e92a775a35273f424a516de388433556a06aff3732f42b8eb6931739c787b"
+    },
+    {
+      "name": "070-webgl-gpu.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Coherent WebGL vendor/renderer, limits, and extensions matching persona GPU policy; respects --disable-gpu-fingerprint.",
+      "sha256": "3116c715519bb615fa5065b273bb3af0c9d1d467b98623cc990add539f2f0538"
+    },
+    {
+      "name": "071-webgl2-extension-split.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Keep WebGL1 and WebGL2 extension lists separated per context.",
+      "sha256": "93bb687b7352b0d4f43b26bf33eeef5fd36553a6c71f0c10d3b74af1c8694cd6"
+    },
+    {
+      "name": "075-webgpu-coherence.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Align WebGPU adapter info and limits with the WebGL persona GPU.",
+      "sha256": "9c060eba839eda880726115d12d028cb8f418521eee249682ac6149f15d55a81"
+    },
+    {
+      "name": "090-timezone.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Native renderer timezone pinning via --timezone.",
+      "sha256": "0143c0b5b20947de5eaf5cd6444a6f370cf6f68df935ce81952af5855beafcf9"
+    },
+    {
+      "name": "092-language-locale-coherence.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Align ICU/Intl default locale with navigator.languages.",
+      "sha256": "023e329f8a2a54ccec92edbe470b012e3ed081fed29f46a3cf228edeab175c91"
+    },
+    {
+      "name": "100-webrtc-leak.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Suppress raw host candidates and report --webrtc-ip only when Aperture verified a static proxy exit IP.",
+      "sha256": "7681d1105e5a7f9ab27e03c580ddf727573dfaa70f4433b81d49d3f00dca34bb"
+    },
+    {
+      "name": "110-runtime-enable.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Reduce CDP Runtime.enable side-effect visibility without disabling DevTools/CDP protocol features.",
+      "sha256": "3ce96c4b4dffd53fd10530d2420dec6c980cbed6433f11cb7b8832214fee1746"
+    },
+    {
+      "name": "120-headless.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Remove headless-mode self-identification mismatches while keeping standard headless rendering.",
+      "sha256": "33fdb8f9cd822c015b1df71694a465bbfc21be533cbf9a446659ad91abc8caaf"
+    },
+    {
+      "name": "130-humanized-input.patch",
+      "action": "excluded",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Excluded to prevent double-humanization on top of Aperture's Go motorPersona and naturalRhythm trajectory engine.",
+      "upstreamSha256": "ccc67b3f725d0c24bcbd4e15316a1906cab35b11b3df99f4f6d444d9128a2072"
+    },
+    {
+      "name": "140-screen.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Persona-coherent screen, multi-screen, and window geometry.",
+      "sha256": "4e52fd5d552c1672667b254a42fdc591c23f9d0a6c4c852d0d922d67725f2b71"
+    },
+    {
+      "name": "141-media-queries.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Coherent CSS pointer/hover/display media queries matching persona device class.",
+      "sha256": "a392d1fbff12663b09999d9689f177fceb6a9a4f011de1169e182563cf573289"
+    },
+    {
+      "name": "142-touch-pointer-coherence.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Primary fine pointer for desktop personas; coarse only for mobile personas.",
+      "sha256": "d3be2e883431bac239c50d511021230b39cec4373bfa9fd47ffd4a587bf5329d"
+    },
+    {
+      "name": "145-storage-quota.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Coherent navigator.storage.estimate() quota reporting.",
+      "sha256": "ea83d3b8b9df9c3a890e738a079bb1117b00ce610cd0847efcc2c814159bba7f"
+    },
+    {
+      "name": "146-perf-memory.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Coherent performance.memory heap limits consistent with deviceMemory.",
+      "sha256": "89606cbe049499adbf6098af2ce7ff5685f3c00e16be2299455493235aecaaa3"
+    },
+    {
+      "name": "147-media-capabilities.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Coherent MediaCapabilities codec-support matrix matching persona GPU.",
+      "sha256": "03f8e586a513fc3ec60adc953ebb3b29fadb69ef1bcbc254eb604acab1ed6de2"
+    },
+    {
+      "name": "148-media-devices.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Deterministic pre-permission media device roster.",
+      "sha256": "f997116790ec6d5bf1935eeb3f52599caf513a2712fa70ddf8b75adeb52580f0"
+    },
+    {
+      "name": "150-device-sensors.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Coherent battery, connection, keyboard layout, and maxTouchPoints defaults.",
+      "sha256": "a43669f2b4142c4a9740d93895065a68a970373ac375bdfd5df356aa0aacb56c"
+    },
+    {
+      "name": "160-coherence-misc.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "OS-specific URL and navigator.share API coherence.",
+      "sha256": "84a07e4d8def37fb5d3f8aef201958f8fb17309b0a2bc9dc56ebccaa5ef2b0a4"
+    },
+    {
+      "name": "170-speech-voices.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Locale-coherent speechSynthesis voice list served from browser process.",
+      "sha256": "358d00cc8cff69b2fa164036cee5d671df8a40d318f3e0d2a603eb21c3841ffb"
+    },
+    {
+      "name": "180-geolocation.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Deliver explicit --fingerprint-location directly without host location leak.",
+      "sha256": "54802632926debe1f18a0c1aae327d7ec23b996fcf91a59cccd5f10a542a9bc2"
+    },
+    {
+      "name": "200-agent-and-humanized-input.patch",
+      "action": "excluded",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Excluded because Aperture owns agent orchestration outside the renderer and rejects untrusted in-browser LLM agents.",
+      "upstreamSha256": "51a1e16cab77ec9b209e7f8438e3929f3b08f1cfddb91ab97a0ad2f0bce30ffb"
+    },
+    {
+      "name": "210-tls-network-persona.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Align TLS ClientHello version-variant fields with the actual built Chromium major version.",
+      "sha256": "9f1e49449de3ab052713a29ba8332986de59fa2366d4313c5b744bbf5115b12d"
+    },
+    {
+      "name": "220-no-farble-switch.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Provide clean noise-off toggle for host-GPU/research profiles.",
+      "sha256": "be8d74d4681eba51b53e943641c846bdbf26b3338e7d9050358836a4280b2126"
+    },
+    {
+      "name": "900-windows-build-fixes.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Cross-build resource compiler and Windows linkage fixes.",
+      "sha256": "c0434a7a7181d8e91a782151e389e9bd723791370173a311a325dd578aba4386"
+    },
+    {
+      "name": "905-rc-invoked-guard.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Guard Linux-only command IDs under !RC_INVOKED for Windows builds.",
+      "sha256": "40d52eb51485081f7dded0cf5985e9c76ca8b7da988b9be579d73fdca3ff461e"
+    },
+    {
+      "name": "951-gfx-quadf-offset.patch",
+      "action": "excluded",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "No-op dead helper kept upstream only for byte-for-byte tree diffs.",
+      "upstreamSha256": "6b89b4e3082f1b354ca35f7df7d0209b3a2fb400d6a019e5870951b1e9f17b8f"
+    },
+    {
+      "name": "955-webgl-persona-parity.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "clearcote-browser",
+      "reason": "Enforce symmetric WebGL getSupportedExtensions/getExtension parity and persona MAX_ELEMENT_INDEX.",
+      "sha256": "d7db981ef33d3ff60a0ea2efd97bedb138a831cfbd494064a79cb94f40e36cb3"
+    },
+    {
+      "name": "001-aperture-canvas-text-invariant.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "aperture",
+      "sha256": "33f01a111bb7178dd4cd3f9271227e46b5649f94486b6652cc386c6cdbb7a306",
+      "reason": "Aperture draw-time subpixel Canvas text offset ensuring read/export/worker parity and blank-canvas invariance."
+    },
+    {
+      "name": "230-aperture-input-coalescing.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "aperture",
+      "sha256": "1f9240ca1f2dca4797f904c6461443b0602241ec3bdbce319be5e566cbaffbf5",
+      "reason": "Aperture single-RTT Input.dispatchMouseMoveBatch CDP command forwarding ordered WebMouseEvents."
+    },
+    {
+      "name": "240-aperture-loopback-portscan-guard.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "aperture",
+      "sha256": "b8080c25aacc26c2141faf51b861722698d06c5f4dbff64345abb9f6ed6c92de",
+      "reason": "Aperture guard blocking public non-loopback HTTP(S)/WS(S) origins from probing loopback ports unless allowlisted."
+    },
+    {
+      "name": "250-aperture-canvas-toblob-coherence.patch",
+      "action": "included",
+      "license": "BSD-3-Clause",
+      "source": "aperture",
+      "sha256": "ca1e257960b0246f5576910b030ddb48ffe857a5bc80bb7d3cfabc07aac5dcb2",
+      "reason": "Aperture canvas export coherence fix applying bridge-read and unpremul-RGBA farbling in HTMLCanvasElement.toBlob and OffscreenCanvas.convertToBlob to match toDataURL, and removing duplicate seed-0 shuffling from ImageDataBuffer::EncodeImage."
+    }
+  ]
+}

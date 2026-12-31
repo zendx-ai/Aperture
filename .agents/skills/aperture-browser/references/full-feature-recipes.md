@@ -63,7 +63,7 @@ aperture cli command '{"type":"profile.importCsv","requestId":"csv-001","input":
 ```
 
 Notes:
-- `hardwareMode: "same-class"` is valid only on native engines (`chromium`, `native-fingerprint`); `fingerprint` worker rejects it.
+- `hardwareMode: "same-class"` is valid only on native engines (`chromium`, `persona-chromium`); `fingerprint` worker rejects it.
 - `matchProxyTimezone` and `matchProxyLocale` require an assigned proxy and are cleared automatically on explicit `proxyId: null`.
 - `allowUnattendedWrites: true` and disabling `strictProxy` are **human-only**.
 

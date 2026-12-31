@@ -68,11 +68,11 @@ func TestPortableArchivePolicyRejectsUnsafeCompatibilityBeforeLaunch(t *testing.
 			}
 			fixtureProfile := profile
 			if tc.name == "mismatched-engine" {
-				fixtureProfile.Engine = "native-fingerprint"
+				fixtureProfile.Engine = "persona-chromium"
 			}
 			manifestEngine := domain.EngineKind("chromium")
 			if tc.name == "mismatched-manifest-engine" {
-				manifestEngine = "native-fingerprint"
+				manifestEngine = "persona-chromium"
 			}
 			archive := portablePolicyFixture(t, fixtureProfile, tc.metadata, files, manifestEngine, tc.name)
 			dir := t.TempDir()
@@ -147,7 +147,7 @@ func portablePolicyFixture(t *testing.T, profile domain.Profile, policy string, 
 	case "case-outer-policy":
 		metaBytes = bytes.Replace(metaBytes, []byte(`"portableEngine":`), []byte(`"PortableEngine":`), 1)
 	case "nested-engine-alias":
-		metaBytes = bytes.Replace(metaBytes, []byte(`"engine":`), []byte(`"Engine":"native-fingerprint","engine":`), 1)
+		metaBytes = bytes.Replace(metaBytes, []byte(`"engine":`), []byte(`"Engine":"persona-chromium","engine":`), 1)
 	}
 	var plain bytes.Buffer
 	tw := tar.NewWriter(&plain)
@@ -174,7 +174,7 @@ func portablePolicyFixture(t *testing.T, profile domain.Profile, policy string, 
 	}
 	switch shape {
 	case "manifest-duplicate":
-		manifest = bytes.Replace(manifest, []byte(`"engine":`), []byte(`"engine":"native-fingerprint","engine":`), 1)
+		manifest = bytes.Replace(manifest, []byte(`"engine":`), []byte(`"engine":"persona-chromium","engine":`), 1)
 	case "manifest-alias":
 		manifest = bytes.Replace(manifest, []byte(`"engine":`), []byte(`"Engine":`), 1)
 	}

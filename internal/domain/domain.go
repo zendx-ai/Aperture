@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -42,10 +43,13 @@ func (d DisplayMode) Valid() bool {
 	return d == DisplayWindow || d == DisplayBackground || d == DisplayHeadless
 }
 func (e EngineKind) DisplayModes() []DisplayMode {
-	if e == "fingerprint" {
-		return []DisplayMode{DisplayWindow}
+	desc, ok := LookupEngine(e)
+	if !ok || len(desc.DisplayModes) == 0 {
+		return []DisplayMode{DisplayWindow, DisplayBackground, DisplayHeadless}
 	}
-	return []DisplayMode{DisplayWindow, DisplayBackground, DisplayHeadless}
+	out := make([]DisplayMode, len(desc.DisplayModes))
+	copy(out, desc.DisplayModes)
+	return out
 }
 func (e EngineKind) SupportsDisplay(d DisplayMode) bool {
 	for _, mode := range e.DisplayModes() {
@@ -125,25 +129,34 @@ type SessionGeometry struct {
 
 // StoredProfileEngine is the saved launch policy, shared by profile editing
 // and browser launch so both reject the same incompatible browser state.
+// Schema 2 adds optional BuildID, Platform, Protocol, and PersonaDigest fields
+// while keeping schema 1 records readable without rewriting them.
 type StoredProfileEngine struct {
-	Schema       int    `json:"schema"`
-	Executable   string `json:"executable"`
-	Family       string `json:"family"`
-	KeychainMode string `json:"keychainMode"`
-	LastVersion  string `json:"lastVersion,omitempty"`
+	Schema        int            `json:"schema"`
+	Executable    string         `json:"executable"`
+	Family        string         `json:"family"`
+	KeychainMode  string         `json:"keychainMode"`
+	LastVersion   string         `json:"lastVersion,omitempty"`
+	BuildID       string         `json:"buildId,omitempty"`
+	Platform      string         `json:"platform,omitempty"`
+	Protocol      EngineProtocol `json:"protocol,omitempty"`
+	PersonaDigest string         `json:"personaDigest,omitempty"`
+}
+
+type ProfileEngineRef struct {
+	Engine EngineKind
+	Dir    string
 }
 
 func ValidateProfileEngine(engine EngineKind, p StoredProfileEngine) error {
-	valid := p.Schema == 1
-	switch engine {
-	case "chromium":
-		valid = valid && p.Executable != "" && (p.Family == "regular" || p.Family == "testing" || p.Family == "custom") && (p.KeychainMode == "system" || p.KeychainMode == "legacy-mock")
-	case "native-fingerprint":
-		valid = valid && p.Family == "native-fingerprint" && p.KeychainMode == "system"
-	case "fingerprint":
-		valid = valid && p.Family == "fingerprint-worker" && p.KeychainMode == "container"
-	default:
-		valid = false
+	desc, ok := LookupEngine(engine)
+	valid := ok && (p.Schema == 1 || p.Schema == 2) && slices.Contains(desc.KeychainModes, p.KeychainMode)
+	if valid {
+		if engine == EngineChromeRegular {
+			valid = p.Executable != "" && (p.Family == desc.Family || p.Family == "testing" || p.Family == "custom")
+		} else {
+			valid = p.Family == desc.Family
+		}
 	}
 	if !valid {
 		return fmt.Errorf("restore this profile's engine policy or create a separate profile for the selected engine")
@@ -181,11 +194,15 @@ type Profile struct {
 	Interaction           InteractionMode     `json:"interaction"`
 	HardwareMode          HardwareMode        `json:"hardwareMode,omitempty"`
 	BehaviorMode          BehaviorMode        `json:"behaviorMode,omitempty"`
+	Persona               *PersonaPolicy      `json:"persona,omitempty"`
+	DeviceID              string              `json:"deviceId,omitempty"`
+	ExtensionPins         []ExtensionPin      `json:"extensionPins,omitempty"`
 	ProxyID               *string             `json:"proxyId"`
 	GroupID               *string             `json:"groupId"`
 	TrashedAt             *string             `json:"trashedAt"`
 	Purging               bool                `json:"purging"`
 	StrictProxy           bool                `json:"strictProxy"`
+	ProxyPolicy           string              `json:"proxyPolicy,omitempty"`
 	ExpectedProxyIP       string              `json:"expectedProxyIp,omitempty"`
 	MatchProxyTimezone    bool                `json:"matchProxyTimezone,omitempty"`
 	MatchProxyLocale      bool                `json:"matchProxyLocale,omitempty"`
@@ -226,10 +243,14 @@ type ProfileInput struct {
 	Interaction           *InteractionMode    `json:"interaction,omitempty"`
 	HardwareMode          *HardwareMode       `json:"hardwareMode,omitempty"`
 	BehaviorMode          *BehaviorMode       `json:"behaviorMode,omitempty"`
+	Persona               *PersonaPolicy      `json:"persona,omitempty"`
+	DeviceID              *string             `json:"deviceId,omitempty"`
+	ConfirmIdentityChange *bool               `json:"confirmIdentityChange,omitempty"`
 	ProxyID               *string             `json:"proxyId,omitempty"`
 	ProxyLine             *string             `json:"proxyLine,omitempty"`
 	GroupID               *string             `json:"groupId,omitempty"`
 	StrictProxy           *bool               `json:"strictProxy,omitempty"`
+	ProxyPolicy           *string             `json:"proxyPolicy,omitempty"`
 	ExpectedProxyIP       *string             `json:"expectedProxyIp,omitempty"`
 	ProxyGuard            *ProxyEditGuard     `json:"proxyGuard,omitempty"`
 	MatchProxyTimezone    *bool               `json:"matchProxyTimezone,omitempty"`
@@ -248,16 +269,20 @@ type PageInfo struct {
 	Title            string `json:"title"`
 }
 type SessionMetrics struct {
-	ActiveOverrides   int      `json:"activeOverrides,omitempty"`
-	BlockedRequests   int64    `json:"blockedRequests,omitempty"`
-	PlaceholderImages int64    `json:"placeholderImages,omitempty"`
-	LoadingErrors     int64    `json:"loadingErrors,omitempty"`
-	MemoryMB          *float64 `json:"memoryMb"`
-	MemorySource      string   `json:"memorySource"`
-	ResponseBytes     int64    `json:"responseBytes"`
-	Requests          int64    `json:"requests"`
-	FailedRequests    int64    `json:"failedRequests"`
-	Actions           int64    `json:"actions"`
+	PhysicalFootprintMB *float64 `json:"physicalFootprintMb,omitempty"`
+	ActiveOverrides     int      `json:"activeOverrides,omitempty"`
+	BlockedRequests      int64    `json:"blockedRequests,omitempty"`
+	PlaceholderImages    int64    `json:"placeholderImages,omitempty"`
+	DirectStaticRequests int64    `json:"directStaticRequests,omitempty"`
+	DirectStaticBytes    int64    `json:"directStaticBytes,omitempty"`
+	DirectStaticErrors   int64    `json:"directStaticErrors,omitempty"`
+	LoadingErrors        int64    `json:"loadingErrors,omitempty"`
+	MemoryMB            *float64 `json:"memoryMb"`
+	MemorySource        string   `json:"memorySource"`
+	ResponseBytes       int64    `json:"responseBytes"`
+	Requests            int64    `json:"requests"`
+	FailedRequests      int64    `json:"failedRequests"`
+	Actions             int64    `json:"actions"`
 }
 type Session struct {
 	Capture              *CapturePolicy       `json:"capture,omitempty"`
@@ -279,6 +304,8 @@ type Session struct {
 	Purpose         LaunchPurpose    `json:"purpose,omitempty"`
 	ProxyID         string           `json:"proxyId,omitempty"`
 	ProxyRevision   int              `json:"proxyRevision,omitempty"`
+	ProxyPolicy     string           `json:"proxyPolicy,omitempty"`
+	ProxyEnforced   bool             `json:"proxyEnforced,omitempty"`
 	Route           *Route           `json:"route,omitempty"`
 	LaunchExit      *LaunchExit      `json:"launchExit,omitempty"`
 	Identity        IdentityCoverage `json:"identity"`
@@ -417,6 +444,7 @@ type BrowserAction struct {
 	Policy    DialogPolicy   `json:"policy,omitempty"`
 	Type      string         `json:"type"`
 	URL       string         `json:"url,omitempty"`
+	WaitUntil string         `json:"waitUntil,omitempty"`
 	Ref       string         `json:"ref,omitempty"`
 	Selector  string         `json:"selector,omitempty"`
 	Revision  *int           `json:"revision,omitempty"`
@@ -551,17 +579,19 @@ type Checkpoint struct {
 	Exclusions  []string   `json:"exclusions"`
 }
 type EngineStatus struct {
-	DisplayModes  []DisplayMode `json:"displayModes"`
-	EngineFamily  string        `json:"engineFamily,omitempty"`
-	Qualification string        `json:"qualification,omitempty"`
-	KeychainMode  string        `json:"keychainMode,omitempty"`
-	ID            EngineKind    `json:"id"`
-	Name          string        `json:"name"`
-	Available     bool          `json:"available"`
-	Version       *string       `json:"version"`
-	Description   string        `json:"description"`
-	Reason        string        `json:"reason,omitempty"`
-	Capabilities  []string      `json:"capabilities"`
+	DisplayModes     []DisplayMode     `json:"displayModes"`
+	Protocol         EngineProtocol    `json:"protocol,omitempty"`
+	EngineFamily     string            `json:"engineFamily,omitempty"`
+	Qualification    string            `json:"qualification,omitempty"`
+	KeychainMode     string            `json:"keychainMode,omitempty"`
+	ID               EngineKind        `json:"id"`
+	Name             string            `json:"name"`
+	Available        bool              `json:"available"`
+	Version          *string           `json:"version"`
+	Description      string            `json:"description"`
+	Reason           string            `json:"reason,omitempty"`
+	Capabilities     []string          `json:"capabilities"`
+	CapabilityMatrix []CapabilityEntry `json:"capabilityMatrix,omitempty"`
 }
 type WorkspaceSettings struct {
 	DownloadMaxBytes          int64             `json:"downloadMaxBytes"`
@@ -580,6 +610,7 @@ type WorkspaceSettings struct {
 	EchoCountryField          string            `json:"echoCountryField,omitempty"`
 	EchoTimezoneField         string            `json:"echoTimezoneField,omitempty"`
 	Retention                 RetentionSettings `json:"retention"`
+	GPUBridge                 *GPUBridgeConfig  `json:"gpuBridge,omitempty"`
 }
 type WorkspaceState struct {
 	Capacity            WorkspaceCapacity             `json:"capacity"`
@@ -634,6 +665,12 @@ type CommandData struct {
 	Attachment       *ExternalAttachment `json:"attachment,omitempty"`
 	ResumeNotes      []ResumeNote        `json:"resumeNotes,omitempty"`
 	RecoveryNotices  []string            `json:"recoveryNotices,omitempty"`
+	Health           *SessionHealth      `json:"health,omitempty"`
+	Challenge        *ChallengeState     `json:"challenge,omitempty"`
+	CacheStats       *PublicCacheStats   `json:"cacheStats,omitempty"`
+	Fetch            *FetchResult        `json:"fetch,omitempty"`
+	PageLoading      *PageLoading        `json:"pageLoading,omitempty"`
+	StopIdle         *StopIdleResult     `json:"stopIdle,omitempty"`
 
 	Rows              *RowPage              `json:"rows,omitempty"`
 	CollectionRecords *CollectionRecordPage `json:"collectionRecords,omitempty"`
@@ -676,7 +713,22 @@ type CommandData struct {
 	Collection        *CollectionSummary    `json:"collection,omitempty"`
 	Proposal          *Proposal             `json:"proposal,omitempty"`
 	Artifact          *Artifact             `json:"artifact,omitempty"`
-	Checkpoint        *Checkpoint           `json:"checkpoint,omitempty"`
+	PersonaSummaries  []PersonaSummary     `json:"personas,omitempty"`
+	Persona           json.RawMessage      `json:"persona,omitempty"`
+	PersonaSummary    *PersonaSummary      `json:"personaSummary,omitempty"`
+	PersonaPresets    []PersonaSummary     `json:"personaPresets,omitempty"`
+	LintFindings      []PersonaLintFinding `json:"lintFindings,omitempty"`
+	ManagedExtensions []ManagedExtension   `json:"managedExtensions,omitempty"`
+	ManagedExtension  *ManagedExtension    `json:"managedExtension,omitempty"`
+	SyncGroup         *SyncGroup           `json:"syncGroup,omitempty"`
+	SyncGroups        []SyncGroup          `json:"syncGroups,omitempty"`
+	SyncDispatch      *SyncDispatchResult  `json:"syncDispatch,omitempty"`
+	WarmupRecipe      *WarmupRecipeResult  `json:"warmupRecipe,omitempty"`
+	Schedule          *Schedule            `json:"schedule,omitempty"`
+	Schedules         []Schedule           `json:"schedules,omitempty"`
+	Device            *Device              `json:"device,omitempty"`
+	Devices           []Device             `json:"devices,omitempty"`
+	Checkpoint        *Checkpoint          `json:"checkpoint,omitempty"`
 	Pick              *PickResult           `json:"pick,omitempty"`
 	Retention         *RetentionSettings    `json:"retention,omitempty"`
 	RetentionPreview  *RetentionPreview     `json:"retentionPreview,omitempty"`
@@ -726,6 +778,8 @@ type Command struct {
 	Expression       string                `json:"expression,omitempty"`
 	World            EvaluationWorld       `json:"world,omitempty"`
 	TimeoutMS        *int                  `json:"timeoutMs,omitempty"`
+	WaitMS           int                   `json:"waitMs,omitempty"`
+	Preset           string                `json:"preset,omitempty"`
 	Cursor           string                `json:"cursor,omitempty"`
 	Limit            *int                  `json:"limit,omitempty"`
 	Kind             string                `json:"kind,omitempty"`
@@ -789,7 +843,17 @@ type RuntimeLaunch struct {
 	SessionID         string                                `json:"sessionId"`
 	Profile           Profile                               `json:"profile"`
 	Proxy             *RuntimeProxy                         `json:"-"`
-	DataDir           string                                `json:"dataDir"`
+	VerifiedProxyExitIP  string                              `json:"-"`
+	ExtensionDirs        []string                            `json:"-"`
+	ExtensionWARWarnings []string                            `json:"-"`
+	DeviceSerial         string                              `json:"-"`
+	GPUBridgeURL         string                              `json:"-"`
+	GPUBridgeMode        string                              `json:"-"`
+	GPUBridgeFallback    string                              `json:"-"`
+	GPUBridgeAllow       []string                            `json:"-"`
+	GPUBridgeDeny        []string                            `json:"-"`
+	GPUBridgeToken       string                              `json:"-"`
+	DataDir              string                              `json:"dataDir"`
 	ArtifactDir       string                                `json:"artifactDir"`
 	UploadDir         string                                `json:"uploadDir"`
 }
@@ -843,8 +907,8 @@ type BrowserRuntime interface {
 	CapturePage(context.Context, string, PageCaptureInput) (PageCapture, error)
 	ReadBindingTarget(context.Context, string, BindingTarget) (BindingValue, error)
 	SetRunScope(context.Context, string, []string) error
-	// ProfileEngines receives native Canvas profile IDs mapped to their private directories.
-	ProfileEngines(context.Context, map[string]string) (map[string]EngineAvailability, error)
+	// ProfileEngines receives pinned profile IDs mapped to their declared engine and private directory.
+	ProfileEngines(context.Context, map[string]ProfileEngineRef) (map[string]EngineAvailability, error)
 	ConfigureProfileEngine(context.Context, string, ProfileEnginePolicy) error
 	MaintenanceRuntime
 	ProfileInspectionRuntime
@@ -852,6 +916,16 @@ type BrowserRuntime interface {
 	PickerRuntime
 	ScreencastRuntime
 	PreviewMetadataRuntime
+	CaptureRuntime
+	RunCaptureRuntime
+	PortableProfileEngineRuntime
+	PublicCacheStats() PublicCacheStats
+	DiscoverAndroidDevices(context.Context) ([]Device, error)
+	ExportOriginStorage(context.Context, string, []string) ([]StorageStateOrigin, error)
+	ImportOriginStorage(context.Context, string, []StorageStateOrigin) ([]ItemOutcome, error)
+	Fetch(context.Context, string, FetchInput) (FetchResult, error)
+	Health(context.Context, string) (SessionHealth, error)
+	SetPageLoading(context.Context, string, *PageLoading) (*PageLoading, error)
 	Preview(context.Context, string) ([]byte, error)
 	ActBatch(context.Context, string, []BrowserAction, ...InputPolicy) (int, error)
 	DialogHistory(context.Context, string) ([]DialogEvent, error)

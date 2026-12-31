@@ -20,7 +20,7 @@
     }
   },
   "canvasPatch": {
-    "path": "patches/0001-canvas-text-privacy.patch",
+    "path": "persona-chromium/patches/001-aperture-canvas-text-invariant.patch",
     "sha256": "33f01a111bb7178dd4cd3f9271227e46b5649f94486b6652cc386c6cdbb7a306"
   },
   "assets": {

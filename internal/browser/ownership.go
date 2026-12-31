@@ -65,6 +65,7 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 	s.stopChallengeWatcher()
 	rec := s.recorder
 	relay := s.proxyRelay
+	androidFwd := s.androidForward
 	s.mu.Unlock()
 	r.stopDownloads(ctx, s)
 	if rec != nil {
@@ -83,6 +84,15 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 			waitWorkerExit(ctx, id, 2500*time.Millisecond)
 		}
 		e = cleanupWorker(ctx, id)
+	} else if androidFwd != nil {
+		if s.browser != nil {
+			_ = s.browser.Context(cleanupCtx).Close()
+		}
+		androidFwd.close(cleanupCtx)
+		if relay != nil {
+			_ = relay.Close()
+		}
+		e = nil
 	} else {
 		// A failed connection may have only a launcher. Exit and profile
 		// ownership still need verification even without a CDP connection.
@@ -134,6 +144,7 @@ func (r *Runtime) Stop(ctx context.Context, id string) ([]domain.RuntimeArtifact
 	if s.coordinatorCancel != nil {
 		s.coordinatorCancel()
 	}
+	s.virtual.close()
 	if relay != nil {
 		_ = relay.Close()
 		s.mu.Lock()
@@ -397,30 +408,44 @@ func (r *Runtime) reconcileIntent(ctx context.Context, id string) (bool, error) 
 		}
 		return true, r.finishLaunch(id)
 	}
-	if (i.Engine != "chromium" && i.Engine != "native-fingerprint") || runtime.GOOS == "windows" {
+	if i.Engine == string(domain.EngineAndroidDevice) {
+		// Physical Android Chrome is never killed or wiped with `pm clear`;
+		// clearing the launch intent releases cleanup tracking cleanly.
+		return true, r.finishLaunch(id)
+	}
+	if !domain.EngineKind(i.Engine).UsesNativeProcessOwnership() || runtime.GOOS == "windows" {
 		return true, failure("CLEANUP_UNCONFIRMED", "This platform cannot yet prove native launch cleanup. Preserve the profile.")
 	}
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	procs, err := r.listProcesses(probe)
-	if err != nil {
-		return true, failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
-	}
 	needle := "--aperture-launch-id=" + i.Nonce
-	for _, proc := range procs {
-		fields := strings.Fields(proc.command)
-		if !slices.Contains(fields, needle) {
-			continue
+	for settled := false; !settled; {
+		settled = true
+		procs, err := r.listProcesses(probe)
+		if err != nil {
+			return true, failure("CLEANUP_UNCONFIRMED", "Native process enumeration failed. Retry cleanup; the profile is retained.")
 		}
-		pid := proc.pid
-		if pid <= 1 {
-			return true, failure("CLEANUP_UNCONFIRMED", "Native process identity could not be read.")
-		}
-		if e := r.saveOwner(id, i.ProfileDirectory, pid); e != nil {
-			return true, e
-		}
-		if _, e := r.cleanupOwner(id); e != nil {
-			return true, e
+		for _, proc := range procs {
+			fields := strings.Fields(proc.command)
+			if !slices.Contains(fields, needle) {
+				continue
+			}
+			pid := proc.pid
+			if pid <= 1 {
+				return true, failure("CLEANUP_UNCONFIRMED", "Native process identity could not be read.")
+			}
+			if e := r.saveOwner(id, i.ProfileDirectory, pid); e != nil {
+				if exists, inspectErr := processExists(pid); inspectErr != nil || exists {
+					return true, e
+				}
+				// Chrome on Linux can exit by itself after its controller dies.
+				// Only a fresh listing proves that nothing else remains.
+				settled = false
+				continue
+			}
+			if _, e := r.cleanupOwner(id); e != nil {
+				return true, e
+			}
 		}
 	}
 	return true, r.finishLaunch(id)
@@ -461,7 +486,7 @@ func (r *Runtime) validateOwnership() error {
 			errs = append(errs, failure("CLEANUP_UNCONFIRMED", "Launch ownership metadata is invalid; preserve the workspace."))
 			continue
 		}
-		if intent.Engine == "chromium" || intent.Engine == "native-fingerprint" {
+		if domain.EngineKind(intent.Engine).UsesNativeProcessOwnership() {
 			profiles[intent.ProfileDirectory] = true
 		}
 		if !intent.Completed {

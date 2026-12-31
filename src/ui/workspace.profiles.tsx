@@ -427,7 +427,8 @@ export function ProfilePane({
               <option value="running">In use</option>
               <option value="chromium">Chromium</option>
               <option value="fingerprint">Linux worker</option>
-              <option value="native-fingerprint">Native Canvas</option>
+              <option value="persona-chromium">Persona Chromium</option>
+              <option value="android-device">Android Device</option>
             </select>
             <select
               aria-label="Sort profiles"

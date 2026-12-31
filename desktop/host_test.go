@@ -92,7 +92,7 @@ func (b *waitingBrowser) ReadBindingTarget(context.Context, string, domain.Bindi
 	return domain.BindingValue{}, nil
 }
 func (b *waitingBrowser) SetRunScope(context.Context, string, []string) error { return nil }
-func (b *waitingBrowser) ProfileEngines(context.Context, map[string]string) (map[string]domain.EngineAvailability, error) {
+func (b *waitingBrowser) ProfileEngines(context.Context, map[string]domain.ProfileEngineRef) (map[string]domain.EngineAvailability, error) {
 	return nil, nil
 }
 func (b *waitingBrowser) ConfigureProfileEngine(context.Context, string, domain.ProfileEnginePolicy) error {

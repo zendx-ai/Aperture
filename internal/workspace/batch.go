@@ -130,6 +130,15 @@ func (w *Workspace) executeInputOp(ctx context.Context, c domain.Command, p doma
 	if err != nil {
 		return rejected(err)
 	}
+	for _, action := range spec.actions {
+		if action.Type != "navigate" && action.Type != "newPage" && action.Type != "reload" {
+			continue
+		}
+		if err := w.ensureRuntimeHealth(ctx, session, action.URL); err != nil {
+			return rejected(err)
+		}
+		break
+	}
 	m := w.lock(c.SessionID)
 	m.Lock()
 	defer m.Unlock()

@@ -98,7 +98,7 @@ func (f *retentionFakeBrowser) ReadBindingTarget(context.Context, string, domain
 	return domain.BindingValue{}, nil
 }
 func (f *retentionFakeBrowser) SetRunScope(context.Context, string, []string) error { return nil }
-func (f *retentionFakeBrowser) ProfileEngines(context.Context, map[string]string) (map[string]domain.EngineAvailability, error) {
+func (f *retentionFakeBrowser) ProfileEngines(context.Context, map[string]domain.ProfileEngineRef) (map[string]domain.EngineAvailability, error) {
 	return nil, nil
 }
 func (f *retentionFakeBrowser) ConfigureProfileEngine(context.Context, string, domain.ProfileEnginePolicy) error {

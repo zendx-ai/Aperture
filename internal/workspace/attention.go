@@ -188,7 +188,7 @@ func (w *Workspace) reconcileOutcome(c domain.Command, p domain.Principal) (*dom
 		return nil, err
 	}
 	reason := strings.TrimSpace(c.Reason)
-	if reason == "" || textLength(reason) > 2000 {
+	if reason == "" || domain.UTF16Len(reason) > 2000 {
 		return nil, fail("validation_error", "Provide a reconciliation reason of 1 to 2000 characters.", 400)
 	}
 	items, err := w.attentionItems(p)

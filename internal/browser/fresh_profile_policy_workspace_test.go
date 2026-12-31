@@ -48,7 +48,7 @@ type launchBoundaryRuntime struct {
 func (r launchBoundaryRuntime) Engines(context.Context) ([]domain.EngineStatus, error) {
 	return []domain.EngineStatus{{ID: "chromium", Available: true}}, nil
 }
-func (r launchBoundaryRuntime) ProfileEngines(context.Context, map[string]string) (map[string]domain.EngineAvailability, error) {
+func (r launchBoundaryRuntime) ProfileEngines(context.Context, map[string]domain.ProfileEngineRef) (map[string]domain.EngineAvailability, error) {
 	return nil, nil
 }
 func (r launchBoundaryRuntime) Launch(ctx context.Context, in domain.RuntimeLaunch) (domain.RuntimeSessionInfo, error) {

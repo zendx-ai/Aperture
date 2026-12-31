@@ -1,5 +1,7 @@
 # ADR 0002: Native Canvas text variation and host graphics
 
+Superseded by [ADR 0022](0022-retire-native-fingerprint.md).
+
 Status: accepted
 Date: 2026-10-03
 

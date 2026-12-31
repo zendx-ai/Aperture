@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"aperture/internal/domain"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/cdp"
 	"github.com/go-rod/rod/lib/proto"
@@ -26,6 +27,30 @@ type coordinatorTransport struct {
 	owner    *running
 }
 
+func checkFieldOwnership(engine domain.EngineKind, method string) error {
+	var field domain.IdentityField
+	switch method {
+	case "Emulation.setUserAgentOverride", "Network.setUserAgentOverride":
+		field = domain.FieldUA
+	case "Emulation.setDeviceMetricsOverride":
+		field = domain.FieldScreenMetrics
+	case "Emulation.setTimezoneOverride":
+		field = domain.FieldTimezone
+	case "Emulation.setLocaleOverride":
+		field = domain.FieldLocale
+	case "Emulation.setGeolocationOverride":
+		field = domain.FieldGeolocation
+	case "Emulation.setHardwareConcurrencyOverride":
+		field = domain.FieldHardwareConcurrency
+	default:
+		return nil
+	}
+	if domain.EngineOwnsField(engine, field) {
+		return failure("ENGINE_FIELD_OWNERSHIP_CONFLICT", "Refused CDP "+method+" because engine "+string(engine)+" owns "+string(field)+".")
+	}
+	return nil
+}
+
 func (c *coordinatorTransport) Call(ctx context.Context, session, method string, params any) ([]byte, error) {
 	if err := checkIdentityRead(ctx, method, params); err != nil {
 		return nil, err
@@ -33,6 +58,11 @@ func (c *coordinatorTransport) Call(ctx context.Context, session, method string,
 	c.mu.Lock()
 	s := c.owner
 	c.mu.Unlock()
+	if s != nil {
+		if err := checkFieldOwnership(s.input.Profile.Engine, method); err != nil {
+			return nil, err
+		}
+	}
 	if method == "Target.attachToTarget" {
 		encoded, err := json.Marshal(params)
 		if err != nil {

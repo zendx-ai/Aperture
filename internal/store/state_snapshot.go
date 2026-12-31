@@ -17,7 +17,8 @@ type StateSnapshot struct {
 }
 
 // ReadAdmission uses one snapshot for the session limit and reservations. A
-// polling client need not load profiles, task history or collection summaries.
+// polling client need not retain settled sessions or load profiles, task history
+// or collection summaries. Every session is still validated before filtering.
 func (s *Store) ReadAdmission(ctx context.Context, defaults domain.WorkspaceSettings) (domain.WorkspaceSettings, []domain.Session, error) {
 	tx, err := s.reads.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -36,7 +37,7 @@ func (s *Store) ReadAdmission(ctx context.Context, defaults domain.WorkspaceSett
 		defaults = stored
 	}
 	var sessions []domain.Session
-	if err = readSessions(tx, &sessions); err != nil {
+	if sessions, err = readRetainedSessions(tx, 0, false); err != nil {
 		return defaults, nil, err
 	}
 	return defaults, sessions, tx.Commit()
@@ -64,6 +65,16 @@ func (s *Store) RunningSessionIDs(ctx context.Context) ([]string, error) {
 // ReadState uses one SQLite snapshot for counts, records and the inbox. The
 // transaction ends before any live browser or engine lookup can block it.
 func (s *Store) ReadState(ctx context.Context) (StateSnapshot, error) {
+	return s.readState(ctx, false)
+}
+
+// ReadWorkspaceState retains the workspace display window and every reservation
+// or crashed session. Full history remains available through ReadState/Sessions.
+func (s *Store) ReadWorkspaceState(ctx context.Context) (StateSnapshot, error) {
+	return s.readState(ctx, true)
+}
+
+func (s *Store) readState(ctx context.Context, window bool) (StateSnapshot, error) {
 	var result StateSnapshot
 	tx, err := s.reads.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -102,7 +113,12 @@ func (s *Store) ReadState(ctx context.Context) (StateSnapshot, error) {
 			return StateSnapshot{}, err
 		}
 	}
-	if err = readSessions(tx, &state.Sessions); err != nil {
+	if window {
+		state.Sessions, err = readRetainedSessions(tx, 100, true)
+	} else {
+		err = readSessions(tx, &state.Sessions)
+	}
+	if err != nil {
 		return StateSnapshot{}, err
 	}
 	if state.Operations, state.OperationCount, err = stateOperations(tx, unsettled); err != nil {
@@ -198,4 +214,37 @@ func appendDocument[T any](items *[]T, raw []byte) error {
 	}
 	*items = append(*items, item)
 	return nil
+}
+
+// Decode every row, including omitted history, so malformed or incompatible
+// stored fields still fail the read. Reuse the top-level value and avoid the
+// aggregate JSON buffer and growing full-history slice used by decodeRows.
+// Filtering uses decoded data rather than denormalized SQL status columns.
+func readRetainedSessions(q rowsQueryer, settledLimit int, keepCrashed bool) ([]domain.Session, error) {
+	rows, err := q.Query("SELECT data FROM sessions ORDER BY rowid DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// Empty and small workspaces must not allocate a full history window.
+	out := []domain.Session{}
+	var session domain.Session
+	var raw sql.RawBytes
+	settled := 0
+	for rows.Next() {
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		session = domain.Session{}
+		if err := json.Unmarshal(raw, &session); err != nil {
+			return nil, err
+		}
+		if session.ReservesSlot() || (keepCrashed && session.Status == "crashed") {
+			out = append(out, session)
+		} else if settled < settledLimit {
+			out = append(out, session)
+			settled++
+		}
+	}
+	return out, rows.Err()
 }

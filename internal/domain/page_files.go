@@ -5,11 +5,14 @@ import "strings"
 // FileEvidence stays in the bounded, private diagnostic buffer. No headers,
 // credentials, bodies or network request URLs are duplicated here.
 type FileEvidence struct {
+	ContentKind      string
+	ContentEncoding  string // Allowlisted response metadata; empty means unavailable.
 	ChunkLossAtStart uint64
 	DecisionEpoch    uint64
 	HTTP             bool
 	Loader           string
 	Decision         LoadingDecision
+	DirectBytes      int64
 	Delivered        int64
 	HasBody          bool
 	HasTransfer      bool
@@ -36,18 +39,23 @@ type FileCaptureExtra struct {
 }
 
 type PageFile struct {
-	ID            int64         `json:"id"`
-	URL           string        `json:"url"`
-	Resource      string        `json:"resource"`
-	Method        string        `json:"method"`
-	Status        int           `json:"status,omitempty"`
-	Outcome       string        `json:"outcome"`
-	Rule          int           `json:"rule,omitempty"`
-	TransferBytes *int64        `json:"transferBytes"`
-	BodyBytes     *int64        `json:"bodyBytes"`
-	DeclaredBytes *int64        `json:"declaredBytes,omitempty"`
-	BlockRule     *ResourceRule `json:"blockRule,omitempty"`
-	InFlight      bool          `json:"-"` // An unconfirmed local response can still be in flight.
+	ContentKind string `json:"contentKind,omitempty"`
+	// ContentEncoding is an observed network response coding, or unknown for an
+	// unsupported coding. Omitted metadata must not be interpreted as identity.
+	ContentEncoding string        `json:"contentEncoding,omitempty"`
+	ID              int64         `json:"id"`
+	URL             string        `json:"url"`
+	Resource        string        `json:"resource"`
+	Method          string        `json:"method"`
+	Status          int           `json:"status,omitempty"`
+	Outcome         string        `json:"outcome"`
+	Rule            int           `json:"rule,omitempty"`
+	TransferBytes   *int64        `json:"transferBytes"`
+	BodyBytes       *int64        `json:"bodyBytes"`
+	DirectBytes     *int64        `json:"directBytes,omitempty"`
+	DeclaredBytes   *int64        `json:"declaredBytes,omitempty"`
+	BlockRule       *ResourceRule `json:"blockRule,omitempty"`
+	InFlight        bool          `json:"-"` // An unconfirmed local response can still be in flight.
 }
 
 func (f PageFile) Pending() bool {
@@ -68,13 +76,26 @@ type DecodedTransferTotals struct {
 	UnknownCount  int   `json:"unknownCount"`
 }
 
+// TotalEncodedBytes is the single billing contract for a files snapshot.
+// Known/LowerBound are identical byte counts; Pending and Unknown count
+// requests that cannot be included in an exact total yet.
+type TotalEncodedBytes struct {
+	Known      int64 `json:"known"`
+	LowerBound int64 `json:"lowerBound"`
+	Pending    int   `json:"pending"`
+	Unknown    int   `json:"unknown"`
+	Complete   bool  `json:"complete"`
+}
+
 type TransferTotals struct {
 	Encoded          EncodedTransferTotals `json:"encoded"`
 	Decoded          DecodedTransferTotals `json:"decoded"`
-	BlockedCount     int                   `json:"blockedCount"`
-	PlaceholderCount int                   `json:"placeholderCount"`
-	CacheCount       int                   `json:"cacheCount"`
-	FailedCount      int                   `json:"failedCount"`
+	BlockedCount      int                   `json:"blockedCount"`
+	PlaceholderCount  int                   `json:"placeholderCount"`
+	DirectStaticCount int                   `json:"directStaticCount,omitempty"`
+	DirectStaticBytes int64                 `json:"directStaticBytes,omitempty"`
+	CacheCount        int                   `json:"cacheCount"`
+	FailedCount       int                   `json:"failedCount"`
 }
 
 func (t *TransferTotals) Add(row PageFile) {
@@ -99,6 +120,11 @@ func (t *TransferTotals) Add(row PageFile) {
 		t.BlockedCount++
 	case "placeholder":
 		t.PlaceholderCount++
+	case "direct":
+		t.DirectStaticCount++
+		if row.DirectBytes != nil {
+			t.DirectStaticBytes += *row.DirectBytes
+		}
 	case "cached":
 		t.CacheCount++
 	case "failed":
@@ -118,6 +144,8 @@ type PageFilesWait struct {
 }
 
 type PageFiles struct {
+	ByContentKind      map[string]TransferTotals `json:"byContentKind"`
+	ByHTTPStatus       map[string]TransferTotals `json:"byHttpStatus"`
 	PageID             string                    `json:"pageId"`
 	Revision           int                       `json:"revision"`
 	URL                string                    `json:"url"`
@@ -127,13 +155,17 @@ type PageFiles struct {
 	KnownTransferBytes int64                     `json:"knownTransferBytes"`
 	UnknownTransfers   int                       `json:"unknownTransfers"`
 	DroppedBefore      int64                     `json:"droppedBefore"`
+	DroppedEvents      int64                     `json:"droppedEvents"`
 	Redaction          string                    `json:"redaction,omitempty"`
 	Totals             TransferTotals            `json:"totals"`
+	TotalEncodedBytes  TotalEncodedBytes         `json:"totalEncodedBytes"`
 	ByResource         map[string]TransferTotals `json:"byResource"`
-	Truncated          bool                      `json:"truncated"`
-	Wait               *PageFilesWait            `json:"wait,omitempty"`
-	Items              []PageFile                `json:"items"`
-	DocumentLoader     string                    `json:"-"`
+	// ByContentEncoding covers all matches; unknown also includes unavailable metadata.
+	ByContentEncoding map[string]TransferTotals `json:"byContentEncoding"`
+	Truncated         bool                      `json:"truncated"`
+	Wait              *PageFilesWait            `json:"wait,omitempty"`
+	Items             []PageFile                `json:"items"`
+	DocumentLoader    string                    `json:"-"`
 }
 
 // A suggested rule always covers one literal URL on one website. Never turn

@@ -13,6 +13,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/cdp"
 	"github.com/go-rod/rod/lib/proto"
+	"github.com/ysmood/gson"
 )
 
 func TestPageFilesWhenDecisionAndDiagnosticsQueuesFill(t *testing.T) {
@@ -68,7 +69,7 @@ func TestPageFilesWhenDecisionAndDiagnosticsQueuesFill(t *testing.T) {
 		s.diagnosticEvent(<-queue)
 	}
 	for _, id := range []proto.NetworkRequestID{"photo", "logo"} {
-		emit(&proto.NetworkResponseReceived{RequestID: id, Type: "Image", Response: &proto.NetworkResponse{Status: 200}})
+		emit(&proto.NetworkResponseReceived{RequestID: id, Type: "Image", Response: &proto.NetworkResponse{Status: 200, Headers: proto.NetworkHeaders{"Content-Encoding": gson.New("gzip")}}})
 		emit(&proto.NetworkDataReceived{RequestID: id, DataLength: 45})
 		for len(queue) > 0 {
 			s.diagnosticEvent(<-queue)
@@ -82,10 +83,10 @@ func TestPageFilesWhenDecisionAndDiagnosticsQueuesFill(t *testing.T) {
 	}
 	for _, file := range report.Items {
 		if strings.HasSuffix(file.URL, "/photo") {
-			if file.Outcome != "unconfirmed" || file.Status != 0 || file.TransferBytes != nil || file.BodyBytes != nil || file.DeclaredBytes != nil {
+			if file.ContentEncoding != "" || file.Outcome != "unconfirmed" || file.Status != 0 || file.TransferBytes != nil || file.BodyBytes != nil || file.DeclaredBytes != nil {
 				t.Fatalf("synthetic image counted as network traffic: %+v", file)
 			}
-		} else if file.Outcome != "loaded" || file.TransferBytes == nil || *file.TransferBytes != 87 || file.BodyBytes == nil || *file.BodyBytes != 45 {
+		} else if file.ContentEncoding != "gzip" || file.Outcome != "loaded" || file.TransferBytes == nil || *file.TransferBytes != 87 || file.BodyBytes == nil || *file.BodyBytes != 45 {
 			t.Fatalf("lost unrelated file evidence: %+v", file)
 		}
 	}
@@ -289,5 +290,44 @@ func TestPageFileEvidenceDistinguishesZeroFromUnknown(t *testing.T) {
 	entry.FinishedAt = ""
 	if f := fileRow(entry); f.Outcome != "pending" || f.TransferBytes != nil || f.BodyBytes != nil {
 		t.Fatalf("unfinished request reported as known: %+v", f)
+	}
+}
+
+func TestPageFileContentEncodingIsBoundedAndUnavailableIsNotIdentity(t *testing.T) {
+	for _, test := range []struct{ value, want string }{
+		{"gzip", "gzip"}, {" BR ", "br"}, {"deflate", "deflate"}, {"zstd", "zstd"}, {"identity", "identity"},
+		{"gzip, br", "unknown"}, {"private-token", "unknown"}, {"", "unknown"},
+	} {
+		headers := proto.NetworkHeaders{"cOnTeNt-EnCoDiNg": gson.New(test.value), "Set-Cookie": gson.New("secret")}
+		if got := responseContentEncoding(headers); got != test.want {
+			t.Fatalf("encoding %q: %q", test.value, got)
+		}
+	}
+	if got := responseContentEncoding(nil); got != "identity" {
+		t.Fatal(got)
+	}
+	if got := responseContentEncoding(proto.NetworkHeaders{"Content-Encoding": gson.New("gzip"), "content-encoding": gson.New("br")}); got != "unknown" {
+		t.Fatal(got)
+	}
+	for _, test := range []struct {
+		name   string
+		file   domain.FileEvidence
+		failed bool
+		want   string
+	}{
+		{name: "unavailable"},
+		{name: "observed identity", file: domain.FileEvidence{ContentEncoding: "identity"}, want: "identity"},
+		{name: "cached", file: domain.FileEvidence{ContentEncoding: "gzip", Cached: true}},
+		{name: "service worker", file: domain.FileEvidence{ContentEncoding: "gzip", ServiceWorker: true}},
+		{name: "blocked", file: domain.FileEvidence{ContentEncoding: "gzip", Decision: domain.LoadingDecision{Action: "block"}}},
+		{name: "placeholder", file: domain.FileEvidence{ContentEncoding: "gzip", Decision: domain.LoadingDecision{Action: "placeholder"}}},
+		{name: "failed", file: domain.FileEvidence{ContentEncoding: "gzip"}, failed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			row := fileRow(domain.DiagnosticEntry{Status: 200, FinishedAt: "done", File: test.file, Failed: test.failed})
+			if row.ContentEncoding != test.want {
+				t.Fatalf("row: %+v", row)
+			}
+		})
 	}
 }

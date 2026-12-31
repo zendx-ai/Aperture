@@ -38,7 +38,7 @@ func dedup(v []string) []string {
 	return out
 }
 func suffixedName(name, suffix string) string {
-	for textLength(name)+textLength(suffix) > 100 {
+	for domain.UTF16Len(name)+domain.UTF16Len(suffix) > 100 {
 		r := []rune(name)
 		if len(r) == 0 {
 			break
@@ -61,6 +61,9 @@ func validateProfile(p domain.Profile) error {
 	if _, err := p.PageLoading.Compile(); err != nil {
 		return fail("validation_error", err.Error(), 400)
 	}
+	if p.StrictProxy && p.PageLoading.HasDirectStatic() {
+		return fail("strict_proxy_conflict", "directStatic cannot be enabled while strictProxy is true because direct static fetches bypass the assigned proxy and reveal the host IP. Disable strictProxy first if you accept host-IP visibility for static assets.", 409)
+	}
 	if p.ExpectedProxyIP != "" {
 		if p.ProxyID == nil || *p.ProxyID == "" {
 			return fail("validation_error", "Assign a proxy or explicitly remove the expected proxy IP first.", 400)
@@ -69,15 +72,15 @@ func validateProfile(p domain.Profile) error {
 			return fail("validation_error", "Invalid saved proxy exit IP.", 400)
 		}
 	}
-	if len(strings.TrimSpace(p.Name)) < 1 || textLength(p.Name) > 100 || textLength(p.Notes) > 4000 || len(p.Tags) > 30 || textLength(p.StartURL) > 8000 {
+	if len(strings.TrimSpace(p.Name)) < 1 || domain.UTF16Len(p.Name) > 100 || domain.UTF16Len(p.Notes) > 4000 || len(p.Tags) > 30 || domain.UTF16Len(p.StartURL) > 8000 {
 		return fail("validation_error", "Profile settings are invalid.", 400)
 	}
 	for _, tag := range p.Tags {
-		if strings.TrimSpace(tag) == "" || textLength(tag) > 50 {
+		if strings.TrimSpace(tag) == "" || domain.UTF16Len(tag) > 50 {
 			return fail("validation_error", "Profile settings are invalid.", 400)
 		}
 	}
-	if !colorPattern.MatchString(p.Color) || !localePattern.MatchString(p.Locale) || textLength(p.Locale) > 60 || textLength(p.Timezone) > 100 {
+	if !colorPattern.MatchString(p.Color) || !localePattern.MatchString(p.Locale) || domain.UTF16Len(p.Locale) > 60 || domain.UTF16Len(p.Timezone) > 100 {
 		return fail("invalid_locale", "Locale or timezone is invalid.", 400)
 	}
 	if _, err := domain.CanonicalTimezone(p.Timezone); err != nil {
@@ -97,6 +100,9 @@ func validateProfile(p domain.Profile) error {
 	}
 	if p.BehaviorMode != "" && !p.BehaviorMode.Valid() {
 		return fail("validation_error", "Behavioral simulation mode must be standard or human.", 400)
+	}
+	if err := validatePersonaPolicy(p.Persona); err != nil {
+		return err
 	}
 	if p.Viewport.Width < 320 || p.Viewport.Width > 3840 || p.Viewport.Height < 240 || p.Viewport.Height > 2160 || p.Seed < 1 || p.Seed > 2147483647 {
 		return fail("validation_error", "Profile settings are invalid.", 400)
@@ -371,9 +377,25 @@ func mergeProfile(p *domain.Profile, input domain.ProfileInput, raw map[string]j
 	setIf(&p.Interaction, input.Interaction)
 	setIf(&p.HardwareMode, input.HardwareMode)
 	setIf(&p.BehaviorMode, input.BehaviorMode)
+	if _, hasPersona := raw["persona"]; hasPersona || input.Persona != nil {
+		p.Persona = clonePersonaPolicy(input.Persona)
+	}
+	if input.DeviceID != nil && *input.DeviceID != p.DeviceID {
+		return fail("validation_error", "Use device.bind or device.unbind to change a profile's bound Android device.", 400)
+	}
 	setIf(&p.StartURL, input.StartURL)
 	setIf(&p.AllowUnattendedWrites, input.AllowUnattendedWrites)
 	setIf(&p.StrictProxy, input.StrictProxy)
+	if input.ProxyPolicy != nil {
+		switch strings.TrimSpace(*input.ProxyPolicy) {
+		case "", "optional":
+			p.ProxyPolicy = ""
+		case "required":
+			p.ProxyPolicy = "required"
+		default:
+			return fail("validation_error", "proxyPolicy must be optional or required.", 400)
+		}
+	}
 	setIf(&p.MatchProxyTimezone, input.MatchProxyTimezone)
 	setIf(&p.MatchProxyLocale, input.MatchProxyLocale)
 	if _, hasGroup := raw["groupId"]; hasGroup || input.GroupID != nil {
@@ -428,8 +450,19 @@ func profileEditTime(previous string) string {
 }
 
 func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []byte, principal domain.Principal, expected *domain.ExpectedProfile, saveReceipt func(*store.Tx) error) (*domain.Profile, error) {
+	return w.updateProfileWithContext(context.Background(), id, input, raw, principal, expected, saveReceipt)
+}
+
+func (w *Workspace) updateProfileWithContext(ctx context.Context, id string, input domain.ProfileInput, raw []byte, principal domain.Principal, expected *domain.ExpectedProfile, saveReceipt func(*store.Tx) error) (*domain.Profile, error) {
 	w.lifecycleMu.Lock()
-	defer w.lifecycleMu.Unlock()
+	locked := true
+	unlock := func() {
+		if locked {
+			w.lifecycleMu.Unlock()
+			locked = false
+		}
+	}
+	defer unlock()
 	if err := w.inactive(id); err != nil {
 		return nil, err
 	}
@@ -437,6 +470,7 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 	if err != nil {
 		return nil, err
 	}
+	oldSnapshot := p
 	if p.TrashedAt != nil || p.Purging {
 		return nil, fail("profile_trashed", "Restore this trashed profile before editing it.", 409)
 	}
@@ -445,6 +479,9 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 	}
 	if p.StrictProxy && input.StrictProxy != nil && !*input.StrictProxy && principal.Kind != "human" {
 		return nil, fail("human_required", "Only a person can disable strict proxy enforcement.", 403)
+	}
+	if p.ProxyPolicy == "required" && input.ProxyPolicy != nil && strings.TrimSpace(*input.ProxyPolicy) != "required" && principal.Kind != "human" {
+		return nil, fail("human_required", "Only a person can relax required proxy policy.", 403)
 	}
 	if err = w.checkProfileReview(p, expected); err != nil {
 		return nil, err
@@ -515,6 +552,28 @@ func (w *Workspace) updateProfile(id string, input domain.ProfileInput, raw []by
 	if err = validateProfile(p); err != nil {
 		return nil, err
 	}
+	if w.needsIdentityChangeCheckpoint(oldSnapshot, p) {
+		confirmed := input.ConfirmIdentityChange != nil && *input.ConfirmIdentityChange
+		if !confirmed {
+			return nil, fail("identity_change_confirmation_required", "Changing persona or seed on a profile with existing browser state requires confirmIdentityChange=true and takes a safety checkpoint first.", 409)
+		}
+		unlock()
+		if _, cpErr := w.checkpoint(ctx, id); cpErr != nil {
+			return nil, cpErr
+		}
+		w.lifecycleMu.Lock()
+		locked = true
+		if err = w.inactive(id); err != nil {
+			return nil, err
+		}
+		latest, readErr := w.profile(id)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if latest.UpdatedAt != oldSnapshot.UpdatedAt {
+			return nil, fail("profile_changed", "The profile changed while saving the safety checkpoint. Review and retry.", 409)
+		}
+	}
 	err = w.store.Transaction(func(tx *store.Tx) error {
 		if newProxy != nil {
 			if e := tx.Set("proxy", newProxy.ID, *newProxy, newProxySecret); e != nil {
@@ -540,6 +599,10 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 	if err := w.inactive(id); err != nil {
 		return nil, err
 	}
+	return w.duplicateProfileLocked(id, principal)
+}
+
+func (w *Workspace) duplicateProfileLocked(id string, principal domain.Principal) (*domain.Profile, error) {
 	p, err := w.profile(id)
 	if err != nil {
 		return nil, err
@@ -557,6 +620,7 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 	hardwareMode, behaviorMode := p.EffectiveHardwareMode(), p.EffectiveBehaviorMode()
 	disabled := false
 	strictProxy := p.StrictProxy
+	proxyPolicy := p.ProxyPolicy
 	matchProxyTimezone := p.MatchProxyTimezone
 	matchProxyLocale := p.MatchProxyLocale
 	var geo *domain.GeolocationPolicy
@@ -564,11 +628,51 @@ func (w *Workspace) duplicateProfile(id string, principal domain.Principal) (*do
 		g := *p.Geolocation
 		geo = &g
 	}
-	input := domain.ProfileInput{PageLoading: p.PageLoading, Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, HardwareMode: &hardwareMode, BehaviorMode: &behaviorMode, ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, MatchProxyTimezone: &matchProxyTimezone, MatchProxyLocale: &matchProxyLocale, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
+	input := domain.ProfileInput{PageLoading: p.PageLoading, Name: &name, Notes: &notes, Tags: p.Tags, Color: &color, Engine: &engine, Locale: &locale, Timezone: &timezone, Viewport: &p.Viewport, Seed: &seedValue, Interaction: &interaction, HardwareMode: &hardwareMode, BehaviorMode: &behaviorMode, Persona: clonePersonaPolicy(p.Persona), ProxyID: p.ProxyID, GroupID: p.GroupID, StrictProxy: &strictProxy, ProxyPolicy: &proxyPolicy, MatchProxyTimezone: &matchProxyTimezone, MatchProxyLocale: &matchProxyLocale, Geolocation: geo, StartURL: &start, AllowUnattendedWrites: &disabled}
 	if p.ExpectedProxyIP != "" {
 		input.ExpectedProxyIP = &p.ExpectedProxyIP
 	}
-	return w.createProfileLocked(input, nil, principal, false)
+	created, err := w.createProfileLocked(input, nil, principal, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(p.ExtensionPins) > 0 {
+		created.ExtensionPins = append([]domain.ExtensionPin(nil), p.ExtensionPins...)
+		if err := w.store.Set("profile", created.ID, *created, new("")); err != nil {
+			_ = w.store.Remove("profile", created.ID)
+			return nil, err
+		}
+	}
+	return created, nil
+}
+
+func validatePersonaPolicy(policy *domain.PersonaPolicy) error {
+	if policy == nil {
+		return nil
+	}
+	if !policy.Class.Valid() {
+		return fail("validation_error", "Persona class is invalid.", 400)
+	}
+	if !policy.Noise.Valid() {
+		return fail("validation_error", "Persona noise scope must be off, profile, or site.", 400)
+	}
+	if !policy.GPU.Valid() {
+		return fail("validation_error", "Persona GPU policy must be host, persona-string, or bridge.", 400)
+	}
+	return nil
+}
+
+func clonePersonaPolicy(policy *domain.PersonaPolicy) *domain.PersonaPolicy {
+	if policy == nil {
+		return nil
+	}
+	cp := *policy
+	if policy.Ref != nil {
+		r := *policy.Ref
+		cp.Ref = &r
+	}
+	cp.NoiseSurfaces = append([]string(nil), policy.NoiseSurfaces...)
+	return &cp
 }
 func (w *Workspace) rollbackQuickStart(profileID string, startErr error) error {
 	if err := w.deleteProfile(profileID, true); err != nil && !hasErrorCode(err, "profile_not_found") {

@@ -73,7 +73,63 @@ export type {
   Verification,
 } from "./commands.js";
 
-export type EngineKind = "chromium" | "fingerprint" | "native-fingerprint";
+export type EngineKind = "chromium" | "fingerprint" | "persona-chromium" | "android-device";
+export type EngineProtocol = "cdp";
+export type CapabilityState =
+  | "supported"
+  | "limited"
+  | "unsupported"
+  | "unverified"
+  | "unavailable";
+export interface CapabilityEntry {
+  id: string;
+  declared: CapabilityState;
+  available: CapabilityState;
+  qualified: CapabilityState;
+  effective: CapabilityState;
+  reason?: string;
+}
+export type PersonaClass =
+  | "host-native"
+  | "host-same-class"
+  | "cross-os"
+  | "mobile-emulated"
+  | "mobile-device";
+export type NoiseScope = "off" | "profile" | "site";
+export type GPUPolicy = "host" | "persona-string" | "bridge";
+export interface PersonaRef {
+  id: string;
+  revision: number;
+  digest: string;
+}
+export interface PersonaPolicy {
+  class: PersonaClass;
+  noise: NoiseScope;
+  noiseSurfaces?: string[];
+  gpu: GPUPolicy;
+  ref?: PersonaRef;
+  bridgeUrl?: string;
+}
+export interface PersonaSummary {
+  id: string;
+  revision: number;
+  name: string;
+  digest: string;
+  provenance: string;
+  platform: string;
+  arch: string;
+  browserMajor: number;
+  webglRenderer: string;
+  fontCount: number;
+  updatedAt: string;
+  usedByProfiles: number;
+}
+export interface PersonaLintFinding {
+  code: string;
+  severity: "error" | "warn" | "info";
+  field?: string;
+  message: string;
+}
 export type InteractionMode = "instant" | "natural";
 export type HardwareMode = "native" | "same-class";
 export type BehaviorMode = "standard" | "human";
@@ -111,11 +167,15 @@ export interface Profile {
   interaction: InteractionMode;
   hardwareMode?: HardwareMode;
   behaviorMode?: BehaviorMode;
+  persona?: PersonaPolicy;
+  deviceId?: string;
+  extensionPins?: ExtensionPin[];
   proxyId: string | null;
   groupId: string | null;
   trashedAt: string | null;
   purging: boolean;
   strictProxy: boolean;
+  proxyPolicy?: "optional" | "required";
   expectedProxyIp?: string;
   matchProxyTimezone?: boolean;
   matchProxyLocale?: boolean;
@@ -139,8 +199,12 @@ export interface SessionMetrics {
   activeOverrides?: number;
   blockedRequests?: number;
   placeholderImages?: number;
+  directStaticRequests?: number;
+  directStaticBytes?: number;
+  directStaticErrors?: number;
   loadingErrors?: number;
   memoryMb: number | null;
+  physicalFootprintMb?: number;
   memorySource: string;
   responseBytes: number;
   requests: number;
@@ -151,7 +215,7 @@ export interface IdentityCoverage {
   coverage: "complete" | "partial";
   gaps: { context: string; field: string; reason: string; at: string }[];
 }
-export type ChallengePhase = "detected" | "solving" | "solved" | "unresolved";
+export type ChallengePhase = "detected" | "solving" | "solved" | "unresolved" | "manual_attention";
 export interface ChallengeState {
   kind: string;
   label?: string;
@@ -166,6 +230,8 @@ export interface ChallengeState {
   detail?: string;
 }
 export interface Session extends EngineIdentity {
+  proxyPolicy?: "optional" | "required";
+  proxyEnforced?: boolean;
   capture?: import("./capture.types").CapturePolicy;
   runtimeEnabled: boolean;
   runtimeEnabledReason?: "console_capture" | "page_evaluation";
@@ -355,6 +421,7 @@ export interface Checkpoint {
 }
 export interface EngineStatus extends EngineIdentity {
   displayModes: DisplayMode[];
+  protocol?: EngineProtocol;
   id: EngineKind;
   name: string;
   available: boolean;
@@ -362,6 +429,7 @@ export interface EngineStatus extends EngineIdentity {
   description: string;
   reason?: string;
   capabilities: string[];
+  capabilityMatrix?: CapabilityEntry[];
 }
 export type ProfileEngineStatus = Pick<EngineStatus, "available" | "version" | "reason">;
 
@@ -382,6 +450,7 @@ export interface WorkspaceSettings {
   echoCountryField?: string;
   echoTimezoneField?: string;
   retention?: RetentionSettings;
+  gpuBridge?: GPUBridgeConfig | null;
 }
 export interface WorkspaceCapacity {
   unavailable?: boolean;
@@ -496,7 +565,127 @@ export interface WebsiteAccountList {
   lastVerifiedExit?: { exitIp: string; country?: string; checkedAt: string };
 }
 
+export interface ExtensionPin {
+  id: string;
+  version: string;
+  sha256: string;
+  name?: string;
+  enabled: boolean;
+  warWarning?: boolean;
+}
+
+export interface ManagedExtension {
+  id: string;
+  version: string;
+  name: string;
+  sha256: string;
+  source: string;
+  warResources?: string[];
+  warWarning?: boolean;
+  manifestVersion: number;
+  createdAt: string;
+  profileCount: number;
+}
+
+export interface SyncGroup {
+  id: string;
+  name: string;
+  leaderSessionId: string;
+  followerSessionIds: string[];
+  minDelayMs: number;
+  maxDelayMs: number;
+  allowCrossOrigin?: boolean;
+  status: "active" | "paused";
+  lastPauseReason?: string;
+  sequence: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SyncDispatchResult {
+  groupId: string;
+  sequence: number;
+  status: string;
+  pauseReason?: string;
+  outcomes: Array<{
+    sessionId: string;
+    role: string;
+    delayMs: number;
+    status: string;
+    operationId?: string;
+    completed: number;
+    total: number;
+    code?: string;
+    message?: string;
+  }>;
+}
+
+export interface Schedule {
+  id: string;
+  name: string;
+  taskId: string;
+  taskRevision: number;
+  expectedProfile?: import("./commands.js").ExpectedProfile;
+  rrule: string;
+  timezone: string;
+  jitterSeconds: number;
+  missedRunPolicy: "skip" | "run-once" | "catch-up-latest";
+  enabled: boolean;
+  nextRunAt?: string | null;
+  lastRunAt?: string | null;
+  lastRunId?: string;
+  lastStatus?: string;
+  lastSkipReason?: string;
+  runCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Device {
+  id: string;
+  serial: string;
+  model?: string;
+  androidVersion?: string;
+  chromeVersion?: string;
+  transport?: string;
+  status: string;
+  proxyMode?: string;
+  verifiedExitIp?: string;
+  boundProfileId?: string;
+  lastSeenAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GPUBridgeConfig {
+  url: string;
+  mode?: string;
+  allowList?: string[];
+  denyList?: string[];
+  fallback?: "block" | "local";
+  hasToken?: boolean;
+  clientCertPath?: string;
+  clientKeyPath?: string;
+  caPath?: string;
+}
+
 export interface CommandData extends TaskCommandData {
+  personas?: PersonaSummary[];
+  personaPresets?: PersonaSummary[];
+  personaSummary?: PersonaSummary;
+  lintFindings?: PersonaLintFinding[];
+  managedExtensions?: ManagedExtension[];
+  managedExtension?: ManagedExtension;
+  syncGroup?: SyncGroup;
+  syncGroups?: SyncGroup[];
+  syncDispatch?: SyncDispatchResult;
+  warmupRecipe?: { config: unknown; steps: string[]; warnings?: string[] };
+  schedule?: Schedule;
+  schedules?: Schedule[];
+  device?: Device;
+  devices?: Device[];
+  cacheStats?: import("./runtime-read.types").PublicCacheStats;
+  health?: import("./runtime-read.types").SessionHealth;
   captureStats?: import("./capture.types").CaptureStats;
   captureSummary?: import("./capture.types").CaptureSummary;
   captureReplay?: import("./capture.types").CaptureReplay;

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"aperture/internal/domain"
+	"aperture/internal/persona"
 	"aperture/internal/store"
 )
 
@@ -58,6 +59,7 @@ type ArchiveManifest struct {
 
 type archivePayloadMeta struct {
 	PortableEngine   *domain.PortableProfileEngine `json:"portableEngine,omitempty"`
+	PersonaDocument  json.RawMessage               `json:"personaDocument,omitempty"`
 	Format           string                        `json:"format"`
 	Version          int                           `json:"version"`
 	Profile          domain.Profile                `json:"profile"`
@@ -68,6 +70,7 @@ type archivePayloadMeta struct {
 
 type PreparedArchiveExport struct {
 	portableEngine   *domain.PortableProfileEngine
+	personaDocument  json.RawMessage
 	w                *Workspace
 	profile          domain.Profile
 	profileDir       string
@@ -183,11 +186,25 @@ func (w *Workspace) PrepareArchiveExport(ctx context.Context, profileID, passphr
 	files = filterPortableArchiveFiles(files)
 
 	var portableEngine *domain.PortableProfileEngine
-	if runtime, ok := w.runtime.(domain.PortableProfileEngineRuntime); ok && profile.Engine == "chromium" {
-		portableEngine, err = runtime.DescribePortableProfileEngine(profileDir)
-		if err != nil {
+	if profile.Engine == "chromium" {
+		portableEngine, err = w.runtime.DescribePortableProfileEngine(profileDir)
+		if err != nil && !errors.Is(err, domain.ErrNotImplemented) {
 			release()
 			return nil, asError(err)
+		}
+		if errors.Is(err, domain.ErrNotImplemented) {
+			portableEngine = nil
+		}
+	}
+	var personaRaw json.RawMessage
+	if profile.Persona != nil && profile.Persona.Ref != nil {
+		doc, docErr := persona.NewStore(w.dataDir).Load(profile.Persona.Ref.ID, profile.Persona.Ref.Revision)
+		if docErr != nil {
+			release()
+			return nil, fail("persona_unavailable", "Referenced persona document could not be loaded for archive export.", 409)
+		}
+		if encoded, mErr := json.Marshal(doc); mErr == nil {
+			personaRaw = encoded
 		}
 	}
 	engineVer := w.lastEngineVersion(profile.ID)
@@ -210,6 +227,7 @@ func (w *Workspace) PrepareArchiveExport(ctx context.Context, profileID, passphr
 	}
 	return &PreparedArchiveExport{
 		portableEngine:   portableEngine,
+		personaDocument:  personaRaw,
 		w:                w,
 		profile:          profile,
 		profileDir:       profileDir,
@@ -300,6 +318,7 @@ func (p *PreparedArchiveExport) writeInnerTar(pw *io.PipeWriter) error {
 	tw := tar.NewWriter(pw)
 	meta := archivePayloadMeta{
 		PortableEngine:   p.portableEngine,
+		PersonaDocument:  p.personaDocument,
 		Format:           archiveFormat,
 		Version:          1,
 		Profile:          p.profile,
@@ -522,7 +541,20 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 		newProfile.Name = "Imported profile"
 	}
 	if !newProfile.Engine.Valid() {
-		newProfile.Engine = domain.EngineKind("chromium")
+		return nil, nil, fail("engine_unsupported", "Archive declares an unrecognized browser engine and cannot be imported safely.", 400)
+	}
+	var pendingPersonaDoc *persona.PersonaDocument
+	if len(meta.PersonaDocument) > 0 {
+		doc, pErr := persona.ParseAndVerify(meta.PersonaDocument)
+		if pErr != nil {
+			return nil, nil, fail("invalid_archive", "Archive contains an invalid or corrupted persona document.", 400)
+		}
+		if newProfile.Persona != nil && newProfile.Persona.Ref != nil {
+			if newProfile.Persona.Ref.Digest != "" && doc.Digest != newProfile.Persona.Ref.Digest {
+				return nil, nil, fail("invalid_archive", "Archive persona document digest does not match profile reference.", 400)
+			}
+			pendingPersonaDoc = doc
+		}
 	}
 	if canonicalTZ, tzErr := domain.CanonicalTimezone(newProfile.Timezone); tzErr == nil {
 		newProfile.Timezone = canonicalTZ
@@ -596,16 +628,51 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 		return nil, nil, fail("engine_policy_invalid", "Portable regular Chrome metadata does not match the archived engine.", 400)
 	}
 	if newProfile.Engine == "chromium" {
-		if admission, ok := w.runtime.(domain.PortableProfileEngineRuntime); ok {
-			if err := admission.PreparePortableProfileEngine(ctx, stageDir, meta.PortableEngine); err != nil {
-				if asError(err).Code == "legacy_engine_review_required" {
-					return nil, nil, fail("legacy_engine_review_required", "This archive lacks verified Chrome compatibility. Review the original source profile and export it again. Without the source profile this archive cannot be restored automatically.", 409)
+		if err := w.runtime.PreparePortableProfileEngine(ctx, stageDir, meta.PortableEngine); err != nil {
+			if errors.Is(err, domain.ErrNotImplemented) {
+				if meta.PortableEngine != nil {
+					return nil, nil, fail("engine_policy_unsupported", "This runtime cannot admit portable engine compatibility.", 409)
 				}
+			} else if asError(err).Code == "legacy_engine_review_required" {
+				return nil, nil, fail("legacy_engine_review_required", "This archive lacks verified Chrome compatibility. Review the original source profile and export it again. Without the source profile this archive cannot be restored automatically.", 409)
+			} else {
 				return nil, nil, asError(err)
 			}
-		} else if meta.PortableEngine != nil {
-			return nil, nil, fail("engine_policy_unsupported", "This runtime cannot admit portable engine compatibility.", 409)
 		}
+	}
+
+	var savedPersonaID string
+	var savedPersonaRev int
+	if pendingPersonaDoc != nil {
+		pStore := persona.NewStore(w.dataDir)
+		doc := *pendingPersonaDoc
+		reuseExisting := false
+		if existingDoc, loadErr := pStore.Load(doc.ID, max(1, doc.Revision)); loadErr == nil {
+			if existingDoc.Digest == doc.Digest {
+				doc = *existingDoc
+				reuseExisting = true
+			} else {
+				doc.ID = newID()
+				doc.Revision = 1
+				doc.Digest = ""
+			}
+		}
+		if !reuseExisting {
+			savedDoc, sErr := pStore.Save(doc)
+			if sErr != nil {
+				return nil, nil, sErr
+			}
+			doc = savedDoc
+			savedPersonaID = savedDoc.ID
+			savedPersonaRev = savedDoc.Revision
+		}
+		ref := *newProfile.Persona.Ref
+		ref.ID = doc.ID
+		ref.Revision = doc.Revision
+		ref.Digest = doc.Digest
+		pol := *newProfile.Persona
+		pol.Ref = &ref
+		newProfile.Persona = &pol
 	}
 
 	finalDir := filepath.Join(w.dataDir, "profiles", newProfile.ID)
@@ -616,8 +683,11 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 
 	// A crash after the rename must leave a recoverable owner even when the
 	// archive has no cookies and will never need a maintenance browser.
-	record := archiveImportCleanup{ProfileID: newProfile.ID}
+	record := archiveImportCleanup{ProfileID: newProfile.ID, PersonaDocID: savedPersonaID, PersonaDocRev: savedPersonaRev}
 	if err := w.store.Set("archive-import", newProfile.ID, record, nil); err != nil {
+		if savedPersonaID != "" {
+			_ = persona.NewStore(w.dataDir).RemoveRevision(savedPersonaID, savedPersonaRev)
+		}
 		return nil, nil, err
 	}
 	published := false
@@ -672,8 +742,10 @@ func (w *Workspace) ImportArchiveFile(ctx context.Context, archivePath, passphra
 // A nonempty SessionID means cleanup has not been confirmed. The session
 // counts against the same capacity limit as normal launches.
 type archiveImportCleanup struct {
-	ProfileID string `json:"profileId"`
-	SessionID string `json:"sessionId,omitempty"`
+	ProfileID     string `json:"profileId"`
+	SessionID     string `json:"sessionId,omitempty"`
+	PersonaDocID  string `json:"personaDocId,omitempty"`
+	PersonaDocRev int    `json:"personaDocRev,omitempty"`
 }
 
 func (w *Workspace) finishArchiveSession(ctx context.Context, record archiveImportCleanup) error {
@@ -685,7 +757,7 @@ func (w *Workspace) finishArchiveSession(ctx context.Context, record archiveImpo
 		return errors.New("archive maintenance reservation mismatch")
 	}
 	_, stopErr := w.runtime.Stop(ctx, s.ID)
-	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, filepath.Join(w.dataDir, "profiles", s.ProfileID)); err != nil && !errors.Is(err, domain.ErrNotImplemented) {
+	if err := w.runtime.ConfirmProfileProcessesAbsent(ctx, filepath.Join(w.dataDir, "profiles", s.ProfileID)); err != nil {
 		stopErr = err
 	}
 	if stopErr != nil {
@@ -720,6 +792,11 @@ func (w *Workspace) discardArchiveImport(record archiveImportCleanup) error {
 	}
 	if err := os.RemoveAll(filepath.Join(w.dataDir, "profiles", record.ProfileID)); err != nil {
 		return err
+	}
+	if record.PersonaDocID != "" && record.PersonaDocRev > 0 {
+		if err := persona.NewStore(w.dataDir).RemoveRevision(record.PersonaDocID, record.PersonaDocRev); err != nil {
+			return err
+		}
 	}
 	return w.store.Remove("archive-import", record.ProfileID)
 }

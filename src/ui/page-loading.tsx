@@ -1,6 +1,8 @@
 import { ArrowDown, ArrowUp, Gauge, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
+  DirectStaticPolicy,
+  DirectStaticResource,
   LoadingDecision,
   PageLoading,
   ResourceRule,
@@ -20,6 +22,43 @@ const kinds: [ResourceType, string][] = [
   ["other", "Other files"],
 ];
 
+export function minimalSSRLoading(config: PageLoading = {}): PageLoading {
+  return {
+    ...config,
+    images: "placeholder",
+    blockMedia: true,
+    blockAnalytics: true,
+    rules: [
+      ...(config.rules ?? []),
+      ...(["script", "stylesheet", "font"] as const).map((resource) => ({
+        action: "block" as const,
+        resource,
+        pattern: "*",
+      })),
+    ],
+  };
+}
+
+const directStaticKinds: [DirectStaticResource, string][] = [
+  ["image", "Images"],
+  ["media", "Video and audio"],
+  ["font", "Fonts"],
+  ["stylesheet", "Stylesheets"],
+  ["script", "Scripts"],
+];
+const defaultDirectStaticKinds: DirectStaticResource[] = ["image", "media", "font", "stylesheet"];
+
+function cleanDirectStatic(input?: DirectStaticPolicy): DirectStaticPolicy | undefined {
+  if (!input?.enabled) return undefined;
+  const hosts = input.hosts?.map((h) => h.trim().toLowerCase()).filter(Boolean);
+  const resources = input.resources?.length ? input.resources : undefined;
+  return {
+    enabled: true,
+    ...(resources ? { resources } : {}),
+    ...(hosts?.length ? { hosts } : {}),
+  };
+}
+
 export function cleanLoading(input: PageLoading): PageLoading | null {
   const hide = input.hide?.map((s) => s.trim()).filter(Boolean);
   const rules = input.rules?.map((rule) => ({
@@ -28,9 +67,12 @@ export function cleanLoading(input: PageLoading): PageLoading | null {
     pattern: rule.pattern.trim(),
   }));
   const origin = input.overrideOrigin?.trim().replace(/^(https?:\/\/[^/?#]+)\/$/i, "$1");
+  const directStatic = cleanDirectStatic(input.directStatic);
   const policy: PageLoading = {
     ...(input.images && input.images !== "load" ? { images: input.images } : {}),
     ...(input.blockMedia ? { blockMedia: true } : {}),
+    ...(input.blockAnalytics ? { blockAnalytics: true } : {}),
+    ...(directStatic ? { directStatic } : {}),
     ...(rules?.length ? { rules } : {}),
     ...(hide?.length ? { hide } : {}),
     ...(origin ? { overrideOrigin: origin } : {}),
@@ -43,6 +85,8 @@ export function describeLoading(value?: PageLoading | null) {
   const count = value.rules?.length ?? 0;
   const parts = [];
   if (value.images === "placeholder" && value.blockMedia) parts.push("Save bandwidth");
+  if (value.blockAnalytics) parts.push("Analytics blocked");
+  if (value.directStatic?.enabled) parts.push("Direct static");
   if (count) parts.push(count + (count === 1 ? " rule" : " rules"));
   if (value.overrideOrigin) parts.push("Test\u00a0site");
   return parts.join(" · ") || "Custom";
@@ -246,7 +290,9 @@ function TrafficPreview({ config }: { config: PageLoading }) {
               ? "Allow"
               : result.action === "block"
                 ? "Block"
-                : "Show placeholder"}{" "}
+                : result.action === "direct"
+                  ? "Load directly (bypass proxy)"
+                  : "Show placeholder"}{" "}
             · {result.rule ? "Rule " + result.rule : "Profile default"}
           </span>
         ) : (
@@ -265,9 +311,11 @@ function TrafficPreview({ config }: { config: PageLoading }) {
 export function PageLoadingFields({
   config,
   change,
+  strictProxy,
 }: {
   config: PageLoading;
   change: (draft: PageLoading) => void;
+  strictProxy?: boolean;
 }) {
   const rules = config.rules ?? [];
   const [keys, setKeys] = useState(() => rules.map((_, i) => i));
@@ -275,6 +323,10 @@ export function PageLoadingFields({
   const area = useRef<HTMLDetailsElement>(null);
   const target = useRef<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [preset, setPreset] = useState<{
+    before: PageLoading;
+    added: ResourceRule[];
+  } | null>(null);
   useLayoutEffect(() => {
     if (!target.current) return;
     area.current?.querySelector<HTMLElement>(target.current)?.focus();
@@ -345,6 +397,52 @@ export function PageLoadingFields({
           </span>
           <span aria-hidden="true" className="loading-switch" />
         </button>
+        <button
+          type="button"
+          className="loading-preset"
+          aria-label={preset ? "Undo Minimal SSR" : "Minimal SSR"}
+          disabled={!preset && rules.length > 21}
+          onClick={() => {
+            if (preset) {
+              const retained = rules.filter((rule) => !preset.added.includes(rule));
+              const order = keys.filter((_, i) => !preset.added.includes(rules[i]));
+              change({
+                ...config,
+                images: config.images === "placeholder" ? preset.before.images : config.images,
+                blockMedia:
+                  config.blockMedia === true ? preset.before.blockMedia : config.blockMedia,
+                blockAnalytics: config.blockAnalytics
+                  ? preset.before.blockAnalytics
+                  : config.blockAnalytics,
+                rules: retained,
+              });
+              setKeys(order);
+              setPreset(null);
+              setNotice("Minimal SSR additions removed. Other rule edits are kept.");
+            } else {
+              const next = minimalSSRLoading(config);
+              setPreset({ before: config, added: next.rules!.slice(rules.length) });
+              setKeys([...keys, ...[0, 1, 2].map(() => serial.current++)]);
+              change(next);
+              setNotice("Minimal SSR applied after existing rules.");
+            }
+          }}
+        >
+          <Gauge size={19} aria-hidden="true" />
+          <span>
+            <strong>{preset ? "Undo Minimal SSR" : "Minimal SSR"}</strong>
+            <small>
+              Use image placeholders and skip media, scripts, stylesheets, fonts and common
+              analytics. Existing rules take priority. Keep documents and data requests.
+            </small>
+          </span>
+        </button>
+        <p className="field-help">
+          For server-rendered pages. Interactive sites and verification challenges may stop working.
+          All settings stay editable. Undo before closing this editor, or remove the added rules and
+          adjust image and media defaults later. Edited preset rules are kept by Undo.
+          {rules.length > 21 && !preset && " Make room for three rules to apply this preset."}
+        </p>
         <div className="loading-pair">
           <label className="field">
             Images
@@ -367,10 +465,103 @@ export function PageLoadingFields({
             Skip video and audio
           </label>
         </div>
+        <label className="checkbox-field">
+          <input
+            type="checkbox"
+            checked={!!config.blockAnalytics}
+            onChange={(event) => update({ blockAnalytics: event.target.checked })}
+          />
+          Block common analytics requests
+        </label>
         <p className="field-help">
-          Placeholders preserve sizes set by the site. To limit a block to one site, use Request
-          rules below. Streams fetched as data may need a Fetch and XHR rule.
+          Applies to GET requests for Google Analytics, Tag Manager, DoubleClick statistics and
+          WordPress statistics. Existing allow rules take priority. Placeholders preserve sizes set
+          by the site. To limit a block to one site, use Request rules below. Streams fetched as
+          data may need a Fetch and XHR rule.
         </p>
+        <h4>Direct static assets (bypass proxy)</h4>
+        <label className="checkbox-field">
+          <input
+            type="checkbox"
+            checked={!!config.directStatic?.enabled}
+            disabled={!!strictProxy}
+            onChange={(e) =>
+              update({
+                directStatic: e.target.checked
+                  ? {
+                      enabled: true,
+                      resources: config.directStatic?.resources?.length
+                        ? config.directStatic.resources
+                        : [...defaultDirectStaticKinds],
+                      hosts: config.directStatic?.hosts,
+                    }
+                  : undefined,
+              })
+            }
+          />
+          Load selected static assets directly (bypass proxy)
+        </label>
+        <p className="field-help">
+          {strictProxy
+            ? "Disabled while strictProxy is enabled because direct static fetches reveal the host IP."
+            : "Off by default. Asset servers and CDNs see your host IP instead of the proxy IP. Documents, fetch/XHR, WebSockets, and cookies remain on the assigned proxy. Explicit allow rules keep matched assets on the proxy."}
+        </p>
+        {config.directStatic?.enabled && !strictProxy && (
+          <div className="details-fields">
+            <div className="loading-pair">
+              {directStaticKinds.map(([kind, label]) => {
+                const selected = config.directStatic?.resources?.length
+                  ? config.directStatic.resources
+                  : defaultDirectStaticKinds;
+                const checked = selected.includes(kind);
+                return (
+                  <label className="checkbox-field" key={kind}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const next = e.target.checked
+                          ? [...selected.filter((r) => r !== kind), kind]
+                          : selected.filter((r) => r !== kind);
+                        update({
+                          directStatic: {
+                            ...config.directStatic!,
+                            enabled: true,
+                            resources: next,
+                          },
+                        });
+                      }}
+                    />
+                    {label}
+                  </label>
+                );
+              })}
+            </div>
+            <label className="field">
+              Optional host allowlist (comma or newline separated)
+              <textarea
+                aria-label="Direct static host allowlist"
+                placeholder="*.cdn.example.org, images.example.com"
+                rows={2}
+                spellCheck={false}
+                value={(config.directStatic?.hosts ?? []).join("\n")}
+                onChange={(e) => {
+                  const hosts = e.target.value
+                    .split(/[\s,]+/)
+                    .map((h) => h.trim())
+                    .filter(Boolean);
+                  update({
+                    directStatic: {
+                      ...config.directStatic!,
+                      enabled: true,
+                      hosts: hosts.length ? hosts : undefined,
+                    },
+                  });
+                }}
+              />
+            </label>
+          </div>
+        )}
         <div className="loading-rule-header">
           <h4>Request rules</h4>
           <button
@@ -528,6 +719,7 @@ export function PageLoadingFields({
           onClick={() => {
             setNotice("");
             setKeys([]);
+            setPreset(null);
             change({});
             area.current?.querySelector<HTMLButtonElement>(".loading-preset")?.focus();
           }}

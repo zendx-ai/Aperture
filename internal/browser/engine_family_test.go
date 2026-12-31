@@ -31,7 +31,7 @@ func TestProfilesKeepTheirEngineFamily(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = privateJSON(enginePolicyPath(canvas), nativeProfilePolicy{Schema: 1, Executable: executable, Family: "native-fingerprint", KeychainMode: "system"}); err != nil {
+	if err = privateJSON(enginePolicyPath(canvas), nativeProfilePolicy{Schema: 1, Executable: executable, Family: "persona-chromium", KeychainMode: "system"}); err != nil {
 		t.Fatal(err)
 	}
 	if code := ownerErrorCode(launch("chromium", canvas)); code != "ENGINE_POLICY_INVALID" {
@@ -42,7 +42,7 @@ func TestProfilesKeepTheirEngineFamily(t *testing.T) {
 	if err = os.MkdirAll(filepath.Join(legacy, "Default"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if code := ownerErrorCode(launch("native-fingerprint", legacy)); code != "LEGACY_ENGINE_REVIEW_REQUIRED" {
+	if code := ownerErrorCode(launch("persona-chromium", legacy)); code != "LEGACY_ENGINE_REVIEW_REQUIRED" {
 		t.Fatalf("legacy profile opened by the Canvas engine without review: %q", code)
 	}
 	if _, err = os.Stat(enginePolicyPath(legacy)); !os.IsNotExist(err) {

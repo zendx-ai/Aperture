@@ -1,3 +1,4 @@
+import { SessionHealthDetails } from "./runtime-read";
 import { PendingLabel } from "./pending-label";
 import { ExitObservation, useProxyInventory } from "./proxy-inventory";
 import { sessionTime as time } from "./session-status";
@@ -124,6 +125,17 @@ export function DetailsPanel({
                   )}
                 </Row>
               )}
+              {session && (
+                <Row label="Proxy at launch">
+                  {session.proxyEnforced
+                    ? "Assigned proxy enforced at launch"
+                    : "Launch enforcement not recorded"}
+                  <small>
+                    {session.proxyPolicy === "required" ? "Proxy required. " : ""}
+                    This records the launch check. The provider can change the route later.
+                  </small>
+                </Row>
+              )}
               {session?.identity && (
                 <Row label="Context identity">
                   {session.identity.coverage}
@@ -162,7 +174,7 @@ export function DetailsPanel({
                         {session.geometry.virtualDisplay.source === "host"
                           ? "From the host main display"
                           : session.geometry.virtualDisplay.source === "xvfb"
-                            ? "Container Xvfb display"
+                            ? "Virtual display (Xvfb)"
                             : "Default display; host data unavailable"}
                       </small>
                     </Row>
@@ -298,15 +310,24 @@ export function DetailsPanel({
         )}
       </div>
       {session && (
+        <SessionHealthDetails key={session.id + "/" + session.generation} sessionId={session.id} />
+      )}
+      {session && (
         <div className="inspector-section">
           <h3>{reserved ? "Session resources" : "Last session resources"}</h3>
           <dl className="detail-list">
             <Row label="Memory">
               {session.metrics.memoryMb === null
                 ? "Unavailable"
-                : `${session.metrics.memoryMb.toFixed(0)} MB`}
+                : `${session.metrics.memoryMb.toFixed(0)} MiB`}
               <small>{session.metrics.memorySource}</small>
             </Row>
+            {session.metrics.physicalFootprintMb != null && (
+              <Row label="Physical footprint">
+                {session.metrics.physicalFootprintMb.toFixed(1)} MiB
+                <small>macOS memory attributed to this browser and its helper processes.</small>
+              </Row>
+            )}
             <Row label="Response traffic">{bytes(session.metrics.responseBytes)}</Row>
             <Row label="Requests">
               {session.metrics.requests.toLocaleString()}
@@ -318,6 +339,22 @@ export function DetailsPanel({
             {!!session.metrics.placeholderImages && (
               <Row label="Image placeholders">
                 {session.metrics.placeholderImages.toLocaleString()}
+              </Row>
+            )}
+            {!!session.metrics.directStaticRequests && (
+              <Row label="Direct static assets">
+                {session.metrics.directStaticRequests.toLocaleString()}
+                <small>Bypassed proxy (host IP visible to asset hosts).</small>
+              </Row>
+            )}
+            {!!session.metrics.directStaticBytes && (
+              <Row label="Direct static bytes">{bytes(session.metrics.directStaticBytes)}</Row>
+            )}
+            {!!session.metrics.directStaticErrors && (
+              <Row label="Direct static errors">
+                <span className="inline-error">
+                  {session.metrics.directStaticErrors.toLocaleString()}
+                </span>
               </Row>
             )}
             {!!session.metrics.loadingErrors && (

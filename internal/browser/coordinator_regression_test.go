@@ -991,7 +991,7 @@ func TestCoordinatorSetupBudgetCoversFreshRenderers(t *testing.T) {
 		{name: "initial page", kind: "page", cold: true},
 		{name: "initial worker browser page", kind: "page", engine: "fingerprint", cold: true},
 		{name: "fresh native tab", kind: "page", launched: true, cold: true},
-		{name: "fresh Canvas tab", kind: "page", engine: "native-fingerprint", launched: true, cold: true},
+		{name: "fresh persona tab", kind: "page", engine: "persona-chromium", launched: true, cold: true},
 		{name: "already running tab", kind: "page", launched: true, running: true},
 		{name: "worker browser tab", kind: "page", engine: "fingerprint", launched: true},
 		{name: "unowned subframe", kind: "iframe"},

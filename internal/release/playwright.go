@@ -20,9 +20,7 @@ type playwrightSuite struct {
 	}
 }
 
-const optionalCanvasUI = "an installed native Canvas engine creates, controls and restarts a profile through the UI"
-
-func playwrightEvidence(required []string, allowUninstalledCanvas bool) func([]byte) error {
+func playwrightEvidence(required []string) func([]byte) error {
 	return func(data []byte) error {
 		var report struct {
 			Errors []json.RawMessage
@@ -33,16 +31,12 @@ func playwrightEvidence(required []string, allowUninstalledCanvas bool) func([]b
 			return errors.New("Playwright did not report a successful suite")
 		}
 		passed := make(map[string]bool)
-		total, skipped := 0, 0
+		total := 0
 		for len(report.Suites) > 0 {
 			suite := report.Suites[0]
 			report.Suites = append(report.Suites[1:], suite.Suites...)
 			for _, spec := range suite.Specs {
 				for _, test := range spec.Tests {
-					if allowUninstalledCanvas && filepath.Base(spec.File) == "native-canvas.spec.ts" && spec.Title == optionalCanvasUI && test.Status == "skipped" && len(test.Results) == 1 && test.Results[0].Status == "skipped" {
-						skipped++
-						continue
-					}
 					if test.ExpectedStatus != "passed" || test.Status != "expected" || len(test.Results) != 1 || test.Results[0].Status != "passed" {
 						return errors.New("a required Playwright case failed, retried, or did not run")
 					}
@@ -51,7 +45,7 @@ func playwrightEvidence(required []string, allowUninstalledCanvas bool) func([]b
 				}
 			}
 		}
-		if total != report.Stats.Expected || skipped != report.Stats.Skipped || skipped > 1 {
+		if total != report.Stats.Expected || report.Stats.Skipped != 0 {
 			return errors.New("Playwright totals disagree with the individual case results")
 		}
 		for _, title := range required {
@@ -99,10 +93,10 @@ func playwrightChecks(binary, outputDir string) []check {
 	// tree has no local build or contains an older dist directory.
 	assets := filepath.Join(filepath.Dir(binary), "..", "Resources", "dist")
 	return []check{
-		{id: "ui", cmd: []string{"env", "APERTURE_ASSET_DIR=" + assets, "APERTURE_E2E_ASSET_DIR=" + assets, "npm", "run", "-s", "test:e2e", "--", "--forbid-only", "--reporter=json", "--output", filepath.Join(outputDir, "ui-artifacts")}, verify: playwrightEvidence(uiCases, os.Getenv("APERTURE_TEST_NATIVE_CANVAS_EXPORT") == "")},
+		{id: "ui", cmd: []string{"env", "APERTURE_ASSET_DIR=" + assets, "APERTURE_E2E_ASSET_DIR=" + assets, "npm", "run", "-s", "test:e2e", "--", "--forbid-only", "--reporter=json", "--output", filepath.Join(outputDir, "ui-artifacts")}, verify: playwrightEvidence(uiCases)},
 		{id: "external_clients", cmd: []string{"env", "APERTURE_RELEASE_APP=" + binary, "node_modules/.bin/playwright", "test", "--config", "tests/external/playwright.config.ts", "--reporter=json", "--output", filepath.Join(outputDir, "client-artifacts")}, verify: playwrightEvidence([]string{
 			"Playwright" + clientCase, "Puppeteer" + clientCase,
 			"Browser desk external takeover reports inspection and preserves attention",
-		}, false)},
+		})},
 	}
 }

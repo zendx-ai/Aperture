@@ -99,7 +99,7 @@ func (f *fakeBrowser) ReadBindingTarget(context.Context, string, domain.BindingT
 	return domain.BindingValue{}, nil
 }
 func (f *fakeBrowser) SetRunScope(context.Context, string, []string) error { return nil }
-func (f *fakeBrowser) ProfileEngines(context.Context, map[string]string) (map[string]domain.EngineAvailability, error) {
+func (f *fakeBrowser) ProfileEngines(context.Context, map[string]domain.ProfileEngineRef) (map[string]domain.EngineAvailability, error) {
 	return nil, nil
 }
 func (f *fakeBrowser) ConfigureProfileEngine(context.Context, string, domain.ProfileEnginePolicy) error {

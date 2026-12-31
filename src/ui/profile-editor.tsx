@@ -5,9 +5,7 @@ import type {
   BehaviorMode,
   EngineKind,
   EngineStatus,
-  GeolocationPolicy,
   HardwareMode,
-  IdentityProvenance,
   InteractionMode,
   Profile,
   ProfileInput,
@@ -25,11 +23,22 @@ import {
   sameObservation,
   suggestionsFor,
 } from "./proxy-inventory";
-import { capabilityLabel, qualificationLabel } from "./engine-capabilities";
+import {
+  capabilityLabel,
+  engineSupportsSameClassHardware,
+  qualificationLabel,
+} from "./engine-capabilities";
 import { resolveProfileEngine } from "./profile-engine";
 import type { ExpectedProfile } from "../shared/commands";
 import type { PageLoading } from "../shared/loading.types";
 import { cleanLoading, PageLoadingFields } from "./page-loading";
+import { PersonaPolicyFields } from "./persona-policy";
+import {
+  buildProfileSubmission,
+  formatProxyServer,
+  resetProxySources,
+  type ProxyCredentials,
+} from "./profile-draft";
 import "./profile-editor.css";
 
 interface Props {
@@ -53,15 +62,6 @@ interface Props {
     onError: (message: string, error: unknown) => void,
     expectedProfile?: ExpectedProfile,
   ) => Promise<void>;
-}
-
-type ProxyCredentials = "keep" | "replace" | "clear";
-
-function formatProxyServer(proxy: Proxy | undefined): string {
-  if (!proxy) return "";
-  const host =
-    proxy.host.includes(":") && !proxy.host.startsWith("[") ? `[${proxy.host}]` : proxy.host;
-  return `${proxy.scheme}://${host}:${proxy.port}`;
 }
 
 export function ProfileEditor({
@@ -112,6 +112,7 @@ export function ProfileEditor({
   const [appliedFrom, setAppliedFrom] = useState<Proxy>();
   const checkSeqRef = useRef(0);
   const [suggestedZonePick, setSuggestedZonePick] = useState("");
+  const [proxyRequired, setProxyRequired] = useState(profile?.proxyPolicy === "required");
   const [strictProxy, setStrictProxy] = useState(profile?.strictProxy ?? false);
   const [requireExitIp, setRequireExitIp] = useState(Boolean(profile?.expectedProxyIp));
   const [expectedProxyIp, setExpectedProxyIp] = useState(profile?.expectedProxyIp ?? "");
@@ -145,6 +146,8 @@ export function ProfileEditor({
   const [hardwareMode, setHardwareMode] = useState<HardwareMode>(
     profile ? (profile.hardwareMode ?? "native") : (settings.defaultHardwareMode ?? "native"),
   );
+  const [persona, setPersona] = useState(profile?.persona);
+  const [confirmIdentityChange, setConfirmIdentityChange] = useState(false);
   const [startUrl, setStartUrl] = useState(profile?.startUrl ?? "about:blank");
   const [writes, setWrites] = useState(profile?.allowUnattendedWrites ?? false);
   const [proxyEnabled, setProxyEnabled] = useState(!!profile?.proxyId);
@@ -229,10 +232,15 @@ export function ProfileEditor({
     setFailedCheck(undefined);
   }
 
+  function clearProxySources() {
+    const next = resetProxySources(localeSource, timezoneSource);
+    if (next.localeSource !== localeSource) setLocaleSource(next.localeSource);
+    if (next.timezoneSource !== timezoneSource) setTimezoneSource(next.timezoneSource);
+  }
+
   function selectConnection(id: string) {
     resetCheck();
-    if (localeSource === "proxy") setLocaleSource("unknown");
-    if (timezoneSource === "proxy") setTimezoneSource("unknown");
+    clearProxySources();
     setSelectedProxyId(id);
     setReviewed(availableProxies.find((item) => item.id === id));
     setProxyServer(undefined);
@@ -250,193 +258,75 @@ export function ProfileEditor({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (addingGroup) return;
-    if (creationBlocked) {
-      setValidation(unavailableNotice);
-      return;
-    }
-    if (!name.trim()) {
-      setValidation("Give this profile a name.");
-      return;
-    }
-    if (!locale.trim() || !timezone.trim()) {
-      setValidation("Set a locale and timezone for this profile.");
-      return;
-    }
-    if (proxyChanged || staleSuggestion) return;
-    if (proxyUnresolved) {
-      setValidation("Wait for the saved proxy to load, or choose another proxy.");
-      return;
-    }
-    if (requireExitIp && !proxyEnabled) {
-      setValidation("Keep the proxy enabled or turn off the fixed exit IP requirement first.");
-      return;
-    }
-    if (requireExitIp && !expectedProxyIp.trim()) {
-      setIpError("Enter the fixed exit IP assigned by your provider.");
-      ipField.current?.focus();
-      return;
-    }
-    if (proxyEnabled && !proxyServer.trim()) {
-      setValidation("Enter the proxy server, or turn the proxy off.");
-      return;
-    }
-    if (proxyEnabled && proxyServerChanged && proxyCredentials === "keep") {
-      setValidation("Choose replacement credentials or no credentials for the new proxy server.");
-      return;
-    }
-    if (
-      proxyEnabled &&
-      proxyCredentials === "replace" &&
-      (!proxyUsername.trim() || !proxyPassword)
-    ) {
-      setValidation("Enter both a proxy username and password.");
-      return;
-    }
-    let geolocation: GeolocationPolicy | null = null;
-    if (geoMode === "manual") {
-      const latitude = Number(geoLat);
-      const longitude = Number(geoLon);
-      const accuracy = geoAcc.trim() ? Number(geoAcc) : undefined;
-      if (
-        !Number.isFinite(latitude) ||
-        !Number.isFinite(longitude) ||
-        latitude < -90 ||
-        latitude > 90 ||
-        longitude < -180 ||
-        longitude > 180
-      ) {
-        setValidation("Manual geolocation requires valid latitude and longitude.");
-        return;
+    const result = buildProfileSubmission(
+      {
+        name,
+        notes,
+        tags,
+        groupId,
+        engine,
+        locale,
+        timezone,
+        localeSource,
+        timezoneSource,
+        width,
+        height,
+        seed,
+        interaction,
+        behaviorMode,
+        hardwareMode,
+        persona,
+        confirmIdentityChange,
+        startUrl,
+        allowUnattendedWrites: writes,
+        proxyEnabled,
+        selectedProxyId,
+        proxyServer,
+        proxyServerChanged,
+        proxyCredentials,
+        proxyUsername,
+        proxyPassword,
+        proxyConfigChanged,
+        proxyRequired,
+        strictProxy,
+        requireExitIp,
+        expectedProxyIp,
+        matchProxyTimezone,
+        matchProxyLocale,
+        geoMode,
+        geoLat,
+        geoLon,
+        geoAcc,
+        loadingDraft,
+      },
+      {
+        profile,
+        engineOptions,
+        availableProxies,
+        activeProxy,
+        connection,
+        appliedFrom,
+        addingGroup,
+        creationBlocked,
+        unavailableNotice,
+        proxyChanged,
+        proxyUnresolved,
+        staleSuggestion,
+        cleanLoading,
+      },
+    );
+    if (!result.ok) {
+      if (result.field === "ip") {
+        setIpError(result.message);
+        ipField.current?.focus();
+      } else if (result.message) {
+        setValidation(result.message);
       }
-      if (
-        accuracy !== undefined &&
-        (!Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 100000)
-      ) {
-        setValidation("Geolocation accuracy must be between 1 and 100000 meters.");
-        return;
-      }
-      geolocation = {
-        mode: "manual",
-        latitude,
-        longitude,
-        ...(accuracy !== undefined ? { accuracy } : {}),
-      };
-    } else if (geoMode === "deny") {
-      geolocation = { mode: "deny" };
-    } else if (profile?.geolocation) {
-      geolocation = { mode: "auto" };
+      return;
     }
     setValidation("");
-    const identitySources: IdentityProvenance = {
-      locale: localeSource,
-      timezone: timezoneSource,
-    };
-    const input: ProfileInput = {
-      name: name.trim(),
-      notes,
-      tags: [
-        ...new Set(
-          tags
-            .split(",")
-            .map((tag) => tag.trim())
-            .filter(Boolean),
-        ),
-      ],
-      engine,
-      locale: locale.trim(),
-      timezone: timezone.trim(),
-      viewport: { width, height },
-      seed,
-      interaction,
-      hardwareMode: engine === "fingerprint" ? "native" : hardwareMode,
-      behaviorMode,
-      startUrl: startUrl.trim() || "about:blank",
-      allowUnattendedWrites: writes,
-      identitySources,
-      proxyGuard: {
-        assignedId: profile?.proxyId ?? undefined,
-        expectedProxyIp: profile?.expectedProxyIp,
-        selectedId: proxyEnabled ? connection?.id : undefined,
-        revision: proxyEnabled ? connection?.revision : undefined,
-        check: proxyEnabled && usesSuggestion ? (appliedFrom?.lastCheck ?? undefined) : undefined,
-      },
-    };
-    if (!profile || (profile.groupId ?? "") !== groupId) {
-      input.groupId = groupId || null;
-    }
-    if (!proxyEnabled) {
-      if (strictProxy) {
-        setValidation("Disable strict proxy country verification before removing the proxy.");
-        return;
-      }
-      if (localeSource === "proxy") {
-        identitySources.locale = "unknown";
-      }
-      if (timezoneSource === "proxy") {
-        identitySources.timezone = "unknown";
-      }
-    }
-    if (!profile || strictProxy !== profile.strictProxy) {
-      input.strictProxy = strictProxy;
-    }
-    const exitIp = requireExitIp ? expectedProxyIp.trim() : null;
-    if (exitIp !== (profile?.expectedProxyIp ?? null)) {
-      input.expectedProxyIp = exitIp;
-    }
-    if (proxyEnabled) {
-      if (!profile || matchProxyTimezone !== Boolean(profile.matchProxyTimezone)) {
-        input.matchProxyTimezone = matchProxyTimezone;
-      }
-      if (!profile || matchProxyLocale !== Boolean(profile.matchProxyLocale)) {
-        input.matchProxyLocale = matchProxyLocale;
-      }
-    } else if (profile?.matchProxyTimezone || profile?.matchProxyLocale) {
-      input.matchProxyTimezone = false;
-      input.matchProxyLocale = false;
-    }
-    if (geolocation !== null) {
-      input.geolocation = geolocation;
-    } else if (profile?.geolocation) {
-      input.geolocation = null;
-    }
-    if (!proxyEnabled) {
-      if (profile?.proxyId) input.proxyId = null;
-    } else if (selectedProxyId !== "__new__" && activeProxy && !proxyConfigChanged) {
-      if (!profile || profile.proxyId !== selectedProxyId) {
-        input.proxyId = selectedProxyId;
-      }
-    } else {
-      if (proxyCredentials === "replace") {
-        const rawServer = proxyServer.trim();
-        const schemeMatch = rawServer.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(.*)$/);
-        const creds = `${encodeURIComponent(proxyUsername.trim())}:${encodeURIComponent(proxyPassword)}@`;
-        input.proxyLine = schemeMatch
-          ? `${schemeMatch[1]}${creds}${schemeMatch[2]}`
-          : `http://${creds}${rawServer}`;
-      } else {
-        input.proxyLine = proxyServer.trim();
-      }
-    }
-    let expected: ExpectedProfile | undefined;
-    if (loadingDraft) {
-      input.pageLoading = cleanLoading(loadingDraft);
-      if (profile) {
-        const original = availableProxies.find((item) => item.id === profile.proxyId);
-        if (profile.proxyId && !original) {
-          setValidation("Load the saved connection before changing page loading.");
-          return;
-        }
-        expected = {
-          id: profile.id,
-          updatedAt: profile.updatedAt,
-          proxyId: profile.proxyId ?? undefined,
-          proxyRevision: original?.revision,
-        };
-      }
-    }
     await onSave(
-      input,
+      result.input,
       (message, error) => {
         if (error instanceof ApiError && error.field === "input.expectedProxyIp") {
           setIpError(message);
@@ -445,7 +335,7 @@ export function ProfileEditor({
         }
         setValidation(message);
       },
-      expected,
+      result.expected,
     );
   }
 
@@ -612,7 +502,7 @@ export function ProfileEditor({
                 onChange={(event) => {
                   const next = event.target.value as EngineKind;
                   setEngine(next);
-                  if (next === "fingerprint") {
+                  if (!engineSupportsSameClassHardware(engineOptions, next)) {
                     setHardwareMode("native");
                   }
                   setValidation("");
@@ -696,7 +586,11 @@ export function ProfileEditor({
               </span>
             </label>
           </section>
-          <PageLoadingFields config={loadingDraft ?? initialLoading} change={setLoadingDraft} />
+          <PageLoadingFields
+            config={loadingDraft ?? initialLoading}
+            change={setLoadingDraft}
+            strictProxy={strictProxy}
+          />
           <details className="form-details" id="profile-display-options">
             <summary>Identity &amp; display</summary>
             <div className="details-fields">
@@ -812,8 +706,10 @@ export function ProfileEditor({
                 Hardware profile
                 <select
                   aria-label="Hardware profile"
-                  value={engine === "fingerprint" ? "native" : hardwareMode}
-                  disabled={engine === "fingerprint"}
+                  value={
+                    engineSupportsSameClassHardware(engineOptions, engine) ? hardwareMode : "native"
+                  }
+                  disabled={!engineSupportsSameClassHardware(engineOptions, engine)}
                   onChange={(event) => setHardwareMode(event.target.value as HardwareMode)}
                 >
                   <option value="native">Native host hardware</option>
@@ -824,11 +720,13 @@ export function ProfileEditor({
                 <span className="field-help">
                   {engine === "fingerprint"
                     ? "Linux worker uses its own fixed Xvfb/SwiftShader hardware identity."
-                    : "Aligns headless OS display buckets and host-bounded core count; shared GPU math and system fonts remain host-authentic."}
+                    : engine === "android-device"
+                      ? "Real Android device exposes its authentic mobile hardware directly."
+                      : "Aligns headless OS display buckets and host-bounded core count; shared GPU math and system fonts remain host-authentic."}
                 </span>
               </label>
               <label className="field">
-                {engine === "native-fingerprint" ? "Canvas text seed" : "Identity seed"}
+                Identity seed
                 <input
                   type="number"
                   min={1}
@@ -842,8 +740,8 @@ export function ProfileEditor({
                   }
                 />
                 <span className="field-help">
-                  {engine === "native-fingerprint"
-                    ? "Keep this seed stable for the same Canvas text rendering and optional same-class/persona traits."
+                  {engine === "persona-chromium"
+                    ? "Keep this seed stable for the same rendering and identity traits."
                     : engine === "fingerprint"
                       ? "Keep this seed stable for the same worker and optional persona identity."
                       : hardwareMode === "same-class" || behaviorMode === "human"
@@ -853,10 +751,24 @@ export function ProfileEditor({
               </label>
             </div>
           </details>
+          <PersonaPolicyFields
+            engine={engine}
+            profileId={profile?.id}
+            proxyVerifiedStatic={Boolean(proxyEnabled && requireExitIp && expectedProxyIp.trim())}
+            value={persona}
+            onChange={setPersona}
+            confirmIdentityChange={confirmIdentityChange}
+            onConfirmIdentityChange={setConfirmIdentityChange}
+            showIdentityConfirm={Boolean(
+              profile &&
+              (seed !== profile.seed ||
+                JSON.stringify(persona ?? null) !== JSON.stringify(profile.persona ?? null)),
+            )}
+          />
           <details
             className="form-details"
             id="profile-proxy-options"
-            open={proxyEnabled || strictProxy || requireExitIp}
+            open={proxyEnabled || proxyRequired || strictProxy || requireExitIp}
           >
             <summary>
               Proxy connection
@@ -879,12 +791,25 @@ export function ProfileEditor({
                     if (!enabled) {
                       setMatchProxyTimezone(false);
                       setMatchProxyLocale(false);
-                      if (localeSource === "proxy") setLocaleSource("unknown");
-                      if (timezoneSource === "proxy") setTimezoneSource("unknown");
+                      clearProxySources();
                     }
                   }}
                 />
                 <span>Use a proxy for this profile</span>
+              </label>
+              <label className="checkbox-field align-start">
+                <input
+                  type="checkbox"
+                  checked={proxyRequired}
+                  onChange={(event) => setProxyRequired(event.target.checked)}
+                />
+                <span>
+                  Require a proxy
+                  <small>
+                    You can save this profile without a proxy. Browsing starts only after you assign
+                    one. The fixed IP and country checks run separately at launch.
+                  </small>
+                </span>
               </label>
               {!proxyEnabled && strictProxy && (
                 <label className="checkbox-field align-start">
@@ -965,8 +890,7 @@ export function ProfileEditor({
                       disabled={proxyUnresolved || proxyChanged}
                       onChange={(event) => {
                         resetCheck();
-                        if (localeSource === "proxy") setLocaleSource("unknown");
-                        if (timezoneSource === "proxy") setTimezoneSource("unknown");
+                        clearProxySources();
                         setProxyServer(event.target.value);
                         setProxyUsername("");
                         setProxyPassword("");
@@ -986,8 +910,7 @@ export function ProfileEditor({
                         if (value === "keep" || value === "replace" || value === "clear") {
                           resetCheck();
                           if (value !== "keep") {
-                            if (localeSource === "proxy") setLocaleSource("unknown");
-                            if (timezoneSource === "proxy") setTimezoneSource("unknown");
+                            clearProxySources();
                           }
                           setProxyCredentials(value);
                           setProxyUsername("");
@@ -1009,8 +932,7 @@ export function ProfileEditor({
                           value={proxyUsername}
                           onChange={(event) => {
                             resetCheck();
-                            if (localeSource === "proxy") setLocaleSource("unknown");
-                            if (timezoneSource === "proxy") setTimezoneSource("unknown");
+                            clearProxySources();
                             setProxyUsername(event.target.value);
                           }}
                           required
@@ -1024,8 +946,7 @@ export function ProfileEditor({
                           value={proxyPassword}
                           onChange={(event) => {
                             resetCheck();
-                            if (localeSource === "proxy") setLocaleSource("unknown");
-                            if (timezoneSource === "proxy") setTimezoneSource("unknown");
+                            clearProxySources();
                             setProxyPassword(event.target.value);
                           }}
                           required

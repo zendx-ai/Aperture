@@ -8,7 +8,7 @@ import (
 
 func TestReleaseRequiresExecutedPlaywrightCases(t *testing.T) {
 	const passing = `{"errors":[],"stats":{"expected":1},"suites":[{"suites":[{"specs":[{"file":"access.spec.ts","title":"Credential scope","tests":[{"expectedStatus":"passed","status":"expected","results":[{"status":"passed"}]}]}]}]}]}`
-	check := playwrightEvidence([]string{"Credential scope"}, false)
+	check := playwrightEvidence([]string{"Credential scope"})
 	if err := check([]byte(passing)); err != nil {
 		t.Fatal(err)
 	}

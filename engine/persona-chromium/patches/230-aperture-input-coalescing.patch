@@ -1,0 +1,313 @@
+--- a/third_party/blink/public/devtools_protocol/domains/input.pdl
++++ b/third_party/blink/public/devtools_protocol/domains/input.pdl
+@@ -49,6 +49,24 @@
+ 
+   # UTC time in seconds, counted from January 1, 1970.
+   type TimeSinceEpoch extends number
++
++  # One coalesced pointer-move sample for dispatchMouseMoveBatch.
++  experimental type PointerMoveSample extends object
++    properties
++      # X coordinate relative to the main frame's viewport in CSS pixels.
++      number x
++      # Y coordinate relative to the main frame's viewport in CSS pixels.
++      number y
++      # Optional event timestamp in seconds since Unix epoch.
++      optional TimeSinceEpoch timestamp
++      # Bit field representing pressed modifier keys.
++      optional integer modifiers
++      # Bit field representing pressed mouse buttons.
++      optional integer buttons
++      # Pointer type (default: "mouse").
++      optional enum pointerType
++        mouse
++        pen
+ 
+   experimental type DragDataItem extends object
+     properties
+@@ -206,6 +224,13 @@
+         mouse
+         pen
+ 
++  # Dispatches a bounded batch of mouseMoved samples in a single CDP round trip.
++  experimental command dispatchMouseMoveBatch
++    parameters
++      # Ordered mouseMoved samples (1..256). Timestamps, when present, must be
++      # non-decreasing.
++      array of PointerMoveSample samples
++
+   # Dispatches a touch event to the page.
+   command dispatchTouchEvent
+     parameters
+--- a/content/browser/devtools/protocol_config.json
++++ b/content/browser/devtools/protocol_config.json
+@@ -74,7 +74,7 @@
+             },
+             {
+                 "domain": "Input",
+-                "async": ["dispatchKeyEvent", "insertText", "imeSetComposition", "dispatchMouseEvent", "dispatchDragEvent", "dispatchTouchEvent", "cancelDragging", "synthesizePinchGesture", "synthesizeScrollGesture", "synthesizeTapGesture"]
++                "async": ["dispatchKeyEvent", "insertText", "imeSetComposition", "dispatchMouseEvent", "dispatchMouseMoveBatch", "dispatchDragEvent", "dispatchTouchEvent", "cancelDragging", "synthesizePinchGesture", "synthesizeScrollGesture", "synthesizeTapGesture"]
+             },
+             {
+                 "domain": "Inspector"
+--- a/content/browser/devtools/protocol/input_handler.h
++++ b/content/browser/devtools/protocol/input_handler.h
+@@ -124,6 +124,10 @@
+       std::optional<double> delta_y,
+       std::optional<std::string> pointer_type,
+       std::unique_ptr<DispatchMouseEventCallback> callback) override;
++
++  void DispatchMouseMoveBatch(
++      std::unique_ptr<Array<Input::PointerMoveSample>> samples,
++      std::unique_ptr<DispatchMouseMoveBatchCallback> callback) override;
+ 
+   void DispatchDragEvent(
+       const std::string& event_type,
+@@ -293,6 +297,12 @@
+       base::WeakPtr<RenderWidgetHostViewBase> target,
+       std::optional<gfx::PointF> point);
+ 
++  void OnWidgetForDispatchMouseMoveBatch(
++      std::unique_ptr<DispatchMouseMoveBatchCallback> callback,
++      std::vector<std::unique_ptr<blink::WebMouseEvent>> events,
++      base::WeakPtr<RenderWidgetHostViewBase> target,
++      std::optional<gfx::PointF> point);
++
+   void OnWidgetForDispatchDragEvent(
+       const std::string& event_type,
+       double x,
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -686,8 +686,12 @@
+     for (auto& callback : pending_key_callbacks_)
+       callback->sendSuccess();
+     pending_key_callbacks_.clear();
+-    for (auto& callback : pending_mouse_callbacks_)
+-      callback->sendSuccess();
++    for (auto& entry : pending_mouse_callbacks_) {
++      if (entry.single)
++        entry.single->sendSuccess();
++      else if (entry.batch)
++        entry.batch->sendSuccess();
++    }
+     pending_mouse_callbacks_.clear();
+     MaybeSelfDestruct();
+   }
+@@ -705,7 +709,7 @@
+ 
+     widget_host_->Focus();
+     input_queued_ = false;
+-    pending_mouse_callbacks_.push_back(std::move(callback));
++    pending_mouse_callbacks_.push_back({std::move(callback), nullptr});
+     // This may destroy the injector if the events get discarded.
+     base::WeakPtr<InputHandler::InputInjector> weak_this =
+         weak_ptr_factory_.GetWeakPtr();
+@@ -714,7 +718,8 @@
+       return;
+     }
+     if (!input_queued_) {
+-      pending_mouse_callbacks_.back()->sendSuccess();
++      if (pending_mouse_callbacks_.back().single)
++        pending_mouse_callbacks_.back().single->sendSuccess();
+       pending_mouse_callbacks_.pop_back();
+       MaybeSelfDestruct();
+       return;
+@@ -745,7 +750,7 @@
+ 
+     widget_host_->Focus();
+     input_queued_ = false;
+-    pending_mouse_callbacks_.push_back(std::move(callback));
++    pending_mouse_callbacks_.push_back({std::move(callback), nullptr});
+     // This may destroy the injector if the events get discarded.
+     base::WeakPtr<InputHandler::InputInjector> weak_this =
+         weak_ptr_factory_.GetWeakPtr();
+@@ -754,10 +759,47 @@
+       return;
+     }
+     if (!input_queued_) {
+-      pending_mouse_callbacks_.back()->sendSuccess();
++      if (pending_mouse_callbacks_.back().single)
++        pending_mouse_callbacks_.back().single->sendSuccess();
+       pending_mouse_callbacks_.pop_back();
+       MaybeSelfDestruct();
+     }
++  }
++
++  void InjectMouseMoveBatch(
++      const std::vector<std::unique_ptr<blink::WebMouseEvent>>& events,
++      std::unique_ptr<DispatchMouseMoveBatchCallback> callback) {
++    if (!widget_host_) {
++      callback->sendFailure(Response::InternalError());
++      return;
++    }
++    if (events.empty()) {
++      callback->sendSuccess();
++      return;
++    }
++    widget_host_->Focus();
++    base::WeakPtr<InputHandler::InputInjector> weak_this =
++        weak_ptr_factory_.GetWeakPtr();
++    size_t queued = 0;
++    for (const auto& event : events) {
++      input_queued_ = false;
++      pending_mouse_callbacks_.push_back({nullptr, nullptr});
++      widget_host_->ForwardMouseEvent(*event);
++      if (!weak_this) {
++        return;
++      }
++      if (input_queued_) {
++        ++queued;
++      } else {
++        pending_mouse_callbacks_.pop_back();
++      }
++    }
++    if (queued == 0) {
++      callback->sendSuccess();
++      MaybeSelfDestruct();
++      return;
++    }
++    pending_mouse_callbacks_.back().batch = std::move(callback);
+   }
+ 
+   void InjectKeyboardEvent(const input::NativeWebKeyboardEvent& keyboard_event,
+@@ -845,7 +887,7 @@
+     if ((blink::WebInputEvent::IsMouseEventType(event.GetType()) ||
+          event.GetType() == blink::WebInputEvent::Type::kMouseWheel) &&
+         !pending_mouse_callbacks_.empty()) {
+-      auto callback = std::move(pending_mouse_callbacks_.front());
++      auto entry = std::move(pending_mouse_callbacks_.front());
+       pending_mouse_callbacks_.pop_front();
+       // We need to handle the event in the drag controller in case drag was
+       // initiated at some point between dispatch and now because the event will
+@@ -853,11 +895,15 @@
+       //
+       // Note this also applies to the mouse move that triggers the drag, so
+       // HandleMouseEvent has special logic to handle this specific case.
+-      if (!widget_host_ ||
+-          !owner_->drag_controller_.HandleMouseEvent(
+-              *widget_host_, static_cast<const blink::WebMouseEvent&>(event),
+-              callback)) {
+-        callback->sendSuccess();
++      if (entry.single) {
++        if (!widget_host_ ||
++            !owner_->drag_controller_.HandleMouseEvent(
++                *widget_host_, static_cast<const blink::WebMouseEvent&>(event),
++                entry.single)) {
++          entry.single->sendSuccess();
++        }
++      } else if (entry.batch) {
++        entry.batch->sendSuccess();
+       }
+       MaybeSelfDestruct();
+       return;
+@@ -879,8 +925,11 @@
+   bool input_queued_ = false;
+   base::circular_deque<std::unique_ptr<DispatchKeyEventCallback>>
+       pending_key_callbacks_;
+-  base::circular_deque<std::unique_ptr<DispatchMouseEventCallback>>
+-      pending_mouse_callbacks_;
++  struct PendingMouseCallback {
++    std::unique_ptr<DispatchMouseEventCallback> single;
++    std::unique_ptr<DispatchMouseMoveBatchCallback> batch;
++  };
++  base::circular_deque<PendingMouseCallback> pending_mouse_callbacks_;
+   base::WeakPtrFactory<InputHandler::InputInjector> weak_ptr_factory_{this};
+ };
+ 
+@@ -1385,6 +1434,66 @@
+   }
+ 
+   HandleMouseEvent(std::move(maybe_event).value(), std::move(callback));
++}
++
++void InputHandler::DispatchMouseMoveBatch(
++    std::unique_ptr<Array<Input::PointerMoveSample>> samples,
++    std::unique_ptr<DispatchMouseMoveBatchCallback> callback) {
++  if (!samples || samples->empty() || samples->size() > 256) {
++    callback->sendFailure(Response::InvalidParams(
++        "samples must contain between 1 and 256 entries"));
++    return;
++  }
++  std::vector<std::unique_ptr<blink::WebMouseEvent>> events;
++  events.reserve(samples->size());
++  std::optional<double> prev_ts;
++  const float scale = ScaleFactor();
++  for (const auto& sample : *samples) {
++    std::optional<double> ts =
++        sample->HasTimestamp() ? std::optional<double>(sample->GetTimestamp())
++                               : std::nullopt;
++    if (ts.has_value() && prev_ts.has_value() && *ts < *prev_ts) {
++      callback->sendFailure(
++          Response::InvalidParams("sample timestamps must be non-decreasing"));
++      return;
++    }
++    if (ts.has_value()) {
++      prev_ts = ts;
++    }
++    base::expected<std::unique_ptr<blink::WebMouseEvent>, protocol::Response>
++        maybe_event = CreateWebMouseEvent(
++            Input::DispatchMouseEvent::TypeEnum::MouseMoved, sample->GetX(),
++            sample->GetY(), scale,
++            sample->HasModifiers() ? std::optional<int>(sample->GetModifiers())
++                                   : std::nullopt,
++            ts, std::nullopt,
++            sample->HasButtons() ? std::optional<int>(sample->GetButtons())
++                                 : std::nullopt,
++            std::nullopt, std::nullopt, std::nullopt, std::nullopt,
++            std::nullopt, std::nullopt, std::nullopt, std::nullopt,
++            sample->HasPointerType()
++                ? std::optional<std::string>(sample->GetPointerType())
++                : std::nullopt);
++    if (!maybe_event.has_value()) {
++      callback->sendFailure(std::move(maybe_event).error());
++      return;
++    }
++    events.push_back(std::move(maybe_event).value());
++  }
++  RenderWidgetHostImpl* widget_host =
++      host_ ? host_->GetRenderWidgetHost() : nullptr;
++  if (!widget_host || !widget_host->delegate() ||
++      !widget_host->delegate()->GetInputEventRouter() ||
++      !widget_host->GetView()) {
++    callback->sendFailure(Response::InternalError());
++    return;
++  }
++  gfx::PointF position = events.back()->PositionInWidget();
++  widget_host->delegate()->GetRenderWidgetHostAtPointAsynchronously(
++      widget_host->GetView(), position,
++      base::BindOnce(&InputHandler::OnWidgetForDispatchMouseMoveBatch,
++                     weak_factory_.GetWeakPtr(), std::move(callback),
++                     std::move(events)));
+ }
+ 
+ void InputHandler::HandleMouseEvent(
+@@ -1647,6 +1756,29 @@
+   }
+ }
+ 
++void InputHandler::OnWidgetForDispatchMouseMoveBatch(
++    std::unique_ptr<DispatchMouseMoveBatchCallback> callback,
++    std::vector<std::unique_ptr<blink::WebMouseEvent>> events,
++    base::WeakPtr<RenderWidgetHostViewBase> target,
++    std::optional<gfx::PointF> point) {
++  if (!target || !point.has_value() || events.empty()) {
++    callback->sendFailure(Response::InternalError());
++    return;
++  }
++  const gfx::PointF final_in_widget = events.back()->PositionInWidget();
++  const gfx::Vector2dF offset = *point - final_in_widget;
++  for (auto& event : events) {
++    const gfx::PointF shifted = event->PositionInWidget() + offset;
++    event->SetPositionInWidget(shifted);
++    event->SetPositionInScreen(
++        ConvertWidgetPointToScreenPoint(CHECK_DEREF(target.get()), shifted));
++  }
++  RenderWidgetHostImpl* widget_host =
++      RenderWidgetHostImpl::From(target->GetRenderWidgetHost());
++  EnsureInjector(widget_host)
++      ->InjectMouseMoveBatch(events, std::move(callback));
++}
++
+ void InputHandler::DispatchTouchEvent(
+     const std::string& event_type,
+     std::unique_ptr<Array<Input::TouchPoint>> touch_points,

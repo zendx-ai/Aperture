@@ -121,6 +121,7 @@ export interface TemplateSettings {
   interaction?: InteractionMode;
   hardwareMode?: HardwareMode;
   behaviorMode?: BehaviorMode;
+  persona?: import("./types.js").PersonaPolicy;
   startUrl?: string;
   groupId?: string | null;
   tags?: string[];
@@ -266,6 +267,21 @@ export interface WebRTCIdentity {
   leakObserved?: ObservedValue<boolean>;
 }
 
+export type StealthCheckStatus = "pass" | "warn" | "fail" | "info";
+
+export interface StealthCheck {
+  id: string;
+  label: string;
+  status: StealthCheckStatus;
+  observed: string;
+  detail?: string;
+}
+
+export interface StealthAudit {
+  summary: string;
+  checks: StealthCheck[];
+}
+
 export interface ExtensionInfo {
   id: string;
   name: string;
@@ -304,6 +320,7 @@ export interface IdentityReport {
   hardwareConcurrency?: ObservedValue<number>;
   deviceMemory?: ObservedValue<number>;
   hardwareCoherence?: ObservedValue<string>;
+  stealthAudit?: StealthAudit;
   coverage?: IdentityCoverage;
   webrtc: WebRTCIdentity;
   proxy?: ObservedValue<string>;

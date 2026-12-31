@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,12 @@ import (
 )
 
 // Error keeps browser failures recognizable at the workspace command boundary.
-type Error struct{ Code, Message string }
+type Error struct{ Code, Message, Stage string }
+
+func (e *Error) StageValue() string { return e.Stage }
+func failureStage(code, message, stage string) error {
+	return &Error{Code: code, Message: message, Stage: stage}
+}
 
 func (e *Error) Error() string { return e.Message }
 
@@ -23,7 +29,7 @@ func (e *Error) CodeValue() string { return e.Code }
 
 func (e *Error) MessageValue() string { return e.Message }
 
-func failure(code, message string) error { return &Error{code, message} }
+func failure(code, message string) error { return &Error{code, message, ""} }
 
 type dispatchContextKey struct{}
 type dispatchState struct {
@@ -71,6 +77,7 @@ func markDispatch(ctx context.Context) error {
 }
 
 type Runtime struct {
+	publicReads      publicCache
 	downloadsMu      sync.Mutex
 	downloads        map[string]*trackedDownload
 	hostDisplay      func(context.Context) domain.DisplayConfiguration
@@ -93,6 +100,7 @@ type Runtime struct {
 	availability      availability
 	availabilityKnown bool
 	availabilityProbe chan struct{}
+	androidProbe      cachedAvailabilityProbe
 	runtimeCtx        context.Context
 	runtimeCancel     context.CancelFunc
 	nativeDiscoveryMu sync.Mutex
@@ -100,7 +108,11 @@ type Runtime struct {
 	bundleVersion     bundleVersionCache
 	// challengeTestOrigins lets loopback integration fixtures exercise the
 	// same solver path without allowing arbitrary production origins.
-	challengeTestOrigins map[string]bool
+	challengeTestOrigins  map[string]bool
+	directStaticTransport *http.Transport
+	// directStaticDial lets loopback integration tests intercept direct static
+	// fetches without relaxing the public-IP-only production dialer.
+	directStaticDial func(context.Context, string, string) (net.Conn, error)
 }
 
 func New(dataDir string) *Runtime {
@@ -179,7 +191,12 @@ func (r *Runtime) Close() error {
 	for id := range r.pendingStops {
 		ids = append(ids, id)
 	}
+	directTransport := r.directStaticTransport
+	r.directStaticTransport = nil
 	r.mu.Unlock()
+	if directTransport != nil {
+		directTransport.CloseIdleConnections()
+	}
 	var errs []error
 	for _, id := range ids {
 		if _, e := r.Stop(context.Background(), id); e != nil {
@@ -215,4 +232,87 @@ func wrapAction(err error, p *domain.RuntimeProxy) error {
 		code = "PROXY_ERROR"
 	}
 	return failure(code, scrub(err, p))
+}
+
+// Health probes the live browser connection without navigating or mutating the
+// workspace record. Only affirmative evidence of browser/transport closure is
+// classified as crashed; caller cancellation, timeouts, or transient page
+// errors are reported as unresponsive (or returned directly on caller cancel)
+// so a live browser is never destroyed prematurely.
+func (r *Runtime) Health(ctx context.Context, id string) (domain.SessionHealth, error) {
+	health := domain.SessionHealth{SessionID: id, CheckedAt: now()}
+	if err := ctx.Err(); err != nil {
+		return health, err
+	}
+	s := r.getSession(id)
+	if s == nil {
+		health.Status = "crashed"
+		health.RuntimeReachable = false
+		health.Reason = "session_closed: the browser runtime has no live session"
+		return health, nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	info, err := r.Info(probeCtx, id)
+	if err != nil {
+		if ctx.Err() != nil {
+			return health, ctx.Err()
+		}
+		health.RuntimeReachable = false
+		if r.getSession(id) == nil || isConfirmedBrowserClosed(err) {
+			health.Status = "crashed"
+			health.Reason = "session_closed: " + scrub(err, nil)
+			return health, nil
+		}
+		health.Status = "unresponsive"
+		health.Reason = "session_unresponsive: " + scrub(err, nil)
+		return health, nil
+	}
+	health.Status = "running"
+	health.RuntimeReachable = true
+	health.Healthy = true
+	for _, p := range info.Pages {
+		if info.ActivePageID != nil && p.ID == *info.ActivePageID && p.URL != "" {
+			health.LastGoodPage = &domain.HealthPage{PageID: p.ID, URL: p.URL, Title: p.Title}
+		}
+	}
+	return health, nil
+}
+
+func isConfirmedBrowserClosed(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var coded interface{ CodeValue() string }
+	if errors.As(err, &coded) {
+		switch strings.ToLower(coded.CodeValue()) {
+		case "session_closed", "browser_closed":
+			return true
+		case "scope_violation", "dialog_open", "browser_timeout", "action_cancelled":
+			return false
+		}
+	}
+	lower := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"use of closed network connection",
+		"websocket: close",
+		"connection refused",
+		"broken pipe",
+		"connection reset by peer",
+		"eof",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runtime) getSession(id string) *running {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sessions[id]
 }

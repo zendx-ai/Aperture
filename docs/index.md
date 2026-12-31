@@ -4,11 +4,13 @@ Aperture keeps browser identities, coordinates people and agents, and preserves 
 
 [Feature coverage and status](FEATURES.md) maps all current capability families to their guides, qualification evidence and planned work. The [current blueprint](BLUEPRINT.md) explains the user-selected portal collection/comparison optimization.
 
-[What an Aperture profile separates](privacy-boundaries.md) explains identity reports, engine limits and information that websites can still observe.
+[What an Aperture profile separates](privacy-boundaries.md) explains identity reports, the local stealth surface audit, engine limits and information that websites can still observe.
 
 ## Use Aperture
 
 [Download and open the desktop app](../README.md#download-the-desktop-app) on Windows x64 or Intel macOS. For release automation, see [automatic GitHub releases](RELEASE.md#automatic-github-releases).
+
+[Run Aperture on a Linux server](server.md) that has no desktop, and control it from your own computer.
 
 [Work across windows](windows.md) to open two practice browsers, direct one by number and collect from both.
 
@@ -49,6 +51,10 @@ The interactive page opens directly in a browser from this checkout. In a source
 - [Fixed proxy exit decision](adr/0009-fixed-proxy-exit.md) explains the profile guard and workspace compatibility.
 - [Proxy credential relay decision](adr/0006-native-proxy-credential-relay.md): native loopback relay and container-local worker proxy relay.
 - [Hardening & same-class options decision](adr/0007-hardening-and-same-class-options.md): isolated checks, webdriver hygiene, `hardwareMode` and `behaviorMode`.
+- [Stealth audit and human rhythm decision](adr/0013-stealth-audit-and-human-rhythm.md): local consistency checks, session-scoped fatigue/distraction and explicit anti-bot boundaries.
+- [Chromium-only persona engine decision](adr/0020-chromium-persona-engine-architecture.md): unified Chromium-family engine registry, single-writer `FieldOwner` guards, private personas and licensing boundaries.
+- [Retired engine decision](adr/0022-retire-native-fingerprint.md): why `persona-chromium` replaced `native-fingerprint`.
+- [Linux server decision](adr/0021-linux-server-host.md): private virtual displays, sandbox policy and the systemd service.
 - [Durable Tasks decision](adr/0003-durable-task-runs.md): immutable Run snapshots, fencing, evidence and bounded recipes.
 - [Documentation maintenance](DOCUMENTATION.md): ownership, style, checks and capture instructions.
 - [Build, signing and manual updates](RELEASE.md): exact candidate inventory, release gates and installation qualification.
@@ -63,7 +69,7 @@ The interactive page opens directly in a browser from this checkout. In a source
 - [Commercial optimization summary](BLUEPRINT.md) and [October 23 verification record](documentation-validation.md#23-october-2026-feature-coverage-and-product-optimization); detailed research and consultation records under `.scratch/product-optimization-2026-10-23/` remain local-only.
 - [October 3 roadmap](feature-roadmap-2026-10-03.md): historical research; ADR 0005 supersedes its feature-demand gates and same-portal cohort requirement.
 - [Design system](../DESIGN.md).
-- [Linux engine provenance and limits](../docker/ENGINE-NOTICE.md), [native Canvas engine](../engine/README.md), [rendering evidence](rendering-validation.md) and [third-party notices](../THIRD_PARTY_NOTICES.md).
+- [Linux engine provenance and limits](../docker/ENGINE-NOTICE.md), [persona-chromium engine](../engine/README.md), [rendering evidence](rendering-validation.md) and [third-party notices](../THIRD_PARTY_NOTICES.md).
 - [Research and review history](HISTORY.md). (Detailed internal planning and research records under `.scratch/` and `.impeccable/` are local-only and excluded from the public repository.)
 
 Current instructions describe the Go controller and desktop apps for Windows and Intel macOS. Earlier Electron/TypeScript research is retained as dated evidence. The [support matrix](SUPPORT.md) makes that distinction explicit.

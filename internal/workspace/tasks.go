@@ -35,7 +35,7 @@ func origin(raw string) (string, error) {
 	return value, nil
 }
 
-func validSelector(s string) bool { return textLength(s) <= 4000 }
+func validSelector(s string) bool { return domain.UTF16Len(s) <= 4000 }
 
 func validCondition(c *domain.PageCondition) bool {
 	return c == nil || (domain.Locator{Ref: c.Ref, Selector: c.Selector, Frames: c.Frames, Shadow: c.Shadow}).Validate() == nil && (c.State == "visible" || c.State == "absent") && len(c.TextIncludes) <= 4000 && c.TimeoutMS >= 0 && c.TimeoutMS <= 120000
@@ -117,7 +117,7 @@ func (w *Workspace) validateTaskConfig(c *domain.TaskConfig) error {
 	if c.Source.ExpectedPathPrefix != "" && (!strings.HasPrefix(c.Source.ExpectedPathPrefix, "/") || len(c.Source.ExpectedPathPrefix) > 4000) {
 		return bad("source.expectedPathPrefix")
 	}
-	if textLength(c.Source.URL) > 8000 {
+	if domain.UTF16Len(c.Source.URL) > 8000 {
 		return bad("source.url")
 	}
 	base, e := origin(c.Source.URL)
@@ -331,7 +331,11 @@ type taskRequest struct {
 	Rotation        *domain.RotationOutcome     `json:"rotation,omitempty"`
 	Suggestions     *domain.IdentitySuggestions `json:"suggestions,omitempty"`
 	PrunedAt        string                      `json:"prunedAt,omitempty"`
-	OutcomeCode     string                      `json:"outcomeCode,omitempty"`
+	OutcomeCode      string                      `json:"outcomeCode,omitempty"`
+	ManagedExtension *domain.ManagedExtension    `json:"managedExtension,omitempty"`
+	SyncGroupID      string                      `json:"syncGroupId,omitempty"`
+	ScheduleID       string                      `json:"scheduleId,omitempty"`
+	DeviceID         string                      `json:"deviceId,omitempty"`
 }
 
 func requestKey(c domain.Command, p domain.Principal) string {
@@ -469,6 +473,31 @@ func (w *Workspace) taskRequestResult(r taskRequest) (domain.CommandData, error)
 	if r.Suggestions != nil {
 		sug := *r.Suggestions
 		d.Suggestions = &sug
+	}
+	if r.ManagedExtension != nil {
+		ext := *r.ManagedExtension
+		d.ManagedExtension = &ext
+	}
+	if r.SyncGroupID != "" {
+		v, e := get[domain.SyncGroup](w.store, "sync_group", r.SyncGroupID, "Sync group not found.")
+		if e != nil {
+			return d, e
+		}
+		d.SyncGroup = &v
+	}
+	if r.ScheduleID != "" {
+		v, e := get[domain.Schedule](w.store, "schedule", r.ScheduleID, "Schedule not found.")
+		if e != nil {
+			return d, e
+		}
+		d.Schedule = &v
+	}
+	if r.DeviceID != "" {
+		v, e := get[domain.Device](w.store, "device", r.DeviceID, "Device not found.")
+		if e != nil {
+			return d, e
+		}
+		d.Device = &v
 	}
 	return d, nil
 }
@@ -617,7 +646,7 @@ func (w *Workspace) saveTaskLocked(c domain.Command, p domain.Principal) (domain
 	if e := strict(c.Input, &in); e != nil {
 		return d, e
 	}
-	if strings.TrimSpace(in.Name) == "" || textLength(in.Name) > 120 || textLength(in.Description) > 4000 {
+	if strings.TrimSpace(in.Name) == "" || domain.UTF16Len(in.Name) > 120 || domain.UTF16Len(in.Description) > 4000 {
 		return d, fail("validation_error", "Provide a task name of at most 120 characters.", 400)
 	}
 	if e := w.validateTaskConfig(&in.Config); e != nil {

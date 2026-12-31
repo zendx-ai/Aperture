@@ -120,6 +120,7 @@ type sessionDiagnostics struct {
 	next                           int64
 	bytes                          int
 	consoleDropped, networkDropped int64
+	networkDroppedCount            int64
 	captureEarly                   map[captureRequestKey]domain.FileCaptureExtra
 	captureBufferLimited           bool
 	captureUncertain               bool
@@ -251,10 +252,21 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 		d.captureExtra(page, event.captureExtra.key, event.captureExtra.proof)
 		return
 	}
+	if event.clearDecision {
+		if entry := d.fileEntry(page, event.requestID); entry != nil {
+			entry.File.Decision = domain.LoadingDecision{}
+			entry.File.DirectBytes = 0
+		}
+		return
+	}
 	if event.decision.Action != "" {
 		// The acknowledgement can arrive after Network.loadingFailed.
 		if entry := d.fileEntry(page, event.requestID); entry != nil {
 			entry.File.Decision = event.decision
+			if event.decision.Action == "direct" {
+				entry.File.DirectBytes = event.directBytes
+				entry.File.Capture = nil
+			}
 		}
 		return
 	}
@@ -370,6 +382,10 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 				entry.Status = e.RedirectResponse.Status
 				entry.FinishedAt = now()
 				entry.File.Redirect = true
+				entry.File.ContentEncoding = responseContentEncoding(e.RedirectResponse.Headers)
+				entry.File.ContentKind = responseContentKind(e.RedirectResponse.MIMEType)
+				entry.File.Cached = e.RedirectResponse.FromDiskCache || e.RedirectResponse.FromPrefetchCache
+				entry.File.ServiceWorker = e.RedirectResponse.FromServiceWorker
 				if n := e.RedirectResponse.EncodedDataLength; n >= 0 {
 					entry.Bytes = int64(n)
 					entry.File.HasTransfer = true
@@ -404,6 +420,8 @@ func (s *running) diagnosticEvent(event queuedDiagnostic) {
 				entry.File.Cached = entry.File.Cached || e.Response.FromDiskCache || e.Response.FromPrefetchCache
 				entry.File.ServiceWorker = e.Response.FromServiceWorker
 				entry.File.Declared = declaredBodyLength(e.Response.Headers)
+				entry.File.ContentEncoding = responseContentEncoding(e.Response.Headers)
+				entry.File.ContentKind = responseContentKind(e.Response.MIMEType)
 				d.captureResponse(entry, e)
 				if c := entry.File.Capture; c != nil && c.PublicResponse && s.captureHasProxyCredentials() {
 					c.PublicResponse = captureRelayPeer(s.captureRelay(), e.Response)
@@ -602,24 +620,38 @@ func (d *sessionDiagnostics) append(entry domain.DiagnosticEntry, network bool) 
 	if network {
 		buffer = &page.network
 	}
-	size := diagnosticSize(entry)
 	buffer.items = append(buffer.items, entry)
-	buffer.bytes += size
-	d.bytes += size
+	stored := &buffer.items[len(buffer.items)-1]
+	stored.AccountedBytes = diagnosticSize(stored)
+	buffer.bytes += stored.AccountedBytes
+	d.bytes += stored.AccountedBytes
 	for len(buffer.items) > diagnosticEntries || buffer.bytes > diagnosticPageBytes {
 		d.drop(buffer)
 	}
 	d.trim()
 }
-func diagnosticSize(entry domain.DiagnosticEntry) int {
-	encoded, _ := json.Marshal(entry)
-	return len(encoded) + 512
+
+// Encode into a counter instead of allocating another copy of every URL and
+// diagnostic string. The encoder writes one newline beyond the JSON payload.
+type diagnosticByteCount int
+
+func (c *diagnosticByteCount) Write(p []byte) (int, error) {
+	*c += diagnosticByteCount(len(p))
+	return len(p), nil
+}
+
+func diagnosticSize(entry *domain.DiagnosticEntry) int {
+	var size diagnosticByteCount
+	if err := json.NewEncoder(&size).Encode(entry); err != nil {
+		return 512
+	}
+	return int(size) - 1 + 512
 }
 func (d *sessionDiagnostics) drop(buffer *diagnosticBuffer) {
 	if len(buffer.items) == 0 {
 		return
 	}
-	size := diagnosticSize(buffer.items[0])
+	size := buffer.items[0].AccountedBytes
 	buffer.bytes -= size
 	d.bytes -= size
 	buffer.dropped = buffer.items[0].ID
@@ -629,6 +661,7 @@ func (d *sessionDiagnostics) drop(buffer *diagnosticBuffer) {
 		buffer.items = nil
 	}
 	if buffer.network {
+		d.networkDroppedCount++
 		if buffer.dropped > d.networkDropped {
 			d.networkDropped = buffer.dropped
 		}
@@ -686,12 +719,13 @@ func (d *sessionDiagnostics) updateRequest(pageID, requestID string, target prot
 		if target != "" && (entry.File.Redirect || entry.File.Capture == nil || entry.File.Capture.TargetSession != string(target)) {
 			continue
 		}
-		before := diagnosticSize(*entry)
+		before := entry.AccountedBytes
 		update(entry)
 		entry.ErrorText = domain.DiagnosticTextLimit(entry.ErrorText, 2048)
 		d.next++
 		entry.ID = d.next
-		delta := diagnosticSize(*entry) - before
+		entry.AccountedBytes = diagnosticSize(entry)
+		delta := entry.AccountedBytes - before
 		updated := *entry
 		copy(buffer.items[i:], buffer.items[i+1:])
 		buffer.items[len(buffer.items)-1] = updated
@@ -798,6 +832,8 @@ type queuedDiagnostic struct {
 	root          proto.PageFrameID
 	topLoader     proto.NetworkLoaderID
 	decision      domain.LoadingDecision
+	directBytes   int64
+	clearDecision bool
 	requestID     string
 	lostChunks    uint64
 	decisionEpoch uint64
@@ -848,8 +884,8 @@ func (s *running) queueDiagnostic(queue chan queuedDiagnostic, message *rod.Mess
 	if message.Method == "Network.requestWillBeSent" || message.Method == "Network.loadingFinished" {
 		event.lostChunks = s.diagnosticChunkDrops.Load()
 	}
-	if s.loading != nil && message.Method == "Network.requestWillBeSent" {
-		event.decisionEpoch = s.loading.missed.epoch.Load()
+	if loading := s.currentLoading(); loading != nil && message.Method == "Network.requestWillBeSent" {
+		event.decisionEpoch = loading.missed.epoch.Load()
 	}
 	select {
 	case queue <- event:
@@ -876,6 +912,7 @@ func (s *running) diagnosticDropsLocked(d *sessionDiagnostics) {
 	if count := s.diagnosticNetworkDrops.Swap(0); count > 0 {
 		d.next += count
 		d.networkDropped = d.next
+		d.networkDroppedCount += count
 		if s.input.Capture != nil {
 			// The missing event could contain credentials, a redirect, or a cache
 			// marker. A cursor watermark cannot reconstruct its request identity.
